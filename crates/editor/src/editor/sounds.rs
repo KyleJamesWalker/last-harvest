@@ -2538,6 +2538,20 @@ mod tests {
         assert!(state.contains("found 2"), "{state}");
         let (_, kept) = body(e.remote("POST", "/sound/keep?tags=zombie+growl", b""));
         assert!(kept.starts_with("kept growl-002 growl-003"), "{kept}");
+        e.key(Key::Char('/'));
+        e.set_text("zombie");
+        let found: Vec<String> = e
+            .listed()
+            .iter()
+            .map(|(n, _)| n.clone())
+            .filter(|n| n.starts_with(sprite::TAKE_PREFIX))
+            .collect();
+        assert_eq!(
+            found,
+            vec!["TAKE_GROWL-002", "TAKE_GROWL-003"],
+            "the list's search finds takes by tag"
+        );
+        e.key(Key::Escape);
         let (_, list) = body(e.remote("GET", "/sound/list?q=zombie", b""));
         assert_eq!(
             list.lines().count(),

@@ -3647,9 +3647,17 @@ impl Editor {
     /// The sprites the list shows: all of them, or those matching the search.
     fn listed(&self) -> Vec<&(String, bool)> {
         let want = self.filter.to_ascii_uppercase();
+        let words = want.to_ascii_lowercase().replace('_', " ");
+        let tagged = |n: &str| {
+            n.strip_prefix(sprite::TAKE_PREFIX).is_some_and(|id| {
+                let id = id.to_ascii_lowercase();
+                last_harvest_sound::TakeMeta::parse(&self.store.take_meta(&id).unwrap_or_default())
+                    .matches(&id, &words)
+            })
+        };
         self.names
             .iter()
-            .filter(|(n, _)| n.contains(&want))
+            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && tagged(n)))
             .collect()
     }
 
