@@ -743,6 +743,7 @@ impl Editor {
             )
         }));
         names.extend(self.data_names());
+        names.extend(self.sound_names());
         names
     }
 
@@ -763,7 +764,7 @@ impl Editor {
 
     fn start_map(&mut self, name: &str, id: &str, src: MapSource) {
         self.map = Some(MapEdit::new(id, src));
-        (self.data, self.data_link) = (None, None);
+        (self.data, self.data_link, self.sound) = (None, None, None);
         self.sprite = Sprite {
             detail: 1,
             alpha: Vec::new(),

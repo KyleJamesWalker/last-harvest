@@ -426,6 +426,12 @@ pub fn section(name: &str) -> &'static str {
     if name.starts_with(MAP_PREFIX) {
         return MAP_SECTION;
     }
+    if name == RECORDER || name.starts_with(SOUND_PREFIX) {
+        return SOUND_SECTION;
+    }
+    if name.starts_with(TAKE_PREFIX) {
+        return TAKE_SECTION;
+    }
     if let Some(rest) = name.strip_prefix(DATA_PREFIX) {
         return match rest.split('_').next() {
             Some("TUNING") if is_difficulty(rest) => DIFFICULTY_SECTION,
@@ -490,6 +496,12 @@ pub const MAP_SECTION: &str = "Maps";
 pub const DATA_PREFIX: &str = "DATA_";
 /// A player's prop lists as `PROP_<ID>` under Props.
 pub const PROP_SECTION: &str = "Props";
+/// A sound lists as `SOUND_<NAME>` under Sounds, after the recorder, and a take as `TAKE_<ID>` under Sounds/takes.
+pub const SOUND_PREFIX: &str = "SOUND_";
+pub const TAKE_PREFIX: &str = "TAKE_";
+pub const RECORDER: &str = "SOUNDS";
+pub const SOUND_SECTION: &str = "Sounds";
+pub const TAKE_SECTION: &str = "Sounds/takes";
 
 /// Each sprite's heading in catalog text: a comment opens a group when a blank line comes before it and a
 /// sprite right after it.

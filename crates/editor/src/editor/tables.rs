@@ -112,6 +112,9 @@ fn is_paintable(name: &str) -> bool {
         sprite::MAP_PREFIX,
         sprite::CARD_PREFIX,
         sprite::PLAYER_CARD_PREFIX,
+        sprite::SOUND_PREFIX,
+        sprite::TAKE_PREFIX,
+        sprite::RECORDER,
     ]
     .iter()
     .any(|p| name.starts_with(p))
@@ -264,7 +267,7 @@ impl Editor {
                 .into_iter()
                 .find(|s| data_name(file, s) == name)
             {
-                (self.map, self.data_link) = (None, None);
+                (self.map, self.data_link, self.sound) = (None, None, None);
                 let weapon = weapons::is_weapon(&t, &section).then(Weapon::new);
                 self.data = Some(DataEdit {
                     file: file.to_string(),
