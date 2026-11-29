@@ -565,9 +565,11 @@ impl Editor {
             note: String::new(),
         };
         let mut meta = meta;
-        if !matches!(s.page, Page::Recorder) {
-            meta.tags = s.meta.tags.clone();
-            meta.note = format!("cut from {}", self.sprite.name.to_ascii_lowercase());
+        if let Page::Take(id) = &s.page {
+            if s.tags.is_empty() {
+                meta.tags = s.meta.tags.clone();
+            }
+            meta.note = format!("cut from {id}");
         }
         let base = s.base.clone();
         let mut kept = Vec::new();
@@ -602,11 +604,9 @@ impl Editor {
         };
         let piece = snd::slice_takes(take, &[(take.frame_at(a), take.frame_at(b))]);
         let mut meta = s.meta.clone();
-        meta.note = format!(
-            "cut from {} at {}",
-            self.sprite.name.to_ascii_lowercase(),
-            secs(a)
-        );
+        if let Page::Take(id) = &s.page {
+            meta.note = format!("cut from {id} at {}", secs(a));
+        }
         let base = s.base.clone();
         let Some(p) = piece.first() else { return };
         match self.keep_take(&base, p, &meta) {
@@ -1805,6 +1805,507 @@ fn draw_wave(
     }
 }
 
+/// A query's value, with %XX and + decoded.
+fn query(path: &str, key: &str) -> Option<String> {
+    let q = path.split_once('?')?.1;
+    let raw = q
+        .split('&')
+        .find_map(|p| p.strip_prefix(key)?.strip_prefix('='))?;
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                match u8::from_str_radix(
+                    std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
+                    16,
+                ) {
+                    Ok(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+fn reply(status: u16, body: impl Into<String>) -> (u16, &'static str, Vec<u8>) {
+    (
+        status,
+        "text/plain; charset=utf-8",
+        body.into().into_bytes(),
+    )
+}
+
+/// A waveform as a PNG, `sel` shaded.
+fn wave_png(p: &Pcm, w: usize, h: usize, sel: Option<(f32, f32)>) -> Vec<u8> {
+    let cols = snd::columns(p, w);
+    let mut px = vec![[28u8, 28, 33, 255]; w * h];
+    let secs = p.secs().max(1e-6);
+    if let Some((a, b)) = sel {
+        let (a, b) = (
+            (a / secs * w as f32) as usize,
+            (b / secs * w as f32) as usize,
+        );
+        for y in 0..h {
+            for x in a.min(w)..b.min(w) {
+                px[y * w + x] = [70, 62, 40, 255];
+            }
+        }
+    }
+    let mid = h / 2;
+    for x in 0..w {
+        px[mid * w + x] = [76, 76, 86, 255];
+    }
+    for (x, (lo, hi)) in cols.iter().enumerate() {
+        let to_y = |v: f32| ((0.5 - v.clamp(-1.0, 1.0) / 2.0) * (h - 1) as f32).round() as usize;
+        for y in to_y(*hi)..=to_y(*lo) {
+            px[y * w + x] = [140, 158, 115, 255];
+        }
+    }
+    png(w, h, &px)
+}
+
+/// Loudness over time and pitch as a PNG: dark is quiet, yellow loud, low pitches at the bottom.
+fn spectrogram_png(p: &Pcm, w: usize, h: usize) -> Vec<u8> {
+    let s = snd::spectrogram(p, w, h);
+    let mut px = vec![[0u8, 0, 0, 255]; w * h];
+    for (x, col) in s.iter().enumerate() {
+        for (y, db) in col.iter().enumerate() {
+            let t = ((db + 90.0) / 90.0).clamp(0.0, 1.0);
+            let c = [
+                (255.0 * (t * 1.6).min(1.0)) as u8,
+                (255.0 * (t * t)) as u8,
+                (255.0 * (0.5 * t * (1.0 - t) * 4.0).min(1.0) * 0.6) as u8,
+                255,
+            ];
+            px[y * w + x] = c;
+        }
+    }
+    png(w, h, &px)
+}
+
+fn png(w: usize, h: usize, px: &[[u8; 4]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut enc = ::png::Encoder::new(&mut out, w as u32, h as u32);
+    enc.set_color(::png::ColorType::Rgba);
+    enc.set_depth(::png::BitDepth::Eight);
+    if let Ok(mut wr) = enc.write_header() {
+        let _ = wr.write_image_data(&px.concat());
+    }
+    out
+}
+
+impl Editor {
+    /// The sound pages' calls on the remote door, under `/sound/`: lists, state, the recipe, pictures and
+    /// renders of the sound, playing, variations, recording and import. Edits are undo steps; nothing here saves
+    /// a sound, though recording, keeping and importing keep takes as the buttons do.
+    pub(super) fn sound_remote(
+        &mut self,
+        method: &str,
+        parts: &[&str],
+        path: &str,
+        body: &[u8],
+    ) -> (u16, &'static str, Vec<u8>) {
+        let which = query(path, "which").unwrap_or_else(|| "result".into());
+        let size = |k: &str, d: usize, max: usize| {
+            query(path, k)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+                .clamp(16, max)
+        };
+        match (method, parts) {
+            ("GET", ["list"]) => reply(
+                200,
+                self.sound_listing(query(path, "q").as_deref().unwrap_or("")),
+            ),
+            ("GET", ["kinds"]) => reply(200, kinds_listing()),
+            ("GET", ["state"]) => reply(200, self.sound_state()),
+            ("POST", ["open", name]) => {
+                let name = name.to_string();
+                if page_of(&name).is_none() {
+                    return reply(
+                        404,
+                        "open SOUNDS, SOUND_<NAME> or TAKE_<ID>, as the list names them",
+                    );
+                }
+                if self.unsaved() {
+                    return reply(
+                        409,
+                        "the open page has unsaved changes; the artist saves or drops them first",
+                    );
+                }
+                self.switch_to(name.clone());
+                if self.sprite.name == name && self.sound.is_some() {
+                    reply(200, self.sound_state())
+                } else {
+                    reply(404, "no such sound or take")
+                }
+            }
+            (_, _) if self.sound.is_none() => {
+                reply(409, "no sound page is open; POST /sound/open/<name> first")
+            }
+            ("PUT", ["recipe"]) => {
+                let Ok(text) = std::str::from_utf8(body) else {
+                    return reply(400, "not text");
+                };
+                let parsed = match Recipe::parse(text) {
+                    Ok(r) => r,
+                    Err(e) => return reply(400, e),
+                };
+                let clock = self.clock;
+                let Some(s) = self.sound.as_mut().filter(|s| s.recipe.is_some()) else {
+                    return reply(409, "the open page has no recipe");
+                };
+                s.change(clock, |s| s.recipe = Some(parsed));
+                self.render_sound(true);
+                reply(200, self.sound_state())
+            }
+            ("POST", ["edit"]) => {
+                let Ok(line) = std::str::from_utf8(body) else {
+                    return reply(400, "not text");
+                };
+                let ops = match Recipe::parse(&format!("take x\n{line}")) {
+                    Ok(r) => r.ops,
+                    Err(e) => return reply(400, e.trim_start_matches("line 2: ").to_string()),
+                };
+                let clock = self.clock;
+                let Some(s) = self.sound.as_mut().filter(|s| s.recipe.is_some()) else {
+                    return reply(409, "the open page has no recipe");
+                };
+                s.change(clock, |s| {
+                    if let Some(r) = &mut s.recipe {
+                        r.ops.extend(ops);
+                    }
+                });
+                self.render_sound(true);
+                reply(200, self.sound_state())
+            }
+            ("POST", ["select"]) => {
+                let num = |k: &str| query(path, k).and_then(|v| v.parse::<f32>().ok());
+                let Some(s) = &mut self.sound else {
+                    unreachable!()
+                };
+                s.sel = match (num("from"), num("to")) {
+                    (Some(a), Some(b)) if b > a => Some((a.max(0.0), b)),
+                    _ => None,
+                };
+                reply(200, self.sound_state())
+            }
+            ("GET", ["wave.png"]) | ("GET", ["spectrogram.png"]) | ("GET", ["sound.wav"]) => {
+                self.render_sound(true);
+                let Some(s) = &self.sound else { unreachable!() };
+                let pcm = match which.as_str() {
+                    "take" => s.source(),
+                    _ => s.rendered().cloned(),
+                };
+                let Some(pcm) = pcm else {
+                    return reply(404, format!("there's no {which} to show"));
+                };
+                match parts[0] {
+                    "wave.png" => {
+                        let sel = if which == "take" { s.sel } else { None };
+                        (
+                            200,
+                            "image/png",
+                            wave_png(&pcm, size("w", 800, 2000), size("h", 200, 1000), sel),
+                        )
+                    }
+                    "spectrogram.png" => (
+                        200,
+                        "image/png",
+                        spectrogram_png(&pcm, size("w", 600, 1200), size("h", 256, 512)),
+                    ),
+                    _ => (200, "audio/wav", snd::wav(&pcm)),
+                }
+            }
+            ("POST", ["play"]) => {
+                self.render_sound(true);
+                let a = match which.as_str() {
+                    "take" => Action::SoundPlayTake,
+                    "audition" => Action::SoundAudition,
+                    "compare" => Action::SoundCompare,
+                    _ => Action::SoundPlay,
+                };
+                let a = match (&self.sound.as_ref().map(|s| s.page.clone()), a) {
+                    (Some(Page::Take(_) | Page::Recorder), Action::SoundPlayTake) => {
+                        Action::SoundPlay
+                    }
+                    (_, a) => a,
+                };
+                self.act(a, false);
+                reply(200, self.sound_state())
+            }
+            ("POST", ["stop"]) => {
+                self.stop_sound();
+                reply(200, "stopped")
+            }
+            ("POST", ["variants"]) => {
+                let n = query(path, "n")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(4)
+                    .clamp(1, 12);
+                let spread = query(path, "spread")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(2.0)
+                    .clamp(0.0, 12.0);
+                self.sound_variants(n, spread)
+            }
+            ("POST", ["record"]) | ("POST", ["record", "stop"]) => {
+                let stop = parts.len() == 2;
+                let Some(s) = &self.sound else { unreachable!() };
+                if !matches!(s.page, Page::Recorder) {
+                    return reply(409, "open SOUNDS, the recorder, first");
+                }
+                if s.recording != stop {
+                    return reply(
+                        409,
+                        if stop {
+                            "it isn't recording"
+                        } else {
+                            "it's recording already"
+                        },
+                    );
+                }
+                self.act(Action::SoundRecord, false);
+                reply(200, self.sound_state())
+            }
+            ("POST", ["keep"]) => {
+                let Some(s) = &mut self.sound else {
+                    unreachable!()
+                };
+                if let Some(base) = query(path, "base").map(|b| b.to_ascii_lowercase()) {
+                    if !snd::valid_id(&base) {
+                        return reply(400, "a take's name is lowercase letters, digits, - and _");
+                    }
+                    s.base = base;
+                }
+                if let Some(tags) = query(path, "tags") {
+                    s.tags = TakeMeta::words(&tags).join(" ");
+                }
+                let before = self.store.take_ids();
+                self.act(Action::SoundKeep(path_has(path, "whole")), false);
+                let kept: Vec<String> = self
+                    .store
+                    .take_ids()
+                    .into_iter()
+                    .filter(|t| !before.contains(t))
+                    .collect();
+                reply(
+                    if kept.is_empty() { 409 } else { 200 },
+                    format!(
+                        "kept {}\nstatus {}\n",
+                        kept.join(" "),
+                        self.status.as_ref().map_or("", |s| s.0.as_str())
+                    ),
+                )
+            }
+            ("POST", ["import"]) => {
+                let Some(file) = query(path, "path") else {
+                    return reply(400, "name the file with ?path=");
+                };
+                match std::fs::read(&file) {
+                    Ok(bytes) => {
+                        self.import_sound(&file, &bytes);
+                        reply(200, self.sound_state())
+                    }
+                    Err(e) => reply(404, format!("{file}: {e}")),
+                }
+            }
+            _ => reply(404, "no such sound call"),
+        }
+    }
+
+    fn sound_listing(&self, q: &str) -> String {
+        let recipes = self.store.recipe_names();
+        let mut out = String::new();
+        for (name, _) in self.sound_names() {
+            if let Some(id) = name.strip_prefix(sprite::SOUND_PREFIX) {
+                let id = id.to_ascii_lowercase();
+                if q.split_whitespace().all(|w| id.contains(&w.to_lowercase())) {
+                    let kind = if recipes.contains(&id) {
+                        "recipe"
+                    } else {
+                        "file"
+                    };
+                    out += &format!("sound {id} {kind} {name}\n");
+                }
+            } else if let Some(id) = name.strip_prefix(sprite::TAKE_PREFIX) {
+                let id = id.to_ascii_lowercase();
+                let meta = TakeMeta::parse(&self.store.take_meta(&id).unwrap_or_default());
+                if meta.matches(&id, q) {
+                    out += &format!(
+                        "take {id} {name} tags: {} | credit: {} | license: {} | note: {}\n",
+                        meta.tags.join(" "),
+                        meta.credit,
+                        meta.license,
+                        meta.note
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    fn sound_state(&self) -> String {
+        let Some(s) = &self.sound else {
+            return "page none\n".into();
+        };
+        let mut out = format!(
+            "page {}\nname {}\nunsaved {}\nrecording {}\n",
+            match &s.page {
+                Page::Recorder => "recorder".to_string(),
+                Page::Take(id) => format!("take {id}"),
+                Page::Sound(n) => format!("sound {n}"),
+            },
+            self.sprite.name,
+            s.dirty,
+            s.recording
+        );
+        let describe = |p: &Pcm| {
+            format!(
+                "{:.3}s peak {:.1}dB rms {:.1}dB pitch {:.0}Hz rate {} channels {}",
+                p.secs(),
+                snd::peak_db(p),
+                snd::rms_db(p),
+                snd::dominant_hz(p),
+                p.rate,
+                p.chans.len()
+            )
+        };
+        if let Some(src) = s.source() {
+            out += &format!("take {}\n", describe(&src));
+        }
+        if !s.regions.is_empty() {
+            let rate = s.source().map_or(1, |p| p.rate) as f32;
+            let spans: Vec<String> = s
+                .regions
+                .iter()
+                .map(|(a, b)| format!("{:.2}-{:.2}", *a as f32 / rate, *b as f32 / rate))
+                .collect();
+            out += &format!(
+                "found {} quiet {}dB gap {}s: {}\n",
+                s.regions.len(),
+                s.threshold,
+                s.gap,
+                spans.join(" ")
+            );
+        }
+        if let Some((a, b)) = s.sel {
+            out += &format!("span {a:.3}-{b:.3}\n");
+        }
+        match &s.out {
+            Some(Ok(p)) => out += &format!("result {}\n", describe(p)),
+            Some(Err(e)) => out += &format!("result error: {e}\n"),
+            None => {}
+        }
+        if let Page::Take(_) = s.page {
+            out += &s.meta.to_text();
+        }
+        if let Some(r) = &s.recipe {
+            out += "recipe:\n";
+            out += &r.to_text();
+        }
+        if let Some((text, _)) = &self.status {
+            out += &format!("status {text}\n");
+        }
+        out
+    }
+
+    /// Plays `n` versions of the open sound spread `spread` semitones either side, one after another, and
+    /// describes each; none is kept.
+    fn sound_variants(&mut self, n: usize, spread: f32) -> (u16, &'static str, Vec<u8>) {
+        self.render_sound(true);
+        let Some(s) = &self.sound else { unreachable!() };
+        let Some(r) = s.recipe.clone() else {
+            return reply(409, "the open page has no recipe");
+        };
+        let takes = s.takes.clone();
+        let mut lines = String::new();
+        let mut all: Vec<Pcm> = Vec::new();
+        for i in 0..n {
+            let shift = if n == 1 {
+                0.0
+            } else {
+                -spread + 2.0 * spread * i as f32 / (n - 1) as f32
+            };
+            let mut v = r.clone();
+            let mut op = Op::new("pitch").expect("pitch is an edit");
+            op.set(0, (shift * 10.0).round() / 10.0);
+            v.ops.push(op.clone());
+            match v.render(&|id| takes.get(id).cloned()) {
+                Ok(p) => {
+                    lines += &format!(
+                        "{} {:.3}s peak {:.1}dB pitch {:.0}Hz\n",
+                        op.line(),
+                        p.secs(),
+                        snd::peak_db(&p),
+                        snd::dominant_hz(&p)
+                    );
+                    all.push(p);
+                }
+                Err(e) => lines += &format!("{}: {e}\n", op.line()),
+            }
+        }
+        if let Some(first) = all.first() {
+            let rate = first.rate;
+            let gap = vec![0.0; rate as usize * 4 / 10];
+            let mut joined: Vec<f32> = Vec::new();
+            for p in &all {
+                joined.extend(p.resampled(rate).mixed());
+                joined.extend(&gap);
+            }
+            self.play_sound(Pcm::mono(rate, joined), Wave::Out, f32::NAN);
+        }
+        reply(
+            200,
+            format!("played in turn; add the pitch line you like with POST /sound/edit\n{lines}"),
+        )
+    }
+}
+
+fn path_has(path: &str, flag: &str) -> bool {
+    path.split_once('?').is_some_and(|(_, q)| {
+        q.split('&')
+            .any(|p| p == flag || p.starts_with(&format!("{flag}=")))
+    })
+}
+
+fn kinds_listing() -> String {
+    let mut out = String::new();
+    for k in KINDS {
+        let params: Vec<String> = k
+            .params
+            .iter()
+            .map(|p| {
+                format!(
+                    "{} {}..{}{} step {} default {}",
+                    p.name, p.min, p.max, p.unit, p.step, p.default
+                )
+            })
+            .collect();
+        out += &format!(
+            "{}{}  {}: {}\n",
+            k.key,
+            if k.takes { " TAKE" } else { "" },
+            k.about,
+            if params.is_empty() {
+                "no numbers".into()
+            } else {
+                params.join(", ")
+            }
+        );
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -2016,6 +2517,90 @@ mod tests {
         assert!(
             e.sound.as_ref().unwrap().recipe.is_none(),
             "unsaved, so it isn't kept"
+        );
+    }
+
+    #[test]
+    fn an_agent_lists_opens_edits_and_hears_a_sound_through_the_door() {
+        let d = dir("door");
+        let mut e = editor(&d, sprite::RECORDER);
+        let body =
+            |r: (u16, &'static str, Vec<u8>)| (r.0, String::from_utf8_lossy(&r.2).into_owned());
+        let wav = d.join("growl.wav");
+        std::fs::write(&wav, snd::wav(&Pcm::mono(8000, bursts(8000, 2)))).unwrap();
+        let (status, state) = body(e.remote(
+            "POST",
+            &format!("/sound/import?path={}", wav.display()),
+            b"",
+        ));
+        assert_eq!(status, 200, "{state}");
+        assert!(state.contains("page take growl-001"), "{state}");
+        assert!(state.contains("found 2"), "{state}");
+        let (_, kept) = body(e.remote("POST", "/sound/keep?tags=zombie+growl", b""));
+        assert!(kept.starts_with("kept growl-002 growl-003"), "{kept}");
+        let (_, list) = body(e.remote("GET", "/sound/list?q=zombie", b""));
+        assert_eq!(
+            list.lines().count(),
+            2,
+            "only the new takes carry the tags: {list}"
+        );
+        e.act(Action::SoundMake, false);
+        e.commit_sound_line(Line::SoundName, "growl");
+        e.key(Key::Save);
+        assert_eq!(
+            body(e.remote(
+                "PUT",
+                "/sound/recipe",
+                b"take growl-001
+wobble 1"
+            ))
+            .0,
+            400
+        );
+        let (status, state) = body(e.remote(
+            "PUT",
+            "/sound/recipe",
+            b"take growl-002
+normalize -3
+",
+        ));
+        assert_eq!(status, 200);
+        assert!(
+            state.contains("unsaved true") && state.contains("peak -3.0dB"),
+            "{state}"
+        );
+        let (_, state) = body(e.remote("POST", "/sound/edit", b"speed 12"));
+        assert!(state.contains("speed 12"), "{state}");
+        e.key(Key::Undo);
+        assert!(
+            !body(e.remote("GET", "/sound/state", b""))
+                .1
+                .contains("speed 12"),
+            "a door edit is one undo step"
+        );
+        let png = e.remote("GET", "/sound/wave.png?which=take&w=300&h=80", b"");
+        assert_eq!((png.0, png.1), (200, "image/png"));
+        let spec = e.remote("GET", "/sound/spectrogram.png", b"");
+        assert_eq!((spec.0, spec.1), (200, "image/png"));
+        let (_, v) = body(e.remote("POST", "/sound/variants?n=3&spread=2", b""));
+        assert!(v.contains("pitch -2") && v.contains("pitch 2"), "{v}");
+        assert!(matches!(e.take_playback(), Some(Playback::Play(_))));
+        assert_eq!(
+            body(e.remote("POST", "/sound/open/SOUND_GROWL", b"")).0,
+            409,
+            "unsaved work is the artist's"
+        );
+        assert!(
+            !d.join("sounds-src/growl.txt").exists()
+                || std::fs::read_to_string(d.join("sounds-src/growl.txt"))
+                    .unwrap()
+                    .contains("growl-001"),
+            "nothing the door did saved"
+        );
+        assert_eq!(
+            body(e.remote("POST", "/sound/record", b"")).0,
+            409,
+            "only the recorder records"
         );
     }
 
