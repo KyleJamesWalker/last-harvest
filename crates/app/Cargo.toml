@@ -37,7 +37,7 @@ lewton = "0.10"
 last-harvest-pack = { path = "../pack", default-features = false, features = ["pak"] }
 last-harvest-net = { path = "../net" }
 last-harvest-platform = { path = "../platform" }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [build-dependencies]
 winresource = { version = "0.1.34", default-features = false }
