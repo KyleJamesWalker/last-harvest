@@ -3701,6 +3701,7 @@ name = "sprite-server"
 version = "0.1.0"
 dependencies = [
  "last-harvest-game",
+ "last-harvest-sound",
  "sprite-editor",
  "tiny_http",
 ]

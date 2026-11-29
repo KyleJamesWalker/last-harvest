@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use last_harvest_game::SCREEN_W;
 use last_harvest_render::{Profile, Renderer};
-use sprite_editor::editor::Key;
+use sprite_editor::editor::{Key, Playback};
 use sprite_editor::store::Store;
 use sprite_editor::studio::{Page, Pane, Studio};
 use wasm_bindgen::JsCast;
@@ -84,6 +84,8 @@ struct Web {
     title: String,
     /// Remote requests for a picture of the panes, answered once they're next drawn.
     shots: Vec<String>,
+    /// Whether the page has the microphone open for the recorder.
+    mic: bool,
 }
 
 fn now() -> f64 {
@@ -173,6 +175,7 @@ impl Web {
         }
         self.sync_text(false);
         self.try_weapon();
+        self.sound_io();
         #[cfg(feature = "modding")]
         self.new_pack_asks();
     }
@@ -213,7 +216,7 @@ impl Web {
                     let with = if sounds.is_empty() {
                         String::new()
                     } else {
-                        format!(" and {} death sounds", sounds.len())
+                        format!(" and {} sounds", sounds.len())
                     };
                     let maps = if extra.is_empty() {
                         String::new()
@@ -240,6 +243,38 @@ impl Web {
     fn try_weapon(&mut self) {
         if let Some(setup) = self.studio.editor.tried.take() {
             call("tryWeapon", &[setup.into()]);
+        }
+    }
+
+    /// Plays what the sound pages ask, opens the microphone while the recorder records, and offers a file for
+    /// Import a sound file.
+    fn sound_io(&mut self) {
+        let editor = &mut self.studio.editor;
+        match editor.take_playback() {
+            Some(Playback::Play(pcm)) => {
+                let chans = js_sys::Array::new();
+                for c in &pcm.chans {
+                    chans.push(&js_sys::Float32Array::from(&c[..]));
+                }
+                call("playPcm", &[chans.into(), pcm.rate.into()]);
+            }
+            Some(Playback::Stop) => call("stopPcm", &[]),
+            None => {}
+        }
+        let want = editor.wants_mic();
+        if want != self.mic {
+            self.mic = want;
+            call(if want { "micStart" } else { "micStop" }, &[]);
+        }
+        if std::mem::take(&mut editor.import_asked) {
+            call(
+                "pick",
+                &[
+                    ".wav,.ogg,.flac,.mp3,.m4a,.aac".into(),
+                    true.into(),
+                    "lastharvest-take".into(),
+                ],
+            );
         }
     }
 
@@ -789,6 +824,7 @@ fn start() -> Result<(), String> {
         i_held: false,
         title: String::new(),
         shots: Vec::new(),
+        mic: false,
     }));
     web.borrow_mut().layout();
 
@@ -977,6 +1013,65 @@ fn start() -> Result<(), String> {
             }
         },
     );
+    let field = |detail: &JsValue, k: &str| js_sys::Reflect::get(detail, &k.into()).ok();
+    listen(
+        &window,
+        "lastharvest-mic",
+        &web,
+        move |w, e: &web_sys::CustomEvent| {
+            let detail = e.detail();
+            let samples = field(&detail, "samples").map(|v| js_sys::Float32Array::new(&v).to_vec());
+            let rate = field(&detail, "rate")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(48_000.0);
+            if let Some(samples) = samples {
+                w.studio.editor.feed_mic(&samples, rate as u32);
+            }
+        },
+    );
+    listen(
+        &window,
+        "lastharvest-mic-failed",
+        &web,
+        |w, e: &web_sys::CustomEvent| {
+            w.mic = false;
+            let why = e.detail().as_string().unwrap_or_default();
+            w.studio.editor.mic_failed(&why);
+        },
+    );
+    listen(
+        &window,
+        "lastharvest-take",
+        &web,
+        move |w, e: &web_sys::CustomEvent| {
+            let detail = e.detail();
+            let name = field(&detail, "name")
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let bytes = field(&detail, "bytes")
+                .map(|v| js_sys::Uint8Array::new(&v).to_vec())
+                .unwrap_or_default();
+            w.studio.editor.import_sound(&name, &bytes);
+        },
+    );
+    #[cfg(feature = "modding")]
+    listen(
+        &window,
+        "lastharvest-kit-ogg",
+        &web,
+        move |w, e: &web_sys::CustomEvent| {
+            let detail = e.detail();
+            let name = field(&detail, "name")
+                .and_then(|v| v.as_string())
+                .unwrap_or_default();
+            let bytes = field(&detail, "bytes")
+                .map(|v| js_sys::Uint8Array::new(&v).to_vec())
+                .unwrap_or_default();
+            if local::kit_ogg(&name, &bytes) {
+                w.studio.editor.say(format!("{name} is kept as Ogg"));
+            }
+        },
+    );
     listen(&input, "keydown", &web, |w, e: &KeyboardEvent| {
         let k = match e.key().as_str() {
             "Enter" => Key::Enter,
@@ -1077,9 +1172,7 @@ mod modding {
             Some(bytes) => match Pak::read(std::io::Cursor::new(bytes))
                 .map(|mut p| (p.take(ATLAS), p.take_dir(last_harvest_pack::SOUNDS)))
                 .map(|(atlas, sounds)| {
-                    super::local::set_pak_sounds(
-                        sounds.into_iter().map(|(name, _)| name).collect(),
-                    );
+                    super::local::set_pak_sounds(sounds);
                     atlas
                 }) {
                 Ok(Some(atlas)) if atlas.len() == size => (
@@ -1202,7 +1295,7 @@ mod modding {
     }
 
     /// Every card as one mod pack `id` named `name`, enemy cards under `enemies/`, player cards under `players/` and
-    /// their death sounds under `sounds/`, ready for the game's data/mods.
+    /// their death sounds and the sounds made on the sound pages under `sounds/`, ready for the game's data/mods.
     pub fn mod_pack(
         id: &str,
         name: &str,
