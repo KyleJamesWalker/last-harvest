@@ -19,3 +19,12 @@ codegen-units = 1
 # Symbols and line tables keep crash.log backtraces readable on the device.
 strip = "none"
 debug = "line-tables-only"
+
+[profile.dev.package.last-harvest-sound]
+opt-level = 3
+
+[profile.dev.package.nnnoiseless]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3

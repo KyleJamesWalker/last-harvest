@@ -1,6 +1,6 @@
 //! The speakers and microphone of the sound pages, on this machine.
 
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -99,13 +99,13 @@ impl Mic {
         let config = supported.config();
         let channels = config.channels as usize;
         let rate = config.sample_rate;
-        let (tx, chunks) = sync_channel::<Vec<f32>>(256);
+        let (tx, chunks) = channel::<Vec<f32>>();
         let mono = move |d: &[f32]| {
             let chunk = d
                 .chunks(channels)
                 .map(|f| f.iter().sum::<f32>() / channels as f32)
                 .collect();
-            tx.try_send(chunk).ok();
+            tx.send(chunk).ok();
         };
         let stream = match supported.sample_format() {
             SampleFormat::F32 => device.build_input_stream(

@@ -759,6 +759,8 @@ pub struct Editor {
     playback: Option<Playback>,
     /// Import a sound file was pressed, for the platform to offer a file.
     pub import_asked: bool,
+    /// Takes' words as the list's search last read them, by id.
+    take_words: std::cell::RefCell<std::collections::HashMap<String, last_harvest_sound::TakeMeta>>,
 }
 
 impl Editor {
@@ -864,6 +866,7 @@ impl Editor {
             sound: None,
             playback: None,
             import_asked: false,
+            take_words: Default::default(),
         };
         e.names = e.all_names();
         if !e.open_table(name) && !e.open_sound(name) {
@@ -3651,7 +3654,14 @@ impl Editor {
         let tagged = |n: &str| {
             n.strip_prefix(sprite::TAKE_PREFIX).is_some_and(|id| {
                 let id = id.to_ascii_lowercase();
-                last_harvest_sound::TakeMeta::parse(&self.store.take_meta(&id).unwrap_or_default())
+                let mut words_of = self.take_words.borrow_mut();
+                words_of
+                    .entry(id.clone())
+                    .or_insert_with(|| {
+                        last_harvest_sound::TakeMeta::parse(
+                            &self.store.take_meta(&id).unwrap_or_default(),
+                        )
+                    })
                     .matches(&id, &words)
             })
         };

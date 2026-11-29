@@ -42,7 +42,7 @@ def said(method: str, path: str, body: bytes | None = None) -> str:
 
 def q(**kw) -> str:
     """A query string; True is a bare flag, and empty or False values are left out."""
-    parts = [k if v is True else f"{k}={urllib.parse.quote_plus(str(v))}" for k, v in kw.items() if v not in (None, "", False)]
+    parts = [k if v is True else f"{k}={urllib.parse.quote_plus(str(v))}" for k, v in kw.items() if not (v is None or v is False or v == "")]
     return "?" + "&".join(parts) if parts else ""
 
 

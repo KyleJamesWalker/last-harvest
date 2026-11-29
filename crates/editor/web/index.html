@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-+CXChDH5MY1U1MX9/pdd5gizPfgFgd3kzUguKeH42KM='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-TwXEuOMhdruVOSZRTH5WcmK60DZxpwI+LgCmGNQ7gA8='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -243,7 +243,7 @@
     async oggKit(name, wav) {
       try {
         const bytes = await this.ogg(wav);
-        window.dispatchEvent(new CustomEvent("lastharvest-kit-ogg", { detail: { name, bytes } }));
+        window.dispatchEvent(new CustomEvent("lastharvest-kit-ogg", { detail: { name, bytes, size: wav.length } }));
       } catch (e) {
         said(`${name} stays a WAV: ${e?.message ?? e}`);
       }

@@ -200,8 +200,8 @@ impl Web {
     fn export_all(&mut self) {
         let extra = self.studio.editor.all_maps_and_props();
         let cards = self.studio.editor.all_cards();
-        if !cards.is_empty() || !extra.is_empty() {
-            let sounds = self.studio.editor.all_sounds();
+        let sounds = self.studio.editor.all_sounds();
+        if !cards.is_empty() || !extra.is_empty() || !sounds.is_empty() {
             let name = modding::pack_name();
             let (id, file) = last_harvest_pack::browser::pack_file(&name);
             match modding::mod_pack(&id, &name, &cards, &sounds, &extra) {
@@ -832,6 +832,7 @@ fn start() -> Result<(), String> {
         e.prevent_default();
         w.down(e);
         w.try_weapon();
+        w.sound_io();
     });
     listen(&canvas, "pointermove", &web, |w, e: &PointerEvent| {
         w.moved(e)
@@ -839,6 +840,7 @@ fn start() -> Result<(), String> {
     listen(&canvas, "pointerup", &web, |w, e: &PointerEvent| {
         w.up(e, false);
         w.try_weapon();
+        w.sound_io();
     });
     listen(&canvas, "pointercancel", &web, |w, e: &PointerEvent| {
         w.up(e, true)
@@ -1067,7 +1069,10 @@ fn start() -> Result<(), String> {
             let bytes = field(&detail, "bytes")
                 .map(|v| js_sys::Uint8Array::new(&v).to_vec())
                 .unwrap_or_default();
-            if local::kit_ogg(&name, &bytes) {
+            let size = field(&detail, "size")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as usize;
+            if local::kit_ogg(&name, size, &bytes) {
                 w.studio.editor.say(format!("{name} is kept as Ogg"));
             }
         },

@@ -40,18 +40,25 @@ pub fn stretch(x: &[f32], rate: u32, ratio: f32) -> Vec<f32> {
         } else {
             // The slice that best continues what the last one would have played next.
             let natural = prev + hop_out as i64;
-            let mut best = (0i64, f32::MIN);
-            for d in -(seek as i64)..=(seek as i64) {
+            let score = |d: i64| -> f32 {
                 let start = target + d;
                 if start < 0 {
-                    continue;
+                    return f32::MIN;
                 }
-                let score: f32 = (0..hop_out as i64)
-                    .step_by(2)
+                (0..hop_out as i64)
+                    .step_by(4)
                     .map(|i| at(start + i) * at(natural + i))
-                    .sum();
-                if score > best.1 {
-                    best = (d, score);
+                    .sum()
+            };
+            let seek = seek as i64;
+            let mut best = (-seek..=seek)
+                .step_by(3)
+                .map(|d| (d, score(d)))
+                .fold((0i64, f32::MIN), |b, c| if c.1 > b.1 { c } else { b });
+            for d in [best.0 - 2, best.0 - 1, best.0 + 1, best.0 + 2] {
+                let s = score(d);
+                if d.abs() <= seek && s > best.1 {
+                    best = (d, s);
                 }
             }
             best.0

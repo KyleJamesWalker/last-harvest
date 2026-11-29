@@ -58,10 +58,11 @@ fn kit_names(prefix: &str, suffix: &str) -> Vec<String> {
     })
 }
 
-/// Swaps the WAV a sound was kept as for the Ogg the page encoded from it; false when the WAV has gone since.
-pub fn kit_ogg(name: &str, ogg: &[u8]) -> bool {
+/// Swaps the WAV a sound was kept as for the Ogg the page encoded from it, `size` bytes of WAV; false when that WAV
+/// has gone or been saved over since.
+pub fn kit_ogg(name: &str, size: usize, ogg: &[u8]) -> bool {
     let wav = format!("sound/{name}.wav");
-    if kit_get(&wav).is_none() {
+    if kit_get(&wav).is_none_or(|w| w.len() != size) {
         return false;
     }
     kit_put(&format!("sound/{name}.ogg"), ogg);

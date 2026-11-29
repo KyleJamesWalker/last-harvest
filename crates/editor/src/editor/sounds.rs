@@ -63,6 +63,8 @@ const SETTLE: f32 = 0.12;
 const MAX_RECORD: f32 = 600.0;
 /// How the page's buttons are added.
 type Push<'a> = dyn FnMut(f32, f32, f32, f32, Action, &str, bool) + 'a;
+/// Samples to a kept peak of a recording's waveform.
+const PEAK_BLOCK: usize = 256;
 const WAVE_COLOR: Color = [0.55, 0.62, 0.45, 1.0];
 const SELECT_COLOR: Color = [0.95, 0.75, 0.3, 0.22];
 const REGION_COLOR: Color = [0.4, 0.55, 0.8, 0.25];
@@ -95,6 +97,8 @@ pub(super) struct SoundEdit {
     typing: Option<usize>,
     rec: Vec<f32>,
     rec_rate: u32,
+    /// The recording's lowest and highest sample every `PEAK_BLOCK` samples, kept as it grows, for its waveform.
+    rec_peaks: Vec<(f32, f32)>,
     recording: bool,
     /// The sounds found in the take or recording, split at its quiet.
     regions: Vec<Region>,
@@ -134,6 +138,7 @@ impl SoundEdit {
             typing: None,
             rec: Vec::new(),
             rec_rate: 48_000,
+            rec_peaks: Vec::new(),
             recording: false,
             regions: Vec::new(),
             threshold: -40.0,
@@ -195,6 +200,46 @@ impl SoundEdit {
     /// The recording as a sound.
     fn recording(&self) -> Pcm {
         Pcm::mono(self.rec_rate, self.rec.clone())
+    }
+
+    fn has_source(&self) -> bool {
+        match self.page {
+            Page::Recorder => !self.rec.is_empty(),
+            _ => self.take.is_some(),
+        }
+    }
+
+    /// The length of what the take page or recorder splits, in seconds.
+    fn source_secs(&self) -> f32 {
+        match self.page {
+            Page::Recorder => self.rec.len() as f32 / self.rec_rate.max(1) as f32,
+            _ => self.take.as_ref().map_or(0.0, Pcm::secs),
+        }
+    }
+
+    /// The recording's waveform in `n` columns, from its kept peaks.
+    fn rec_columns(&self, n: usize) -> Vec<(f32, f32)> {
+        let p = &self.rec_peaks;
+        if p.is_empty() {
+            return vec![(0.0, 0.0); n];
+        }
+        (0..n)
+            .map(|c| {
+                let a = c * p.len() / n;
+                let b = ((c + 1) * p.len() / n).max(a + 1).min(p.len());
+                p[a..b]
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(lo, hi), (l, h)| {
+                        (lo.min(*l), hi.max(*h))
+                    })
+            })
+            .collect()
+    }
+
+    fn clear_recording(&mut self) {
+        self.rec.clear();
+        self.rec_peaks.clear();
+        self.regions.clear();
     }
 
     /// What the take page or recorder splits: the take, or the recording.
@@ -268,6 +313,7 @@ fn secs(v: f32) -> String {
 impl Editor {
     /// Every sound, then every take, then the recorder, for the list.
     pub(super) fn sound_names(&self) -> Vec<(String, bool)> {
+        self.take_words.borrow_mut().clear();
         let recipes = self.store.recipe_names();
         let mut sounds: Vec<String> = self
             .store
@@ -363,7 +409,7 @@ impl Editor {
             s.out = Some(Ok(f.clone()));
         }
         if let Some(old) = self.sound.as_ref().filter(|o| o.recording) {
-            s.rec = old.rec.clone();
+            (s.rec, s.rec_peaks) = (old.rec.clone(), old.rec_peaks.clone());
         }
         (self.map, self.data, self.data_link) = (None, None, None);
         self.sprite = Sprite {
@@ -479,7 +525,24 @@ impl Editor {
         }
         let room = (MAX_RECORD * s.rec_rate as f32) as usize;
         let take = samples.len().min(room.saturating_sub(s.rec.len()));
+        let from = s.rec_peaks.len() * PEAK_BLOCK;
         s.rec.extend_from_slice(&samples[..take]);
+        s.rec_peaks.truncate(from / PEAK_BLOCK);
+        for block in s.rec[from..].chunks(PEAK_BLOCK) {
+            s.rec_peaks.push(
+                block
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v))),
+            );
+        }
+        if s.rec.len() % PEAK_BLOCK != 0 {
+            s.rec_peaks.pop();
+            let tail = &s.rec[s.rec.len() / PEAK_BLOCK * PEAK_BLOCK..];
+            s.rec_peaks.push(
+                tail.iter()
+                    .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v))),
+            );
+        }
         if s.rec.len() >= room {
             self.stop_recording();
         }
@@ -723,6 +786,7 @@ impl Editor {
                 match self.store.save_take(&id, None, &text) {
                     Ok(()) => {
                         (s.saved, s.dirty) = (text, false);
+                        self.take_words.borrow_mut().remove(&id);
                         format!("Saved the take {id}")
                     }
                     Err(e) => format!("Not saved: {e}"),
@@ -941,7 +1005,7 @@ impl Editor {
             let (x, y) = side(1, 1.0 - matches!(s.page, Page::Sound(_)) as u8 as f32);
             push(x, y, 112.0, 26.0, Action::SoundStop, "Stop  Esc", false);
         }
-        let rows: &[f32] = match (&s.page, s.source().is_some()) {
+        let rows: &[f32] = match (&s.page, s.has_source()) {
             (Page::Sound(_), _) => &[3.0, 4.0],
             (Page::Recorder, true) => &[2.0, 3.0],
             (Page::Take(_), true) => &[5.0, 6.0],
@@ -1223,8 +1287,7 @@ impl Editor {
             Action::SoundKeepSel => self.keep_selection(),
             Action::SoundKeep(whole) => self.keep_takes(whole),
             Action::SoundDiscard => {
-                s.rec.clear();
-                s.regions.clear();
+                s.clear_recording();
                 s.recording = false;
                 self.say("Dropped the recording");
             }
@@ -1232,8 +1295,7 @@ impl Editor {
                 if s.recording {
                     self.stop_recording();
                 } else {
-                    s.rec.clear();
-                    s.regions.clear();
+                    s.clear_recording();
                     s.recording = true;
                     self.stop_sound();
                     self.say("Recording: make each sound with a breath of quiet between");
@@ -1444,8 +1506,8 @@ impl Editor {
             Page::Sound(_) => TAKE_WAVE,
             _ => BIG_WAVE,
         };
-        let len = s.source().map(|p| p.secs())?;
-        rect.contains(p)
+        let len = s.source_secs();
+        (s.has_source() && rect.contains(p))
             .then(|| ((p[0] - rect.x) / rect.w).clamp(0.0, 1.0) * len)
     }
 
@@ -1471,7 +1533,7 @@ impl Editor {
             Page::Sound(_) => TAKE_WAVE,
             _ => BIG_WAVE,
         };
-        let len = s.source().map_or(0.0, |p| p.secs());
+        let len = s.source_secs();
         let t = ((p[0] - rect.x) / rect.w).clamp(0.0, 1.0) * len;
         if let Some(s) = &mut self.sound
             && let Some((a, _)) = s.sel
@@ -1511,9 +1573,16 @@ impl Editor {
         };
         match &s.page {
             Page::Recorder => {
-                let rec = s.recording();
-                let cols = snd::columns(&rec, BIG_WAVE.w as usize);
-                draw_wave(c, BIG_WAVE, &cols, s.sel, &s.regions, rec.len(), rec.rate);
+                let cols = s.rec_columns(BIG_WAVE.w as usize);
+                draw_wave(
+                    c,
+                    BIG_WAVE,
+                    &cols,
+                    s.sel,
+                    &s.regions,
+                    s.rec.len(),
+                    s.rec_rate,
+                );
                 let level = s
                     .rec
                     .iter()
@@ -1526,7 +1595,7 @@ impl Editor {
                 }
                 head(
                     c,
-                    format!("{}  {} found", secs(rec.secs()), s.regions.len()),
+                    format!("{}  {} found", secs(s.source_secs()), s.regions.len()),
                     BIG_WAVE.y + BIG_WAVE.h + 8.0,
                 );
                 let tips = [
@@ -1677,7 +1746,7 @@ impl Editor {
             let (rect, total) = match (wave, &s.page) {
                 (Wave::Out, _) => (OUT_WAVE, s.rendered().map_or(0.0, Pcm::secs)),
                 (Wave::Take, Page::Sound(_)) => (TAKE_WAVE, s.take.as_ref().map_or(0.0, Pcm::secs)),
-                (Wave::Take, Page::Recorder) => (BIG_WAVE, s.recording().secs()),
+                (Wave::Take, Page::Recorder) => (BIG_WAVE, s.source_secs()),
                 (Wave::Take, _) => (BIG_WAVE, s.take.as_ref().map_or(0.0, Pcm::secs)),
             };
             if total > 0.0 && t >= 0.0 && t <= total && len > 0.0 {
@@ -1703,7 +1772,7 @@ impl Editor {
                     );
                 }
             }
-            _ if s.source().is_some() => {
+            _ if s.has_source() => {
                 let base = if matches!(s.page, Page::Recorder) {
                     2.0
                 } else {
@@ -2616,6 +2685,28 @@ normalize -3
             409,
             "only the recorder records"
         );
+    }
+
+    #[test]
+    fn a_long_recording_draws_from_its_kept_peaks() {
+        let d = dir("long");
+        let mut e = editor(&d, sprite::RECORDER);
+        e.act(Action::SoundRecord, false);
+        let chunk: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.01).sin() * 0.5).collect();
+        for _ in 0..1800 {
+            e.feed_mic(&chunk, 48_000);
+        }
+        let s = e.sound.as_ref().unwrap();
+        assert_eq!(s.rec_peaks.len(), s.rec.len().div_ceil(PEAK_BLOCK));
+        let cols = s.rec_columns(560);
+        let whole = snd::columns(&s.recording(), 560);
+        assert!(
+            cols.iter()
+                .zip(&whole)
+                .all(|(a, b)| (a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02)
+        );
+        let mut c = Canvas::default();
+        e.draw(&mut c);
     }
 
     #[test]

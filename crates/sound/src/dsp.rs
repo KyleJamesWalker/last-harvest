@@ -4,6 +4,8 @@ use std::f32::consts::{PI, TAU};
 
 /// Taps either side of a resampled sample.
 const SINC_HALF: i64 = 16;
+/// Points of the resampling kernel's table between two taps.
+const KERNEL_STEPS: usize = 256;
 
 /// `x` read every `step` samples: above 1 plays it faster and higher, below 1 slower and lower. A windowed sinc,
 /// narrowed when speeding up so nothing folds back down as noise.
@@ -11,31 +13,41 @@ pub fn resample(x: &[f32], step: f64) -> Vec<f32> {
     if x.is_empty() || step <= 0.0 {
         return Vec::new();
     }
+    if (step - 1.0).abs() < 1e-9 {
+        return x.to_vec();
+    }
     let n = (x.len() as f64 / step).round().max(1.0) as usize;
     let cut = (1.0 / step).min(1.0);
     let half = (SINC_HALF as f64 / cut).ceil() as i64;
+    let span = half as f64 + 1.0;
+    let kernel = |t: f64| {
+        if t >= span {
+            return 0.0;
+        }
+        let w = t / span;
+        let blackman = 0.42
+            + 0.5 * (std::f64::consts::PI * w).cos()
+            + 0.08 * (2.0 * std::f64::consts::PI * w).cos();
+        let a = std::f64::consts::PI * t * cut;
+        let sinc = if a.abs() < 1e-9 { 1.0 } else { a.sin() / a };
+        (cut * sinc * blackman) as f32
+    };
+    let table: Vec<f32> = (0..=(span as usize + 1) * KERNEL_STEPS)
+        .map(|j| kernel(j as f64 / KERNEL_STEPS as f64))
+        .collect();
     (0..n)
         .map(|i| {
             let pos = i as f64 * step;
             let mid = pos.floor() as i64;
-            let mut sum = 0.0f64;
-            for k in (mid - half + 1)..=(mid + half) {
-                let Some(&s) = usize::try_from(k).ok().and_then(|k| x.get(k)) else {
-                    continue;
-                };
-                let t = pos - k as f64;
-                let w = t / (half as f64 + 1.0);
-                if w.abs() >= 1.0 {
-                    continue;
-                }
-                let blackman = 0.42
-                    + 0.5 * (std::f64::consts::PI * w).cos()
-                    + 0.08 * (2.0 * std::f64::consts::PI * w).cos();
-                let a = std::f64::consts::PI * t * cut;
-                let sinc = if a.abs() < 1e-9 { 1.0 } else { a.sin() / a };
-                sum += s as f64 * cut * sinc * blackman;
+            let mut sum = 0.0f32;
+            for k in (mid - half + 1).max(0)..=(mid + half).min(x.len() as i64 - 1) {
+                let f = (pos - k as f64).abs() * KERNEL_STEPS as f64;
+                let j = f as usize;
+                let frac = (f - j as f64) as f32;
+                let h = table[j] + (table[j + 1] - table[j]) * frac;
+                sum += x[k as usize] * h;
             }
-            sum as f32
+            sum
         })
         .collect()
 }
