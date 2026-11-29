@@ -106,6 +106,10 @@ pub(super) struct SoundEdit {
     recording: bool,
     /// The sounds found in the take or recording, split at its quiet.
     regions: Vec<Region>,
+    /// Spans, in seconds, whose found sounds are left out of the split.
+    dropped: Vec<(f32, f32)>,
+    /// Recorder steps Cmd+Z takes back, latest last.
+    rec_undo: Vec<RecUndo>,
     threshold: f32,
     gap: f32,
     /// The name new takes number from, and the tags they get.
@@ -146,6 +150,8 @@ impl SoundEdit {
             rec_peaks: Vec::new(),
             recording: false,
             regions: Vec::new(),
+            dropped: Vec::new(),
+            rec_undo: Vec::new(),
             threshold: -40.0,
             gap: 0.3,
             base: "take".into(),
@@ -245,6 +251,7 @@ impl SoundEdit {
         self.rec.clear();
         self.rec_peaks.clear();
         self.regions.clear();
+        self.dropped.clear();
     }
 
     /// What the take page or recorder splits: the take, or the recording.
@@ -256,11 +263,47 @@ impl SoundEdit {
     }
 
     fn find_regions(&mut self) {
-        self.regions = self
-            .source()
-            .map(|p| snd::regions(&p, self.threshold, self.gap, 0.05, 0.03))
-            .unwrap_or_default();
+        let Some(p) = self.source() else {
+            self.regions.clear();
+            return;
+        };
+        let rate = p.rate as f32;
+        let dropped = &self.dropped;
+        self.regions = snd::regions(&p, self.threshold, self.gap, 0.05, 0.03)
+            .into_iter()
+            .filter(|&(a, b)| {
+                let (a, b) = (a as f32 / rate, b as f32 / rate);
+                !dropped.iter().any(|&(x, y)| a < y && x < b)
+            })
+            .collect();
     }
+
+    /// Sets the recording aside so Cmd+Z can bring it back.
+    fn set_recording_aside(&mut self) {
+        if self.rec.is_empty() {
+            return;
+        }
+        self.rec_undo.push(RecUndo::Recording {
+            rec: std::mem::take(&mut self.rec),
+            peaks: std::mem::take(&mut self.rec_peaks),
+            rate: self.rec_rate,
+            dropped: std::mem::take(&mut self.dropped),
+        });
+        self.regions.clear();
+    }
+}
+
+/// A recorder step to take back.
+enum RecUndo {
+    /// A span left out of the found sounds.
+    Drop,
+    /// A recording discarded or recorded over.
+    Recording {
+        rec: Vec<f32>,
+        peaks: Vec<(f32, f32)>,
+        rate: u32,
+        dropped: Vec<(f32, f32)>,
+    },
 }
 
 /// The list name of a sound, a take, and back.
@@ -667,11 +710,15 @@ impl Editor {
     /// Keeps the span picked on the take as a new take.
     fn keep_selection(&mut self) {
         let Some(s) = &self.sound else { return };
-        let (Some(take), Some((a, b))) = (&s.take, s.sel) else {
+        let (Some(take), Some((a, b))) = (s.source(), s.sel) else {
             return self.say("Drag across the waveform to pick a span first");
         };
-        let piece = snd::slice_takes(take, &[(take.frame_at(a), take.frame_at(b))]);
+        let piece = snd::slice_takes(&take, &[(take.frame_at(a), take.frame_at(b))]);
         let mut meta = s.meta.clone();
+        if matches!(s.page, Page::Recorder) {
+            meta.tags = TakeMeta::words(&s.tags);
+            meta.credit = "recorded in the editor".into();
+        }
         if let Page::Take(id) = &s.page {
             meta.note = format!("cut from {id} at {}", secs(a));
         }
@@ -878,10 +925,24 @@ impl Editor {
                     false,
                 );
                 wide(push, 5.0, Action::SoundKeep(true), "Keep it whole", false);
-                wide(push, 6.0, Action::SoundDiscard, "Discard", false);
                 wide(
                     push,
-                    9.0,
+                    6.0,
+                    Action::SoundKeepSel,
+                    "Keep the span as a take",
+                    false,
+                );
+                wide(push, 7.0, Action::SoundDropSel, "Drop the span", false);
+                wide(
+                    push,
+                    8.0,
+                    Action::SoundDiscard,
+                    "Discard all",
+                    self.delete_armed > 0.0,
+                );
+                wide(
+                    push,
+                    10.0,
                     Action::SoundLine(4),
                     "Name new takes",
                     s.typing.is_none()
@@ -892,14 +953,14 @@ impl Editor {
                 );
                 wide(
                     push,
-                    10.0,
+                    11.0,
                     Action::SoundLine(0),
                     "Tag new takes",
                     self.naming.as_ref().is_some_and(|(l, _)| *l == Line::Tags),
                 );
                 wide(
                     push,
-                    12.0,
+                    13.0,
                     Action::SoundImport,
                     "Import a sound file",
                     false,
@@ -1147,7 +1208,7 @@ impl Editor {
                 }
             }
             Action::SoundPlaySel => {
-                let (Some(take), Some((a, b))) = (&s.take, s.sel) else {
+                let (Some(take), Some((a, b))) = (s.source(), s.sel) else {
                     return self.say_true("Drag across the waveform to pick a span first");
                 };
                 let p = take.slice(take.frame_at(a), take.frame_at(b));
@@ -1292,14 +1353,45 @@ impl Editor {
             Action::SoundKeepSel => self.keep_selection(),
             Action::SoundKeep(whole) => self.keep_takes(whole),
             Action::SoundDiscard => {
-                s.clear_recording();
+                if s.rec.is_empty() {
+                    return self.say_true("There's no recording to discard");
+                }
+                if self.delete_armed <= 0.0 {
+                    self.delete_armed = DELETE_CONFIRM;
+                    return self.say_true(
+                        "Press Discard all again to drop the whole recording; Cmd+Z brings it back",
+                    );
+                }
+                self.delete_armed = 0.0;
+                s.set_recording_aside();
                 s.recording = false;
-                self.say("Dropped the recording");
+                self.say("Discarded the recording: Cmd+Z brings it back");
+            }
+            Action::SoundDropSel => {
+                let Some((a, b)) = s.sel else {
+                    return self.say_true("Drag across the sounds you don't want first");
+                };
+                let before = s.regions.len();
+                s.dropped.push((a, b));
+                s.find_regions();
+                let gone = before - s.regions.len();
+                if gone == 0 {
+                    s.dropped.pop();
+                    return self.say_true("No found sound is in that span");
+                }
+                s.rec_undo.push(RecUndo::Drop);
+                s.sel = None;
+                self.say(format!(
+                    "Dropped {gone} sound{}: Cmd+Z brings {} back",
+                    if gone == 1 { "" } else { "s" },
+                    if gone == 1 { "it" } else { "them" }
+                ));
             }
             Action::SoundRecord => {
                 if s.recording {
                     self.stop_recording();
                 } else {
+                    s.set_recording_aside();
                     s.clear_recording();
                     s.recording = true;
                     self.stop_sound();
@@ -1468,6 +1560,26 @@ impl Editor {
         };
         match key {
             Key::Save => self.save_sound(),
+            Key::Undo if matches!(s.page, Page::Recorder) && !s.recording => {
+                match s.rec_undo.pop() {
+                    Some(RecUndo::Drop) => {
+                        s.dropped.pop();
+                        s.find_regions();
+                        self.say("Brought the dropped sounds back");
+                    }
+                    Some(RecUndo::Recording {
+                        rec,
+                        peaks,
+                        rate,
+                        dropped,
+                    }) => {
+                        (s.rec, s.rec_peaks, s.rec_rate, s.dropped) = (rec, peaks, rate, dropped);
+                        s.find_regions();
+                        self.say("Brought the recording back");
+                    }
+                    None => self.say("Nothing to bring back"),
+                }
+            }
             Key::Undo | Key::Redo => {
                 let clock = self.clock;
                 let now = s.text();
@@ -1578,11 +1690,20 @@ impl Editor {
             Wave::Out => s.rendered().cloned(),
             Wave::Take => s.source(),
         };
-        if let Some(p) = whole {
-            let rest = p.slice(p.frame_at(t), p.len());
-            if !rest.is_empty() {
-                self.play_sound(rest, wave, t);
-            }
+        let Some(p) = whole else { return };
+        let at = p.frame_at(t);
+        let band = (wave == Wave::Take && !matches!(s.page, Page::Sound(_)))
+            .then(|| {
+                s.regions
+                    .iter()
+                    .find(|(a, b)| (*a..*b).contains(&at))
+                    .copied()
+            })
+            .flatten();
+        let (from, to) = (at, band.map_or(p.len(), |(_, end)| end));
+        let piece = p.slice(from, to);
+        if !piece.is_empty() {
+            self.play_sound(piece, wave, from as f32 / p.rate as f32);
         }
     }
 
@@ -2756,6 +2877,53 @@ normalize -3
             Some(Playback::Play(p)) => assert!((p.secs() - out / 2.0).abs() < 0.05),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_recorder_drops_a_span_discards_on_a_second_press_and_undoes_both() {
+        let d = dir("drop");
+        let mut e = editor(&d, sprite::RECORDER);
+        e.act(Action::SoundRecord, false);
+        e.feed_mic(&bursts(8000, 4), 8000);
+        e.act(Action::SoundRecord, false);
+        let regions = |e: &Editor| e.sound.as_ref().unwrap().regions.len();
+        assert_eq!(regions(&e), 4);
+        let band = e.sound.as_ref().unwrap().regions[1];
+        let mid = (band.0 + band.1) as f32 / 2.0 / 8000.0;
+        let x = BIG_WAVE.x + BIG_WAVE.w * mid / e.sound.as_ref().unwrap().source_secs();
+        e.mouse_down([x, BIG_WAVE.y + 5.0], false, false);
+        e.mouse_up();
+        match e.take_playback() {
+            Some(Playback::Play(p)) => {
+                let at = (mid * 8000.0).round() as usize;
+                let rest = (band.1 - at) as i64;
+                assert!(
+                    (p.len() as i64 - rest).abs() < 20,
+                    "a click plays to the end of its sound"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        e.sound.as_mut().unwrap().sel = Some((0.8, 2.0));
+        e.act(Action::SoundDropSel, false);
+        assert_eq!(regions(&e), 2, "the two sounds in the span are left out");
+        e.act(Action::SoundGap(1), false);
+        assert_eq!(regions(&e), 2, "and stay out when the split changes");
+        e.key(Key::Undo);
+        assert_eq!(regions(&e), 4);
+        e.act(Action::SoundDiscard, false);
+        assert_eq!(regions(&e), 4, "one press only arms it");
+        e.act(Action::SoundDiscard, false);
+        assert!(e.sound.as_ref().unwrap().rec.is_empty());
+        e.key(Key::Undo);
+        assert_eq!(regions(&e), 4, "Cmd+Z brings the recording back");
+        e.act(Action::SoundRecord, false);
+        e.act(Action::SoundRecord, false);
+        e.key(Key::Undo);
+        assert_eq!(regions(&e), 4, "and one recorded over");
+        e.sound.as_mut().unwrap().sel = Some((0.5, 1.0));
+        e.act(Action::SoundKeepSel, false);
+        assert_eq!(e.store.take_ids(), vec!["take-001"]);
     }
 
     #[test]

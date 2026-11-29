@@ -448,6 +448,8 @@ enum Action {
     /// Keeps the sounds found in the take or recording as takes, or all of it with true.
     SoundKeep(bool),
     SoundDiscard,
+    /// Leaves the found sounds in the picked span out of the split.
+    SoundDropSel,
     SoundRecord,
     SoundThreshold(i32),
     SoundGap(i32),
@@ -2909,6 +2911,7 @@ impl Editor {
             | Action::SoundKeepSel
             | Action::SoundKeep(_)
             | Action::SoundDiscard
+            | Action::SoundDropSel
             | Action::SoundRecord
             | Action::SoundThreshold(_)
             | Action::SoundGap(_)
