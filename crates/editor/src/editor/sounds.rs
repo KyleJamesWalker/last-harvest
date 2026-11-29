@@ -1774,6 +1774,39 @@ impl Editor {
                         Align::Left,
                     );
                 }
+                let typed = self.naming.as_ref().and_then(|(l, t)| match l {
+                    Line::TakeBase => Some(("Name new takes", t)),
+                    Line::Tags => Some(("Tag new takes", t)),
+                    _ => None,
+                });
+                if let Some((what, t)) = typed {
+                    let y = LINE_TOP + 4.0 * 26.0 + 10.0;
+                    c.rect(CANVAS.x + 4.0, y - 4.0, CANVAS.w - 8.0, 30.0, BUTTON);
+                    let shown: String = t
+                        .chars()
+                        .rev()
+                        .take(40)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    c.label(
+                        format!("{what}: {shown}_"),
+                        CANVAS.x + 12.0,
+                        y,
+                        18.0,
+                        HOT,
+                        Align::Left,
+                    );
+                    c.label(
+                        "type, then Enter to keep it or Esc to leave it".to_string(),
+                        CANVAS.x + 12.0,
+                        y + 32.0,
+                        14.0,
+                        DIM,
+                        Align::Left,
+                    );
+                }
             }
             Page::Take(_) => {
                 let len = s.take.as_ref().map_or(0, Pcm::len);
@@ -1953,7 +1986,9 @@ impl Editor {
             );
         }
         let help = match s.page {
-            Page::Recorder => "R: record or stop   Space: play   Esc: stop playing",
+            Page::Recorder => {
+                "R: record or stop   Space: play   Esc: stop playing   Cmd+Z: bring back"
+            }
             Page::Take(_) => {
                 "Drag across the waveform to pick a span   Space: play   Cmd+S: save the words"
             }
