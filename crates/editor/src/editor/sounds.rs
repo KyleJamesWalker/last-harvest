@@ -63,6 +63,8 @@ const SETTLE: f32 = 0.12;
 const MAX_RECORD: f32 = 600.0;
 /// How the page's buttons are added.
 type Push<'a> = dyn FnMut(f32, f32, f32, f32, Action, &str, bool) + 'a;
+/// How far, in pane pixels, a press on a waveform may move and still be a click that plays from there.
+const CLICK_SLOP: f32 = 4.0;
 /// Samples to a kept peak of a recording's waveform.
 const PEAK_BLOCK: usize = 256;
 const WAVE_COLOR: Color = [0.55, 0.62, 0.45, 1.0];
@@ -89,6 +91,8 @@ pub(super) struct SoundEdit {
     /// The span picked on the take's waveform, in seconds, and whether a drag is picking it.
     sel: Option<(f32, f32)>,
     dragging: bool,
+    /// Where a press on a waveform landed: which one, how far in, and the pointer's x, to tell a click from a drag.
+    press: Option<(Wave, f32, f32)>,
     undo: Vec<String>,
     redo: Vec<String>,
     pub dirty: bool,
@@ -131,6 +135,7 @@ impl SoundEdit {
             takes: HashMap::new(),
             sel: None,
             dragging: false,
+            press: None,
             undo: Vec::new(),
             redo: Vec::new(),
             dirty: false,
@@ -1515,10 +1520,19 @@ impl Editor {
         let at = self.wave_at(p);
         let Some(s) = &mut self.sound else { return };
         self.naming = None;
+        s.press = None;
+        if matches!(s.page, Page::Sound(_)) && OUT_WAVE.contains(p) {
+            if let Some(out) = s.rendered() {
+                let t = ((p[0] - OUT_WAVE.x) / OUT_WAVE.w).clamp(0.0, 1.0) * out.secs();
+                s.press = Some((Wave::Out, t, p[0]));
+            }
+            return;
+        }
         match at {
             Some(t) => {
                 s.sel = Some((t, t));
                 s.dragging = true;
+                s.press = Some((Wave::Take, t, p[0]));
             }
             None => s.sel = None,
         }
@@ -1539,15 +1553,36 @@ impl Editor {
             && let Some((a, _)) = s.sel
         {
             s.sel = Some((a, t));
+            if s.press
+                .is_some_and(|(_, _, x)| (p[0] - x).abs() >= CLICK_SLOP)
+            {
+                s.press = None;
+            }
         }
     }
 
     pub(super) fn sound_up(&mut self) {
         let Some(s) = &mut self.sound else { return };
         s.dragging = false;
-        if let Some((a, b)) = s.sel {
+        let click = s.press.take();
+        if click.is_some() {
+            s.sel = None;
+        } else if let Some((a, b)) = s.sel {
             let (a, b) = (a.min(b), a.max(b));
             s.sel = (b - a > 0.005).then_some((a, b));
+        }
+        let Some((wave, t, _)) = click.filter(|_| !s.recording) else {
+            return;
+        };
+        let whole = match wave {
+            Wave::Out => s.rendered().cloned(),
+            Wave::Take => s.source(),
+        };
+        if let Some(p) = whole {
+            let rest = p.slice(p.frame_at(t), p.len());
+            if !rest.is_empty() {
+                self.play_sound(rest, wave, t);
+            }
         }
     }
 
@@ -2685,6 +2720,42 @@ normalize -3
             409,
             "only the recorder records"
         );
+    }
+
+    #[test]
+    fn a_click_on_a_waveform_plays_from_there_and_a_drag_picks_a_span() {
+        let d = dir("seek");
+        let mut e = editor(&d, sprite::RECORDER);
+        e.import_sound("long.wav", &snd::wav(&Pcm::mono(8000, vec![0.25; 80_000])));
+        let at = |frac: f32| [BIG_WAVE.x + BIG_WAVE.w * frac, BIG_WAVE.y + 10.0];
+        e.mouse_down(at(0.75), false, false);
+        e.drag([at(0.75)[0] + 2.0, at(0.75)[1]]);
+        e.mouse_up();
+        match e.take_playback() {
+            Some(Playback::Play(p)) => assert!((p.secs() - 2.5).abs() < 0.05, "{}", p.secs()),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(e.sound.as_ref().unwrap().sel, None);
+        e.mouse_down(at(0.2), false, false);
+        e.drag(at(0.5));
+        e.mouse_up();
+        assert_eq!(e.take_playback(), None, "a drag only picks");
+        let (a, b) = e.sound.as_ref().unwrap().sel.unwrap();
+        assert!((a - 2.0).abs() < 0.05 && (b - 5.0).abs() < 0.05);
+        e.act(Action::SoundMake, false);
+        e.commit_sound_line(Line::SoundName, "long");
+        e.render_sound(true);
+        let out = e.sound.as_ref().unwrap().rendered().unwrap().secs();
+        e.mouse_down(
+            [OUT_WAVE.x + OUT_WAVE.w / 2.0, OUT_WAVE.y + 10.0],
+            false,
+            false,
+        );
+        e.mouse_up();
+        match e.take_playback() {
+            Some(Playback::Play(p)) => assert!((p.secs() - out / 2.0).abs() < 0.05),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
