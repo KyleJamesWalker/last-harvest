@@ -129,6 +129,25 @@ The game's own sprites follow the card rules where the game needs them. A zombie
 
 The Data pages work as in the card editor. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
 
+## Sounds
+
+The Sounds heading in the list holds the recorder, every sound file in `assets/private/sounds/`, and every take. A take is one recording kept as it came in, as FLAC, with its tags, credit, license and note. A sound is a take plus a recipe of edits, rendered to `<name>.ogg`. The recipe and the takes live in `assets/private/sounds-src/`, so a sound can be edited again later. Commit them in the submodule with the Ogg.
+
+- **Record and import** records from the default microphone. Make each sound with a breath of quiet between, then Keep N takes saves each sound found between the quiet as its own take, numbered from Name new takes and tagged by Tag new takes. Quiet and Gap set what counts as quiet. Drop a WAV, Ogg or FLAC file on the window to keep it as a take.
+- **A take's page** plays the take, keeps a span dragged across the waveform as a new take, splits the take at its quiet, and makes a sound from it. A new sound starts trimmed to where the take is loud, centered, at a -1 dB peak and faded out.
+- **A sound's page** shows its take, with the trim shaded, and the result. Add an edit from the list on the right. The edits run top to bottom, and -/+ steps each number (Shift for a tenth step). Trim to the span sets the trim from a span dragged on the take. Compare plays the saved file, then the edit. New variant copies the recipe to the next free `-2`, `-3` name.
+- **Audition** plays the sound six times the way the game plays its cue: a variation picked at random each time, a few percent sharp or flat, over the ambience. Placed pans and fades each play as if from around the player. Plays and Every set the count and spacing. A spacing shorter than the sound overlaps the plays like rapid fire.
+- A sound with no recipe yet plays and auditions as it is. Edit as a take keeps its file as a take and starts a recipe from it.
+
+Save renders the recipe to Ogg. A sound may be at most 30 seconds, the longest the game plays. Delete takes two presses and removes the take, or the sound file and its recipe. The recipe format is in [modding.md](modding.md#making-sounds-in-the-editors).
+
+| Action | Input |
+|---|---|
+| Record or stop, on the recorder | R |
+| Play, stop playing | Space, Esc |
+| Audition | A |
+| Undo, redo an edit | Cmd+Z, Cmd+Shift+Z |
+
 ## On an iPad
 
 The same editor runs in a browser on an iPad on the Mac's network. Saves land in the Mac's `assets/private/sprites`, and History reads the same git log.
@@ -176,6 +195,19 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |
 | `POST /click?x=&y=`, `POST /drag?x=&y=&x1=&y1=` | Click or drag on canvas pixels with the tool in hand. On an open map, x and y are tiles and the map tool in hand paints, places or erases; press `MapTool(...)` and `Ground(<code>)` to pick them. |
 | `POST /view?yaw=&closer=`, `GET /shot.png` | Turn the 2.5D view; a screenshot of the window |
+
+The sound pages add calls under `/sound/`. Edits through them are undo steps, and none saves a sound. Recording, keeping takes and importing keep takes, as their buttons do. `tools/sound-mcp` wraps these calls as MCP tools; see its [README](../tools/sound-mcp/README.md).
+
+| Call | Does |
+|---|---|
+| `GET /sound/list?q=`, `GET /sound/kinds` | Every sound and take, takes narrowed to those whose id, tags, credit or note hold every word; every edit a recipe can hold, with its ranges |
+| `POST /sound/open/<NAME>`, `GET /sound/state` | Open `SOUNDS`, `SOUND_<NAME>` or `TAKE_<ID>`; the page's lengths, peaks, RMS, pitch, recipe and the sounds found between quiet |
+| `PUT /sound/recipe`, `POST /sound/edit`, `POST /sound/select?from=&to=` | Replace the recipe, add one edit line, pick a span on the take in seconds |
+| `GET /sound/wave.png`, `GET /sound/spectrogram.png`, `GET /sound/sound.wav` | The result, or the take with `?which=take`, as a picture or a WAV |
+| `POST /sound/play?which=`, `POST /sound/stop` | Play `result`, `take`, `audition` or `compare` |
+| `POST /sound/variants?n=&spread=` | Play n versions pitched from -spread to +spread semitones in turn, and describe each |
+| `POST /sound/record`, `POST /sound/record/stop`, `POST /sound/keep?base=&tags=` | Record on the recorder, then keep what it found as takes; `&whole` keeps it all |
+| `POST /sound/import?path=` | Keep a sound file on this machine as a take |
 
 The card editor in a browser opens the same door through `tools/editor_relay.py`, which serves the page and relays each request to it:
 

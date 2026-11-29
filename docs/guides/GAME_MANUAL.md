@@ -565,6 +565,12 @@ A weapon in `powerups.txt` opens as a weapon page:
 
 Export all carries changed data files into the mod pack.
 
+### Sounds
+
+The Sounds heading records and edits the pack's sounds. Open **Record and import**, press Record, and make each sound with a short pause between. Keep the takes, and the editor saves each sound it found as its own take. Import a sound file brings in a recording from elsewhere.
+
+Open a take and press Make a sound, then name it after the cue it replaces, such as `groan-5` or `kill-ghoul`. Add edits from the list on the right: trim, fades, level, low and high cut, denoise, pitch, speed, echo and more. Space plays the result, and Audition plays it the way the game would, over the ambience. Save keeps it, and Export all puts it in the pack. The browser asks before it lets the page use the microphone.
+
 ### The weapon range
 
 The range tests one weapon at its level against a ring of eight zombies that rise again as they die. The ring never bites, and no level-ups come. The top screen shows the damage per second over the last five seconds.

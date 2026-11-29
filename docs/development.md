@@ -78,6 +78,7 @@ cargo test --workspace
 | Check | When to run it |
 |---|---|
 | `cargo deny check advisories` | Before a dependency change. Allow an advisory only in `deny.toml`, with its reason. |
+| `uv run tools/sound-mcp/server.py` | An MCP server for the editors' Sounds pages, through the remote door. See its README. |
 | `python3 tools/csp.py` | After editing an inline `<script>` in a web page. Each page's Content-Security-Policy allows its inline script by hash. |
 | `python3 tools/manual_items.py` | After changing `powerups.txt` or `enemies.txt`. It fills the manual's weapon, passive and zombie tables. |
 | `shellcheck --severity=error scripts/*.sh assets/LastHarvest.sh` | After editing a shell script. |
@@ -195,6 +196,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `crates/editor` | The sprite editor and the card editor (`web/`). |
 | `crates/sprite-server` | Serves the sprite editor to an iPad on the local network. |
 | `crates/pack` | Reads and writes data packs. Its binary builds `game_data.pak` and mod packs. |
+| `crates/sound` | Decodes, edits, measures and encodes sounds for the editors' Sounds pages: recipes, takes and auditions. |
 | `crates/net` | WebRTC peers in a matchbox signaling room, each with a reliable and an unreliable channel. Native and browser builds. Nothing uses it yet. |
 | `crates/lobby` | The online co-op lobby: room codes, the join handshake, ready-up, start and drop-in. No transport of its own. See [online](online.md). |
 | `crates/platform` | The hooks a store or console plugs into: achievements, cloud saves, metrics, the store overlay and input glyphs. The public build's backend does nothing; a recording backend lets tests check the calls. The metrics events, their outbox and the crash reports are in `crates/app/src/metrics.rs`. Another crate runs the desktop game with its own backend through `last_harvest::desktop::run`. |

@@ -172,6 +172,38 @@ The game synthesizes every sound at runtime. A recorded Ogg Vorbis or WAV file r
 
 The recorded sounds in the private submodule carry their own licenses. Check each before sharing it.
 
+### Making sounds in the editors
+
+Both editors record, edit and render sounds on their Sounds pages. See [the sprite editor's Sounds](sprite-editor.md#sounds). The card editor keeps its takes, recipes and sounds in the browser, and Export all puts the sounds in the pack's `sounds/` folder. A sound named after an enemy card's cue, such as `kill-ghoul`, plays for that card there.
+
+A recipe names the take it starts from, then one edit a line, run in order. Times are in seconds, levels in dB and pitch in semitones.
+
+```text
+take moan-003
+trim 0.04 0.61
+pitch -3
+layer growl-002 0.05 -6
+highpass 120
+normalize -1
+fade_out 0.08
+```
+
+| Edit | Numbers |
+|---|---|
+| `trim START END` | Keep only this span |
+| `fade_in S`, `fade_out S` | Fade from or to silence |
+| `gain DB`, `normalize PEAK`, `loudness RMS` | Change the level, set the loudest peak, or set the average level |
+| `dc`, `mono`, `reverse` | Center the waveform, mix to one channel, play backwards |
+| `highpass HZ`, `lowpass HZ` | Cut rumble below, or hiss above |
+| `denoise AMOUNT` | Remove steady hiss and hum with the RNNoise network, 0 to 1 |
+| `gate DB` | Silence what stays under the level |
+| `pitch ST`, `speed ST`, `stretch X` | Change the pitch at the same length; change pitch and length together; change the length at the same pitch |
+| `distort DRIVE`, `crush BITS HOLD` | Soft clipping from 0 to 1; fewer levels and a held sample |
+| `echo DELAY FEEDBACK MIX`, `reverb SIZE MIX` | Repeats that die away; a room |
+| `layer TAKE AT GAIN` | Mix another take in, starting AT seconds in |
+
+A take's words file holds `tags`, `credit`, `license` and `note` lines. In the developer build, takes live in `assets/private/sounds-src/takes/<id>.flac` and `<id>.txt`, and recipes in `assets/private/sounds-src/<name>.txt`.
+
 ## Data files
 
 The game reads its rules from seven text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file.
