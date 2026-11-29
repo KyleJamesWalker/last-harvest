@@ -5,27 +5,18 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SizedSample};
-use last_harvest_game::Sfx;
+use last_harvest_game::{BEDS, SOUND_JITTER as JITTER, SOUND_MIX as MIX, Sfx};
 
 use crate::log;
 use crate::loops::Loop;
 use crate::samples::{self, Bank, Clip, Files};
 
-const MIX: f32 = 0.25;
 const ATTACK: f32 = 0.005;
 /// Oldest voices give way past this, so a swarm can't pile up hundreds.
 const MAX_VOICES: usize = 32;
-/// Each cue plays up to this fraction sharp or flat, so repeats don't drone.
-const JITTER: f32 = 0.05;
 const DRONE_GAIN: f32 = 0.5;
 /// Music at full dread; it eases between a third of this and all of it as the danger grows.
 const MUSIC_GAIN: f32 = 0.6;
-/// The ambience beds that play under everything, by file name, and how loud each sits.
-const BEDS: [(&str, f32); 3] = [
-    ("ambience", 0.15),
-    ("ambience-2", 0.15),
-    ("ambience-3", 0.4),
-];
 /// Cues waiting for the audio callback; a frame queues a handful.
 const QUEUED_CUES: usize = 64;
 /// A level under this is silence: the music, beds and drone stop, and their decoders wait.

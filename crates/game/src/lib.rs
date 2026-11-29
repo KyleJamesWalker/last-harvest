@@ -78,7 +78,7 @@ pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
 pub use save::{Consent, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key};
-pub use sfx::Sfx;
+pub use sfx::{BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx};
 pub use system::{Ask, Battery, Outputs, System};
 
 use crate::fmath as fm;
