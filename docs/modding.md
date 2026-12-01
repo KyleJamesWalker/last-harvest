@@ -160,7 +160,8 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 - A sprite that carves or turns keeps its frames' size unless `stand.txt` gives it another stand, since its views are drawn to that size.
 - Sprites that share an identical frame in the game share its change.
 - Packs layer file by file, so a later pack's `stand.txt` replaces an earlier pack's and leaves its frames.
-- The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, and the title screen says why.
+- The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
+- A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
 
 The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames once anything is drawn, the stand when it differs from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
 

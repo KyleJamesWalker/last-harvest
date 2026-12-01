@@ -183,8 +183,6 @@ impl Pak {
         }
         self.farms()
             .into_iter()
-            .map(|f| f.map(|_| ()))
-            .chain(self.sprites().into_iter().map(|s| s.map(|_| ())))
             .find_map(Result::err)
             .map_or(Ok(()), Err)
     }
@@ -432,7 +430,6 @@ mod tests {
             ("sprites/CAR_H/clear.txt", b"#5A6E3C\n"),
         ]);
         base.overlay(Pak::read(Cursor::new(later)).unwrap());
-        assert!(base.check_mod().is_ok());
         let car = base.sprites().remove(0).unwrap();
         assert_eq!(car.frames.len(), 1, "the first pack's frame stays");
         assert_eq!(
@@ -442,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sprites_change_that_wont_read_is_refused() {
+    fn a_sprites_change_that_wont_read_is_left_out_and_the_pack_kept() {
         for (path, says) in [
             ("sprites/NO_SUCH_SPRITE/stand.txt", "the game has no sprite"),
             ("sprites/CAR_H/1.png", "none missing"),
@@ -451,10 +448,17 @@ mod tests {
             let bytes = pack(&[
                 (MANIFEST, mod_manifest("bad").as_bytes()),
                 (path, b"ground"),
+                ("sprites/HOUSE/stand.txt", b"ground"),
             ]);
             let pak = Pak::read(Cursor::new(bytes)).unwrap();
-            let e = pak.check_mod().unwrap_err();
+            assert!(pak.check_mod().is_ok(), "{path}");
+            let read = pak.sprites();
+            let e = read.iter().find_map(|r| r.clone().err()).unwrap();
             assert!(e.contains(says), "{path}: {e}");
+            assert!(
+                read.iter()
+                    .any(|r| r.as_ref().is_ok_and(|s| s.name == "HOUSE"))
+            );
         }
     }
 

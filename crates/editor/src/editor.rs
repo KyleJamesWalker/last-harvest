@@ -8972,6 +8972,94 @@ mod tests {
         assert!(!e.dirty);
     }
 
+    /// The mod editor's store of changes to the game's own sprites, kept in memory as the browser keeps them.
+    #[derive(Default)]
+    struct OwnOnly(std::cell::RefCell<std::collections::BTreeMap<String, String>>);
+
+    impl crate::store::own::Keyed for OwnOnly {
+        fn get(&self, key: &str) -> Option<String> {
+            self.0.borrow().get(key).cloned()
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.0.borrow_mut().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, key: &str) {
+            self.0.borrow_mut().remove(key);
+        }
+        fn keys(&self) -> Vec<String> {
+            self.0.borrow().keys().cloned().collect()
+        }
+    }
+
+    impl crate::store::Store for OwnOnly {
+        fn names(&self) -> Vec<(String, bool)> {
+            crate::store::own::names(self)
+        }
+        fn read(&self, name: &str, file: &str) -> Option<Vec<u8>> {
+            crate::store::own::read(self, name, file)
+        }
+        fn load(&self, name: &str) -> Option<Sprite> {
+            crate::store::own::load(self, name)
+        }
+        fn save(&self, sprite: &Sprite) -> Result<(), String> {
+            crate::store::own::save(self, sprite)
+        }
+        fn stand(&self, name: &str) -> Option<String> {
+            crate::store::own::stand(self, name)
+        }
+        fn save_stand(&self, name: &str, how: &str) -> Result<(), String> {
+            crate::store::own::save_stand(self, name, how)
+        }
+        fn history(&self, _name: &str) -> Option<(Vec<crate::history::Commit>, bool)> {
+            None
+        }
+        fn version(&self, _id: &str, _name: &str, _file: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn sprite_files(&self) -> Vec<(String, Vec<u8>)> {
+            crate::store::own::files(self)
+        }
+        fn delete_change(&self, name: &str) -> Result<(), String> {
+            crate::store::own::delete(self, name);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_mod_editor_opens_every_game_sprite_blank_and_saves_only_its_no_3d_colors() {
+        let mut e = Editor::new(Box::<OwnOnly>::default(), "");
+        e.set_modding();
+        let names: Vec<String> = e.names.iter().map(|(n, _)| n.clone()).collect();
+        assert!(names.len() > 100, "the catalog lists");
+        for name in &names {
+            e.open(name);
+            assert_eq!(&e.sprite.name, name);
+            assert!(
+                e.sprite
+                    .frames
+                    .iter()
+                    .all(|f| f.px.iter().all(|p| p[3] == 0)),
+                "{name} opens blank"
+            );
+            e.draw(&mut Canvas::default());
+        }
+        e.open("HOUSE");
+        e.color = [0x5A, 0x6E, 0x3C, 255];
+        e.act(Action::ClearIn3d, false);
+        e.act(Action::Save, false);
+        let paths: Vec<String> = e.store.sprite_files().into_iter().map(|(p, _)| p).collect();
+        assert_eq!(paths, ["sprites/HOUSE/clear.txt"], "{:?}", e.status);
+        assert!(e.names.iter().any(|(n, changed)| n == "HOUSE" && *changed));
+        assert!(
+            !e.buttons().iter().any(|b| b.action == Action::Delete),
+            "the card editor's Delete is in its toolbar"
+        );
+        e.delete_card();
+        e.delete_card();
+        assert!(e.store.sprite_files().is_empty(), "{:?}", e.status);
+    }
+
     struct Clearable(FsStore, std::rc::Rc<std::cell::Cell<bool>>);
 
     impl crate::store::Store for Clearable {

@@ -731,8 +731,8 @@ pub mod own {
                     Frame::blank(w as usize, h as usize)
                 })
                 .collect();
-            sprite.detail = arts[0].detail();
         }
+        sprite.detail = arts[0].detail();
         Some(sprite)
     }
 
@@ -806,17 +806,13 @@ pub mod own {
     /// Takes in a pack's changes, by their paths in it, each sprite's replacing what was kept; returns the sprites.
     pub fn import(keyed: &dyn Keyed, files: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
         let pak = last_harvest_pack::Pak::from_files(files.to_vec());
-        let mut names = Vec::new();
-        for change in pak.sprites() {
-            let change = change?;
-            for k in keyed
-                .keys()
-                .iter()
-                .filter(|k| k.starts_with(&key(&change.name, "")))
-            {
-                keyed.remove(k);
-            }
-            names.push(change.name);
+        let names: Vec<String> = pak
+            .sprites()
+            .into_iter()
+            .map(|change| change.map(|c| c.name))
+            .collect::<Result<_, _>>()?;
+        for name in &names {
+            delete(keyed, name);
         }
         for (path, bytes) in files {
             if let Some(rest) = path.strip_prefix(SPRITES) {
