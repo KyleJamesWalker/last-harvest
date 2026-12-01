@@ -23,6 +23,9 @@ pub struct Loop {
     decoder: Decoder,
     buf: Vec<[f32; 2]>,
     at: usize,
+    /// Waits on the decoder rather than playing silence, for audio rendered faster than real time.
+    #[cfg(not(target_arch = "wasm32"))]
+    wait: bool,
 }
 
 impl Loop {
@@ -55,14 +58,28 @@ impl Loop {
             decoder,
             buf: Vec::new(),
             at: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            wait: false,
         })
+    }
+
+    /// This track, its `next` waiting on the decoder, so every frame is the file's.
+    pub fn waiting(self) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Self { wait: true, ..self };
+        #[cfg(target_arch = "wasm32")]
+        self
     }
 
     /// The next frame, or silence if the decoder hasn't kept up.
     pub fn next(&mut self) -> [f32; 2] {
         if self.at >= self.buf.len() {
             #[cfg(not(target_arch = "wasm32"))]
-            let chunk = self.rx.try_recv().ok();
+            let chunk = if self.wait {
+                self.rx.recv().ok()
+            } else {
+                self.rx.try_recv().ok()
+            };
             #[cfg(target_arch = "wasm32")]
             let chunk = self.decoder.chunk();
             match chunk {
