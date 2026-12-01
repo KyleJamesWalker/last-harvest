@@ -38,13 +38,14 @@ wrecks 3 5 WRECK_V      # the least and most wrecks on it, and their sprite
 station GAS_STATION
 pump GAS_PUMP   # two, in front
 car CAR_V       # parked near
-truck TRUCK     # parked near, every frame in turn
-driver TRUCK_DRIVER     # leaning on the truck, every frame in turn
+truck TRUCK 3   # parked near, every frame in turn at this many a second
+driver TRUCK_DRIVER 3   # leaning on the truck, every frame in turn at this many a second
+parked 4        # the most tiles from the forecourt the truck and car park
 
 # The windmill and graveyard a building's `near windmill` and `near graveyard` put down.
 [windmill]
 mill WINDMILL
-fan WINDMILL_FAN        # turning on top, every frame in turn
+fan WINDMILL_FAN 8      # turning on top, every frame in turn at this many a second
 
 [graveyard]
 tombstone TOMBSTONE
