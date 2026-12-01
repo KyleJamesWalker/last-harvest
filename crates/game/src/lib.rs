@@ -34,6 +34,7 @@ pub mod scene3d;
 mod setup;
 mod sfx;
 mod system;
+mod teammate_seat;
 pub mod touch;
 pub mod tuning;
 mod watch;
@@ -71,7 +72,9 @@ pub use harvest::{
     NamedProp, PROP_MAX_FRAME, PROP_MAX_FRAMES, PROP_PREFIX, PropByViews, PropFields,
     load_props_for_checks, named_props, prop_fields, prop_text, set_props, turned_depth,
 };
-pub use harvest::{Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox};
+pub use harvest::{
+    Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, teammate,
+};
 pub use harvest::{SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
 pub use harvest::{SwingShow, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};

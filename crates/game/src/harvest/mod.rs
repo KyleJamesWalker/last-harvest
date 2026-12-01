@@ -26,6 +26,7 @@ pub mod sandbox;
 pub mod showcase;
 mod sight;
 mod tally;
+pub mod teammate;
 pub(crate) use draw::powerup_icons;
 #[cfg(test)]
 pub use powerups::powerup_icon;

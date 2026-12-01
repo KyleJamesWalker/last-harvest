@@ -841,7 +841,7 @@ pub struct Drift {
     pub worst: f32,
 }
 
-fn drift(mut d: Vec<f32>) -> Drift {
+pub fn drift(mut d: Vec<f32>) -> Drift {
     if d.is_empty() {
         return Drift::default();
     }

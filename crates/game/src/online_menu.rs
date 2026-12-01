@@ -525,6 +525,16 @@ impl Game {
             .unwrap_or_default()
     }
 
+    /// The room this game hosts or joins, while it is in one.
+    pub fn room_code(&self) -> Option<String> {
+        self.net.as_ref().map(|n| n.code.as_str().to_string())
+    }
+
+    /// Why online play last ended or failed, as the Online page shows it.
+    pub fn online_message(&self) -> &str {
+        &self.online.message
+    }
+
     pub fn net_traffic(&self) -> Option<Traffic> {
         self.net.as_ref().map(|n| n.traffic)
     }

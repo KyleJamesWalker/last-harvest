@@ -25,10 +25,14 @@ pub(super) struct Client {
     cards: Vec<(f32, [(u8, u8); 3])>,
     over: f32,
     hp: Vec<f32>,
+    /// Each player's most health, as the host has it.
+    max_hp: Vec<f32>,
     looks: HashMap<u16, Effect>,
     /// The host's last ticket time, once one has come.
     ticket: Option<u32>,
     books: Vec<BookState>,
+    /// Kills the host credited to this device's first seat so far.
+    pub kills: u32,
 }
 
 impl Client {
@@ -137,6 +141,24 @@ impl Harvest {
         self.menu.is_some() || !matches!(self.phase, Phase::Playing)
     }
 
+    /// Player `p`'s health as a share of its most: the host's word for it on a client.
+    pub(crate) fn hp_share(&self, p: PlayerId) -> f32 {
+        let most = match &self.net.client {
+            Some(c) => c.max_hp.get(p).copied().unwrap_or(0.0),
+            None => self.players[p].kit.max_hp(),
+        };
+        self.players[p].hp / most.max(1.0)
+    }
+
+    /// Kills credited to this device's first seat: the host's tally once a client has it, else the kills heard so
+    /// far.
+    pub(crate) fn own_kills(&self) -> u32 {
+        match &self.net.client {
+            Some(c) if c.books.is_empty() => c.kills,
+            _ => self.juice.tally.sum(ME).0,
+        }
+    }
+
     /// A client leaves from its own pause menu's last row, or from the end screen.
     pub fn client_wants_out(&self, pressed: Buttons) -> bool {
         match self.phase {
@@ -191,12 +213,12 @@ impl Harvest {
                 let Some(s) = roster().enemies.get(kind as usize) else {
                     return;
                 };
-                let killer = self
-                    .net
-                    .client
-                    .as_ref()
-                    .and_then(|c| c.index(by as usize))
-                    .unwrap_or(ME);
+                let by = self.net.client.as_mut().and_then(|c| {
+                    let i = c.index(by as usize);
+                    c.kills += (i == Some(ME)) as u32;
+                    i
+                });
+                let killer = by.unwrap_or(ME);
                 let fall = norm(sub(pos, self.players[killer].pos));
                 self.gore(pos, fall, 0.0, fall, &s.look, s.gibs as usize, s.blood);
                 self.kill_bump = 0.0;
@@ -290,6 +312,7 @@ impl Harvest {
         self.inputs.resize(self.players.len(), Input::default());
         c.kits.resize(self.players.len(), Vec::new());
         c.hp.resize(self.players.len(), f32::MAX);
+        c.max_hp.resize(self.players.len(), 0.0);
         for (i, &seat) in c.order.iter().enumerate() {
             let Some(ps) = mirror.player_state(seat) else {
                 continue;
@@ -364,6 +387,7 @@ impl Harvest {
                 }
             }
             pl.hp = ps.hp as f32 / 4.0;
+            c.max_hp[i] = ps.max_hp as f32 / 4.0;
             if i < self.views && pl.hp < c.hp[i] - 0.5 && pl.down.is_none() {
                 self.ouch(i, 0.25);
                 sounds.push(Sfx::Hurt);
