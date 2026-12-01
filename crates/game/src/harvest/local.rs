@@ -587,6 +587,22 @@ mod tests {
         assert_eq!((h.viewer, h.actor), (ME, ME), "nothing stays in a view");
     }
 
+    #[test]
+    fn player_twos_one_screen_aim_throws_as_player_two() {
+        let mut h = pair();
+        h.set_one_screen(true);
+        let (one, two) = (h.players[0].grenades, h.players[1].grenades);
+        step(&mut h, Buttons::NONE, Buttons::L2);
+        assert!(h.locals[1].aiming.is_some(), "player 2 aims");
+        step(&mut h, Buttons::NONE, Buttons::NONE);
+        assert_eq!(h.thrown.len(), 1);
+        assert_eq!(h.thrown[0].owner, 1);
+        assert_eq!(
+            (h.players[0].grenades < one, h.players[1].grenades < two),
+            (false, true)
+        );
+    }
+
     /// Every text view `v` draws, on both its screens.
     fn texts(h: &mut Harvest, v: PlayerId) -> (crate::Frame, Vec<String>) {
         let mut f = crate::Frame::default();
