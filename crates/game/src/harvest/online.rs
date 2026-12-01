@@ -895,6 +895,7 @@ pub fn net_sim(plan: &Plan, net: NetSim) -> NetReport {
     }
     h.undying = !plan.mortal;
     h.progress.everything = plan.unlocked;
+    h.progress.found = plan.found;
     const CLIENT: PlayerId = 1;
     let ticks = |ms: u32| (ms as f32 / 1000.0 * TICK_HZ as f32).round() as u32;
     let mut down: Pipe<Vec<u8>> = Pipe::new(

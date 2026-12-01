@@ -144,6 +144,7 @@ impl Setup {
                 }
                 h.undying = !mortal;
                 h.progress.everything = self.progress.everything;
+                h.progress.found = self.progress.found;
                 h
             }
         };
