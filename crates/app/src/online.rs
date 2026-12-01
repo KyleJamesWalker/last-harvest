@@ -3,6 +3,8 @@
 
 use last_harvest_game::Game;
 use last_harvest_game::netplay::{RELIABLE, Request, UNRELIABLE};
+use last_harvest_game::netsync::Pipe;
+use last_harvest_game::online::NetSim;
 use last_harvest_net::{IceConfig, IceFetch, PeerId, PeerSocket, PeerState};
 
 /// Seconds to wait for the relay to give this device an id.
@@ -38,6 +40,48 @@ pub struct Online {
     waited: f32,
     #[cfg(not(target_arch = "wasm32"))]
     nearby_in: f32,
+    impair: Option<Box<Impair>>,
+}
+
+/// A packet on its way, by channel and peer.
+type Flying = (usize, u128, Vec<u8>);
+
+/// A bad link simulated at this end: the unreliable channel loses, delays and reorders packets each way, and the
+/// reliable one is delayed by the same latency.
+struct Impair {
+    frame: u32,
+    /// Each way: unreliable, then reliable.
+    up: [Pipe<Flying>; 2],
+    down: [Pipe<Flying>; 2],
+}
+
+impl Impair {
+    fn new(sim: NetSim, seed: u64) -> Self {
+        let frames = |ms: u32| (ms as f32 * 60.0 / 1000.0).round() as u32;
+        let (lat, jitter) = (frames(sim.latency_ms), frames(sim.jitter_ms));
+        let pipes = |salt: u64| {
+            [
+                Pipe::new(seed ^ salt, sim.loss, lat, jitter),
+                Pipe::new(seed ^ salt ^ 1, 0.0, lat, 0),
+            ]
+        };
+        Impair {
+            frame: 0,
+            up: pipes(0x0F00),
+            down: pipes(0xD000),
+        }
+    }
+
+    fn pipe(pipes: &mut [Pipe<Flying>; 2], channel: usize) -> &mut Pipe<Flying> {
+        &mut pipes[(channel == RELIABLE) as usize]
+    }
+
+    fn due(pipes: &mut [Pipe<Flying>; 2], frame: u32) -> Vec<Flying> {
+        let [unreliable, reliable] = pipes;
+        let mut out = reliable.receive(frame);
+        out.extend(unreliable.receive(frame));
+        out
+    }
 }
 
 impl Online {
@@ -92,9 +136,34 @@ impl Online {
         }
         for channel in [RELIABLE, UNRELIABLE] {
             for (peer, bytes) in s.receive(channel) {
-                game.net_receive(channel, peer.0, bytes);
+                match &mut self.impair {
+                    Some(i) => {
+                        Impair::pipe(&mut i.down, channel).send(i.frame, (channel, peer.0, bytes))
+                    }
+                    None => game.net_receive(channel, peer.0, bytes),
+                }
             }
         }
+        if let Some(i) = &mut self.impair {
+            i.frame += 1;
+            for (channel, peer, bytes) in Impair::due(&mut i.down, i.frame) {
+                game.net_receive(channel, peer, bytes);
+            }
+        }
+    }
+
+    /// Plays every packet from here on over a simulated bad link, seeded by `seed`.
+    pub fn impair(&mut self, sim: NetSim, seed: u64) {
+        self.impair = Some(Box::new(Impair::new(sim, seed)));
+    }
+
+    /// Lets go of the room at once with no word to it, as a dropped connection would.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn drop_link(&mut self) {
+        if let Some(s) = self.socket.take() {
+            std::thread::spawn(move || drop(s));
+        }
+        self.ice = None;
     }
 
     /// Starts this device's LAN relay when the game hosts on its network, and hands it the hosts heard nearby.
@@ -126,10 +195,20 @@ impl Online {
 
     /// Sends what the game queued; after the game's update.
     pub fn send(&mut self, game: &mut Game) {
-        let out = game.net_outgoing();
+        let mut out: Vec<Flying> = game
+            .net_outgoing()
+            .into_iter()
+            .map(|p| (p.channel, p.peer, p.bytes))
+            .collect();
+        if let Some(i) = &mut self.impair {
+            for p in out.drain(..) {
+                Impair::pipe(&mut i.up, p.0).send(i.frame, p);
+            }
+            out = Impair::due(&mut i.up, i.frame);
+        }
         if let Some(s) = &mut self.socket {
-            for p in out {
-                s.send(p.channel, PeerId(p.peer), &p.bytes);
+            for (channel, peer, bytes) in out {
+                s.send(channel, PeerId(peer), &bytes);
             }
         }
     }
