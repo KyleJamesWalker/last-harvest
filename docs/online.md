@@ -178,6 +178,41 @@ A session on this network uses no STUN or TURN server: the game connects with `I
 
 The game's relay is `Config::lan_host`: `Config::embedded` (any origin, no TURN, at most 8 signaling peers and 32 connections) plus two limits. It serves only loopback, private, link-local and carrier-grade NAT (`100.64.0.0/10`, as Tailscale uses) addresses, so a forwarded port does not make it an open relay, and it holds one room; a peer asking for a second room, such as a mistyped code, is refused. The host's firewall must let other devices reach TCP 12525 and UDP 12526: macOS may ask whether `last-harvest` may accept incoming connections, and Windows Defender Firewall asks the same; allow private networks.
 
+## Co-op bots
+
+`last-harvest-bot` plays an online night headless as a scripted co-op teammate, so a build can be tried online without other players. Each bot is a whole game with no window or sound that joins a room through the relay like any player, and presses only the buttons a player's pad could. With `--host` it hosts the room instead, a bot playing the host's seat. `last-harvest-bot --help` lists every option.
+
+```sh
+cargo build --release -p last-harvest --bin last-harvest-bot
+last-harvest-bot --host --lan --bots 2                    # a headless host and two bots, on this machine's own relay
+last-harvest-bot --join HJKMN --bots 3                    # three bots join room HJKMN through the public relay
+last-harvest-bot --join HJKMN --relay 192.168.1.5:12525   # one bot joins a game hosted on this network
+last-harvest-bot --join HJKMN --net loss=0.05,lat=120 --drop-at 90 --rejoin-after 10
+```
+
+A headless host starts the night once `--wait` clients (by default `--bots`, or one) are in the lobby and ready. To play beside the bots, host from the game and give them its code; to test from two machines, run `--host --lan` on one and `--join CODE --relay <its address>:12525` on the other.
+
+Each step a bot follows the first rule that applies:
+
+| Rule | The bot |
+|---|---|
+| cards | Looks at its level-up cards for 1 to 2 s, steps to the one its seed drew and takes it with X. A level-up holds the night until every player picks. |
+| lead | Once turned, steers its leader at the nearest living player, and takes its rise where it is allowed. |
+| home, wait | From dawn, heads for the farmhouse; waits while a teammate is over 8 tiles behind it and further from home, for 20 s at most over the morning. |
+| defend | Turns on the zombie nearest it of those within 3.5 tiles of a teammate within 10 tiles of it. |
+| yield | Keeps out of a health drop's reach when a more hurt teammate is within 6 tiles of it, or when it is at full health and a teammate is hurt. |
+| heal | Below three quarters of its health, walks to the nearest health drop within 10 tiles that is not a teammate's. |
+| regroup | Walks back to the nearest teammate once over 6 tiles away, until within 3. |
+| roam | Walks on, turning away from the zombies its map shows, as the sandbox's `--walk avoid` does. |
+
+It also lobs a quick grenade every 8 to 14 s when three zombies stand 2 to 8 tiles ahead of it. Its choices come only from its seed and its picture of the night, so the same picture gives the same buttons; over a real network the picture differs a little each run, and so does the night.
+
+Every 30 s of night and once it ends, a bot prints its seat's kills, falls, cards taken and grenades, the share of the night each rule steered, its traffic, and how far its prediction of its own player strayed from where the host put it for the same input (`--json` writes the same). A client sees only its own prediction against the host; for zombie and other-player drift, use the sandbox's `--net-sim`.
+
+`--net` simulates a bad link at the bot's end, seeded by the bot's seed: the unreliable channel loses, delays and reorders packets each way, and the reliable one is delayed. `--drop-at` drops the connection without a word, as a lost network does: the host turns the bot's player and frees its seat after 10 s. With `--rejoin-after`, the bot then joins again, as a drop-in in a free seat, and its report adds both joins.
+
+Bots play the starting kit of their card (`--card`): the host builds every player's kit, and the lobby carries only cards.
+
 ## Not done yet
 
 - Broken props and fences, the end screen's damage table and damage numbers are the host's alone; a client doesn't see them.
