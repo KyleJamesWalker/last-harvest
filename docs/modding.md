@@ -289,8 +289,8 @@ Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with sever
 - `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, and `corpse` a corpse's sprite.
 - `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence, and `scarecrow NAME N` stands in one plain field in N.
 - `[road]` sets the road's `ground` code, `signs N NAME ...` on its shoulders, its `barrier`, and `wrecks LEAST MOST NAME` on it.
-- `[gas_station]` sets its `station`, `pump`, `car`, `truck` and the truck's `driver`.
-- `[windmill]` sets its `mill` and turning `fan`; `[graveyard]` its `tombstone` and `fence`.
+- `[gas_station]` sets its `station`, `pump`, `car`, `truck NAME [FPS]` and the truck's `driver NAME [FPS]`, each playing its frames at FPS a second, and `parked N`, the most tiles from the forecourt the truck and car park.
+- `[windmill]` sets its `mill` and turning `fan NAME [FPS]`; `[graveyard]` its `tombstone` and `fence`.
 - `[scatter]` lists props strewn on free ground, as a sprite and a count.
 - Every other section is a building. The first building that stands is home. Each takes these lines:
     - `sprites NAME ...`: the sprites it picks from at random.

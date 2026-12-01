@@ -851,7 +851,7 @@ impl Map {
                 if super::named("TRUCK").is_some_and(|t| t[0] == frames[0])
                     && let Some(driver) = super::named("TRUCK_DRIVER")
                 {
-                    self.drive(frames[0], driver, x, y);
+                    self.drive(frames[0], driver, 3.0, x, y);
                 }
             }
         }
