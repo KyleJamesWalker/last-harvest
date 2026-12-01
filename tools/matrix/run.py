@@ -112,7 +112,7 @@ def main():
     player = player_flags(a.player)
     if player:
         a.out = a.out / a.player.replace(",", "-").replace(":", "_").replace("+", "_")
-    subprocess.run(["cargo", "build", "-q", "--release", "-p", "last-harvest", "--bin", "last-harvest-sandbox", "-p", "last-harvest-pack"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "-q", "--release", "-p", "last-harvest", "--bin", "last-harvest-sandbox", "-p", "last-harvest-pack", "--bin", "last-harvest-pack"], cwd=ROOT, check=True)
     meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT, check=True, capture_output=True, text=True)
     bin_dir = Path(json.loads(meta.stdout)["target_directory"]) / "release"
     sandbox = bin_dir / "last-harvest-sandbox"
