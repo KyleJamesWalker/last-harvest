@@ -516,6 +516,7 @@ impl Harvest {
 }
 
 /// A night's recording and the replays it has finished.
+#[derive(Clone)]
 pub(super) struct Tape {
     info: Vec<(String, String)>,
     rec: Option<Recorder>,
@@ -541,6 +542,7 @@ const SEAT: u8 = 5;
 const UNSEAT: u8 = 6;
 const OP: u8 = 7;
 
+#[derive(Clone)]
 struct Recorder {
     bytes: Vec<u8>,
     tick: u64,
@@ -1168,6 +1170,7 @@ pub fn play(r: &Replay, watch: &mut dyn Watch) -> Outcome {
 }
 
 /// A replay part way through: the night as it stands and where its events are up to.
+#[derive(Clone)]
 struct Cursor {
     h: Harvest,
     seats: Vec<Input>,
@@ -1253,10 +1256,19 @@ impl Cursor {
     }
 }
 
+/// Ticks between the saved points a step back starts from, and between the denser ones kept around where it is.
+const SPARSE: u64 = 600;
+const NEAR: u64 = 20;
+const NEAR_KEPT: usize = 32;
+
 /// A replay played to watch, a tick at a time, drawn as any player in it saw the night.
 pub struct Viewer {
     r: Replay,
     c: Cursor,
+    /// The night after every `SPARSE` ticks played so far, from the start.
+    sparse: Vec<Cursor>,
+    /// The night every `NEAR` ticks close to where it is, by tick.
+    near: std::collections::BTreeMap<u64, Cursor>,
     /// Photo mode open on the night where it stands.
     over: Option<super::photo::Over>,
 }
@@ -1264,12 +1276,38 @@ pub struct Viewer {
 impl Viewer {
     pub fn new(r: Replay) -> Self {
         let c = Cursor::new(&r);
-        Self { r, c, over: None }
+        Self {
+            sparse: vec![c.clone()],
+            r,
+            c,
+            near: Default::default(),
+            over: None,
+        }
     }
 
     /// Plays the next tick, its sounds into `sounds`; false once the replay has ended.
     pub fn step(&mut self, sounds: &mut Vec<Sfx>) -> bool {
-        self.c.step(&self.r, sounds)
+        if !self.c.step(&self.r, sounds) {
+            return false;
+        }
+        let tick = self.c.tick;
+        if tick.is_multiple_of(SPARSE) && self.sparse.len() as u64 == tick / SPARSE {
+            self.sparse.push(self.c.clone());
+        }
+        if tick.is_multiple_of(NEAR) && !self.near.contains_key(&tick) {
+            self.near.insert(tick, self.c.clone());
+            if self.near.len() > NEAR_KEPT {
+                let first = *self.near.keys().next().expect("kept");
+                let last = *self.near.keys().next_back().expect("kept");
+                self.near
+                    .remove(if tick.abs_diff(first) >= tick.abs_diff(last) {
+                        &first
+                    } else {
+                        &last
+                    });
+            }
+        }
+        true
     }
 
     /// No tick plays this frame, so the night draws where it stands.
@@ -1277,22 +1315,32 @@ impl Viewer {
         self.c.h.hold_still();
     }
 
-    /// Back one tick, the night played again from its start to there, silently; false at the start.
+    /// Back one tick, from the nearest saved point before it played on silently; false at the start.
     pub fn step_back(&mut self) -> bool {
         let Some(to) = self.c.tick.checked_sub(1) else {
             return false;
         };
-        self.rewind();
+        self.seek(to);
+        true
+    }
+
+    /// The night after `to` ticks, played on from the nearest saved point at or before it.
+    fn seek(&mut self, to: u64) {
+        let sparse = &self.sparse[(to / SPARSE) as usize];
+        let from = match self.near.range(..=to).next_back() {
+            Some((&t, c)) if t > sparse.tick => c,
+            _ => sparse,
+        };
+        self.c = from.clone();
         let mut quiet = Vec::new();
-        while self.c.tick < to && self.c.step(&self.r, &mut quiet) {
+        while self.c.tick < to && self.step(&mut quiet) {
             quiet.clear();
         }
-        true
     }
 
     /// Back to the start of the night.
     pub fn rewind(&mut self) {
-        self.c = Cursor::new(&self.r);
+        self.c = self.sparse[0].clone();
     }
 
     pub fn replay(&self) -> &Replay {
@@ -1707,6 +1755,58 @@ mod tests {
             ..plan
         });
         Replay::read(&n.replay.expect("a recording")).unwrap()
+    }
+
+    /// Where the night stands after each tick of a straight replay: the whole checksum and the next event.
+    fn straight(r: &Replay) -> Vec<(u64, usize)> {
+        let mut v = Viewer::new(r.clone());
+        let mut at = vec![(checksum(&v.c.h), v.c.next)];
+        let mut quiet = Vec::new();
+        while v.step(&mut quiet) {
+            quiet.clear();
+            at.push((checksum(&v.c.h), v.c.next));
+        }
+        at
+    }
+
+    fn at(v: &Viewer) -> (u64, usize) {
+        (checksum(&v.c.h), v.c.next)
+    }
+
+    #[test]
+    fn stepping_back_lands_on_the_night_a_straight_replay_has_there() {
+        let r = recorded(short());
+        let want = straight(&r);
+        assert!(
+            r.ticks > 2 * SPARSE + NEAR,
+            "the night crosses saved points"
+        );
+        let mut v = Viewer::new(r.clone());
+        let mut quiet = Vec::new();
+        while v.c.tick < 2 * SPARSE + 50 {
+            v.step(&mut quiet);
+        }
+        for to in (2 * SPARSE - 50..2 * SPARSE + 50).rev() {
+            assert!(v.step_back());
+            assert_eq!(v.c.tick, to);
+            assert_eq!(at(&v), want[to as usize], "a tick back to {to}");
+        }
+        for to in [SPARSE + 1, SPARSE, SPARSE - 1, NEAR, 1, 0, 2 * SPARSE + 7] {
+            v.seek(to);
+            assert_eq!(v.c.tick, to);
+            assert_eq!(at(&v), want[to as usize], "back to {to}");
+        }
+        v.seek(SPARSE - 3);
+        while v.step(&mut quiet) {
+            assert_eq!(at(&v), want[v.c.tick as usize], "on from a step back");
+        }
+        assert!(v.ended() && v.drift().is_none());
+        assert!(v.step_back());
+        assert_eq!(at(&v), want[r.ticks as usize - 1], "back from the end");
+        assert!(v.near.len() <= NEAR_KEPT);
+        v.rewind();
+        assert_eq!(at(&v), want[0]);
+        assert!(!v.step_back(), "nothing before the start");
     }
 
     fn short() -> Plan {

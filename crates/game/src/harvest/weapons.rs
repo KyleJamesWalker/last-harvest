@@ -386,6 +386,7 @@ pub(super) enum Hazard {
 }
 
 /// Something left on the ground that hurts what stands in it.
+#[derive(Clone)]
 pub(super) struct Patch {
     pub hazard: Hazard,
     pub pos: [f32; 2],
@@ -453,6 +454,7 @@ fn swapped(p: PlayerId, v: PlayerId) -> PlayerId {
 }
 
 /// A blade swept around the player: its angle and distance from them run from the first value to the second.
+#[derive(Clone)]
 pub(super) struct Swing {
     pub art: Art,
     pub fade: super::effects::Fade,
@@ -526,11 +528,13 @@ pub fn swing_shown(name: &str) -> Option<SwingShow> {
 }
 
 /// Lightning from one point to the next.
+#[derive(Clone)]
 pub(super) struct Bolt {
     pub points: Vec<[f32; 2]>,
     pub age: f32,
 }
 
+#[derive(Clone)]
 pub(super) struct Dog {
     pub def: usize,
     pub slot: usize,
@@ -612,6 +616,7 @@ impl Dog {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Drone {
     pub def: usize,
     pub slot: usize,
@@ -667,6 +672,7 @@ impl Drone {
 }
 
 /// A scarecrow drawing zombies in until it bursts.
+#[derive(Clone)]
 pub(super) struct Decoy {
     pub pos: [f32; 2],
     pub age: f32,
@@ -699,6 +705,7 @@ impl Decoy {
 }
 
 /// A jumper cable stake: current arcs from it back to the player who drove it in.
+#[derive(Clone)]
 pub(super) struct Stake {
     pub pos: [f32; 2],
     pub age: f32,

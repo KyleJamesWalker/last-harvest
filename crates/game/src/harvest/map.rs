@@ -164,7 +164,7 @@ const CHEW_HP_PER_STEP: f32 = 8.0;
 const MAX_STEP: usize = 15;
 
 /// Room a flow field rebuild reuses: its ring of buckets and the two queues of cells at the current distance.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Steps {
     ring: [Vec<u32>; MAX_STEP + 1],
     now: Vec<u32>,
