@@ -25,6 +25,8 @@ pub(super) struct Client {
     cards: Vec<(f32, [(u8, u8); 3])>,
     over: f32,
     hp: Vec<f32>,
+    /// Each player's most health, as the host has it.
+    max_hp: Vec<f32>,
     looks: HashMap<u16, Effect>,
     /// The host's last ticket time, once one has come.
     ticket: Option<u32>,
@@ -137,6 +139,15 @@ impl Harvest {
     /// Whether the host holds every player in place just now.
     pub fn held(&self) -> bool {
         self.menu.is_some() || !matches!(self.phase, Phase::Playing)
+    }
+
+    /// Player `p`'s health as a share of its most: the host's word for it on a client.
+    pub(crate) fn hp_share(&self, p: PlayerId) -> f32 {
+        let most = match &self.net.client {
+            Some(c) => c.max_hp.get(p).copied().unwrap_or(0.0),
+            None => self.players[p].kit.max_hp(),
+        };
+        self.players[p].hp / most.max(1.0)
     }
 
     /// Kills credited to this device's first seat: the host's tally once a client has it, else the kills heard so
@@ -301,6 +312,7 @@ impl Harvest {
         self.inputs.resize(self.players.len(), Input::default());
         c.kits.resize(self.players.len(), Vec::new());
         c.hp.resize(self.players.len(), f32::MAX);
+        c.max_hp.resize(self.players.len(), 0.0);
         for (i, &seat) in c.order.iter().enumerate() {
             let Some(ps) = mirror.player_state(seat) else {
                 continue;
@@ -362,6 +374,7 @@ impl Harvest {
                 c.kits[i] = ps.kit.clone();
             }
             pl.hp = ps.hp as f32 / 4.0;
+            c.max_hp[i] = ps.max_hp as f32 / 4.0;
             if i < self.views && pl.hp < c.hp[i] - 0.5 && pl.down.is_none() {
                 self.ouch(i, 0.25);
                 sounds.push(Sfx::Hurt);

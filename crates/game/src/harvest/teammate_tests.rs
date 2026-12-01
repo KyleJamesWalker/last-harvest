@@ -39,7 +39,7 @@ fn apart(h: &Harvest) -> f32 {
     len(sub(h.players[ME].pos, h.players[1].pos))
 }
 
-fn health_at(pos: [f32; 2]) -> Drop {
+pub(super) fn health_at(pos: [f32; 2]) -> Drop {
     Drop {
         kind: DropKind::Health,
         pos,
@@ -54,7 +54,7 @@ fn health_at(pos: [f32; 2]) -> Drop {
     }
 }
 
-fn zombie_at(pos: [f32; 2]) -> Zombie {
+pub(super) fn zombie_at(pos: [f32; 2]) -> Zombie {
     let mut z = Zombie::new(Kind::common(), pos, 1000.0, 1.0, 0.0);
     z.id = 1;
     z
@@ -238,4 +238,17 @@ fn a_fallen_teammate_counts_the_fall_once() {
     t.play(&h, DT);
     t.play(&h, DT);
     assert_eq!(t.tally.falls, 1);
+}
+
+#[test]
+fn a_teammate_fighting_beside_a_hurt_player_still_leaves_them_the_health_drop() {
+    let mut h = pair(4.0 * TILE);
+    let full = h.players[ME].kit.max_hp();
+    h.players[ME].hp = full * 0.5;
+    h.players[1].hp = full * 0.25;
+    h.zombies
+        .push(zombie_at([MIDDLE[0] + 4.0 * TILE, MIDDLE[1] + 2.0 * TILE]));
+    h.drops.push(health_at([MIDDLE[0] + 1.5 * TILE, MIDDLE[1]]));
+    let mut t = Teammate::new(1);
+    assert_eq!(t.play(&h, DT).1, Rule::Yield);
 }

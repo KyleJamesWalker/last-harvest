@@ -190,7 +190,7 @@ impl Teammate {
 
     fn rules(&mut self, h: &Harvest, p: PlayerId, mates: &[PlayerId], dt: f32) -> (Input, Rule) {
         let me = &h.players[p];
-        let share = |q: PlayerId| h.players[q].hp / h.players[q].kit.max_hp().max(1.0);
+        let share = |q: PlayerId| h.hp_share(q);
         if h.t >= dawn() {
             let home = h.map.home;
             let mine = len(sub(home, me.pos));
@@ -203,20 +203,6 @@ impl Teammate {
                 return (Input::default(), Rule::Wait);
             }
             return (toward(me.pos, me.view_yaw, home, 0.0), Rule::Home);
-        }
-        let threat = mates
-            .iter()
-            .filter(|&&q| len(sub(h.players[q].pos, me.pos)) < ASSIST)
-            .flat_map(|&q| {
-                let them = h.players[q].pos;
-                h.zombies
-                    .iter()
-                    .filter(move |z| z.rise >= 1.0 && len(sub(z.pos, them)) < THREAT)
-                    .map(|z| z.pos)
-            })
-            .min_by(|a, b| len(sub(*a, me.pos)).total_cmp(&len(sub(*b, me.pos))));
-        if let Some(z) = threat {
-            return (toward(me.pos, me.view_yaw, z, ENGAGE), Rule::Defend);
         }
         let mine = share(p);
         let anyone_hurt = mates.iter().any(|&q| share(q) < 1.0);
@@ -239,6 +225,20 @@ impl Teammate {
         {
             let away = [2.0 * me.pos[0] - at[0], 2.0 * me.pos[1] - at[1]];
             return (toward(me.pos, me.view_yaw, away, 0.0), Rule::Yield);
+        }
+        let threat = mates
+            .iter()
+            .filter(|&&q| len(sub(h.players[q].pos, me.pos)) < ASSIST)
+            .flat_map(|&q| {
+                let them = h.players[q].pos;
+                h.zombies
+                    .iter()
+                    .filter(move |z| z.rise >= 1.0 && len(sub(z.pos, them)) < THREAT)
+                    .map(|z| z.pos)
+            })
+            .min_by(|a, b| len(sub(*a, me.pos)).total_cmp(&len(sub(*b, me.pos))));
+        if let Some(z) = threat {
+            return (toward(me.pos, me.view_yaw, z, ENGAGE), Rule::Defend);
         }
         if mine < HURT
             && let Some(&(at, _)) = heals
@@ -398,6 +398,41 @@ fn toward(from: [f32; 2], yaw: f32, to: [f32; 2], stop: f32) -> Input {
         held: if walk { Buttons::UP } else { Buttons::NONE },
         look: (off * 3.0).clamp(-1.0, 1.0),
         ..Input::default()
+    }
+}
+
+#[cfg(test)]
+impl Harvest {
+    /// Clears the farm of zombies and drops for good and stands each player at its spot.
+    pub(crate) fn stage_for_test(&mut self, spots: &[[f32; 2]]) {
+        self.calm = true;
+        self.zombies.clear();
+        self.burrowed.clear();
+        self.tells.clear();
+        self.drops.clear();
+        for (pl, &at) in self.players.iter_mut().zip(spots) {
+            pl.pos = at;
+        }
+    }
+
+    pub(crate) fn hurt_for_test(&mut self, p: PlayerId, share: f32) {
+        self.players[p].hp = self.players[p].kit.max_hp() * share;
+    }
+
+    pub(crate) fn health_for_test(&mut self, at: [f32; 2]) {
+        self.drops.push(tests::health_at(at));
+    }
+
+    pub(crate) fn zombie_for_test(&mut self, at: [f32; 2]) {
+        self.zombies.push(tests::zombie_at(at));
+    }
+
+    pub(crate) fn dawn_for_test(&mut self) {
+        self.t = dawn();
+    }
+
+    pub(crate) fn spawn_for_test(&self) -> [f32; 2] {
+        self.map.spawn
     }
 }
 
