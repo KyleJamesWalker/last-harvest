@@ -686,6 +686,12 @@ fn scripted_teammates_on_both_ends_keep_together_and_pick_their_cards_over_the_w
     );
     let report = pair.games[1].seat_report().unwrap();
     assert!(!report.host && report.seat == 1, "{report:?}");
+    let credited = host_harvest(&mut pair).kills_for_test(1);
+    assert!(
+        credited > 0 && report.kills.abs_diff(credited) <= 2,
+        "the client heard its kills: {} of the host's {credited}",
+        report.kills
+    );
     assert!(report.secs > 30.0, "{report:?}");
     assert!(
         report.prediction.worst > 0.0 && report.prediction.mean < 8.0,

@@ -431,6 +431,10 @@ impl Harvest {
         self.t = dawn();
     }
 
+    pub(crate) fn kills_for_test(&self, p: PlayerId) -> u32 {
+        self.juice.tally.sum(p).0
+    }
+
     pub(crate) fn spawn_for_test(&self) -> [f32; 2] {
         self.map.spawn
     }

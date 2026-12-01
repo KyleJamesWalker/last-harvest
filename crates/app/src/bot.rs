@@ -60,7 +60,9 @@ struct Opts {
     wait: Option<usize>,
     seed: u64,
     card: Option<String>,
-    difficulty: Option<Difficulty>,
+    /// `--difficulty` as given, read once the data is loaded.
+    difficulty: Option<String>,
+    level: Option<Difficulty>,
     net: Option<NetSim>,
     drop_at: Option<f32>,
     rejoin_after: f32,
@@ -94,6 +96,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         seed: 1,
         card: None,
         difficulty: None,
+        level: None,
         net: None,
         drop_at: None,
         rejoin_after: 5.0,
@@ -125,7 +128,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--wait" => o.wait = Some(num(arg, value()?)?),
             "--seed" => o.seed = num(arg, value()?)?,
             "--card" => o.card = Some(value()?),
-            "--difficulty" => o.difficulty = Some(difficulty(&value()?)?),
+            "--difficulty" => o.difficulty = Some(value()?),
             "--net" => o.net = Some(NetSim::parse(&value()?).map_err(|e| format!("--net: {e}"))?),
             "--drop-at" => o.drop_at = Some(num(arg, value()?)?),
             "--rejoin-after" => o.rejoin_after = num(arg, value()?)?,
@@ -154,8 +157,9 @@ fn difficulty(key: &str) -> Result<Difficulty, String> {
     })
 }
 
-fn run(o: Opts) -> Result<(), String> {
+fn run(mut o: Opts) -> Result<(), String> {
     pak::load()?;
+    o.level = o.difficulty.as_deref().map(difficulty).transpose()?;
     let looks = last_harvest_game::player_looks();
     if let Some(card) = &o.card
         && !looks.iter().any(|l| &l.id == card)
@@ -356,7 +360,7 @@ impl Session {
         let mut game = Game::new(seed);
         game.set_online(true);
         game.set_identity(VERSION, 0);
-        game.unattended(o.card.as_deref(), o.difficulty);
+        game.unattended(o.card.as_deref(), o.level);
         if let Some(relay) = &o.relay {
             game.set_relay(relay);
         }
