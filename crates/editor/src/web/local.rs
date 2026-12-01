@@ -345,6 +345,7 @@ impl Store for LocalStore {
     /// Keeps a data file the mod changes; one the same as the game's own is dropped, so Export leaves it out.
     fn save_table(&self, file: &str, text: &str) -> Result<(), String> {
         last_harvest_game::check_table(file, text)?;
+        last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
         let key = format!("{TABLE_KEY}{file}");
         if last_harvest_game::farm_of_file(file).is_none()
             && last_harvest_game::built_in_table(file) == Some(text)
