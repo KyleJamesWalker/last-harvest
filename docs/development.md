@@ -133,7 +133,7 @@ The table and the CSV give, per build and per weapon in it, mean over seeds:
 | `hearts`, `lvl5`, `lvl` | Hearts picked up, and the level at minute 5 and at the end. The CSV has kills, hearts and level by minute. |
 | `fell` | Nights where the player fell, and when on average. An undying player stands back up and plays on. |
 | `survival`, `censored` | CSV only. The mean time to the first fall, a night that never fell counting as its whole length, and how many never fell. Treat those nights as censored at the night's length, not as a time: a build that never falls could have lasted longer. `fell_at` averages only the nights that fell. |
-| `cap`, `ceil` | The share of the night at the zombie cap, and whether the build hit the kill-rate ceiling: the field never filled and nearly every zombie that rose died, so the spawn rate, not the build, held its kills back. |
+| `cap`, `ceil` | The share of the night at the zombie cap, and whether the build hit the kill-rate ceiling: under 2% of the night at the cap and kills at least 90% of the zombies that rose, as means over seeds, so the spawn rate, not the build, held its kills back. |
 
 `grenades` covers grenades and barrels. `--json` writes every night played.
 

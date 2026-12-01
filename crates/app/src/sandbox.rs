@@ -52,6 +52,10 @@ hearts and level for each. With no BUILD, measures each weapon alone at each lev
   --net-sim SPEC      play each seed online instead: a client on a link of loss=0.1,lat=80,jitter=20 (ms), any
                       left out; prints the bytes sent and how far the client's picture strays. BUILD is the first
                       given, or the starting kit; --players 3 or 4 adds host-side players, each a bot
+
+The table's cap is the share of the night the field spent at the zombie cap. ceil marks a build at the kill-rate
+ceiling, whose kills the spawn rate held back: over its seeds, under 2% of the night at the cap and kills at least
+90% of the zombies that rose.
 ";
 
 struct Args {
@@ -652,11 +656,19 @@ impl Cell {
         )
     }
 
-    /// Kills held back by the spawn rate, not the build: the field never filled and nearly all that rose died.
     fn at_ceiling(&self) -> bool {
-        let spawned = self.spawned();
-        self.capped() < 0.02 && spawned > 0.0 && self.all().kills >= 0.9 * spawned
+        at_ceiling(self.capped(), self.spawned(), self.all().kills)
     }
+}
+
+/// Under this share of the night at the zombie cap, the field never filled.
+const CEILING_CAPPED: f32 = 0.02;
+/// At least this share of the zombies that rose were killed.
+const CEILING_KILLED: f32 = 0.9;
+
+/// Kills held back by the spawn rate, not the build: the field never filled and nearly all that rose died.
+fn at_ceiling(capped: f32, spawned: f32, kills: f32) -> bool {
+    capped < CEILING_CAPPED && spawned > 0.0 && kills >= CEILING_KILLED * spawned
 }
 
 fn table(cells: &[Cell], plan: &Plan) -> String {
@@ -1064,5 +1076,14 @@ mod tests {
         assert_eq!(mean([2.0, 4.0, 6.0]), 4.0);
         assert_eq!(spread([2.0, 4.0, 6.0]), 2.0);
         assert_eq!(spread([5.0]), 0.0);
+    }
+
+    #[test]
+    fn the_ceiling_needs_an_open_field_and_nearly_every_risen_zombie_dead() {
+        assert!(at_ceiling(0.0, 3384.0, 3329.0));
+        assert!(at_ceiling(0.019, 1000.0, 900.0));
+        assert!(!at_ceiling(0.02, 1000.0, 1000.0), "the field filled");
+        assert!(!at_ceiling(0.0, 1000.0, 899.0), "too few died");
+        assert!(!at_ceiling(0.0, 0.0, 0.0), "nothing rose");
     }
 }
