@@ -1725,7 +1725,7 @@ impl Harvest {
 
 /// The edge and tag of a found powerup's card, apart from a rare one's gold.
 const FIND: Color = [0.45, 1.0, 0.6, 1.0];
-const HARVESTER: Color = [1.0, 0.45, 0.3, 1.0];
+pub(super) const HARVESTER: Color = [1.0, 0.45, 0.3, 1.0];
 
 fn zone_color(zone: Option<Zone>) -> Color {
     match zone {

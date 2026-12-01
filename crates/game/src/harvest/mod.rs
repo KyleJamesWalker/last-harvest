@@ -7570,6 +7570,122 @@ mod tests {
         h
     }
 
+    /// The alpha of each see-through ring the color of `ring` on the bottom screen's map, as drawn now.
+    fn map_rings(h: &Harvest, ring: Color) -> Vec<f32> {
+        let mut f = crate::Frame::default();
+        h.draw(&mut f, false);
+        f.bottom
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                crate::Shape::Circle { color, .. } if color[..3] == ring[..3] && color[3] < 1.0 => {
+                    Some(color[3])
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Plays `h` on for `secs`, drawing the rings the color of `ring` on its map every tenth of a second, and says
+    /// whether they kept changing.
+    fn map_rings_pulse(h: &mut Harvest, ring: Color, secs: f32) -> bool {
+        let mut seen = Vec::new();
+        for _ in 0..(secs * 10.0) as usize {
+            seen.push(map_rings(h, ring));
+            for _ in 0..6 {
+                h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            }
+        }
+        !seen[0].is_empty() && seen.windows(2).all(|w| w[0] != w[1])
+    }
+
+    #[test]
+    fn reaching_home_at_dawn_ends_the_run_but_not_the_bottom_screen() {
+        let mut h = before_dawn();
+        h.update(&Input::default(), 0.02, &mut Vec::new());
+        assert!(h.zombies.iter().any(|z| z.boss), "the Harvester wakes");
+        let home = h.map.home;
+        h.me_mut().pos = home;
+        h.shoot_from(
+            [home[0] + 20.0, home[1] - 6.0],
+            0.0,
+            200.0,
+            50.0,
+            0,
+            1.0,
+            0.0,
+            None,
+            [0.0; 2],
+        );
+        h.thrown.push(Grenade {
+            from: home,
+            to: [home[0] - 60.0, home[1]],
+            t: 0.0,
+            kind: Thrown::Grenade,
+            by: None,
+            owner: ME,
+        });
+        let flow = h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        assert!(
+            flow.ended.is_some() && matches!(h.phase, Phase::Over { won: true, .. }),
+            "home at dawn wins the night"
+        );
+        assert!(!h.fx.is_empty(), "first light burns the dead away");
+        assert!(
+            map_rings_pulse(&mut h, GOLD, 1.0),
+            "the map's HOME ring keeps pulsing"
+        );
+        for _ in 0..(3 * 60) {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(
+            h.bullets.is_empty() && h.thrown.is_empty(),
+            "the shot and the grenade finish"
+        );
+        assert!(h.fx.is_empty(), "the dead finish burning");
+    }
+
+    #[test]
+    fn dying_past_dawn_ends_the_run_but_not_the_bottom_screen() {
+        let mut h = before_dawn();
+        h.update(&Input::default(), 0.02, &mut Vec::new());
+        h.me_mut().hp = 0.0;
+        let flow = h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        assert!(
+            flow.ended.is_some() && matches!(h.phase, Phase::Over { won: false, .. }),
+            "dying after dawn loses the night"
+        );
+        let fell = h.me().pos;
+        let boss = h
+            .zombies
+            .iter()
+            .find(|z| z.boss)
+            .expect("the Harvester")
+            .pos;
+        assert!(
+            map_rings_pulse(&mut h, GOLD, 1.0),
+            "the map's HOME ring keeps pulsing"
+        );
+        assert!(
+            map_rings_pulse(&mut h, draw::HARVESTER, 1.0),
+            "and so does the Harvester's"
+        );
+        for _ in 0..(12 * 60) {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        }
+        let now = h
+            .zombies
+            .iter()
+            .find(|z| z.boss)
+            .expect("the Harvester")
+            .pos;
+        assert!(len(sub(now, boss)) > 16.0, "the Harvester wanders off");
+        assert!(
+            len(sub(h.me().pos, fell)) > 30.0,
+            "and so does the turned player"
+        );
+    }
+
     #[test]
     fn dawn_wakes_the_harvester_instead_of_ending_the_night() {
         let mut h = before_dawn();
