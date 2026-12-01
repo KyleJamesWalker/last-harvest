@@ -419,6 +419,8 @@ Any weapon can also take:
 | `kick N`, `punch N`, `shake N` | The camera's kick back, punch in and shake on each attack |
 | `flash R G B REACH SECONDS` | A flash of light on each attack. A color above 1 is brighter than white. REACH is in tiles. |
 
+An `effect`, `bullet` or `patch` must name a section of the pack's own `effects.txt`, or of the game's when the pack has none. The packer and the editors refuse any other name, giving the `powerups.txt` line.
+
 #### A player's own weapons
 
 Without a `player` line, a powerup is every player's, as before. With `player ID`, it belongs to the player card `[ID]` alone. Picking any other player leaves it out of:
