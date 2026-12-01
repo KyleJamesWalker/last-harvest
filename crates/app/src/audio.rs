@@ -404,6 +404,37 @@ impl Synth {
         }
     }
 
+    /// A synth with the pack's music and ambience beds; `wait`ing ones never skip ahead of their decoders.
+    fn with_tracks(rx: Receiver<Sfx>, sounds: &Files, rate: f32, wait: bool) -> Self {
+        let mut synth = Synth::new(rx, Bank::load(sounds, rate), rate);
+        let track = |name: &str| {
+            let (file, bytes) = sounds
+                .iter()
+                .find(|(file, _)| *file == format!("{name}.ogg"))?;
+            let track = Loop::open(bytes.clone(), rate);
+            if track.is_none() {
+                log!("audio: {file} won't play");
+                last_harvest_game::data::note(format!("{file} won't play"));
+            }
+            track.map(|t| if wait { t.waiting() } else { t })
+        };
+        synth.music = track("music");
+        synth.beds = BEDS
+            .iter()
+            .filter_map(|&(name, level)| Some((track(name)?, level)))
+            .collect();
+        log!(
+            "audio: music {}, {} ambience beds",
+            if synth.music.is_some() {
+                "recorded"
+            } else {
+                "synth"
+            },
+            synth.beds.len()
+        );
+        synth
+    }
+
     fn random(&mut self) -> f32 {
         self.noise ^= self.noise << 13;
         self.noise ^= self.noise >> 17;
@@ -609,32 +640,7 @@ impl Audio {
         let channels = config.channels as usize;
         let (tx, rx) = sync_channel(QUEUED_CUES);
         let rate = config.sample_rate as f32;
-        let mut synth = Synth::new(rx, Bank::load(sounds, rate), rate);
-        let track = |name: &str| {
-            let (file, bytes) = sounds
-                .iter()
-                .find(|(file, _)| *file == format!("{name}.ogg"))?;
-            let track = Loop::open(bytes.clone(), rate);
-            if track.is_none() {
-                log!("audio: {file} won't play");
-                last_harvest_game::data::note(format!("{file} won't play"));
-            }
-            track
-        };
-        synth.music = track("music");
-        synth.beds = BEDS
-            .iter()
-            .filter_map(|&(name, level)| Some((track(name)?, level)))
-            .collect();
-        log!(
-            "audio: music {}, {} ambience beds",
-            if synth.music.is_some() {
-                "recorded"
-            } else {
-                "synth"
-            },
-            synth.beds.len()
-        );
+        let mut synth = Synth::with_tracks(rx, sounds, rate, false);
         let (volume, dread, beds_on) = (
             synth.volume.clone(),
             synth.dread.clone(),
@@ -699,6 +705,32 @@ impl Audio {
     /// How loud and harsh the drone under the game is, 0 to 1.
     pub fn set_dread(&self, d: f32) {
         self.dread.store(d.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The game's sound rendered faster than real time, a stretch at a time, the same every run for the same cues.
+pub struct Offline {
+    synth: Synth,
+    tx: SyncSender<Sfx>,
+}
+
+impl Offline {
+    pub fn new(sounds: &Files, rate: f32, volume: f32) -> Self {
+        let (tx, rx) = sync_channel(QUEUED_CUES);
+        let synth = Synth::with_tracks(rx, sounds, rate, true);
+        synth.volume.store(volume.to_bits(), Ordering::Relaxed);
+        Self { synth, tx }
+    }
+
+    /// Starts `cues` at `dread`, then appends `frames` stereo frames to `out`.
+    pub fn render(&mut self, cues: &[Sfx], dread: f32, frames: usize, out: &mut Vec<f32>) {
+        for &sfx in cues {
+            self.tx.try_send(sfx).ok();
+        }
+        self.synth.dread.store(dread.to_bits(), Ordering::Relaxed);
+        let at = out.len();
+        out.resize(at + frames * 2, 0.0);
+        self.synth.fill(&mut out[at..], 2);
     }
 }
 
@@ -834,5 +866,26 @@ mod tests {
         assert!(!s.voices.is_empty(), "but its weapon's own voice");
         render(&mut s, 0.2);
         assert!(s.plays.is_empty());
+    }
+
+    #[test]
+    fn offline_sound_is_the_same_every_run() {
+        let run = || {
+            let mut a = Offline::new(&Vec::new(), RATE, 1.0);
+            let mut out = Vec::new();
+            for tick in 0..60 {
+                let cues = if tick % 20 == 0 {
+                    vec![Sfx::Shot, Sfx::Start]
+                } else {
+                    vec![]
+                };
+                a.render(&cues, 0.8, 800, &mut out);
+            }
+            out
+        };
+        let first = run();
+        assert_eq!(first.len(), 60 * 800 * 2);
+        assert!(first.iter().any(|s| s.abs() > 0.01), "it makes a sound");
+        assert_eq!(first, run());
     }
 }
