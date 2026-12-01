@@ -479,16 +479,7 @@ impl Harvest {
                     let kind = match t.sub {
                         0 => Thrown::Grenade,
                         1 => Thrown::Bomblet,
-                        2 => Thrown::Molotov {
-                            dps: 0.0,
-                            radius: 0.0,
-                            life: 0.0,
-                        },
-                        3 => Thrown::Flare {
-                            dps: 0.0,
-                            radius: 0.0,
-                            life: 0.0,
-                        },
+                        2 | 3 => continue,
                         n => Thrown::Lob {
                             def: (n - 4) as usize,
                             damage: 0.0,
