@@ -436,21 +436,6 @@ impl Patch {
             owner: ME,
         }
     }
-
-    pub fn relabel(&mut self, v: PlayerId) {
-        self.owner = swapped(self.owner, v);
-    }
-}
-
-/// Player `p` as named once players 0 and `v` trade places.
-fn swapped(p: PlayerId, v: PlayerId) -> PlayerId {
-    if p == 0 {
-        v
-    } else if p == v {
-        0
-    } else {
-        p
-    }
 }
 
 /// A blade swept around the player: its angle and distance from them run from the first value to the second.
@@ -698,10 +683,6 @@ impl Decoy {
             owner: ME,
         }
     }
-
-    pub fn relabel(&mut self, v: PlayerId) {
-        self.owner = swapped(self.owner, v);
-    }
 }
 
 /// A jumper cable stake: current arcs from it back to the player who drove it in.
@@ -711,12 +692,6 @@ pub(super) struct Stake {
     pub age: f32,
     pub life: f32,
     pub owner: PlayerId,
-}
-
-impl Stake {
-    pub fn relabel(&mut self, v: PlayerId) {
-        self.owner = swapped(self.owner, v);
-    }
 }
 
 fn in_cone(d: [f32; 2], dir: [f32; 2], half: f32) -> bool {

@@ -2,14 +2,16 @@
 //! the night plays again exactly and says the first tick it stopped matching.
 
 pub use super::photo::Device;
-use super::player::PlayerId;
+use super::player::{ME, PlayerId};
 use super::powerups::Progress;
 use super::sandbox::{Bot, Walk, build_text, parse_build};
 use super::weapons::Kit;
 use super::{Choice, Flow, Harvest, Phase};
 use crate::{Difficulty, Input, MAX_TOUCHES, Sfx};
 
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
+/// The oldest format this build plays: 3 differs only in writing `Op::As` as a toggle.
+const OLDEST: u32 = 3;
 const MAGIC: &[u8; 4] = b"LHRP";
 /// Ticks between full checkpoints; every tick also keeps one byte of its checksum.
 pub const CHECK_EVERY: u64 = 60;
@@ -350,7 +352,8 @@ pub(super) enum Op {
     Banish(usize),
     Favor(usize),
     Take(usize),
-    Relabel(PlayerId),
+    /// The ops below are player `p`'s, worked in their view, until another `As`; `As(ME)` ends it.
+    As(PlayerId),
     /// Deals a level-up's cards afresh.
     Deal,
     /// Back to play from a level-up.
@@ -397,7 +400,14 @@ impl Harvest {
                 self.favor(up);
             }
             Op::Take(i) => self.take(self.picking.0[i], sounds),
-            Op::Relabel(p) => self.relabel(p),
+            Op::As(p) => {
+                if self.viewer != ME {
+                    self.leave_view();
+                }
+                if p != ME && p < self.players.len() {
+                    self.enter_view(p);
+                }
+            }
             Op::Deal => {
                 self.phase = Phase::LevelUp {
                     choices: self.roll_choices(&[]),
@@ -633,7 +643,7 @@ impl Recorder {
             Op::Banish(i) => out.extend([3, i as u8]),
             Op::Favor(up) => out.extend([4, up as u8]),
             Op::Take(i) => out.extend([5, i as u8]),
-            Op::Relabel(p) => out.extend([6, p as u8]),
+            Op::As(p) => out.extend([9, p as u8]),
             Op::Deal => out.push(7),
             Op::Resume => out.push(8),
         }
@@ -992,12 +1002,12 @@ impl Replay {
         }
         let mut r = Reader { bytes, at: 4 };
         let format = r.u32()?;
-        if format < FORMAT {
+        if format < OLDEST {
             return Err(format!(
                 "replay format {format}, from an older build whose math differs; this build reads {FORMAT}"
             ));
         }
-        if format != FORMAT {
+        if format > FORMAT {
             return Err(format!("replay format {format}; this build reads {FORMAT}"));
         }
         let len = r.varint()? as usize;
@@ -1021,6 +1031,7 @@ impl Replay {
         }
         let setup = Setup::from_text(&setup)?;
         let (mut events, mut tick, mut seats) = (Vec::new(), 0u64, Vec::<Input>::new());
+        let mut toggled = None;
         loop {
             tick += r.varint()?;
             let e = match r.u8()? {
@@ -1071,9 +1082,23 @@ impl Replay {
                     3 => Op::Banish(r.u8()? as usize),
                     4 => Op::Favor(r.u8()? as usize),
                     5 => Op::Take(r.u8()? as usize),
-                    6 => Op::Relabel(r.u8()? as usize),
+                    6 if format == 3 => {
+                        let p = r.u8()? as usize;
+                        match toggled {
+                            None => {
+                                toggled = Some(p);
+                                Op::As(p)
+                            }
+                            Some(q) if q == p => {
+                                toggled = None;
+                                Op::As(ME)
+                            }
+                            Some(_) => return Err("replay: a relabel inside another".into()),
+                        }
+                    }
                     7 => Op::Deal,
                     8 => Op::Resume,
+                    9 if format > 3 => Op::As(r.u8()? as usize),
                     n => return Err(format!("replay: unknown op {n}")),
                 }),
                 n => return Err(format!("replay: unknown event {n}")),
@@ -1433,9 +1458,7 @@ impl Viewer {
         let h = &mut self.c.h;
         let undo = h.blend(alpha);
         let seen = h.followed(p.min(h.players.len() - 1));
-        h.relabel(seen);
-        h.draw(f, false);
-        h.relabel(seen);
+        h.as_view(seen, |h| h.draw(f, false));
         if let Some(undo) = undo {
             h.unblend(undo);
         }
@@ -1940,6 +1963,68 @@ mod tests {
             out.checks,
             r.ticks
         );
+    }
+
+    /// `r` as format 3 wrote it, where each player's level-up ops sat between two toggling relabels.
+    fn as_format_3(r: &Replay) -> Vec<u8> {
+        let mut rec = Recorder::new(&r.info, &r.setup);
+        rec.bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
+        let (mut seats, mut open) = (Vec::<Input>::new(), ME);
+        for (tick, e) in &r.events {
+            rec.tick = *tick;
+            match e {
+                Event::Input(seat, now) => {
+                    seats.resize(seats.len().max(seat + 1), Input::default());
+                    let mut diff = Vec::new();
+                    let mask = write_input(&mut diff, &seats[*seat], now);
+                    seats[*seat] = *now;
+                    let out = rec.event(INPUT);
+                    out.push(*seat as u8);
+                    out.extend(mask.to_le_bytes());
+                    out.extend(diff);
+                }
+                Event::Dt(dt) => rec.event(DT).extend(dt.to_bits().to_le_bytes()),
+                Event::Set(set) => rec.set(*set),
+                Event::Check(c) => c.write(rec.event(CHECK)),
+                Event::Seat(p, look) => rec.seat(*p, look),
+                Event::Unseat(p) => rec.unseat(*p),
+                Event::Op(Op::As(p)) => {
+                    let p = if *p == ME { open } else { *p };
+                    open = if open == ME { p } else { ME };
+                    rec.event(OP).extend([6, p as u8]);
+                }
+                Event::Op(op) => rec.op(*op),
+            }
+        }
+        (rec.tick, rec.sums) = (r.ticks, r.sums.clone());
+        rec.finish()
+    }
+
+    #[test]
+    fn a_format_3_replay_plays_to_the_same_end() {
+        let plan = Plan {
+            players: 3,
+            until: Some(120.0),
+            ..short()
+        };
+        let n = night(&Plan {
+            record: Some(info()),
+            ..plan
+        });
+        let now = Replay::read(n.replay.as_ref().unwrap()).unwrap();
+        let old = as_format_3(&now);
+        assert_eq!(old[4..8], 3u32.to_le_bytes());
+        let relabels = old.windows(3).filter(|w| w[0] == OP && w[1] == 6).count();
+        assert!(relabels >= 4, "the night has others' level-ups: {relabels}");
+        let then = Replay::read(&old).unwrap();
+        let (a, b) = (play(&now, &mut Nothing), play(&then, &mut Nothing));
+        assert_eq!((a.drift, b.drift), (None, None));
+        assert!(b.checks as u64 >= then.ticks / CHECK_EVERY);
+        assert_eq!(
+            (b.ticks, b.kills, b.level, b.checks),
+            (a.ticks, a.kills, a.level, a.checks)
+        );
+        assert_eq!((b.kills, b.level), (n.kills, n.level));
     }
 
     #[test]
