@@ -36,6 +36,7 @@ dawn. Each bot is a real client: it joins through the relay, or the host's own r
   --rejoin-after S    with --drop-at, it joins the room again S seconds later; 0 stays gone (5)
   --secs S            leave S seconds into the night (stay to the end)
   --json FILE         write the night's report as JSON; bot i of --bots writes FILE-i
+  --name NAME         what this bot's lines start with (host, or bot; bot i of --bots is boti)
 ";
 
 const DT: f32 = 1.0 / 60.0;
@@ -65,6 +66,7 @@ struct Opts {
     rejoin_after: f32,
     secs: Option<f32>,
     json: Option<String>,
+    name: Option<String>,
     /// Every option as given, for the bots this one starts.
     args: Vec<String>,
 }
@@ -97,6 +99,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         rejoin_after: 5.0,
         secs: None,
         json: None,
+        name: None,
         args: args.to_vec(),
     };
     let mut mode = None;
@@ -128,6 +131,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--rejoin-after" => o.rejoin_after = num(arg, value()?)?,
             "--secs" => o.secs = Some(num(arg, value()?)?),
             "--json" => o.json = Some(value()?),
+            "--name" => o.name = Some(value()?),
             s => return Err(format!("unknown option {s}\n\n{USAGE}")),
         }
     }
@@ -182,7 +186,8 @@ fn spawn(o: &Opts, code: &str, relay: Option<&str>, i: usize) -> Result<Child, S
     let mut given = o.args.iter().peekable();
     while let Some(a) = given.next() {
         match a.as_str() {
-            "--join" | "--bots" | "--seed" | "--wait" | "--difficulty" | "--relay" | "--json" => {
+            "--join" | "--bots" | "--seed" | "--wait" | "--difficulty" | "--relay" | "--json"
+            | "--name" => {
                 given.next();
             }
             "--host" => {
@@ -193,6 +198,7 @@ fn spawn(o: &Opts, code: &str, relay: Option<&str>, i: usize) -> Result<Child, S
         }
     }
     args.extend(["--seed".into(), (o.seed + i as u64 + 1).to_string()]);
+    args.extend(["--name".into(), format!("bot{}", i + 1)]);
     if let Some(r) = relay {
         args.extend(["--relay".into(), r.into()]);
     }
@@ -201,7 +207,6 @@ fn spawn(o: &Opts, code: &str, relay: Option<&str>, i: usize) -> Result<Child, S
     }
     Command::new(exe)
         .args(&args)
-        .env("LAST_HARVEST_BOT_NAME", format!("bot{}", i + 1))
         .spawn()
         .map_err(|e| format!("can't start bot {}: {e}", i + 1))
 }
@@ -284,8 +289,10 @@ impl Night {
 /// Plays one bot's night: its first join, and one more when `--drop-at` drops it and it comes back.
 fn play(o: &Opts, seat: Seat) -> Result<Night, String> {
     let host = matches!(seat, Seat::Host(_));
-    let name = std::env::var("LAST_HARVEST_BOT_NAME")
-        .unwrap_or_else(|_| if host { "host" } else { "bot" }.to_string());
+    let name = o
+        .name
+        .clone()
+        .unwrap_or_else(|| if host { "host" } else { "bot" }.to_string());
     let mut night = Night {
         name: name.clone(),
         ..Night::default()

@@ -207,9 +207,9 @@ Each step a bot follows the first rule that applies:
 
 It also lobs a quick grenade every 8 to 14 s when three zombies stand 2 to 8 tiles ahead of it. Its choices come only from its seed and its picture of the night, so the same picture gives the same buttons; over a real network the picture differs a little each run, and so does the night.
 
-Every 30 s of night and once it ends, a bot prints its seat's kills, falls, cards taken and grenades, the share of the night each rule steered, its traffic, and how far its prediction of its own player strayed from where the host put it for the same input (`--json` writes the same). A client sees only its own prediction against the host; for zombie and other-player drift, use the sandbox's `--net-sim`.
+Every 30 s of night and once it ends, a bot prints its seat's kills, falls, cards taken and grenades, the share of the night each rule steered, its traffic, and how far its prediction of its own player strayed from where the host put it for the same input (`--json` writes the same). A client sees only its own prediction against the host; for zombie and other-player drift, use the sandbox's `--net-sim`. Hearts, time leading and bites come with the host's end screen, so a client that leaves before it (`--secs`) reports them as 0.
 
-`--net` simulates a bad link at the bot's end, seeded by the bot's seed: the unreliable channel loses, delays and reorders packets each way, and the reliable one is delayed. `--drop-at` drops the connection without a word, as a lost network does: the host turns the bot's player and frees its seat after 10 s. With `--rejoin-after`, the bot then joins again, as a drop-in in a free seat, and its report adds both joins.
+`--net` simulates a bad link at the bot's end, seeded by the bot's seed: the unreliable channel loses, delays and reorders packets each way, and the reliable one is delayed. `--drop-at` drops the connection without a word, as a lost network does: the host turns the bot's player and frees its seat once it notices, within 10 s. With `--rejoin-after`, the bot then joins again as a drop-in, and its report adds both joins.
 
 Bots play the starting kit of their card (`--card`): the host builds every player's kit, and the lobby carries only cards.
 
