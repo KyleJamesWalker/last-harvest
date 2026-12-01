@@ -62,6 +62,7 @@ tuning! {
     straggler_time = "spawn" "straggler_time",
     spawn_per_player = "spawn" "per_player",
     held_weight = "levelup" "held_weight",
+    night_pool = "levelup" "night_pool",
     banish = "levelup" "banish",
     reroll = "levelup" "reroll",
     favor = "levelup" "favor",
@@ -228,10 +229,14 @@ fn number(n: usize, section: &str, key: &str, value: &str) -> Result<f32, String
             | ("driver", "every")
             | ("levelup", "held_weight" | "favor_weight")
     );
-    let ok = |v: &f32| v.is_finite() && if above { *v > 0.0 } else { *v >= 0.0 };
+    let whole = (section, key) == ("levelup", "night_pool");
+    let ok = |v: &f32| {
+        v.is_finite() && if above { *v > 0.0 } else { *v >= 0.0 } && (!whole || v.fract() == 0.0)
+    };
     value.parse::<f32>().ok().filter(ok).ok_or_else(|| {
         format!(
-            "{n}: {key} is a number from {}",
+            "{n}: {key} is a {}number from {}",
+            if whole { "whole " } else { "" },
             if above { "above 0" } else { "0 up" }
         )
     })
@@ -526,6 +531,12 @@ mod tests {
                 .contains("above 0")
         );
         assert!(parse("[levelup]\nbanish 0\nreroll 0\nfavor 0", Some(&base)).is_ok());
+        assert!(parse("[levelup]\nnight_pool 11", Some(&base)).is_ok());
+        assert!(
+            parse("[levelup]\nnight_pool 10.5", Some(&base))
+                .unwrap_err()
+                .contains("whole number")
+        );
         assert!(
             parse("[levelup]\nfavor_weight 0", Some(&base))
                 .unwrap_err()

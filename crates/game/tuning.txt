@@ -42,6 +42,7 @@ per_player 0.8  # each player past the first adds this share of the rate and the
 
 [levelup]
 held_weight 1   # a card for a powerup the player holds is this many times as likely as one for a new powerup
+night_pool 0    # each night deals from this many powerups, the starting kit and a seeded draw of the rest unlocked; 0 is all
 banish 2        # cards a run can banish: gone for the rest of the run, its place dealt again
 reroll 2        # times a run can deal all three cards again
 favor 1         # cards a run can favor: taken, and this many times as likely for the rest of the run...

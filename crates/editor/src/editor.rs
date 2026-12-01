@@ -7593,6 +7593,7 @@ mod tests {
                 keys,
                 [
                     "held_weight",
+                    "night_pool",
                     "banish",
                     "reroll",
                     "favor",
