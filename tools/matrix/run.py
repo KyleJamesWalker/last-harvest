@@ -17,9 +17,9 @@ The pressure tiers lay tools/matrix/pressure over the game's data, which needs t
 A finished tier's CSV is kept and skipped on the next run; delete it to run that tier again.
 
 --player sets how the scripted player plays every tier, as comma-separated words: a walk (circle, eight, avoid, corner), a
-pick (none, random, held, first:a+b), nothrow for no grenades and locked for a new player's unlocks. Its tiers go
-in a folder of their own under DIR, named for the words, such as target/matrix/avoid-held. The eight tier keeps its
-figure eight.
+pick (none, random, held, first:a+b), nothrow for no grenades, locked for a new player's unlocks and mortal to end each
+night at the first fall. Its tiers go in a folder of their own under DIR, named for the words, such as
+target/matrix/avoid-held. The eight tier keeps its figure eight.
 """
 import argparse
 import json
@@ -82,8 +82,10 @@ def player_flags(words):
             flags += ["--no-throw"]
         elif w == "locked":
             flags += ["--locked"]
+        elif w == "mortal":
+            flags += ["--mortal"]
         else:
-            sys.exit(f"--player: {w} is not a walk, a pick, nothrow or locked")
+            sys.exit(f"--player: {w} is not a walk, a pick, nothrow, locked or mortal")
     return flags
 
 
@@ -112,7 +114,7 @@ def main():
     player = player_flags(a.player)
     if player:
         a.out = a.out / a.player.replace(",", "-").replace(":", "_").replace("+", "_")
-    subprocess.run(["cargo", "build", "-q", "--release", "-p", "last-harvest", "--bin", "last-harvest-sandbox", "-p", "last-harvest-pack"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "-q", "--release", "-p", "last-harvest", "--bin", "last-harvest-sandbox", "-p", "last-harvest-pack", "--bin", "last-harvest-pack"], cwd=ROOT, check=True)
     meta = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT, check=True, capture_output=True, text=True)
     bin_dir = Path(json.loads(meta.stdout)["target_directory"]) / "release"
     sandbox = bin_dir / "last-harvest-sandbox"
