@@ -98,10 +98,17 @@ pub struct Pacer {
 }
 
 impl Pacer {
-    /// How long to wait at `now` before starting the next frame.
+    /// How long to wait at `now` before starting the next frame; under a millisecond is due, as Android's
+    /// looper sleeps in whole milliseconds and the rest would spin.
     pub fn wait(&self, now: Instant) -> Duration {
-        self.next
-            .map_or(Duration::ZERO, |n| n.saturating_duration_since(now))
+        let left = self
+            .next
+            .map_or(Duration::ZERO, |n| n.saturating_duration_since(now));
+        if left < Duration::from_millis(1) {
+            Duration::ZERO
+        } else {
+            left
+        }
     }
 
     /// Marks a frame started at `now`, under a cap of `fps`.
@@ -250,6 +257,14 @@ mod tests {
         assert_eq!(p.wait(t0), period);
         p.frame(t0 + period + ms(3.0), 30);
         assert_eq!(p.wait(t0 + period + ms(3.0)), period - ms(3.0));
+        let beat = t0 + period * 2;
+        assert_eq!(
+            p.wait(beat - ms(0.5)),
+            Duration::ZERO,
+            "under a millisecond is due"
+        );
+        p.frame(beat - ms(0.5), 30);
+        assert_eq!(p.wait(beat), period, "an early start keeps the beat");
         let stalled = t0 + Duration::from_secs(2);
         p.frame(stalled, 30);
         assert_eq!(p.wait(stalled), period);
