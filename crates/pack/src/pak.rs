@@ -229,7 +229,7 @@ impl Pak {
             };
             Some((file, e))
         };
-        [
+        let mut problems: Vec<(&'static str, String)> = [
             PROPS_TABLE,
             POWERUPS,
             ENEMIES,
@@ -240,7 +240,20 @@ impl Pak {
         ]
         .into_iter()
         .filter_map(check)
-        .collect()
+        .collect();
+        let refused = |file| problems.iter().any(|(f, _)| *f == file);
+        if !refused(POWERUPS)
+            && let Some(Ok(powerups)) = self.get(POWERUPS).map(std::str::from_utf8)
+        {
+            let effects = match self.get(EFFECTS).map(std::str::from_utf8) {
+                Some(Ok(text)) if !refused(EFFECTS) => text,
+                _ => last_harvest_game::built_in_table(EFFECTS).unwrap_or_default(),
+            };
+            if let Err(e) = last_harvest_game::check_effect_names(powerups, effects) {
+                problems.push((POWERUPS, e));
+            }
+        }
+        problems
     }
 
     /// Every file's path, sorted.
@@ -476,6 +489,27 @@ mod tests {
                 .unwrap_err()
                 .contains("UTF-8")
         );
+        let powerups = include_str!("../../game/powerups.txt");
+        let typo = powerups.replacen("bullet    pistol_shot", "bullet    pistol_shoot", 1);
+        let line = 1 + typo
+            .lines()
+            .position(|l| l.contains("pistol_shoot"))
+            .unwrap();
+        assert_eq!(
+            check(&[(POWERUPS, typo.as_bytes())]),
+            Err(format!(
+                "powerups.txt:{line}: bullet pistol_shoot: no [pistol_shoot] in effects.txt"
+            ))
+        );
+        let effects = format!(
+            "{}\n[pistol_shoot]\nart BULLET",
+            include_str!("../../game/effects.txt")
+        );
+        assert!(
+            check(&[(POWERUPS, typo.as_bytes()), (EFFECTS, effects.as_bytes())]).is_ok(),
+            "a mod's bullet may fly as its own effects.txt's section"
+        );
+        assert!(check(&[(POWERUPS, powerups.as_bytes())]).is_ok());
     }
 
     #[test]
