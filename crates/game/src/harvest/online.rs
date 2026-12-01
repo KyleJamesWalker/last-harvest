@@ -573,6 +573,13 @@ impl Extract {
                     .chain(pl.kit.passives.iter().copied())
                     .map(|(d, l)| (d.min(255) as u8, l.min(255) as u8))
                     .collect(),
+                crows: pl
+                    .kit
+                    .weapons
+                    .iter()
+                    .filter(|a| a.does() == super::powerups::Does::Crows && a.def <= 255)
+                    .map(|a| (a.def as u8, q_angle(a.phase)))
+                    .collect(),
             })
             .collect();
         let mut zombies = Vec::with_capacity(h.zombies.len() + h.burrowed.len());
@@ -1377,6 +1384,73 @@ mod tests {
                 .iter()
                 .any(|t| t.1.kind == T_MONEY && t.1.data[..2] == [9, 5]),
             "its XP and its hearts"
+        );
+    }
+
+    #[test]
+    fn a_client_draws_every_players_crows_circling_where_the_host_has_them() {
+        use super::super::powerups::Does;
+        use std::f32::consts::PI;
+        let crows = book().index("crows").unwrap();
+        let mut h = Harvest::calm(3).with_players(2);
+        for (pl, level) in h.players.iter_mut().zip([3, 8]) {
+            pl.kit = Kit::forced(&[(crows, level)], h.difficulty.tier());
+        }
+        let phase = |kit: &Kit| {
+            kit.weapons
+                .iter()
+                .find(|a| a.does() == Does::Crows)
+                .unwrap()
+                .phase
+        };
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let (mut sounds, mut host_phases, mut tick, mut drawn) =
+            (Vec::new(), HashMap::new(), 1000u32, Vec::new());
+        for k in 0..40 {
+            for _ in 0..SEND_EVERY {
+                h.update(&crate::Input::default(), STEP, &mut sounds);
+                tick += 1;
+                host_phases.insert(tick, [phase(&h.players[0].kit), phase(&h.players[1].kit)]);
+            }
+            for p in host.snapshot(extract.world(&h, tick, &[0, 0])) {
+                if let Some(part) = link.receive(&p) {
+                    mirror.apply(&part);
+                }
+            }
+            let (s, e) = link.ack();
+            host.ack(s, e);
+            mirror.advance(SEND_EVERY as f32 / TICK_HZ as f32);
+            client.client_frame(&mirror, SEND_EVERY as f32 / TICK_HZ as f32, &mut sounds);
+            if k < 10 {
+                continue;
+            }
+            let at = mirror.render_tick().round() as u32;
+            for (seat, shown) in [(1, 0), (0, 1)] {
+                let want = host_phases[&at][seat];
+                let got = phase(&client.players[shown].kit);
+                let off = (got - want + PI).rem_euclid(TAU) - PI;
+                assert!(
+                    off.abs() < 0.07,
+                    "snapshot {k}, seat {seat}: drawn at {got}, the host had {want}"
+                );
+            }
+            let now = client.crows();
+            assert_eq!(now.len(), 2 + 5, "level 3's 2 crows and level 8's 5");
+            drawn.push(now);
+        }
+        assert!(
+            drawn.windows(2).all(|w| w[0]
+                .iter()
+                .zip(&w[1])
+                .all(|(a, b)| len(sub(a.0, b.0)) > 1.0)),
+            "every crow circles"
         );
     }
 

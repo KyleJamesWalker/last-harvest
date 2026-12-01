@@ -350,6 +350,19 @@ impl Harvest {
                 pl.kit = pl.kit.rebuilt(&build, difficulty.tier());
                 c.kits[i] = ps.kit.clone();
             }
+            for a in pl
+                .kit
+                .weapons
+                .iter_mut()
+                .filter(|a| a.does() == powerups::Does::Crows)
+            {
+                if let Some(phase) = u8::try_from(a.def)
+                    .ok()
+                    .and_then(|d| mirror.crow_phase(seat, d))
+                {
+                    a.phase = phase;
+                }
+            }
             pl.hp = ps.hp as f32 / 4.0;
             if i < self.views && pl.hp < c.hp[i] - 0.5 && pl.down.is_none() {
                 self.ouch(i, 0.25);
