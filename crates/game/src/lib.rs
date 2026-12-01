@@ -44,6 +44,7 @@ pub use art::Stand;
 pub use controls::Controls;
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
+pub use harvest::SPRITE_MAX_FRAME;
 pub use harvest::achievements;
 pub use harvest::online;
 pub use harvest::powerup_id;
