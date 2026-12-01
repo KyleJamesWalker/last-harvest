@@ -288,7 +288,7 @@ fn yes_no(word: &str) -> Option<bool> {
     }
 }
 
-fn parse_stand(text: &str) -> Option<Stand> {
+pub(super) fn parse_stand(text: &str) -> Option<Stand> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let size = || {
         words

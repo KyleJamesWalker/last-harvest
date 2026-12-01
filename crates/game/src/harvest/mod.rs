@@ -13,6 +13,7 @@ mod leader;
 mod local;
 mod map;
 pub mod online;
+mod overrides;
 mod photo;
 mod player;
 mod players;
