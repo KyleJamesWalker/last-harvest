@@ -205,6 +205,8 @@ pub struct Mirror {
     things_tick: u32,
     pets: BTreeMap<(u8, u16, u8), PetTrack>,
     pets_tick: u32,
+    /// Each seat's crow weapons by card: the host's tick and how far round the birds were.
+    crows: BTreeMap<(usize, u8), VecDeque<(u32, u16)>>,
     live: Vec<Live>,
     /// Paused for the level-up cards, as the host is.
     pub paused: bool,
@@ -287,6 +289,26 @@ impl Mirror {
             self.players_tick = tick;
             self.players = part.players.clone();
             self.run = part.run.clone();
+            self.crows.retain(|&(seat, d), _| {
+                part.players
+                    .get(seat)
+                    .is_some_and(|p| p.crows.iter().any(|c| c.0 == d))
+            });
+        }
+        for (seat, p) in part.players.iter().enumerate() {
+            for &(d, phase) in &p.crows {
+                if !self.crows.contains_key(&(seat, d)) && tick < self.players_tick {
+                    continue;
+                }
+                let s = self.crows.entry((seat, d)).or_default();
+                let at = s.partition_point(|x| x.0 < tick);
+                if s.get(at).is_none_or(|x| x.0 != tick) {
+                    s.insert(at, (tick, phase));
+                }
+                while s.len() > SAMPLES {
+                    s.pop_front();
+                }
+            }
         }
         for (seat, p) in part.players.iter().enumerate() {
             let pos = unq_pos(p.pos);
@@ -463,6 +485,22 @@ impl Mirror {
             return Some((o.pos, o.yaw));
         }
         self.others.get(&seat).map(|o| (o.track.shown, o.yaw))
+    }
+
+    /// How far round seat `seat`'s crows of card `def` are drawn now, in radians, eased between snapshots.
+    pub fn crow_phase(&self, seat: usize, def: u8) -> Option<f32> {
+        let s = self.crows.get(&(seat, def))?;
+        let at = self.render_tick();
+        let i = s.partition_point(|x| (x.0 as f64) <= at);
+        let (tick, phase) = *s.get(i.saturating_sub(1))?;
+        let turned = match s.get(i).filter(|_| i > 0) {
+            Some(&(t2, next)) => {
+                next.wrapping_sub(phase) as i16 as f32
+                    * ((at - tick as f64) / (t2 - tick).max(1) as f64) as f32
+            }
+            None => 0.0,
+        };
+        Some((unq_angle(phase) + turned / 65536.0 * TAU).rem_euclid(TAU))
     }
 
     pub fn player_state(&self, seat: usize) -> Option<&PlayerState> {

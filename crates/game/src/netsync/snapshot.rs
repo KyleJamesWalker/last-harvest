@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use super::events::Event;
 use super::wire::{Reader, Writer};
 
-pub const VERSION: u8 = 9;
+pub const VERSION: u8 = 10;
 pub const TICK_HZ: u32 = 60;
 /// Host ticks between snapshots: 20 a second.
 pub const SEND_EVERY: u32 = 3;
@@ -75,6 +75,8 @@ pub struct PlayerState {
     pub lead: u32,
     /// With `P_LEADING`, the leader's health left, in 1/255.
     pub lead_hp: u8,
+    /// Each crow weapon's place in the powerup book and how far round its birds are, in 1/65536 turn.
+    pub crows: Vec<(u8, u16)>,
 }
 
 impl PlayerState {
@@ -99,6 +101,11 @@ impl PlayerState {
             w.var(self.lead);
             w.u8(self.lead_hp);
         }
+        w.u8(self.crows.len() as u8);
+        for &(d, phase) in &self.crows {
+            w.u8(d);
+            w.u16(phase);
+        }
     }
 
     fn read(r: &mut Reader) -> Option<Self> {
@@ -116,12 +123,16 @@ impl PlayerState {
             kit: Vec::new(),
             lead: 0,
             lead_hp: 0,
+            crows: Vec::new(),
         };
         for _ in 0..r.u8()? {
             p.kit.push((r.u8()?, r.u8()?));
         }
         if p.flags & (P_LEADING | P_PICKING) != 0 {
             (p.lead, p.lead_hp) = (r.var()?, r.u8()?);
+        }
+        for _ in 0..r.u8()? {
+            p.crows.push((r.u8()?, r.u16()?));
         }
         Some(p)
     }
