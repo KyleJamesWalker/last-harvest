@@ -2576,6 +2576,41 @@ mod tests {
     }
 
     #[test]
+    fn paused_taps_on_back_and_step_step_a_replay_and_photo_mode_opens_there() {
+        let mut game = watching(recorded_night(300));
+        hold_for(&mut game, Buttons::NONE, 100);
+        let tap = |game: &mut Game, i: f32| {
+            let x = (SCREEN_W - 972.0) / 2.0 + i * 164.0 + 76.0;
+            game.update(
+                &Input {
+                    touch: Some([x, 90.0]),
+                    touch_started: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            )
+        };
+        tap(&mut game, 2.0);
+        let at = watched(&game).at();
+        tap(&mut game, 3.0);
+        assert_eq!(watched(&game).at().0, at.0 + 1, "Step steps a tick");
+        tap(&mut game, 1.0);
+        tap(&mut game, 1.0);
+        assert_eq!(watched(&game).at().0, at.0 - 1, "Back steps back");
+        assert!(watched(&game).paused());
+        let stepped = watched(&game).at();
+        press(&mut game, Buttons::X);
+        assert!(game.in_photo());
+        press(&mut game, Buttons::B);
+        assert!(!game.in_photo());
+        assert_eq!(
+            watched(&game).at(),
+            stepped,
+            "photo mode leaves the stepped tick as it was"
+        );
+    }
+
+    #[test]
     fn paused_left_and_right_step_a_replay_a_tick_back_and_forth() {
         let mut game = watching(recorded_night(300));
         hold_for(&mut game, Buttons::NONE, 100);
