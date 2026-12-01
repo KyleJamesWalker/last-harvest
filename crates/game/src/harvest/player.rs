@@ -19,6 +19,7 @@ pub(super) const ME: PlayerId = 0;
 /// The most players a run takes.
 pub const MAX_PLAYERS: usize = 4;
 
+#[derive(Clone)]
 pub(super) struct Player {
     pub pos: [f32; 2],
     pub hp: f32,

@@ -508,6 +508,7 @@ impl Zombie {
 }
 
 /// A zombie about to break out of the ground.
+#[derive(Clone)]
 struct Tell {
     kind: Kind,
     pos: [f32; 2],
@@ -519,6 +520,7 @@ struct Tell {
 }
 
 /// A crow pecking at the fields until something startles it.
+#[derive(Clone)]
 struct Bird {
     pos: [f32; 2],
     z: f32,
@@ -567,6 +569,7 @@ impl Flow {
 }
 
 /// A ranged zombie's spit, flying straight at where the player stood.
+#[derive(Clone)]
 struct Spit {
     kind: Kind,
     pos: [f32; 2],
@@ -586,6 +589,7 @@ impl Spit {
     }
 }
 
+#[derive(Clone)]
 struct Bullet {
     pos: [f32; 2],
     vel: [f32; 2],
@@ -728,6 +732,7 @@ enum DropKind {
     Chest,
 }
 
+#[derive(Clone)]
 struct Drop {
     kind: DropKind,
     pos: [f32; 2],
@@ -795,6 +800,7 @@ enum Thrown {
 }
 
 /// A grenade or the like in the air from `from` to `to`, `t` seconds after the throw.
+#[derive(Clone)]
 struct Grenade {
     from: [f32; 2],
     to: [f32; 2],
@@ -833,6 +839,7 @@ impl Grenade {
 /// How much brighter a prop draws while it flashes from a hit.
 const PROP_FLASH: f32 = 3.0;
 
+#[derive(Clone)]
 struct Barrel {
     /// Top-left in world pixels; the barrel fills one cell.
     pos: [f32; 2],
@@ -947,6 +954,7 @@ fn player_pose(h: &Harvest, p: PlayerId, facing: Facing) -> (Art, f32) {
 }
 
 /// A short animation in world space.
+#[derive(Clone)]
 struct Fx {
     frames: &'static [Art],
     fps: f32,
@@ -1025,6 +1033,7 @@ pub struct Flow {
     pub capture: bool,
 }
 
+#[derive(Clone)]
 pub struct Harvest {
     rng: Rng,
     map: Map,

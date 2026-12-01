@@ -107,6 +107,7 @@ impl Setting {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Photo {
     /// The player's heading, which the camera turns back to on leaving.
     heading: f32,
