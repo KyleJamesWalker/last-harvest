@@ -389,6 +389,42 @@ pub fn check_own_table(file: &str, text: &str) -> Result<(), String> {
     }
 }
 
+/// Checks that every effects.txt section powerups.txt's `effect`, `bullet` and `patch` lines name is in `effects`,
+/// the effects.txt read beside it. Errors name powerups.txt's line. Reads none of the game's data.
+pub fn check_effect_names(powerups: &str, effects: &str) -> Result<(), String> {
+    let (_, extra) = effects::parse(effects).map_err(|e| format!("effects.txt:{e}"))?;
+    for (i, line) in powerups.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let (key, name) = line
+            .split_once(char::is_whitespace)
+            .map_or((line, ""), |(k, v)| (k, v.trim()));
+        if matches!(key, "effect" | "bullet" | "patch")
+            && !effects::NAMES.contains(&name)
+            && !extra.iter().any(|(k, _)| k == name)
+        {
+            return Err(format!(
+                "powerups.txt:{}: {key} {name}: no [{name}] in effects.txt",
+                i + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `check_effect_names` for `text` as `file`, with `other` giving the table it's read beside: a powerups.txt's
+/// effects.txt, or an effects.txt's powerups.txt.
+pub fn check_effect_names_beside(
+    file: &str,
+    text: &str,
+    other: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    match file {
+        "powerups.txt" => other("effects.txt").map_or(Ok(()), |e| check_effect_names(text, &e)),
+        "effects.txt" => other("powerups.txt").map_or(Ok(()), |p| check_effect_names(&p, text)),
+        _ => Ok(()),
+    }
+}
+
 /// How heavy the zombie kind a `Sfx::Kill` names is, which divides its knockback; 1 for a kind that's gone.
 pub fn kill_weight(kind: u8) -> f32 {
     roster().enemies.get(kind as usize).map_or(1.0, |e| e.mass)
@@ -5442,12 +5478,59 @@ mod tests {
     }
 
     #[test]
+    fn an_editor_saves_neither_side_of_a_bullet_with_no_effect() {
+        let own = |f: &str| built_in_table(f).map(str::to_string);
+        let typo = built_in_table("powerups.txt").unwrap().replacen(
+            "bullet    pistol_shot",
+            "bullet    pistol_shoot",
+            1,
+        );
+        assert!(check_effect_names_beside("powerups.txt", &typo, own).is_err());
+        let gone =
+            built_in_table("effects.txt")
+                .unwrap()
+                .replacen("[pistol_shot]", "[pistol_shoot]", 1);
+        assert!(
+            check_effect_names_beside("effects.txt", &gone, own)
+                .unwrap_err()
+                .contains("bullet pistol_shot")
+        );
+        let added = format!("{gone}\n[pistol_shot]\nart BULLET");
+        assert_eq!(
+            check_effect_names_beside("effects.txt", &added, own),
+            Ok(())
+        );
+        assert_eq!(check_effect_names_beside("enemies.txt", "", own), Ok(()));
+    }
+
+    #[test]
     fn the_games_own_data_must_be_whole_and_name_its_sprites() {
         for file in TABLES {
             assert_eq!(
                 check_own_table(file, built_in_table(file).unwrap()),
                 Ok(()),
                 "{file}"
+            );
+        }
+        let (powerups, effects) = (
+            built_in_table("powerups.txt").unwrap(),
+            built_in_table("effects.txt").unwrap(),
+        );
+        assert_eq!(check_effect_names(powerups, effects), Ok(()));
+        for (from, to) in [
+            ("bullet    pistol_shot", "bullet    pistol_shoot"),
+            ("effect    muzzle_varmint", "effect    muzzle_varmit"),
+            ("patch     wire_patch", "patch     wire_pach"),
+        ] {
+            let typo = powerups.replacen(from, to, 1);
+            let line = 1 + typo.lines().position(|l| l.trim() == to).unwrap();
+            let (key, name) = to.split_once(' ').unwrap();
+            assert_eq!(
+                check_effect_names(&typo, effects),
+                Err(format!(
+                    "powerups.txt:{line}: {key} {}: no [{0}] in effects.txt",
+                    name.trim()
+                ))
             );
         }
         assert!(

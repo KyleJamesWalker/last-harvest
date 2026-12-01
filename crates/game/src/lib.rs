@@ -58,10 +58,10 @@ pub use harvest::{
 };
 pub use harvest::{
     CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource,
-    PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_map,
-    check_map_on_any_farm, check_own_table, check_table, default_prop_depth, farm_file, farm_ids,
-    farm_of_file, map_ground, map_props, parse_props, set_farm, set_map_ground, table_kind,
-    use_farm, use_farm_text, valid_farm_id, valid_map_id,
+    PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_effect_names,
+    check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_table,
+    default_prop_depth, farm_file, farm_ids, farm_of_file, map_ground, map_props, parse_props,
+    set_farm, set_map_ground, table_kind, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 pub use harvest::{
     DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups, unlock_conditions,
