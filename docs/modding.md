@@ -131,6 +131,7 @@ A mod pack is a `.pak` file: a ZIP in the same layout as `game_data.pak`. The ga
 - a card in `enemies/` or `players/`
 - a prop in `props/` or a map in `maps/`
 - a [data file](#data-files), or a [farm](#a-players-own-farm) in `farms/`
+- a file of a [change to the game's own sprite](#the-games-own-sprites) in `sprites/<NAME>/`
 
 A card in `data/enemies/` or `data/players/` replaces a pack's card with the same file name. A pack with an atlas works only with the game version it came from. The game leaves out a pack that would break it, and Stats counts the cards and packs that loaded.
 
@@ -144,6 +145,24 @@ format = 1
 ```
 
 For a card with its own death sound as a separate file, put `enemies/ghoul.enemy.png` and `sounds/kill-ghoul.ogg` in a folder and run the packer's `mod` command.
+
+## The game's own sprites
+
+A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite editor](sprite-editor.md) and the game's `art.txt` name it, such as `CAR_H`. The folder holds any of these, and each one left out keeps the game's:
+
+| File | Changes |
+|---|---|
+| `0.png`, `1.png` and so on | The frames, with none missing. Give as many as the game's sprite has, or a number that goes into it: frame N then repeats every that many frames. A frame is 1 to 256 pixels a side, at the game's sprite's [detail](#detail). |
+| `stand.txt` | How it stands in 3D: `prop N`, `fold N`, `slab N`, `slab N float N`, `figure`, `figure float N` or `ground`. See [stands](sprite-editor.md#stands). |
+| `clear.txt` | The colors the 3D view leaves out, as [No 3D](sprite-editor.md#no-3d) sets them: one hex color a line, such as `#5A6E3C`. An empty file leaves out none. |
+
+- New frames keep the game's other colors out of 3D unless `clear.txt` says otherwise.
+- A sprite that carves or turns keeps its frames' size unless `stand.txt` gives it another stand, since its views are drawn to that size.
+- Sprites that share an identical frame in the game share its change.
+- Packs layer file by file, so a later pack's `stand.txt` replaces an earlier pack's and leaves its frames.
+- The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, and the title screen says why.
+
+The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames once anything is drawn, the stand when it differs from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
 
 ## Sounds
 
