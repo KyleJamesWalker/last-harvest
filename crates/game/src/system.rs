@@ -48,10 +48,10 @@ const TEXT: [f32; 4] = [1.0, 1.0, 1.0, 0.95];
 const WARN: [f32; 4] = [1.0, 0.45, 0.35, 1.0];
 const SIZE: f32 = 22.0;
 
-/// FPS, frame times and temperatures in the top-right corner.
-pub fn draw_perf(c: &mut Canvas, s: &System, top: f32) {
+/// FPS, frame times and temperatures in the top-right corner, warning below `target` frames a second.
+pub fn draw_perf(c: &mut Canvas, s: &System, top: f32, target: u32) {
     let temp = |t: Option<f32>| t.map_or("--".to_string(), |t| format!("{t:.0} C"));
-    let slow = s.fps < 55.0 || s.worst_ms > 20.0;
+    let slow = is_slow(s, target);
     let lines = [
         (
             format!(
@@ -85,6 +85,11 @@ pub fn draw_perf(c: &mut Canvas, s: &System, top: f32) {
     }
 }
 
+fn is_slow(s: &System, target: u32) -> bool {
+    let target = target.max(1) as f32;
+    s.fps < target - 5.0 || s.worst_ms > 1000.0 / target + 3.4
+}
+
 /// Battery level in the top-right corner of a screen.
 pub fn draw_battery(c: &mut Canvas, s: &System, y: f32) {
     let Some(b) = s.battery else { return };
@@ -99,4 +104,22 @@ pub fn draw_battery(c: &mut Canvas, s: &System, y: f32) {
         format!("{}%", b.percent)
     };
     c.label(text, SCREEN_W - 16.0, y, SIZE, color, Align::Right);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_steady_frame_rate_at_its_cap_is_not_slow() {
+        let at = |fps: f32, worst_ms: f32| System {
+            fps,
+            worst_ms,
+            ..System::default()
+        };
+        assert!(!is_slow(&at(60.0, 17.0), 60));
+        assert!(is_slow(&at(30.0, 34.0), 60));
+        assert!(!is_slow(&at(30.0, 34.0), 30));
+        assert!(is_slow(&at(30.0, 45.0), 30));
+    }
 }

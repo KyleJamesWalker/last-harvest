@@ -1407,7 +1407,12 @@ impl Game {
             } else {
                 8.0
             };
-            system::draw_perf(&mut f.top, &self.system, top);
+            let target = if self.frame_caps {
+                self.save.frame_cap.fps()
+            } else {
+                60
+            };
+            system::draw_perf(&mut f.top, &self.system, top, target);
         } else if matches!(self.state, State::Title) {
             system::draw_battery(&mut f.top, &self.system, 16.0);
         }
