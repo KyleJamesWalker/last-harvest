@@ -49,8 +49,6 @@ pub enum Does {
     Gas,
     Holster,
     Scarecrow,
-    Molotov,
-    Flare,
     /// Smashes the ground ahead, cracking it in a line.
     Maul,
     /// Flies out to a crowd and sprays it with bursts.
@@ -72,8 +70,10 @@ pub enum Does {
 pub enum Lands {
     /// Blows up, as a grenade does.
     Blast,
-    /// A pool of fire.
+    /// A fire.
     Fire,
+    /// A ring of fires that burns as one pool, with a flash and a soft boom.
+    Pool,
     /// A flare that burns what stands in it.
     Flare,
     /// Tacks that hurt and slow.
@@ -123,7 +123,7 @@ pub enum Pattern {
 }
 
 /// Every weapon behaviour by the name `does` gives it.
-const DOES: [(&str, Does); 24] = [
+const DOES: [(&str, Does); 22] = [
     ("pistol", Does::Pistol),
     ("shotgun", Does::Shotgun),
     ("rifle", Does::Rifle),
@@ -139,8 +139,6 @@ const DOES: [(&str, Does); 24] = [
     ("gas", Does::Gas),
     ("holster", Does::Holster),
     ("scarecrow", Does::Scarecrow),
-    ("molotov", Does::Molotov),
-    ("flare", Does::Flare),
     ("maul", Does::Maul),
     ("drone", Does::Drone),
     ("jumper_cables", Does::JumperCables),
@@ -150,14 +148,36 @@ const DOES: [(&str, Does); 24] = [
     ("sprayer", Does::Sprayer),
 ];
 
+/// Names `does` also takes for a lob, with the `lands` and `bullet` each defaults to.
+const LOBS: [(&str, Lands, &str); 2] = [
+    ("molotov", Lands::Pool, "molotov"),
+    ("flare", Lands::Flare, "flare"),
+];
+
 impl Does {
     fn from_key(key: &str) -> Option<Does> {
-        DOES.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+        DOES.iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, d)| *d)
+            .or_else(|| LOBS.iter().any(|(k, ..)| *k == key).then_some(Does::Lob))
     }
 }
 
+/// What lobbed weapons can land as, by the names `lands` gives them.
+pub fn weapon_lands() -> [&'static str; 5] {
+    LANDS.map(|(k, _)| k)
+}
+
+const LANDS: [(&str, Lands); 5] = [
+    ("blast", Lands::Blast),
+    ("fire", Lands::Fire),
+    ("pool", Lands::Pool),
+    ("flare", Lands::Flare),
+    ("tacks", Lands::Tacks),
+];
+
 /// The names a weapon's `does` can give, in the file's order.
-pub fn weapon_behaviours() -> [&'static str; 24] {
+pub fn weapon_behaviours() -> [&'static str; 22] {
     DOES.map(|(k, _)| k)
 }
 
@@ -998,6 +1018,7 @@ pub fn parse(text: &str) -> Result<Book, String> {
     };
     let mut start: [Option<(usize, Vec<String>)>; 3] = Default::default();
     let mut icons: Vec<Option<String>> = Vec::new();
+    let (mut does_said, mut lands_set): (Vec<Option<String>>, Vec<bool>) = Default::default();
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         let line = raw.split('#').next().unwrap_or("").trim();
@@ -1047,6 +1068,8 @@ pub fn parse(text: &str) -> Result<Book, String> {
                 stats: Vec::new(),
             });
             icons.push(None);
+            does_said.push(None);
+            lands_set.push(false);
             continue;
         }
         let (key, rest) = line
@@ -1198,13 +1221,8 @@ pub fn parse(text: &str) -> Result<Book, String> {
             }
             "charge" => def.charge = rest.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| format!("{n}: charge is pixels, 0 or more, not {rest:?}"))?,
             "lands" => {
-                def.lands = match rest {
-                    "blast" => Lands::Blast,
-                    "fire" => Lands::Fire,
-                    "flare" => Lands::Flare,
-                    "tacks" => Lands::Tacks,
-                    _ => return Err(format!("{n}: lands is blast, fire, flare or tacks, not {rest:?}")),
-                }
+                def.lands = LANDS.iter().find(|(k, _)| *k == rest).map(|(_, l)| *l).ok_or_else(|| format!("{n}: lands is blast, fire, pool, flare or tacks, not {rest:?}"))?;
+                lands_set[icons.len() - 1] = true;
             }
             "pattern" => {
                 def.pattern = match rest {
@@ -1228,7 +1246,10 @@ pub fn parse(text: &str) -> Result<Book, String> {
                 let [r, g, b, range, life] = v[..] else { return Err(format!("{n}: flash takes red, green and blue, reach and seconds, such as 1.2 0.85 0.4 3.5 0.07")) };
                 def.feel.flash = Some(([r, g, b], range, life));
             }
-            "does" => def.does = Some(Does::from_key(rest).ok_or_else(|| format!("{n}: no weapon behaviour called {rest:?}"))?),
+            "does" => {
+                def.does = Some(Does::from_key(rest).ok_or_else(|| format!("{n}: no weapon behaviour called {rest:?}"))?);
+                does_said[icons.len() - 1] = Some(rest.to_string());
+            }
             "unlock" => def.unlock = Unlock::parse(key, rest).map_err(|e| format!("{n}: {e}"))?,
             _ => {
                 let stat = Stat::ALL.iter().copied().find(|s| s.key() == key).ok_or_else(|| format!("{n}: no stat called {key:?}"))?;
@@ -1283,7 +1304,13 @@ pub fn parse(text: &str) -> Result<Book, String> {
     if book.defs.len() > 64 {
         return Err(" more than 64 powerups; the save keeps found ones as 64 bits".into());
     }
-    for (def, icon) in book.defs.iter_mut().zip(icons) {
+    for (((def, icon), said), lands_set) in book
+        .defs
+        .iter_mut()
+        .zip(icons)
+        .zip(does_said)
+        .zip(lands_set)
+    {
         let icon = icon.unwrap_or_else(|| format!("ICON_{}", def.id.to_ascii_uppercase()));
         def.icon = sprite(&icon).ok_or_else(|| {
             format!(
@@ -1327,6 +1354,13 @@ pub fn parse(text: &str) -> Result<Book, String> {
                         format!(" [{}] needs `does` to say which weapon it fires", def.id)
                     })?,
             );
+            let said = said.as_deref().unwrap_or(&def.id);
+            if let Some(&(_, lands, bullet)) = LOBS.iter().find(|(k, ..)| *k == said) {
+                if !lands_set {
+                    def.lands = lands;
+                }
+                def.bullet.get_or_insert_with(|| bullet.to_string());
+            }
         }
     }
     if !book.defs.iter().any(|d| d.kind == Kind::Filler) {
@@ -1538,6 +1572,30 @@ mod tests {
         assert_eq!(
             (lob.defs[0].does, lob.defs[0].lands),
             (Some(Does::Lob), Lands::Tacks)
+        );
+        let lands: Vec<Lands> = weapon_lands().iter().map(|l| parse(&format!("[g]\nkind weapon\ndoes lob\nlands {l}\nicon WHITE\n[cash]\nkind filler\nicon WHITE\n")).unwrap().defs[0].lands).collect();
+        assert_eq!(
+            lands,
+            [
+                Lands::Blast,
+                Lands::Fire,
+                Lands::Pool,
+                Lands::Flare,
+                Lands::Tacks
+            ]
+        );
+        let old = parse("[molotov]\nkind weapon\nicon WHITE\n[f]\nkind weapon\ndoes flare\nicon WHITE\n[t]\nkind weapon\ndoes molotov\nlands tacks\nbullet nail\nicon WHITE\n[cash]\nkind filler\nicon WHITE\n").unwrap();
+        assert_eq!(
+            old.defs[..3]
+                .iter()
+                .map(|d| (d.does, d.lands, d.bullet.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                (Some(Does::Lob), Lands::Pool, Some("molotov")),
+                (Some(Does::Lob), Lands::Flare, Some("flare")),
+                (Some(Does::Lob), Lands::Tacks, Some("nail")),
+            ],
+            "does molotov and does flare are lobs with their own defaults, and a section's lines win"
         );
         assert!(
             parse("[a]\nicon WHITE\nlands moon")

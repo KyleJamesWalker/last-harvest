@@ -615,8 +615,6 @@ impl Extract {
             let sub = match g.kind {
                 Thrown::Grenade => 0,
                 Thrown::Bomblet => 1,
-                Thrown::Molotov { .. } => 2,
-                Thrown::Flare { .. } => 3,
                 Thrown::Lob { def, .. } => 4 + def.min(250) as u8,
             };
             let to = q_pos(g.to);

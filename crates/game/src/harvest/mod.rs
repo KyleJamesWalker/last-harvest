@@ -71,8 +71,8 @@ pub use powerups::{
     DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids, found_ids,
     hidden_for as hidden_powerups, owners as powerup_owners, powerup_id, powerup_index,
     powerup_zones, sound_group, sound_groups, unlock_conditions, valid_sound_group, weapon_aims,
-    weapon_behaviours, weapon_levels, weapon_patterns, weapon_sound_names, weapon_stats,
-    weapon_targets,
+    weapon_behaviours, weapon_lands, weapon_levels, weapon_patterns, weapon_sound_names,
+    weapon_stats, weapon_targets,
 };
 use powerups::{Kind as Card, book};
 pub use props::{
@@ -784,16 +784,6 @@ enum Thrown {
     Grenade,
     /// A small one a grenade belt scatters.
     Bomblet,
-    Molotov {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
-    Flare {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
     /// A `does lob` weapon's throw, by its place in the powerup book.
     Lob {
         def: usize,
@@ -819,8 +809,6 @@ impl Grenade {
     fn art(&self) -> Art {
         match self.kind {
             Thrown::Grenade | Thrown::Bomblet => effects::effects().grenade.looping(self.t),
-            Thrown::Molotov { .. } => effects::effects().molotov.looping(self.t),
-            Thrown::Flare { .. } => effects::effects().flare.looping(self.t),
             Thrown::Lob { def, .. } => {
                 let named = powerups::book().defs[def]
                     .bullet

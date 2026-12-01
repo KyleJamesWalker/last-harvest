@@ -7651,6 +7651,47 @@ mod tests {
     }
 
     #[test]
+    fn the_weapon_page_steps_what_a_lob_lands_as_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding { "lands-mod" } else { "lands" });
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            e.switch_to("DATA_POWERUPS_MOLOTOV".into());
+            let lands = |e: &Editor| {
+                e.data
+                    .as_ref()
+                    .and_then(|d| {
+                        d.table
+                            .entries(&d.section)
+                            .into_iter()
+                            .find(|l| l.key == "lands")
+                    })
+                    .map(|l| l.value)
+            };
+            assert_eq!(lands(&e).as_deref(), Some("pool"), "modding {modding}");
+            let pick = weapons::pick("lands");
+            e.act(Action::WeaponPick(pick, 1), false);
+            assert_eq!(lands(&e).as_deref(), Some("flare"), "modding {modding}");
+            assert!(
+                e.buttons()
+                    .iter()
+                    .any(|b| b.action == Action::WeaponPick(pick, 1)),
+                "its tab shows"
+            );
+            buttons_fit(&e);
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "the game reads it");
+            e.act(Action::WeaponPick(pick, 0), false);
+            assert_eq!(lands(&e), None, "Own drops the line, for a blast");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
     fn the_weapon_page_steps_a_dogs_fetches_and_charge_in_both_editors() {
         for modding in [false, true] {
             let dir = tmp().join(if modding { "fetch-mod" } else { "fetch" });

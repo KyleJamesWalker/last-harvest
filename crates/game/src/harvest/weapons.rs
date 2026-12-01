@@ -943,8 +943,6 @@ impl Harvest {
             Does::Tacks => self.tacks(a),
             Does::Gas => self.gas(a),
             Does::Scarecrow => self.scarecrow(a),
-            Does::Molotov => self.lob_molotovs(a, sounds),
-            Does::Flare => self.lob_flare(a, sounds),
             Does::Gun => self.gun(a, sounds),
             Does::Blade => self.blade(a, sounds),
             Does::Lob => self.lob(a, sounds),
@@ -2632,32 +2630,6 @@ impl Harvest {
             .max_by_key(|p| near.iter().filter(|q| len(sub(**q, *p)) < 30.0).count())
     }
 
-    fn lob_molotovs(&mut self, a: Armed, sounds: &mut Vec<Sfx>) -> bool {
-        let range = self.stat(a, Stat::Range);
-        let mut thrown = false;
-        for _ in 0..self.stat(a, Stat::Count).max(1.0) as u32 {
-            let Some(to) = self.crowd(range) else { break };
-            let kind = Thrown::Molotov {
-                dps: self.stat(a, Stat::Damage),
-                radius: self.stat(a, Stat::Area),
-                life: self.stat(a, Stat::Duration),
-            };
-            self.thrown.push(Grenade {
-                from: self.actor().pos,
-                to,
-                t: 0.0,
-                kind,
-                by: Some(a.def),
-                owner: self.actor,
-            });
-            thrown = true;
-        }
-        if thrown {
-            sounds.push(Sfx::Throw);
-        }
-        thrown
-    }
-
     /// Throws a lob weapon's `count` at crowds within its range.
     fn lob(&mut self, a: Armed, sounds: &mut Vec<Sfx>) -> bool {
         let range = self.stat(a, Stat::Range);
@@ -2714,27 +2686,6 @@ impl Harvest {
         [from[0] + way[0] * safe, from[1] + way[1] * safe]
     }
 
-    fn lob_flare(&mut self, a: Armed, sounds: &mut Vec<Sfx>) -> bool {
-        let Some(to) = self.crowd(self.stat(a, Stat::Range)) else {
-            return false;
-        };
-        let kind = Thrown::Flare {
-            dps: self.stat(a, Stat::Damage),
-            radius: self.stat(a, Stat::Area),
-            life: self.stat(a, Stat::Duration),
-        };
-        self.thrown.push(Grenade {
-            from: self.actor().pos,
-            to,
-            t: 0.0,
-            kind,
-            by: Some(a.def),
-            owner: self.actor,
-        });
-        sounds.push(Sfx::Throw);
-        true
-    }
-
     /// What a thrown thing does where it lands.
     pub(super) fn land(&mut self, g: &Grenade, sounds: &mut Vec<Sfx>) {
         match g.kind {
@@ -2767,38 +2718,6 @@ impl Harvest {
                 crate::tuning::tuning().bomblet_damage,
                 sounds,
             ),
-            Thrown::Molotov { dps, radius, life } => {
-                // A pool is a ring of fires, so it reads as one in both views.
-                self.lay(Hazard::Fire, g.to, radius * 0.5, dps, life, 0.0);
-                let n = (radius / 6.0) as usize;
-                for k in 0..n {
-                    let at = polar(g.to, k as f32 / n as f32 * TAU, radius * 0.6);
-                    let life = life * self.juice.rng.range(0.8, 1.0);
-                    self.lay(Hazard::Fire, at, radius * 0.5, dps, life, 0.0);
-                }
-                self.juice.flash(g.to, 6.0, [1.8, 0.9, 0.3], 6.0, 0.3);
-                self.juice.burst(
-                    g.to,
-                    4.0,
-                    14,
-                    [0.0; 2],
-                    0.0,
-                    [30.0, 90.0],
-                    juice::ember(),
-                    1.4,
-                    0.5,
-                    1.0,
-                );
-                let (pan, gain) = self.place(g.to);
-                sounds.push(Sfx::Boom {
-                    pan,
-                    gain: gain / 2,
-                });
-            }
-            Thrown::Flare { dps, radius, life } => {
-                self.lay(Hazard::Flare, g.to, radius, dps, life, 0.0);
-                self.juice.ring(g.to, radius, 0.6, [1.0, 0.3, 0.2]);
-            }
             Thrown::Lob {
                 def,
                 damage,
@@ -2817,7 +2736,11 @@ impl Harvest {
                         sounds,
                     ),
                     Lands::Fire => self.lay(Hazard::Fire, g.to, radius, damage, life, 0.0),
-                    Lands::Flare => self.lay(Hazard::Flare, g.to, radius, damage, life, 0.0),
+                    Lands::Pool => self.pool(g.to, damage, radius, life, sounds),
+                    Lands::Flare => {
+                        self.lay(Hazard::Flare, g.to, radius, damage, life, 0.0);
+                        self.juice.ring(g.to, radius, 0.6, [1.0, 0.3, 0.2]);
+                    }
                     Lands::Tacks => self.lay(Hazard::Tacks, g.to, radius, damage, life, slow),
                 }
                 if let Some(s) = hit_sound(def) {
@@ -2837,6 +2760,35 @@ impl Harvest {
                 }
             }
         }
+    }
+
+    fn pool(&mut self, at: [f32; 2], dps: f32, radius: f32, life: f32, sounds: &mut Vec<Sfx>) {
+        // A pool is a ring of fires, so it reads as one in both views.
+        self.lay(Hazard::Fire, at, radius * 0.5, dps, life, 0.0);
+        let n = (radius / 6.0) as usize;
+        for k in 0..n {
+            let at = polar(at, k as f32 / n as f32 * TAU, radius * 0.6);
+            let life = life * self.juice.rng.range(0.8, 1.0);
+            self.lay(Hazard::Fire, at, radius * 0.5, dps, life, 0.0);
+        }
+        self.juice.flash(at, 6.0, [1.8, 0.9, 0.3], 6.0, 0.3);
+        self.juice.burst(
+            at,
+            4.0,
+            14,
+            [0.0; 2],
+            0.0,
+            [30.0, 90.0],
+            juice::ember(),
+            1.4,
+            0.5,
+            1.0,
+        );
+        let (pan, gain) = self.place(at);
+        sounds.push(Sfx::Boom {
+            pan,
+            gain: gain / 2,
+        });
     }
 
     fn lay(&mut self, hazard: Hazard, pos: [f32; 2], radius: f32, dps: f32, life: f32, slow: f32) {
@@ -3211,6 +3163,61 @@ mod tests {
             "the zombie lost {hurt}, the thrower {}",
             hp - h.me().hp
         );
+    }
+
+    #[test]
+    fn the_molotov_lands_a_ring_of_fires_and_the_flare_gun_a_ringed_flare() {
+        let fx = super::super::effects::effects();
+        for (id, art, fires, flares, rings, booms) in [
+            ("molotov", fx.molotov, 4, 0, 0, 1),
+            ("flare", fx.flare, 0, 1, 1, 0),
+        ] {
+            let mut h = with(id, [60.0, 0.0]);
+            let (radius, dps) = {
+                let a = h.me().kit.weapons[0];
+                (h.stat(a, Stat::Area), h.stat(a, Stat::Damage))
+            };
+            let mut sounds = Vec::new();
+            for _ in 0..600 {
+                if !h.thrown.is_empty() {
+                    break;
+                }
+                h.fire(1.0 / 60.0, &mut sounds);
+            }
+            assert_eq!(sounds, [Sfx::Throw], "{id}");
+            assert_eq!(h.thrown.len(), 1, "{id}");
+            assert_eq!(h.thrown[0].art(), art.looping(0.0), "{id} flies as its own");
+            let (to, rings_before) = (h.thrown[0].to, h.juice.rings.len());
+            sounds.clear();
+            let mut flow = super::super::Flow::default();
+            while !h.thrown.is_empty() {
+                h.fly(1.0 / 60.0, &mut sounds, &mut flow);
+            }
+            let laid = |hz: Hazard| h.patches.iter().filter(|p| p.hazard == hz).count();
+            assert_eq!(
+                (laid(Hazard::Fire), laid(Hazard::Flare)),
+                (fires, flares),
+                "{id}"
+            );
+            assert!(h.patches.iter().all(|p| p.dps == dps), "{id}");
+            let (pan, gain) = h.place(to);
+            assert_eq!(
+                sounds
+                    .iter()
+                    .filter(|s| **s
+                        == Sfx::Boom {
+                            pan,
+                            gain: gain / 2
+                        })
+                    .count(),
+                booms,
+                "{id}: {sounds:?}"
+            );
+            assert_eq!(h.juice.rings.len() - rings_before, rings, "{id}");
+            let sizes: Vec<f32> = h.patches.iter().map(|p| p.radius).collect();
+            let size = if flares > 0 { radius } else { radius * 0.5 };
+            assert!(sizes.iter().all(|r| *r == size), "{id}: {sizes:?}");
+        }
     }
 
     #[test]
