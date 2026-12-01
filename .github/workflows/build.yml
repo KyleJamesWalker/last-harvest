@@ -180,7 +180,7 @@ jobs:
 
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Build
         env:
@@ -188,7 +188,7 @@ jobs:
           # Released builds ship without symbols or line tables; dev builds keep them for crash.log.
           CARGO_PROFILE_RELEASE_STRIP: symbols
           CARGO_PROFILE_RELEASE_DEBUG: "false"
-        run: cargo build --locked --release -p last-harvest --bin last-harvest --target ${{ matrix.target }} --no-default-features
+        run: cargo build --locked --release -p last-harvest --bin last-harvest --target ${{ matrix.target }} --no-default-features --features gamepads
 
       - name: Package
         run: |

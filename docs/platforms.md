@@ -60,3 +60,5 @@ The game is a NativeActivity library (`crates/app/src/android.rs`) with `game_da
 ## Desktop
 
 `cargo run -p last-harvest` builds the desktop game for macOS, Windows or Linux. It opens one resizable window and plays as on a phone. `LAST_HARVEST_WINDOWS=2` opens a window per screen instead, as on the device. `LAST_HARVEST_WINDOW` and `LAST_HARVEST_TOUCH` emulate a handheld's screen. See [environment variables](development.md#environment-variables). Online play works on all three, as does [hosting on one network](online.md#playing-on-one-network); see there for the macOS and Windows firewall prompts.
+
+Gamepads go through [gilrs](https://gitlab.com/gilrs-project/gilrs) on all three. On Linux it links libudev, which the RG DS build must not, so it sits behind the `gamepads` feature: `cargo run -p last-harvest --features gamepads` needs `libudev-dev`, and the Linux release packages build with it. The pad is read from `/dev/input/event*`, which desktop sessions open to the logged-in user. CI checks that the device build stays free of libudev.
