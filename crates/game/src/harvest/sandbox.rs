@@ -653,7 +653,7 @@ pub(super) fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
                 + 3.0 * (dir[0] * back[0] + dir[1] * back[1])
                 + 2.0 * free
                 - if first < 0.5 { 100.0 } else { 0.0 }
-                + if off * veer > 0.0 { AVOID_KEEP } else { 0.0 };
+                + if off * veer >= 0.0 { AVOID_KEEP } else { 0.0 };
             (off, score)
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -939,6 +939,11 @@ mod tests {
             avoid(&h, ME, 0.0),
             0.0,
             "nothing seen, it walks straight on"
+        );
+        assert_eq!(
+            avoid(&h, ME, 1.0),
+            0.0,
+            "having turned, with nothing seen it straightens rather than circling"
         );
         let mut z = super::super::Zombie::new(
             super::super::Kind::common(),
