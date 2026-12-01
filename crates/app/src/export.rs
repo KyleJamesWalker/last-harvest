@@ -118,6 +118,13 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let o = parse(args).map_err(|e| format!("{e}\n\n{USAGE}"))?;
+    if let Some(d) = o
+        .out
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty() && !d.is_dir())
+    {
+        return Err(format!("--out: {} is not a folder", d.display()).into());
+    }
     let ffmpeg = ffmpeg()?;
     let sounds = pak::load_without(&persist::mods_off())?;
     let bytes = std::fs::read(&o.replay).map_err(|e| format!("{}: {e}", o.replay.display()))?;
@@ -177,7 +184,13 @@ struct Job {
 impl ApplicationHandler for Job {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if let Some(r) = self.replay.take() {
-            self.result = Some(self.export(el, r));
+            let result = self.export(el, r);
+            if result.is_err() {
+                for what in ["video.mp4", "audio.f32"] {
+                    std::fs::remove_file(temp(&self.o.out, what)).ok();
+                }
+            }
+            self.result = Some(result);
             el.exit();
         }
     }
@@ -200,9 +213,15 @@ impl Job {
         }
         let mut viewer = Viewer::new(r);
         let player = o.player.min(viewer.players() - 1);
+        let both = o.both && !viewer.one_screen();
+        if o.both && !both {
+            eprintln!(
+                "warning: this night was played on one screen, so only the top screen is drawn"
+            );
+        }
         let [w, h] = o
             .size
-            .unwrap_or(if o.both { [1024, 1536] } else { [1920, 1080] });
+            .unwrap_or(if both { [1024, 1536] } else { [1920, 1080] });
         let mut hidden = gfx::Hidden::new(el)?;
         let target = Target::new(&hidden.gl, [w, h])?;
 
@@ -244,7 +263,7 @@ impl Job {
             }
             let mut f = Frame::default();
             viewer.draw(player, 1.0, &mut f, false);
-            target.draw(&hidden.gl, &mut hidden.renderer, &f, o.both, &mut pixels);
+            target.draw(&hidden.gl, &mut hidden.renderer, &f, both, &mut pixels);
             enc.frame(&pixels)?;
             let done = t + 1 - from;
             if done % (clock::HZ as u64 * 10) == 0 {
