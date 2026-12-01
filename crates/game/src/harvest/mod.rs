@@ -1810,6 +1810,14 @@ impl Harvest {
         self.enemies_off
     }
 
+    /// The clock the map animates on: the night's time, then on past the end so nothing on it freezes.
+    pub(super) fn anim_t(&self) -> f32 {
+        match self.phase {
+            Phase::Over { t, .. } => self.t + t,
+            _ => self.t,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn night_t(&self) -> f32 {
         self.t
