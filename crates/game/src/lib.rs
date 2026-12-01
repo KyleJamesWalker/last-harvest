@@ -80,7 +80,9 @@ pub use harvest::{SwingShow, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
-pub use save::{Consent, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key};
+pub use save::{
+    Consent, FrameCap, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key,
+};
 pub use sfx::Sfx;
 pub use system::{Ask, Battery, Outputs, System};
 
@@ -207,6 +209,8 @@ pub struct Game {
     phone: Option<[f32; 2]>,
     /// The platform sets the screens' backlights, so Settings offers their brightness.
     backlights: bool,
+    /// The platform holds its frame rate to `Save::frame_cap`, so Settings offers it.
+    frame_caps: bool,
     /// The phone's screen takes touches, so Settings offers the on-screen controls and touch grenades.
     touch_ui: bool,
     /// The main menu offers Quit, where the platform can close the game.
@@ -331,6 +335,7 @@ impl Game {
             single_scene: false,
             phone: None,
             backlights: true,
+            frame_caps: false,
             touch_ui: true,
             can_quit: false,
             quit_asked: false,
@@ -675,6 +680,14 @@ impl Game {
         self.backlights = on;
     }
 
+    pub fn set_frame_caps(&mut self, on: bool) {
+        self.frame_caps = on;
+    }
+
+    pub fn frame_cap(&self) -> FrameCap {
+        self.save.frame_cap
+    }
+
     /// Offers Quit in the main menu; the platform closes the game once `quit_asked` says so.
     pub fn set_quit(&mut self, on: bool) {
         self.can_quit = on;
@@ -821,6 +834,10 @@ impl Game {
 
     pub(crate) fn has_backlights(&self) -> bool {
         self.backlights
+    }
+
+    pub(crate) fn has_frame_caps(&self) -> bool {
+        self.frame_caps
     }
 
     pub(crate) fn is_phone(&self) -> bool {
@@ -3188,6 +3205,45 @@ mod tests {
         press(&mut game, Buttons::B);
         assert_eq!(game.page, Page::Main);
         assert!(matches!(game.state, State::Title));
+    }
+
+    #[test]
+    fn the_frame_cap_shows_only_where_the_platform_holds_it_and_changes_by_pad_and_by_tap() {
+        let mut game = Game::new(1);
+        assert!(!game.settings_list().contains(&menu::Setting::FrameCap));
+        game.set_frame_caps(true);
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::FrameCap)
+            .expect("the row shows");
+        settings_row(&mut game, at);
+        press(&mut game, Buttons::A);
+        assert_eq!(game.save().frame_cap, crate::FrameCap::Thirty);
+        press(&mut game, Buttons::LEFT);
+        assert_eq!(game.save().frame_cap, crate::FrameCap::Sixty);
+
+        game.draw();
+        let list = game.settings_list();
+        let [x, y, _, h] = menu::setting_row(at - game.setting_top, list.len().min(10));
+        game.update(
+            &Input {
+                touch: Some([x + 40.0, y + h / 2.0]),
+                touch_started: true,
+                ..Default::default()
+            },
+            0.016,
+        );
+        game.update(&Input::default(), 0.016);
+        assert_eq!(
+            game.save().frame_cap,
+            crate::FrameCap::Thirty,
+            "a tap steps it"
+        );
+        assert_eq!(
+            Save::parse(&game.save().to_text()).frame_cap,
+            crate::FrameCap::Thirty
+        );
     }
 
     #[test]

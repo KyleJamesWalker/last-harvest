@@ -281,6 +281,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 | Volume, Rumble | Sound level, and the motor on and off |
 | Mouse speed | How far a mouse movement turns you in a run. Shown on a computer, and in a browser with a mouse. |
 | Show FPS | The frame-rate overlay |
+| Frame rate | 60 or 30 frames a second. 30 saves battery; the game runs at the same speed either way. Android only. |
 | Screens | One or two screens for a run. Not shown on a phone. |
 | Corner map | On one screen, the small map in the top right corner of the view while you play. Shown only on one screen. |
 | Touch controls, Grenades | See [Touch](#touch). Shown only where the screen takes touches. |

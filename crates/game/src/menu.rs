@@ -52,6 +52,7 @@ pub(crate) enum Setting {
     Mouse,
     Rumble,
     Fps,
+    FrameCap,
     Screens,
     CornerMap,
     Touch,
@@ -69,13 +70,14 @@ pub(crate) enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 20] = [
+    const ALL: [Setting; 21] = [
         Setting::TopBrightness,
         Setting::BottomBrightness,
         Setting::Volume,
         Setting::Mouse,
         Setting::Rumble,
         Setting::Fps,
+        Setting::FrameCap,
         Setting::Screens,
         Setting::CornerMap,
         Setting::Touch,
@@ -100,6 +102,7 @@ impl Setting {
             Setting::Mouse => "Mouse speed",
             Setting::Rumble => "Rumble",
             Setting::Fps => "Show FPS",
+            Setting::FrameCap => "Frame rate",
             Setting::Screens => "Screens",
             Setting::CornerMap => "Corner map",
             Setting::Touch => "Touch controls",
@@ -306,6 +309,7 @@ impl Game {
                 Setting::Share => self.metrics_offered,
                 Setting::TopBrightness | Setting::BottomBrightness => self.has_backlights(),
                 Setting::Mouse => self.mouse,
+                Setting::FrameCap => self.has_frame_caps(),
                 Setting::Screens => !phone,
                 Setting::CornerMap => self.one_screen(),
                 Setting::Touch => phone && self.touch_screen(),
@@ -583,6 +587,9 @@ impl Game {
                 }
             }
             Setting::Fps if by != 0 || press => self.save.fps = !self.save.fps,
+            Setting::FrameCap if by != 0 || press => {
+                self.save.frame_cap = self.save.frame_cap.step(if by == 0 { 1 } else { by })
+            }
             Setting::Share if by != 0 || press => {
                 self.save.metrics = if self.save.metrics == Consent::Yes {
                     Consent::No
@@ -1020,8 +1027,13 @@ impl Game {
                     );
                     continue;
                 }
-                Setting::Screens | Setting::Touch | Setting::Grenades | Setting::TextSize => {
+                Setting::Screens
+                | Setting::Touch
+                | Setting::Grenades
+                | Setting::TextSize
+                | Setting::FrameCap => {
                     let label = match s {
+                        Setting::FrameCap => self.save.frame_cap.name(),
                         Setting::Screens if self.save.one_screen => "One",
                         Setting::Screens => "Two",
                         Setting::Touch => self.save.touch.name(),

@@ -61,6 +61,42 @@ pub struct Save {
     /// Bright lights from shots and blasts, and the screen-wide flashes of a hit or a screenshot.
     pub flashes: bool,
     pub text: TextSize,
+    /// The most frames a second the platform draws, where it offers a cap; the game's step rate stays the same.
+    pub frame_cap: FrameCap,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FrameCap {
+    #[default]
+    Sixty,
+    Thirty,
+}
+
+impl FrameCap {
+    const ALL: [FrameCap; 2] = [FrameCap::Sixty, FrameCap::Thirty];
+
+    pub fn fps(self) -> u32 {
+        match self {
+            FrameCap::Sixty => 60,
+            FrameCap::Thirty => 30,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FrameCap::Sixty => "60 fps",
+            FrameCap::Thirty => "30 fps",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.fps().to_string() == key)
+    }
+
+    /// `by` along the caps, wrapping.
+    pub fn step(self, by: i32) -> Self {
+        Self::ALL[(self as i32 + by).rem_euclid(Self::ALL.len() as i32) as usize]
+    }
 }
 
 /// How large the game draws its small text; titles keep their size.
@@ -443,6 +479,7 @@ impl Default for Save {
             shake: true,
             flashes: true,
             text: TextSize::Normal,
+            frame_cap: FrameCap::Sixty,
         }
     }
 }
@@ -454,6 +491,9 @@ impl Save {
         } else {
             format!("controls={}\n", self.controls.key())
         };
+        if self.frame_cap != FrameCap::default() {
+            controls += &format!("frame_cap={}\n", self.frame_cap.fps());
+        }
         if self.mouse != MOUSE_DEFAULT {
             controls += &format!("mouse={}\n", self.mouse);
         }
@@ -607,6 +647,7 @@ impl Save {
                 "shake" => save.shake = value != "off",
                 "flashes" => save.flashes = value != "off",
                 "text" => save.text = TextSize::from_key(value).unwrap_or(save.text),
+                "frame_cap" => save.frame_cap = FrameCap::from_key(value).unwrap_or(save.frame_cap),
                 "best" => legacy.best = value.parse().unwrap_or(legacy.best),
                 "difficulty" => {
                     save.difficulty = Difficulty::from_key(value).unwrap_or(save.difficulty)
@@ -768,6 +809,7 @@ mod tests {
             shake: false,
             flashes: false,
             text: TextSize::Large,
+            frame_cap: FrameCap::Thirty,
             ..Save::default()
         };
         assert!(save.hosted.is_some() && save.joined.is_some());
@@ -825,6 +867,31 @@ mod tests {
         );
         assert_eq!(TextSize::Normal.step(1), TextSize::Large);
         assert_eq!(TextSize::Normal.step(-1), TextSize::Large, "wraps");
+    }
+
+    #[test]
+    fn the_frame_cap_round_trips_and_an_old_or_odd_save_keeps_sixty() {
+        assert!(
+            !Save::default().to_text().contains("frame_cap="),
+            "the default writes nothing"
+        );
+        for cap in [FrameCap::Sixty, FrameCap::Thirty] {
+            let save = Save {
+                frame_cap: cap,
+                fps: true,
+                ..Save::default()
+            };
+            let back = Save::parse(&save.to_text());
+            assert_eq!(
+                (back.frame_cap, back.fps),
+                (cap, true),
+                "apart from the FPS overlay"
+            );
+        }
+        assert_eq!(Save::parse("volume=3\n").frame_cap, FrameCap::Sixty);
+        assert_eq!(Save::parse("frame_cap=45\n").frame_cap, FrameCap::Sixty);
+        assert_eq!(Save::parse("frame_cap=30\n").frame_cap.fps(), 30);
+        assert_eq!(FrameCap::Thirty.step(1), FrameCap::Sixty, "wraps");
     }
 
     #[test]
