@@ -338,6 +338,9 @@ impl Editor {
             (Some(id), _, _) => (format!("card {id}"), None),
             (None, Some(_), _) => (name.clone(), None),
             (None, None, Some(id)) => (name.clone(), Some(id)),
+            _ if self.modding && crate::store::own::frames(&name).is_some() => {
+                (format!("the change to {name}"), None)
+            }
             _ => return self.say("Open a card, a prop or a map to delete it"),
         };
         if self.delete_armed <= 0.0 {
@@ -348,6 +351,9 @@ impl Editor {
         let gone = match (&map, crate::store::props::id(&name)) {
             (Some(id), _) => self.store.delete_map(id),
             (None, Some(id)) => self.store.delete_prop(&id),
+            (None, None) if crate::store::own::frames(&name).is_some() => {
+                self.store.delete_change(&name)
+            }
             (None, None) => self.store.delete_card(&name),
         };
         if let Err(e) = gone {
@@ -355,6 +361,20 @@ impl Editor {
         }
         self.close_open();
         self.say(format!("Deleted {what}"));
+    }
+
+    /// Takes in a pack's changes to the game's own sprites, by their paths in it, and says how many came in.
+    pub fn import_sprites(&mut self, source: &str, files: Files) {
+        match self.store.import_sprites(&files) {
+            Ok(names) => {
+                self.names = self.all_names();
+                self.say(format!(
+                    "Took in changes to {} of the game's sprites from {source}",
+                    names.len()
+                ));
+            }
+            Err(e) => self.say(format!("{source}: {e}")),
+        }
     }
 
     /// Opens New pack's dialog, which asks before everything this browser keeps goes.

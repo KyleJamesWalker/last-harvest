@@ -2875,6 +2875,8 @@ impl Editor {
                         self.reveal();
                         let next = if self.is_card() {
                             "Restart the game to load it."
+                        } else if self.modding {
+                            "Export all to play it."
                         } else {
                             "Rebuild the game to see it in play."
                         };

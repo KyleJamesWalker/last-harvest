@@ -911,17 +911,25 @@ fn start() -> Result<(), String> {
                 .unwrap_or_default();
             if name.ends_with(".pak") {
                 match modding::cards_in(&bytes) {
-                    Ok((cards, _, maps, props))
+                    Ok((cards, _, maps, props, sprites))
                         if cards.is_empty() && maps.is_empty() && props.is_empty() =>
                     {
+                        if sprites.is_empty() {
+                            w.studio
+                                .editor
+                                .say(format!("{name} holds no cards, maps, props or data"))
+                        } else {
+                            w.studio.editor.import_sprites(&name, sprites)
+                        }
+                    }
+                    Ok((cards, sounds, maps, props, sprites)) => {
+                        if !sprites.is_empty() {
+                            w.studio.editor.import_sprites(&name, sprites);
+                        }
                         w.studio
                             .editor
-                            .say(format!("{name} holds no cards, maps, props or data"))
+                            .import_all(&name, cards, sounds, maps, props)
                     }
-                    Ok((cards, sounds, maps, props)) => w
-                        .studio
-                        .editor
-                        .import_all(&name, cards, sounds, maps, props),
                     Err(e) => w.studio.editor.say(format!("{name}: {e}")),
                 }
             } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
@@ -1162,8 +1170,8 @@ mod modding {
     type Files = Vec<(String, Vec<u8>)>;
 
     /// The cards in a mod pack, the sounds beside them, its maps with any data files it changes, and its props, by
-    /// file name, for Import.
-    pub fn cards_in(bytes: &[u8]) -> Result<(Files, Files, Files, Files), String> {
+    /// file name, then its changes to the game's own sprites by path, for Import.
+    pub fn cards_in(bytes: &[u8]) -> Result<(Files, Files, Files, Files, Files), String> {
         let mut pak = Pak::read(std::io::Cursor::new(bytes))?;
         let mut cards = pak.take_dir(last_harvest_pack::ENEMY_CARDS);
         cards.extend(pak.take_dir(last_harvest_pack::PLAYER_CARDS));
@@ -1178,11 +1186,21 @@ mod modding {
                 .into_iter()
                 .map(|(name, bytes)| (format!("{}{name}", last_harvest_pack::FARMS), bytes)),
         );
+        let sprites = pak
+            .paths()
+            .into_iter()
+            .filter(|p| p.starts_with(last_harvest_pack::SPRITES))
+            .map(String::from)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|p| Some((p.clone(), pak.take(&p)?)))
+            .collect();
         Ok((
             cards,
             pak.take_dir(last_harvest_pack::SOUNDS),
             maps,
             pak.take_dir(last_harvest_pack::PROPS),
+            sprites,
         ))
     }
 
