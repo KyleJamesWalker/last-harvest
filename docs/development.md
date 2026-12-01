@@ -167,7 +167,7 @@ tools/matrix/run.py t1 --player avoid,held,nothrow   # the player's options for 
 uv run --no-project --with numpy tools/matrix/report.py --findings notes.html   # target/matrix/report.html
 ```
 
-`--player` takes a walk (`circle`, `eight`, `avoid`, `corner`), a pick (`none`, `random`, `held`, `first:a+b`), `nothrow` and `locked`; the report lists each tier's settings under "How it was run".
+`--player` takes a walk (`circle`, `eight`, `avoid`, `corner`), a pick (`none`, `random`, `held`, `first:a+b`), `nothrow`, `locked` and `mortal`; the report lists each tier's settings under "How it was run". An undying player's kills after its first fall come from standing in a full field it can't die in, and favor area and melee weapons; with `mortal` each night ends at the first fall, so kills stop there, survival is unchanged and the matrix runs several times faster.
 
 Under the normal rules most builds kill nearly every zombie that rises by level 8, so kills tie. The pressure tiers lay `tools/matrix/pressure/tuning.txt` over the data (spawns up to 25/s, a cap of 600) to lift that ceiling; they need the `[spawn]` section of `tuning.txt` and are skipped without it. Survival, the time of the undying player's first fall, separates builds that still tie on kills.
 
