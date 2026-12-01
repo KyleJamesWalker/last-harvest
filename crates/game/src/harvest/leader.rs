@@ -748,25 +748,4 @@ mod tests {
             "the dead get no cards"
         );
     }
-
-    #[test]
-    fn relabeling_swaps_the_swarm_with_its_player() {
-        let mut h = pair();
-        turned(&mut h, 1);
-        h.relabel(1);
-        assert!(
-            h.me().lead.is_some()
-                && h.zombies
-                    .iter()
-                    .filter(|z| z.led.is_some())
-                    .all(|z| z.led == Some(ME))
-        );
-        h.relabel(1);
-        assert!(
-            h.zombies
-                .iter()
-                .filter(|z| z.led.is_some())
-                .all(|z| z.led == Some(1))
-        );
-    }
 }

@@ -286,9 +286,7 @@ impl Harvest {
         self.bolts.retain(|b| b.age < BOLT_LIFE);
         self.feel(dt);
         for v in 1..self.views {
-            self.relabel(v);
-            self.feel_hp(dt);
-            self.relabel(v);
+            self.as_view(v, |h| h.feel_hp(dt));
         }
         self.flock(dt, &mut Vec::new());
         self.remember(dt);

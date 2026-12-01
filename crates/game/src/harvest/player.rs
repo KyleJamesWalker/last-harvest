@@ -133,9 +133,13 @@ impl Harvest {
         &self.players[ME]
     }
 
-    /// The player the view being drawn belongs to; ME outside `draw_view`.
+    /// The player the view being drawn or worked belongs to; ME outside `as_view`.
     pub(super) fn eye(&self) -> &Player {
         &self.players[self.viewer]
+    }
+
+    pub(super) fn eye_mut(&mut self) -> &mut Player {
+        &mut self.players[self.viewer]
     }
 
     pub(super) fn me_mut(&mut self) -> &mut Player {

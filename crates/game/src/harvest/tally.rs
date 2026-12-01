@@ -81,22 +81,6 @@ impl Tally {
         }
     }
 
-    /// Players 0 and `v` trade books, as `Harvest::relabel` trades them everywhere.
-    pub fn relabel(&mut self, v: PlayerId) {
-        if v >= self.books.len() {
-            let defs = self.defs;
-            self.books.resize_with(v + 1, || Book::sized(defs));
-        }
-        self.books.swap(0, v);
-        self.owner = if self.owner == 0 {
-            v
-        } else if self.owner == v {
-            0
-        } else {
-            self.owner
-        };
-    }
-
     /// Player `p`'s book as a client's end screen needs it.
     pub fn sent(&self, p: PlayerId) -> BookState {
         let b = self.book(p);

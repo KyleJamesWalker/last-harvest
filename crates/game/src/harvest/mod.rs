@@ -1212,9 +1212,7 @@ pub struct Harvest {
     locals: Vec<local::Local>,
     /// The player whose Start opened the pause menu, who alone works it.
     paused_by: PlayerId,
-    /// The player ME stands for while `relabel` has traded them; ME otherwise.
-    swapped: PlayerId,
-    /// The player whose view `draw_view` is drawing.
+    /// The player whose view is being drawn or worked, by `as_view`; ME otherwise.
     viewer: PlayerId,
     net: online::Net,
     /// The size the view being drawn is laid out to, as `Canvas::refit` takes it; a screen's outside split-screen.
@@ -1506,7 +1504,6 @@ impl Harvest {
             views: 1,
             locals: Vec::new(),
             paused_by: ME,
-            swapped: ME,
             viewer: ME,
             net: online::Net::default(),
             canvas: [SCREEN_W, SCREEN_H],
@@ -2132,7 +2129,7 @@ impl Harvest {
             ..
         } = self.phase
         {
-            let kit = &self.me().kit;
+            let kit = &self.eye().kit;
             self.card_levels = choices.map(|c| {
                 (
                     kit.level(c.up),
@@ -2260,12 +2257,12 @@ impl Harvest {
         self.quick_throw(input, dt, sounds);
         for v in 1..self.views {
             if self.players[v].alive() {
-                self.relabel(v);
-                let own = self.inputs[ME];
-                self.targeting = own.held.contains(Buttons::X);
-                self.lean += (own.dir()[0] - self.lean) * (8.0 * dt).min(1.0);
-                self.quick_throw(&own, dt, sounds);
-                self.relabel(v);
+                let own = self.inputs[v];
+                self.as_view(v, |h| {
+                    h.targeting = own.held.contains(Buttons::X);
+                    h.lean += (own.dir()[0] - h.lean) * (8.0 * dt).min(1.0);
+                    h.quick_throw(&own, dt, sounds);
+                });
             }
         }
         self.fly(dt, sounds, flow);
@@ -2325,9 +2322,7 @@ impl Harvest {
         self.juice.tick(dt);
         self.feel(dt);
         for v in 1..self.views {
-            self.relabel(v);
-            self.feel_hp(dt);
-            self.relabel(v);
+            self.as_view(v, |h| h.feel_hp(dt));
         }
         self.remember(dt);
 
@@ -2840,7 +2835,7 @@ impl Harvest {
         let free = |i: &usize| !shown.iter().any(|c| c.up == *i);
         let pool: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
-                self.progress.owns(i) && self.me().kit.offerable(i) && self.banished & 1 << i == 0
+                self.progress.owns(i) && self.eye().kit.offerable(i) && self.banished & 1 << i == 0
             })
             .filter(free)
             .collect();
@@ -2852,7 +2847,7 @@ impl Harvest {
         let up = match if fresh.is_empty() { pool } else { fresh } {
             from if !from.is_empty() => {
                 let favor = crate::tuning::tuning().favor_weight;
-                let weights: Vec<f32> = from.iter().map(|&i| if self.me().kit.level(i) > 0 { self.held_weight } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
+                let weights: Vec<f32> = from.iter().map(|&i| if self.eye().kit.level(i) > 0 { self.held_weight } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
                 let mut r = self.rng.range(0.0, weights.iter().sum());
                 let at = weights.iter().position(|w| {
                     r -= w;
@@ -2873,7 +2868,7 @@ impl Harvest {
                 }
             }
         };
-        let rare = crate::tuning::tuning().rare + self.me().kit.mods.luck;
+        let rare = crate::tuning::tuning().rare + self.eye().kit.mods.luck;
         let roll = self.rng.range(0.0, 1.0);
         Choice {
             up,
@@ -2893,7 +2888,7 @@ impl Harvest {
         let finds: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
                 self.progress.findable(i)
-                    && self.me().kit.offerable(i)
+                    && self.eye().kit.offerable(i)
                     && self.banished & 1 << i == 0
                     && minutes >= b.defs[i].after
                     && (chest || !b.defs[i].chest)
@@ -2921,7 +2916,7 @@ impl Harvest {
                 2.4,
             );
         }
-        let (from, to) = self.me_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
+        let (from, to) = self.eye_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
         if to > def.max {
             self.broke = true;
             self.juice.banner(
@@ -2932,9 +2927,9 @@ impl Harvest {
             self.juice.shake(0.3);
         }
         let heal = def.at(powerups::Stat::Heal, to) * (to - from).max(1) as f32;
-        self.me_mut().hp = (self.me().hp + heal).min(self.me().kit.max_hp());
+        self.eye_mut().hp = (self.eye().hp + heal).min(self.eye().kit.max_hp());
         if def.at(powerups::Stat::Refill, 1) > 0.0 {
-            self.me_mut().grenades = self.me().kit.grenades();
+            self.eye_mut().grenades = self.eye().kit.grenades();
         }
         self.xp += def.at(powerups::Stat::Money, 1) as u32;
     }
@@ -4339,7 +4334,7 @@ impl Harvest {
     }
 
     fn throw_at(&mut self, to: [f32; 2], sounds: &mut Vec<Sfx>) {
-        self.throw_by(ME, to, sounds);
+        self.throw_by(self.viewer, to, sounds);
     }
 
     /// Player `p` lobs a grenade at `to`, if one is ready.
@@ -4897,12 +4892,12 @@ impl Harvest {
         self.kill_bump += dt;
     }
 
-    /// The health bar's trailing chunk catches down to ME's health.
+    /// The health bar's trailing chunk catches down to the viewer's health.
     fn feel_hp(&mut self, dt: f32) {
-        if self.me().hurt < self.difficulty.hurt_time() - 0.35 {
-            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.me().hp);
+        if self.eye().hurt < self.difficulty.hurt_time() - 0.35 {
+            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.eye().hp);
         }
-        self.hp_shown = self.hp_shown.max(self.me().hp);
+        self.hp_shown = self.hp_shown.max(self.eye().hp);
     }
 
     /// Shakes every viewed player's camera by `amount` of where they stand, and punches it in by `punch`.
