@@ -7593,6 +7593,7 @@ mod tests {
                 keys,
                 [
                     "held_weight",
+                    "new_share",
                     "banish",
                     "reroll",
                     "favor",

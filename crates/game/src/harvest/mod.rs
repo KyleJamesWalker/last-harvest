@@ -1088,6 +1088,8 @@ pub struct Harvest {
     chests: u32,
     /// How many times as likely a card for a held powerup is as one for a new powerup.
     held_weight: f32,
+    /// The share of cards dealt for new powerups that the held weight rises to keep, whatever the pool; 0 is off.
+    new_share: f32,
     /// Powerups banished from this run's cards, by place in the book.
     banished: u64,
     /// Banishes and rerolls the run has left.
@@ -1236,6 +1238,15 @@ pub fn unlocked(p: &Progress) -> (usize, usize, usize) {
         all.len(),
         all.iter().filter(|&&i| p.findable(i)).count(),
     )
+}
+
+/// How many times a held card counts in a draw of `held` held and `new` new cards: `floor`, or the weight that
+/// deals new cards `share` of the time if that is higher. Favor comes on top.
+pub fn held_weight(floor: f32, share: f32, held: usize, new: usize) -> f32 {
+    if share <= 0.0 || held == 0 || new == 0 {
+        return floor;
+    }
+    floor.max(new as f32 * (1.0 - share) / (share * held as f32))
 }
 
 /// The powerup closest to becoming findable, and what it takes.
@@ -1411,6 +1422,7 @@ impl Harvest {
             chest: false,
             chests: 0,
             held_weight: crate::tuning::tuning().held_weight,
+            new_share: crate::tuning::tuning().new_share,
             banished: 0,
             banishes: crate::tuning::tuning().banish as u32,
             rerolls: crate::tuning::tuning().reroll as u32,
@@ -1719,12 +1731,14 @@ impl Harvest {
         let t = crate::tuning::tuning();
         (
             self.held_weight,
+            self.new_share,
             self.banishes,
             self.rerolls,
             self.favors,
             self.ticket,
         ) = (
             t.held_weight,
+            t.new_share,
             t.banish as u32,
             t.reroll as u32,
             t.favor as u32,
@@ -2834,7 +2848,7 @@ impl Harvest {
     }
 
     /// One card that isn't among `shown`, nor among `avoid` while others are left. A powerup the player holds
-    /// counts `held_weight` times in the draw, and the favored one `favor_weight` times that.
+    /// counts `held_weight(..)` times in the draw, and the favored one `favor_weight` times that.
     fn deal(&mut self, shown: &[Choice], avoid: &[Choice]) -> Choice {
         let b = book();
         let free = |i: &usize| !shown.iter().any(|c| c.up == *i);
@@ -2852,7 +2866,9 @@ impl Harvest {
         let up = match if fresh.is_empty() { pool } else { fresh } {
             from if !from.is_empty() => {
                 let favor = crate::tuning::tuning().favor_weight;
-                let weights: Vec<f32> = from.iter().map(|&i| if self.me().kit.level(i) > 0 { self.held_weight } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
+                let held = from.iter().filter(|&&i| self.me().kit.level(i) > 0).count();
+                let w = held_weight(self.held_weight, self.new_share, held, from.len() - held);
+                let weights: Vec<f32> = from.iter().map(|&i| if self.me().kit.level(i) > 0 { w } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
                 let mut r = self.rng.range(0.0, weights.iter().sum());
                 let at = weights.iter().position(|w| {
                     r -= w;
@@ -5880,7 +5896,7 @@ mod tests {
     #[test]
     fn a_held_powerup_comes_up_held_weight_times_as_often() {
         let mut h = Harvest::new(2);
-        h.held_weight = 3.0;
+        (h.held_weight, h.new_share) = (3.0, 0.0);
         let held: Vec<usize> = (0..book().defs.len())
             .filter(|&i| h.me().kit.level(i) > 0 && h.me().kit.offerable(i))
             .collect();
@@ -5901,6 +5917,42 @@ mod tests {
         assert!(
             (ratio - 3.0).abs() < 0.45,
             "held cards came up {ratio} times as often, for a weight of 3"
+        );
+    }
+
+    #[test]
+    fn new_share_deals_that_share_of_new_cards_whatever_the_pool() {
+        for n in [11, 22, 33, 44] {
+            for share in [0.28, 0.45, 0.64] {
+                let mut h = Harvest::new(2);
+                h.progress.found = sandbox::unlocks(n).unwrap();
+                (h.held_weight, h.new_share) = (1.0, share);
+                let draws = 20000;
+                let new = (0..draws)
+                    .filter(|_| {
+                        let up = h.deal(&[], &[]).up;
+                        h.me().kit.level(up) == 0
+                    })
+                    .count() as f32
+                    / draws as f32;
+                assert!(
+                    (new - share).abs() < 0.02,
+                    "{n} unlocked, share {share}: {new} of the cards were new"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_held_weight_is_a_floor_under_new_share() {
+        assert_eq!(held_weight(2.5, 0.0, 2, 42), 2.5, "off");
+        assert_eq!(held_weight(1.0, 0.5, 0, 42), 1.0, "nothing held");
+        assert_eq!(held_weight(1.0, 0.5, 6, 0), 1.0, "nothing new");
+        assert_eq!(held_weight(1.0, 0.5, 2, 42), 21.0);
+        assert_eq!(
+            held_weight(2.5, 0.64, 6, 5),
+            2.5,
+            "the floor wins once the kit fills"
         );
     }
 
@@ -6220,7 +6272,7 @@ mod tests {
     #[test]
     fn a_favored_powerup_comes_up_favor_weight_times_as_often() {
         let mut h = Harvest::new(2);
-        h.held_weight = 1.0;
+        (h.held_weight, h.new_share) = (1.0, 0.0);
         let pool: Vec<usize> = (0..book().defs.len())
             .filter(|&i| h.progress.owns(i) && h.me().kit.offerable(i))
             .collect();
