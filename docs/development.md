@@ -156,6 +156,18 @@ scp 'root@anbernic.local:/mnt/sdcard/PORTS/last-harvest/replays/*.lhr' .  # RG D
 scp 'muos:/mnt/sdcard/MUOS/application/LastHarvest/replays/*.lhr' .       # muOS, card 2; /mnt/mmc for card 1
 ```
 
+#### Export a replay as an MP4
+
+The desktop binary renders a replay offscreen, one tick per frame at 60 fps, and pipes the raw frames to `ffmpeg` on the `PATH` (or `LAST_HARVEST_FFMPEG`), which encodes H.264. The sound is rendered offline beside it, so the export is the same on every run, then muxed in as AAC. Without ffmpeg it stops before rendering and says so. It opens a hidden GL window, so a headless Linux machine needs `xvfb-run`. Rendering runs as fast as the GPU and encoder allow; under Xvfb's software GL, 1080p runs at about a fifth of real time.
+
+```sh
+target/release/last-harvest --export-replay night-1795237918-00.lhr --out night.mp4
+target/release/last-harvest --export-replay night.lhr --out both.mp4 --screens both --size 1024x1536 --from 60 --to 90
+xvfb-run -a target/release/last-harvest --export-replay night.lhr --out night.mp4 --no-audio
+```
+
+`--size` is the whole video, each side even (default 1920x1080; 1024x1536 with `--screens both`, the top screen over the bottom). The 3D scene widens to fill it and the HUD keeps its proportions. `--from` and `--to` take seconds into the night, `--player N` follows another player's view, and `--export-replay` alone lists every option. The video shows the night without the replay viewer's controls or banner.
+
 ### Balance matrix
 
 `tools/matrix/run.py` runs the sandbox over every weapon alone, every pair, every weapon with every passive, every set of three, and a few thousand random full builds, about 22,000 nights, roughly an hour on a 14-core Mac. `tools/matrix/report.py` turns the CSVs into one page with level curves, pair and passive heatmaps, and a fitted effect for each powerup and each pair.
@@ -222,6 +234,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_TOUCH` | `off`: the desktop window plays without touch, as on muOS. |
 | `LAST_HARVEST_TOP` | The output for the top screen, such as `DSI-2`. |
 | `LAST_HARVEST_SAVE` | The save file. `replays/` and `screenshots/` go in its folder; `crash.log` stays beside the binary. |
+| `LAST_HARVEST_FFMPEG` | The `ffmpeg` that `--export-replay` runs. Default: `ffmpeg` on the `PATH`. |
 | `LAST_HARVEST_PAK` | The data pack. Default: `data/game_data.pak` beside the binary. |
 | `LAST_HARVEST_SOUNDS` | A folder of recorded sounds, over the pack's. Without a pack, the default is `sounds` beside the binary, then `assets/private/sounds`. |
 | `LAST_HARVEST_ENEMIES` | Enemy cards. Default: `data/enemies` beside the binary. |
