@@ -29,6 +29,8 @@ pub(super) struct Client {
     /// The host's last ticket time, once one has come.
     ticket: Option<u32>,
     books: Vec<BookState>,
+    /// Kills the host credited to this device's first seat so far.
+    pub kills: u32,
 }
 
 impl Client {
@@ -137,6 +139,15 @@ impl Harvest {
         self.menu.is_some() || !matches!(self.phase, Phase::Playing)
     }
 
+    /// Kills credited to this device's first seat: the host's tally once a client has it, else the kills heard so
+    /// far.
+    pub(crate) fn own_kills(&self) -> u32 {
+        match &self.net.client {
+            Some(c) if c.books.is_empty() => c.kills,
+            _ => self.juice.tally.sum(ME).0,
+        }
+    }
+
     /// A client leaves from its own pause menu's last row, or from the end screen.
     pub fn client_wants_out(&self, pressed: Buttons) -> bool {
         match self.phase {
@@ -191,12 +202,12 @@ impl Harvest {
                 let Some(s) = roster().enemies.get(kind as usize) else {
                     return;
                 };
-                let killer = self
-                    .net
-                    .client
-                    .as_ref()
-                    .and_then(|c| c.index(by as usize))
-                    .unwrap_or(ME);
+                let by = self.net.client.as_mut().and_then(|c| {
+                    let i = c.index(by as usize);
+                    c.kills += (i == Some(ME)) as u32;
+                    i
+                });
+                let killer = by.unwrap_or(ME);
                 let fall = norm(sub(pos, self.players[killer].pos));
                 self.gore(pos, fall, 0.0, fall, &s.look, s.gibs as usize, s.blood);
                 self.kill_bump = 0.0;

@@ -547,6 +547,14 @@ impl Net {
         }
     }
 
+    /// How far a client's predictions of its own players strayed from the host's, in pixels; none on the host.
+    pub fn prediction(&self) -> &[f32] {
+        match &self.side {
+            Side::Client(c) => &c.mirror.prediction,
+            Side::Host(_) => &[],
+        }
+    }
+
     /// Keeps clients drawing while the host's run is held under Settings.
     pub fn hold(&mut self, h: &Harvest) {
         if let Side::Host(s) = &mut self.side {

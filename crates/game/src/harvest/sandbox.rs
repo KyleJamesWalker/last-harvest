@@ -587,7 +587,7 @@ const AVOID_KEEP: f32 = 0.5;
 /// The turn, -1 to 1, toward the open way that passes furthest from the zombies on the map as a player reads it:
 /// each where the view ahead last saw it, fading as it's forgotten, the nearer the stronger. It never stops walking,
 /// would rather veer than turn back, and keeps off the farm's edge.
-fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
+pub(super) fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
     let me = &h.players[p];
     let near: Vec<([f32; 2], f32)> = me
         .marks

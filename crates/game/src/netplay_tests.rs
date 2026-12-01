@@ -649,3 +649,48 @@ fn a_clients_end_screen_shows_the_hosts_tally_for_its_player() {
         "the same numbers: {got:?} {want:?}"
     );
 }
+
+#[test]
+fn scripted_teammates_on_both_ends_keep_together_and_pick_their_cards_over_the_wire() {
+    use crate::teammate::{Rule, Teammate};
+    let mut pair = Pair::started();
+    let mut bots = [Teammate::new(1), Teammate::new(2)];
+    let mut client_rules = std::collections::BTreeSet::new();
+    let mut apart_most: f32 = 0.0;
+    for t in 0..(40.0 / DT) as u32 {
+        if t == (5.0 / DT) as u32 {
+            host_harvest(&mut pair).level_up_for_test();
+        }
+        let host = pair.games[0].teammate_input(&mut bots[0], DT).unwrap().0;
+        let (client, rule) = pair.games[1].teammate_input(&mut bots[1], DT).unwrap();
+        client_rules.insert(rule);
+        pair.step(host, client);
+        let spots = pair.games[0].player_spots();
+        if t > (10.0 / DT) as u32 {
+            apart_most = apart_most.max(
+                (fm::powi(spots[0][0] - spots[1][0], 2) + fm::powi(spots[0][1] - spots[1][1], 2))
+                    .sqrt(),
+            );
+        }
+    }
+    assert!(client_rules.contains(&Rule::Cards), "{client_rules:?}");
+    assert!(bots[1].tally.cards >= 1, "the client's bot took its cards");
+    assert_eq!(
+        host_harvest(&mut pair).phase_for_test(),
+        0,
+        "both picked, so the night went on"
+    );
+    assert!(
+        apart_most < 10.0 * 16.0,
+        "they never wandered far apart: {apart_most} px at most"
+    );
+    let report = pair.games[1].seat_report().unwrap();
+    assert!(!report.host && report.seat == 1, "{report:?}");
+    assert!(report.secs > 30.0, "{report:?}");
+    assert!(
+        report.prediction.worst > 0.0 && report.prediction.mean < 8.0,
+        "the client measured its own prediction: {:?}",
+        report.prediction
+    );
+    assert!(pair.games[0].seat_report().unwrap().host);
+}

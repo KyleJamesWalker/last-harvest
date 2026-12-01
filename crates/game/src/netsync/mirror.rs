@@ -212,7 +212,12 @@ pub struct Mirror {
     pub run: RunState,
     /// The host holds every player still: the pause menu or the level-up cards are up.
     pub frozen: bool,
+    /// How far each local prediction strayed from where the host put the player for the same input, in pixels.
+    pub prediction: Vec<f32>,
 }
+
+/// The most prediction errors a mirror keeps.
+const PREDICTION_MOST: usize = 1 << 16;
 
 impl Mirror {
     /// Player `seat` is played here: predicted, not drawn from snapshots.
@@ -291,7 +296,13 @@ impl Mirror {
         for (seat, p) in part.players.iter().enumerate() {
             let pos = unq_pos(p.pos);
             match self.own.get_mut(&seat) {
-                Some(own) => reconcile(own, p, tick),
+                Some(own) => {
+                    if let Some(e) = reconcile(own, p, tick)
+                        && self.prediction.len() < PREDICTION_MOST
+                    {
+                        self.prediction.push(e);
+                    }
+                }
                 None => {
                     let other = self.others.entry(seat).or_insert_with(|| Other {
                         track: Track::new(tick, pos, ZombieState::default()),
@@ -488,14 +499,13 @@ impl Mirror {
     }
 }
 
-fn reconcile(own: &mut Own, p: &PlayerState, tick: u32) {
+/// Corrects `own` by the host's word at `tick`, and how far its prediction for that input had strayed.
+fn reconcile(own: &mut Own, p: &PlayerState, tick: u32) -> Option<f32> {
     if !own.placed || tick <= own.reconciled {
-        return;
+        return None;
     }
     own.reconciled = tick;
-    let Some(&(_, then, yaw)) = own.history.iter().find(|h| h.0 == p.input_tick) else {
-        return;
-    };
+    let &(_, then, yaw) = own.history.iter().find(|h| h.0 == p.input_tick)?;
     let host = unq_pos(p.pos);
     let err = [host[0] - then[0], host[1] - then[1]];
     let yaw_err = wrap(unq_angle(p.yaw) - yaw);
@@ -511,6 +521,7 @@ fn reconcile(own: &mut Own, p: &PlayerState, tick: u32) {
         h.1 = [h.1[0] + fix[0], h.1[1] + fix[1]];
         h.2 = (h.2 + yaw_err * k).rem_euclid(TAU);
     }
+    Some(dist(host, then))
 }
 
 fn lasts(s: &Spawned) -> f32 {
