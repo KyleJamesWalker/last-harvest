@@ -87,7 +87,7 @@ pub use system::{Ask, Battery, Outputs, System};
 use crate::fmath as fm;
 use menu::Page;
 use rng::Rng;
-use save::LEVELS;
+pub use save::LEVELS;
 
 pub const SCREEN_W: f32 = 1024.0;
 pub const SCREEN_H: f32 = 768.0;

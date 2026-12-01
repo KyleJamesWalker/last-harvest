@@ -7,6 +7,8 @@ mod debug;
 #[cfg(target_os = "linux")]
 #[path = "device.rs"]
 mod device;
+#[path = "export.rs"]
+mod export;
 #[path = "gfx.rs"]
 mod gfx;
 #[cfg(any(target_os = "macos", windows))]
@@ -763,11 +765,14 @@ impl ApplicationHandler for App {
 
 const USAGE: &str = "\
 usage: last-harvest [--version | --help]
+       last-harvest --export-replay FILE --out OUT.mp4 [options]
 
 Runs the game in two windows, reading data/game_data.pak beside the binary.
 
   --version  print the release this binary was built for
   --help     print this
+  --export-replay FILE
+             write a replay to an MP4 through ffmpeg; --export-replay alone lists its options
 
 Environment:
   LAST_HARVEST_PAK         the data pack, instead of data/game_data.pak
@@ -795,6 +800,14 @@ pub fn run(platform: Box<dyn Platform>) {
     match std::env::args().nth(1).as_deref() {
         Some("--version") => return println!("{VERSION}"),
         Some("--help" | "-h") => return print!("{USAGE}"),
+        Some("--export-replay") => {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            if let Err(e) = export::run(&args) {
+                eprintln!("last-harvest: {e}");
+                std::process::exit(2);
+            }
+            return;
+        }
         Some(arg) => {
             eprint!("last-harvest: unknown argument {arg}\n\n{USAGE}");
             std::process::exit(2);
