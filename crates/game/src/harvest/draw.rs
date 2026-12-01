@@ -434,7 +434,7 @@ impl Harvest {
             .as_ref()
             .filter(|s| s.stand == Stand::Ground && !s.frames.is_empty())
         {
-            let a = s.frame(self.t);
+            let a = s.frame(self.anim_t());
             let (sx, sy) = at(s.pos[0] - a.w() / 2.0, s.pos[1] - a.h() / 2.0);
             c.art(a, sx, sy, scale, false, lit);
         }
@@ -450,7 +450,7 @@ impl Harvest {
         {
             let a = super::effects::effects()
                 .mound
-                .looping(self.t + z.id as f32 * 0.37);
+                .looping(self.anim_t() + z.id as f32 * 0.37);
             let (sx, sy) = at(z.pos[0] - a.w() / 2.0, z.pos[1] - a.h() + 1.0);
             c.art(a, sx, sy, scale, z.dir[0] < 0.0, lit);
         }
@@ -458,7 +458,7 @@ impl Harvest {
             let fade = ((p.life - p.age) / 0.5).clamp(0.0, 1.0);
             match p.hazard {
                 Hazard::Tacks => {
-                    let a = p.look().looping(self.t);
+                    let a = p.look().looping(self.anim_t());
                     for s in super::weapons::tack_spots(p.pos, p.radius) {
                         let (sx, sy) = at(s[0] - a.w() / 2.0, s[1] - a.h() / 2.0);
                         c.art(a, sx, sy, scale, false, shade([1.0, 1.0, 1.0, fade]));
@@ -466,14 +466,14 @@ impl Harvest {
                 }
                 Hazard::Fire => {
                     let fire = super::effects::effects().fire;
-                    let a = fire.looping(self.t + p.pos[0] / fire.fps);
+                    let a = fire.looping(self.anim_t() + p.pos[0] / fire.fps);
                     let (sx, sy) = at(p.pos[0] - a.w() / 2.0, p.pos[1] - a.h());
                     c.art(a, sx, sy, scale, false, [1.0, 1.0, 1.0, fade]);
                 }
                 Hazard::Flare => {
                     let (sx, sy) = at(p.pos[0], p.pos[1]);
                     c.circle(sx, sy, p.radius * scale, [1.0, 0.3, 0.2, 0.12 * fade]);
-                    let a = super::effects::effects().flare.looping(self.t);
+                    let a = super::effects::effects().flare.looping(self.anim_t());
                     let (sx, sy) = at(p.pos[0] - a.w() / 2.0, p.pos[1] - a.h());
                     c.art(a, sx, sy, scale, false, WHITE);
                 }
@@ -518,7 +518,7 @@ impl Harvest {
         };
         for (m, fade) in shown.iter().filter(|(m, _)| m.leader || m.boss) {
             let (sx, sy) = at(m.pos[0], m.pos[1]);
-            let pulse = 0.35 + 0.25 * (self.t * 6.0).sin();
+            let pulse = 0.35 + 0.25 * (self.anim_t() * 6.0).sin();
             let (r, ring) = if m.boss {
                 (16.0, HARVESTER)
             } else {
@@ -531,7 +531,7 @@ impl Harvest {
         // and how bright, as a prop just hit flashes.
         let mut sprites: Vec<(f32, Art, f32, f32, bool, f32, Color)> = Vec::new();
         for p in &self.map.props {
-            let a = p.frame(self.t);
+            let a = p.frame(self.anim_t());
             if visible(p.x, p.y, a.w(), a.h()) {
                 let b = if p.flash > 0.0 { PROP_FLASH } else { 1.0 };
                 sprites.push((p.base, a, p.x, p.y, false, 1.0, [b, b, b, 1.0]));
@@ -577,7 +577,7 @@ impl Harvest {
             .as_ref()
             .filter(|s| s.stand != Stand::Ground && !s.frames.is_empty())
         {
-            let a = s.frame(self.t);
+            let a = s.frame(self.anim_t());
             let (x, y) = (s.pos[0] - a.w() / 2.0, s.pos[1] - a.h());
             sprites.push((s.pos[1], a, x, y, false, 1.0, [1.0; 4]));
             if let Some(at) = a.worn_at().filter(|_| s.worn) {
@@ -655,7 +655,7 @@ impl Harvest {
         }
         for (i, (p, flip)) in self.crows().into_iter().enumerate() {
             let crow = super::effects::effects().crow;
-            let a = crow.looping(self.t + i as f32 / crow.fps);
+            let a = crow.looping(self.anim_t() + i as f32 / crow.fps);
             sprites.push((
                 p[1],
                 a,
@@ -1298,7 +1298,7 @@ impl Harvest {
         }
         let x = ((self.map.home[0] - cam[0]) * map_scale()).clamp(40.0, w - 40.0);
         let y = ((self.map.home[1] - cam[1]) * map_scale()).clamp(40.0, h - 40.0);
-        let pulse = 0.5 + 0.4 * (self.t * 5.0).sin();
+        let pulse = 0.5 + 0.4 * (self.anim_t() * 5.0).sin();
         c.circle(
             x,
             y,
@@ -1353,7 +1353,7 @@ impl Harvest {
         let Some(at) = self.ticket() else { return };
         let x = ((at[0] - cam[0]) * map_scale()).clamp(40.0, w - 40.0);
         let y = ((at[1] - cam[1]) * map_scale()).clamp(40.0, h - 40.0);
-        let pulse = 0.5 + 0.4 * (self.t * 5.0).sin();
+        let pulse = 0.5 + 0.4 * (self.anim_t() * 5.0).sin();
         c.circle(
             x,
             y,
@@ -1725,7 +1725,7 @@ impl Harvest {
 
 /// The edge and tag of a found powerup's card, apart from a rare one's gold.
 const FIND: Color = [0.45, 1.0, 0.6, 1.0];
-const HARVESTER: Color = [1.0, 0.45, 0.3, 1.0];
+pub(super) const HARVESTER: Color = [1.0, 0.45, 0.3, 1.0];
 
 fn zone_color(zone: Option<Zone>) -> Color {
     match zone {
