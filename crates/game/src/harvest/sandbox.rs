@@ -193,6 +193,7 @@ impl Plan {
             turn_every: self.turn_every,
             throw_every: self.throw_every,
             kind,
+            mates: false,
             ..Setup::night(self.seed)
         }
     }

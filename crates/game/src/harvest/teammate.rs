@@ -105,6 +105,7 @@ pub struct Tally {
 }
 
 /// One scripted teammate, from its seed.
+#[derive(Clone)]
 pub struct Teammate {
     rng: Rng,
     regrouping: bool,

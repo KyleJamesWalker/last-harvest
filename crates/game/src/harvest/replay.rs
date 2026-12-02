@@ -2,7 +2,7 @@
 //! the night plays again exactly and says the first tick it stopped matching.
 
 pub use super::photo::Device;
-use super::player::{ME, PlayerId};
+use super::player::{Brain, ME, PlayerId};
 use super::powerups::Progress;
 use super::sandbox::{Bot, Walk, build_text, parse_build};
 use super::weapons::Kit;
@@ -56,6 +56,8 @@ pub struct Setup {
     pub players: usize,
     pub bots: usize,
     pub views: usize,
+    /// A night's scripted players play as co-op teammates; false, they walk as the sandbox's do.
+    pub mates: bool,
     /// How the scripted players walk, turn round and throw.
     pub walk: Walk,
     pub turn: f32,
@@ -83,6 +85,7 @@ impl Setup {
             players: 1,
             bots: 0,
             views: 1,
+            mates: true,
             walk: Walk::Avoid,
             turn: 0.25,
             turn_every: 0.0,
@@ -118,8 +121,10 @@ impl Setup {
                     .seated_as(&self.seats)
                     .with_bots(self.bots)
                     .with_views(self.views);
-                let first = self.players.min(h.players.len());
-                h.bots = (first..h.players.len()).map(|p| (p, self.bot())).collect();
+                if !self.mates {
+                    let first = self.players.min(h.players.len());
+                    h.bots = (first..h.players.len()).map(|p| (p, self.bot())).collect();
+                }
                 h
             }
             Kind::Host { looks, local } => Harvest::on(self.seed, &self.map)
@@ -154,8 +159,13 @@ impl Setup {
         h
     }
 
-    fn bot(&self) -> Bot {
-        Bot::new(self.walk, self.turn, self.turn_every, self.throw_every)
+    fn bot(&self) -> Brain {
+        Brain::Walker(Bot::new(
+            self.walk,
+            self.turn,
+            self.turn_every,
+            self.throw_every,
+        ))
     }
 
     /// One line each, as `from_text` reads them.
@@ -218,6 +228,9 @@ views {}
 ",
             self.players, self.bots, self.views
         );
+        if self.mates {
+            out += "mates 1\n";
+        }
         out += &format!(
             "bot {} {} {} {}
 ",
@@ -256,7 +269,10 @@ views {}
     }
 
     pub fn from_text(text: &str) -> Result<Self, String> {
-        let mut s = Self::night(1);
+        let mut s = Self {
+            mates: false,
+            ..Self::night(1)
+        };
         let bad = |line: &str| format!("replay setup: can't read {line:?}");
         let num = |v: &str, line: &str| v.parse::<u64>().map_err(|_| bad(line));
         let hex = |v: &str, line: &str| u64::from_str_radix(v, 16).map_err(|_| bad(line));
@@ -300,6 +316,7 @@ views {}
                 "players" => s.players = num(rest, line)? as usize,
                 "bots" => s.bots = num(rest, line)? as usize,
                 "views" => s.views = num(rest, line)? as usize,
+                "mates" => s.mates = rest == "1",
                 "bot" if w.len() == 4 => {
                     s.walk = Walk::from_name(w[0]).ok_or_else(|| bad(line))?;
                     (s.turn, s.turn_every, s.throw_every) =
@@ -2100,6 +2117,31 @@ mod tests {
             script.len() as u64,
             "the tick that restarts belongs to neither"
         );
+    }
+
+    #[test]
+    fn a_night_whose_setup_names_no_mates_walks_its_bots_as_the_sandbox_does_and_replays() {
+        let mates = Setup {
+            bots: 1,
+            players: 1,
+            ..Setup::night(8)
+        };
+        let text = mates.to_text();
+        assert!(text.contains("\nmates 1\n"), "{text}");
+        assert!(matches!(mates.build().bots[0].1, Brain::Mate(_)));
+        let older = Setup::from_text(&text.replace("mates 1\n", "")).unwrap();
+        assert!(!older.mates);
+        let mut h = older.build();
+        assert!(matches!(h.bots[0].1, Brain::Walker(_)));
+        h.record(info());
+        let mut sounds = Vec::new();
+        for _ in 0..900 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut sounds);
+            sounds.clear();
+        }
+        let r = Replay::read(&h.stop_recording()[0]).unwrap();
+        assert_eq!(r.setup, older);
+        assert_eq!(play(&r, &mut Nothing).drift, None);
     }
 
     #[test]

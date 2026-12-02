@@ -791,7 +791,7 @@ Environment:
   LAST_HARVEST_UNLOCK_ALL  offer every powerup
   LAST_HARVEST_KIT         powerups every run starts with, such as scythe:3,crows
   LAST_HARVEST_CLOCK       seconds into the night every run starts
-  LAST_HARVEST_BOTS        scripted players every run starts with beside you, 1 to 3
+  LAST_HARVEST_BOTS        scripted co-op teammates every run starts with beside you, 1 to 3
   LAST_HARVEST_SPLIT       2 to 4: at least that many split-screen views, LAST_HARVEST_BOTS's players in the unseated ones
 ";
 
