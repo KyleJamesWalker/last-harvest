@@ -26,7 +26,7 @@ Your weapons fire on their own. You move, turn, throw grenades and pick upgrades
 | Back to the title | Back, or B after a run | Home, or R after a run |
 | Screenshot | R2 | F12 |
 | Frame-rate overlay | Select | F3 |
-| Volume | V+ and V- | `=` and `-` |
+| Music and effects volume, together | V+ and V- | `=` and `-` |
 | Quit | Hold Home for one second | Cmd+Q, or close the window |
 
 Keys in brackets are the right-hand set: IJKL walks as WASD does, and each key beside WASD has a twin beside IJKL, so you can hold the mouse in either hand. During a run the window keeps the mouse: moving it turns you, and Esc pauses and lets it go. In a browser, click the game once to hand it the mouse. Settings > Mouse speed sets how far a movement turns. In menus, on the level-up cards and in the pause menu, pointing at a row picks it, a click takes it, and the wheel steps through the rows. Once you click, the hints name the mouse buttons.
@@ -278,7 +278,8 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 | Setting | What it does |
 |---|---|
 | Top brightness, Bottom brightness | Each screen's backlight. RG DS only. |
-| Volume, Rumble | Sound level, and the motor on and off |
+| Music, Effects | Each sound's level, 0 to 10. Music covers the soundtrack, the ambience and the drone; Effects covers everything else. The volume keys step both. |
+| Rumble | The motor on and off |
 | Mouse speed | How far a mouse movement turns you in a run. Shown on a computer, and in a browser with a mouse. |
 | Show FPS | The frame-rate overlay |
 | Frame rate | 60 or 30 frames a second. 30 saves battery; the game runs at the same speed either way. Android only. |

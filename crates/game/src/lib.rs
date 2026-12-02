@@ -993,7 +993,8 @@ impl Game {
         let level = |l: u8| l as f32 / LEVELS as f32;
         Outputs {
             rumble: self.rumble_for(0),
-            volume: self.volume(),
+            music: level(self.save.music),
+            effects: level(self.save.effects),
             dread: match &self.state {
                 State::Harvest(h) if !self.paused => h.dread(),
                 State::Watch(w) if !self.paused => w.dread(),
@@ -1034,11 +1035,6 @@ impl Game {
                 steps.unsigned_abs() as usize,
             )
             .product::<f32>()
-    }
-
-    /// Master volume in 0..=1, set with the volume keys.
-    pub fn volume(&self) -> f32 {
-        self.save.volume as f32 / LEVELS as f32
     }
 
     pub fn update(&mut self, input: &Input, dt: f32) {
@@ -1090,9 +1086,11 @@ impl Game {
         let step = input.pressed.contains(Buttons::VOL_UP) as i8
             - input.pressed.contains(Buttons::VOL_DOWN) as i8;
         if step != 0 {
-            self.save.volume = self.save.volume.saturating_add_signed(step).min(LEVELS);
+            for v in [&mut self.save.music, &mut self.save.effects] {
+                *v = v.saturating_add_signed(step).min(LEVELS);
+            }
             self.volume_shown = VOLUME_SHOWN;
-            self.sounds.push(Sfx::Tick(self.save.volume));
+            self.sounds.push(Sfx::Tick(self.save.effects));
         }
         self.shot_flash = (self.shot_flash - dt).max(0.0);
         // The icon scene keeps R2 for its barricade, so its screenshot stays on R1.
@@ -1393,8 +1391,12 @@ impl Game {
         }
         let clean = self.clean();
         if self.volume_shown > 0.0 && !clean {
-            f.top
-                .text_centered(40.0, 8.0, WHITE, &format!("VOL {}", self.save.volume));
+            f.top.text_centered(
+                40.0,
+                8.0,
+                WHITE,
+                &format!("MUSIC {}  EFFECTS {}", self.save.music, self.save.effects),
+            );
         }
         if self.shot_flash > 0.0 && !clean && self.save.flashes {
             let a = self.shot_flash / SHOT_FLASH * 0.7;
@@ -2982,13 +2984,20 @@ mod tests {
     }
 
     #[test]
-    fn volume_keys_clamp_beep_and_persist() {
+    fn volume_keys_step_music_and_effects_together_clamp_beep_and_persist() {
         let mut game = Game::new(1);
+        game.load(Save {
+            music: 2,
+            effects: 8,
+            ..Save::default()
+        });
+        press(&mut game, Buttons::VOL_DOWN);
+        assert_eq!((game.save().music, game.save().effects), (1, 7));
         for _ in 0..20 {
             press(&mut game, Buttons::VOL_UP);
         }
-        assert_eq!(game.volume(), 1.0);
-        assert_eq!(game.save().volume, LEVELS);
+        assert_eq!((game.outputs().music, game.outputs().effects), (1.0, 1.0));
+        assert_eq!((game.save().music, game.save().effects), (LEVELS, LEVELS));
         assert!(game.take_sounds().iter().all(|s| matches!(s, Sfx::Tick(_))));
     }
 
@@ -3189,7 +3198,7 @@ mod tests {
     fn reset_takes_two_presses_and_keeps_the_settings() {
         let mut game = Game::new(1);
         let kept = Save {
-            volume: 2,
+            music: 2,
             difficulty: Difficulty::HARD,
             ..Save::default()
         };
@@ -3204,7 +3213,7 @@ mod tests {
             ..Default::default()
         };
         game.load(played);
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 12);
         press(&mut game, Buttons::A);
         assert_eq!(
             game.save().records(Difficulty::HARD).kills,
@@ -3233,9 +3242,9 @@ mod tests {
             press(&mut game, Buttons::LEFT);
         }
         assert_eq!(game.save().brightness[0], 1, "never dark");
-        press(&mut game, Buttons::DOWN);
-        press(&mut game, Buttons::DOWN);
-        press(&mut game, Buttons::DOWN);
+        for _ in 0..4 {
+            press(&mut game, Buttons::DOWN);
+        }
         press(&mut game, Buttons::A);
         assert!(!game.save().rumble);
         game.rumble = 1.0;
@@ -3285,6 +3294,62 @@ mod tests {
             Save::parse(&game.save().to_text()).frame_cap,
             crate::FrameCap::Thirty
         );
+    }
+
+    #[test]
+    fn music_and_effects_each_change_only_their_own_level_by_pad_and_by_tap() {
+        let mut game = Game::new(1);
+        let (music, effects) = (game.save().music, game.save().effects);
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::Music)
+            .unwrap();
+        assert_eq!(game.settings_list()[at + 1], menu::Setting::Effects);
+        settings_row(&mut game, at);
+        press(&mut game, Buttons::RIGHT);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music + 1, effects)
+        );
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::LEFT);
+        press(&mut game, Buttons::LEFT);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music + 1, effects - 2)
+        );
+
+        game.draw();
+        let tap = |game: &mut Game, row: usize, x: f32| {
+            let n = game.settings_list().len().min(10);
+            let [_, y, _, h] = menu::setting_row(row - game.setting_top, n);
+            game.update(
+                &Input {
+                    touch: Some([x, y + h / 2.0]),
+                    touch_started: true,
+                    ..Default::default()
+                },
+                0.016,
+            );
+            game.update(&Input::default(), 0.016);
+        };
+        tap(&mut game, at, menu::LESS_X);
+        tap(&mut game, at + 1, menu::MORE_X);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music, effects - 1)
+        );
+        let outputs = game.outputs();
+        assert_eq!(
+            (outputs.music, outputs.effects),
+            (
+                f32::from(music) / f32::from(LEVELS),
+                f32::from(effects - 1) / f32::from(LEVELS)
+            )
+        );
+        let back = Save::parse(&game.save().to_text());
+        assert_eq!((back.music, back.effects), (music, effects - 1));
     }
 
     #[test]
@@ -3699,7 +3764,7 @@ mod tests {
         press(&mut game, Buttons::START);
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
-        for _ in 0..5 {
+        for _ in 0..6 {
             press(&mut game, Buttons::DOWN);
         }
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Screens);
@@ -3719,7 +3784,7 @@ mod tests {
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Settings);
-        assert_eq!(game.settings_list().len(), 10);
+        assert_eq!(game.settings_list().len(), 11);
         let t = game.summary();
         game.update(&Input::default(), 1.0);
         assert_eq!(game.summary(), t, "the run stays paused");
@@ -3775,7 +3840,7 @@ mod tests {
     #[test]
     fn the_enemies_page_turns_kinds_off_but_never_the_last() {
         let mut game = Game::new(1);
-        settings_row(&mut game, 10);
+        settings_row(&mut game, 11);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Enemies);
         game.draw();
@@ -3873,7 +3938,7 @@ mod tests {
             "no folder to choose by default"
         );
         game.set_folder("");
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 12);
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Folder);
         game.draw();
         press(&mut game, Buttons::A);
