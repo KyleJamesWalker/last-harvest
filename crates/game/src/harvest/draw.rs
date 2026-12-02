@@ -50,6 +50,7 @@ impl Harvest {
         self.teammates(&mut f.top, view_proj);
         self.barrel_mark(&mut f.top, view_proj);
         self.ticket_mark(&mut f.top, view_proj);
+        self.state_marks(&mut f.top, view_proj);
         f.top.anchor([0.5, 0.0]);
         self.banner(&mut f.top);
         f.top.anchor([0.5, 0.5]);
@@ -704,6 +705,28 @@ impl Harvest {
                 [lit[0] * k[0], lit[1] * k[1], lit[2] * k[2], lit[3] * k[3]],
             );
         }
+        if super::shapes::on() {
+            for (m, fade) in shown.iter().filter(|(m, _)| m.leader || m.soaked) {
+                let a = m.art;
+                let (sx, top) = at(m.pos[0], m.pos[1] - a.h() * m.rise + 2.0);
+                if m.leader {
+                    super::shapes::crown(c, sx, top - scale, (8.0 * scale).max(10.0), *fade);
+                }
+                if m.soaked {
+                    super::shapes::drips(
+                        c,
+                        [
+                            sx,
+                            top + a.h() * 0.2 * scale,
+                            a.w() * scale,
+                            a.h() * 0.6 * scale * m.rise,
+                        ],
+                        (1.5 * scale).max(2.5),
+                        self.anim_t() + m.id as f32 * 0.37,
+                    );
+                }
+            }
+        }
 
         let own_shot = super::effects::effects().bullet.shot;
         for b in self.bullets.iter().filter(|_| !fog) {
@@ -1219,7 +1242,7 @@ impl Harvest {
             .filter(|&(p, pl)| p != self.viewer && !pl.picking() && !pl.sunk_away())
         {
             let color = if pl.alive() { WHITE } else { RED };
-            let name = format!("P{}", self.number(p));
+            let name = self.teammate_name(p);
             let [x0, y0, x1, y1] = self.seen_box();
             let shown = view3d::to_screen(view_proj, pl.pos, 22.0).filter(|([x, y], _)| {
                 (x0 + 40.0..x1 - 40.0).contains(x) && (y0 + 60.0..y1 - 40.0).contains(y)
@@ -1270,6 +1293,15 @@ impl Harvest {
         }
     }
 
+    /// A teammate's number, and with shapes for colors on, DOWN beside it while they're down, as red says otherwise.
+    fn teammate_name(&self, p: usize) -> String {
+        if self.players[p].alive() || !super::shapes::on() {
+            format!("P{}", self.number(p))
+        } else {
+            format!("P{} DOWN", self.number(p))
+        }
+    }
+
     /// Each other player's number on a map `size` pixels across and down, pinned to the edge when they're off it.
     pub(super) fn teammates_on_map(&self, c: &mut Canvas, cam: [f32; 2], [w, h]: [f32; 2]) {
         for (p, pl) in self
@@ -1281,7 +1313,7 @@ impl Harvest {
             let x = ((pl.pos[0] - cam[0]) * map_scale()).clamp(30.0, w - 30.0);
             let y = ((pl.pos[1] - cam[1]) * map_scale()).clamp(60.0, h - 30.0);
             c.label(
-                format!("P{}", self.number(p)),
+                self.teammate_name(p),
                 x,
                 y - 44.0,
                 28.0,
@@ -1663,6 +1695,11 @@ impl Harvest {
                 [name_color[0], name_color[1], name_color[2], alpha],
                 Align::Left,
             );
+            if doomed && super::shapes::on() {
+                let size = crate::comfort::text(40.0);
+                let long = def.name.chars().count() as f32 * crate::menu::EM * size;
+                super::shapes::strike(c, left - 6.0, y + 12.0 + size * 0.5, long + 12.0, alpha);
+            }
             let tag = match def.kind {
                 Kind::Filler => String::new(),
                 _ if self.favored == Some(ch.up) => format!("FAVORED  LV {to}"),
@@ -1761,7 +1798,20 @@ pub(crate) fn powerup_icons(
             [0.0, 0.0, 0.0, 0.6 * alpha],
         );
         c.art(d.icon, x, y, size / 16.0, false, [1.0, 1.0, 1.0, alpha]);
-        let color = if level >= d.max { GOLD } else { WHITE };
+        let top = level >= d.max;
+        let color = if top { GOLD } else { WHITE };
+        if top && super::shapes::on() {
+            let bar = (size / 10.0).max(3.0);
+            let [o, t] = [super::shapes::OUTLINE, super::shapes::TOP_LEVEL];
+            c.rect(
+                x - 2.0,
+                y + size + 2.0,
+                size + 4.0,
+                bar + 2.0,
+                [o[0], o[1], o[2], alpha],
+            );
+            c.rect(x, y + size + 3.0, size, bar, [t[0], t[1], t[2], alpha]);
+        }
         c.label(
             level.to_string(),
             x + size - 2.0,

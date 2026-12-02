@@ -441,8 +441,17 @@ impl Harvest {
             (at[0] - cam[0]) * map_scale(),
             (at[1] - cam[1]) * map_scale(),
         );
-        c.rect(x - 18.0, y - 3.0, 36.0, 6.0, mark);
-        c.rect(x - 3.0, y - 18.0, 6.0, 36.0, mark);
+        if ok {
+            c.rect(x - 18.0, y - 3.0, 36.0, 6.0, mark);
+            c.rect(x - 3.0, y - 18.0, 6.0, 36.0, mark);
+        } else {
+            // A spot it can't rise on is a cross on its side, not only red.
+            for k in -6..=6 {
+                let d = k as f32 * 2.5;
+                c.circle(x + d, y + d, 3.5, mark);
+                c.circle(x + d, y - d, 3.5, mark);
+            }
+        }
         c.anchor([-1.0, 0.0]);
         c.rect(0.0, 0.0, SCREEN_W, 10.0, [0.0, 0.0, 0.0, 0.6]);
         c.rect(

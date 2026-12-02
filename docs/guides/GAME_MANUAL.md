@@ -287,6 +287,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 | Touch controls, Grenades | See [Touch](#touch). Shown only where the screen takes touches. |
 | Screen shake | Off holds the camera still: no shake, recoil or zoom punch on hits and blasts. |
 | Flashes | Off removes the light that shots and blasts throw on the ground, the rays from a gun's muzzle, the red flash over the screen and the lantern when you are hit, the lantern's flicker, and the white flash of a picked card or a screenshot. A hit zombie, prop or barrel still blinks, and the screen's edges still pulse red when you are nearly dead. |
+| Shapes for colors | On (off by default) adds a shape wherever only color tells things apart: a crown over a horde's leader, drops falling off a zombie soaked in fuel, DOWN beside a downed teammate's number, a line through each card while you banish, and a bar under a powerup at its top level. A spot your leader can't rise on is always an X, not a red cross. |
 | Text size | Large draws small text up to 30% bigger, as far as it still fits; titles keep their size. |
 | Controls | Moves a button's jobs to another button. See [Controls](#controls). |
 | Enemies | Each kind of zombie, walking, with its numbers. A turns a kind on or off. At least one stays on. |
