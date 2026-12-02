@@ -13,6 +13,7 @@ mod leader;
 mod local;
 mod map;
 pub mod online;
+mod overrides;
 mod photo;
 mod player;
 mod players;
@@ -61,6 +62,7 @@ pub use map::{
     set_ground as set_map_ground, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 use map::{Map, TILE};
+pub use overrides::MAX_FRAME as SPRITE_MAX_FRAME;
 use player::{ME, Player, PlayerId};
 pub use players::{
     BASE_KEYS as PLAYER_BASE_KEYS, ID_MAX as PLAYER_ID_MAX, PlayerFields, PlayerLook,

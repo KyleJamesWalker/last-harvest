@@ -82,6 +82,41 @@ pub(crate) struct Decoded {
     pub detail: Option<String>,
 }
 
+/// Reads a plain PNG no bigger than `max` as its size and RGBA; `name` is for messages.
+pub(crate) fn decode_plain(
+    name: &str,
+    bytes: &[u8],
+    max: u32,
+) -> Result<([u32; 2], Vec<u8>), String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{name}: {e}");
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(
+        png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA,
+    );
+    let mut reader = decoder.read_info().map_err(|e| fail(&e))?;
+    let (w, h) = (reader.info().width, reader.info().height);
+    if w > max || h > max {
+        return Err(fail(&format!("{w}x{h} is bigger than {max}x{max}")));
+    }
+    let mut buf = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .ok_or_else(|| fail(&"the image is too big to decode"))?
+    ];
+    let frame = reader.next_frame(&mut buf).map_err(|e| fail(&e))?;
+    buf.truncate(frame.buffer_size());
+    let rgba = match frame.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        other => return Err(fail(&format!("unexpected color type {other:?}"))),
+    };
+    Ok(([w, h], rgba))
+}
+
 /// Reads a PNG no bigger than `max` with its text under `keyword`; `noun` and `name` are for messages. The size is
 /// checked before decoding, since the file may come from anyone.
 pub(crate) fn decode(

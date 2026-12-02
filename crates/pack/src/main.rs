@@ -224,6 +224,13 @@ fn make_mod(dir: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
     }
+    if let Some(e) = last_harvest_pack::Pak::from_files(files.clone())
+        .sprites()
+        .into_iter()
+        .find_map(Result::err)
+    {
+        return Err(e.into());
+    }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     write(std::fs::File::create(out)?, &files)?;
     last_harvest_pack::Pak::open(out)?
@@ -312,6 +319,9 @@ fn show_pak(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             _ => String::new(),
         };
         println!("{size:>9}  {file}{note}");
+    }
+    for e in pak.sprites().into_iter().filter_map(Result::err) {
+        println!("\nThe game leaves out a sprite change: {e}");
     }
     match pak.check_mod() {
         Ok(()) => println!("\nThe game takes it as a mod."),
