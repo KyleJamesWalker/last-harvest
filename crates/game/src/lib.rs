@@ -2660,6 +2660,96 @@ mod tests {
         );
     }
 
+    /// Holds `b`, or a touch at `touch`, for `frames`, pressed on the first; where the replay stood after each.
+    fn hold_down(
+        game: &mut Game,
+        b: Buttons,
+        touch: Option<[f32; 2]>,
+        frames: usize,
+    ) -> Vec<(u64, u64, Option<usize>)> {
+        (0..frames)
+            .map(|i| {
+                game.update(
+                    &Input {
+                        held: b,
+                        pressed: if i == 0 { b } else { Buttons::NONE },
+                        touch,
+                        touch_started: i == 0 && touch.is_some(),
+                        ..Default::default()
+                    },
+                    1.0 / 60.0,
+                );
+                game.draw_at(1.0);
+                watched(game).at()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn paused_held_left_and_right_scrub_a_replay_faster_the_longer_they_are_held_and_a_tap_steps_one()
+     {
+        let mut game = watching(recorded_night(900));
+        let mut straight = vec![watched(&game).at()];
+        while !watched(&game).ended() {
+            game.update(&Input::default(), 1.0 / 60.0);
+            straight.push(watched(&game).at());
+        }
+        let end = straight.len() as u64 - 1;
+        assert!(straight.iter().enumerate().all(|(i, a)| a.0 == i as u64));
+        let exact = |seen: &[(u64, u64, Option<usize>)]| {
+            for a in seen {
+                assert_eq!(*a, straight[a.0 as usize], "scrubbed to tick {}", a.0);
+            }
+        };
+        let moves = |from: u64, seen: &[(u64, u64, Option<usize>)]| -> Vec<u64> {
+            let mut at = from;
+            seen.iter()
+                .map(|a| {
+                    let d = at.abs_diff(a.0);
+                    at = a.0;
+                    d
+                })
+                .collect()
+        };
+        let back = hold_down(&mut game, Buttons::LEFT, None, 8);
+        assert_eq!(back.last().unwrap().0, end - 1, "a tap steps one tick");
+        hold_down(&mut game, Buttons::NONE, None, 2);
+
+        let back = hold_down(&mut game, Buttons::LEFT, None, 120);
+        exact(&back);
+        let d = moves(end - 1, &back);
+        assert_eq!(d[..15].iter().sum::<u64>(), 1, "a moment before it scrubs");
+        assert_eq!(d[20], 1, "then a tick a frame");
+        assert_eq!(d[100..].iter().sum::<u64>(), 8 * 20, "rising to 8 a frame");
+        assert!(d.windows(2).all(|w| w[1] + 1 >= w[0]), "never slowing");
+        let at = watched(&game).at();
+        hold_down(&mut game, Buttons::NONE, None, 5);
+        assert_eq!(watched(&game).at(), at, "it stops where it's let go");
+        assert!(watched(&game).paused() || watched(&game).ended());
+
+        let on = hold_down(&mut game, Buttons::RIGHT, None, 90);
+        exact(&on);
+        let d = moves(at.0, &on);
+        assert_eq!(d[..15].iter().sum::<u64>(), 1);
+        assert!(d[80..].iter().all(|&n| n >= 6), "{d:?}");
+        hold_down(&mut game, Buttons::NONE, None, 2);
+
+        let x = |i: f32| (SCREEN_W - 972.0) / 2.0 + i * 164.0 + 76.0;
+        let at = watched(&game).at().0;
+        let back = hold_down(&mut game, Buttons::NONE, Some([x(1.0), 90.0]), 8);
+        assert_eq!(back.last().unwrap().0, at - 1, "a tap on Back steps one");
+        hold_down(&mut game, Buttons::NONE, None, 1);
+        let back = hold_down(&mut game, Buttons::NONE, Some([x(1.0), 90.0]), 60);
+        exact(&back);
+        assert!(back.last().unwrap().0 < at - 30, "holding Back scrubs back");
+        hold_down(&mut game, Buttons::NONE, None, 1);
+        let at = watched(&game).at().0;
+        let on = hold_down(&mut game, Buttons::NONE, Some([x(3.0), 90.0]), 60);
+        exact(&on);
+        assert!(on.last().unwrap().0 > at + 30, "holding Step scrubs on");
+        assert!(watched(&game).drift().is_none());
+    }
+
     #[test]
     fn on_a_phone_photo_mode_on_a_replay_has_the_photo_keys() {
         let size = [2400.0, 1080.0];
