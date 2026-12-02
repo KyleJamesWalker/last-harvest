@@ -721,7 +721,7 @@ impl Harvest {
                             a.w() * scale,
                             a.h() * 0.6 * scale * m.rise,
                         ],
-                        (1.5 * scale).max(2.5),
+                        (2.0 * scale).max(4.0),
                         self.anim_t() + m.id as f32 * 0.37,
                     );
                 }
@@ -1698,7 +1698,7 @@ impl Harvest {
             if doomed && super::shapes::on() {
                 let size = crate::comfort::text(40.0);
                 let long = def.name.chars().count() as f32 * crate::menu::EM * size;
-                super::shapes::strike(c, left - 6.0, y + 12.0 + size * 0.5, long + 12.0, alpha);
+                super::shapes::strike(c, left - 6.0, y + 12.0 + size * 0.62, long + 12.0, alpha);
             }
             let tag = match def.kind {
                 Kind::Filler => String::new(),
