@@ -69,6 +69,8 @@ tuning! {
     favor_weight = "levelup" "favor_weight",
     favor_level = "levelup" "favor_level",
     breaker = "levelup" "breaker",
+    daily_pool = "daily" "pool",
+    daily_unlock = "daily" "unlock",
     max_zombies = "zombies" "max",
     max_per_player = "zombies" "per_player",
     health_per_player = "zombies" "health_per_player",
@@ -229,7 +231,10 @@ fn number(n: usize, section: &str, key: &str, value: &str) -> Result<f32, String
             | ("driver", "every")
             | ("levelup", "held_weight" | "favor_weight")
     );
-    let whole = (section, key) == ("levelup", "night_pool");
+    let whole = matches!(
+        (section, key),
+        ("levelup", "night_pool") | ("daily", "pool" | "unlock")
+    );
     let ok = |v: &f32| {
         v.is_finite() && if above { *v > 0.0 } else { *v >= 0.0 } && (!whole || v.fract() == 0.0)
     };
@@ -532,6 +537,12 @@ mod tests {
         );
         assert!(parse("[levelup]\nbanish 0\nreroll 0\nfavor 0", Some(&base)).is_ok());
         assert!(parse("[levelup]\nnight_pool 11", Some(&base)).is_ok());
+        assert!(parse("[daily]\npool 0\nunlock 0", Some(&base)).is_ok());
+        assert!(
+            parse("[daily]\nunlock 1.5", Some(&base))
+                .unwrap_err()
+                .contains("whole number")
+        );
         assert!(
             parse("[levelup]\nnight_pool 10.5", Some(&base))
                 .unwrap_err()

@@ -44,6 +44,10 @@ impl Hooks {
 pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
     let platform = hooks.backend.as_mut();
     platform.tick();
+    game.set_clock(unix_secs());
+    while let Some(board) = platform.poll_board() {
+        game.set_daily_board(&board.day, board.entries);
+    }
     game.set_overlay(platform.overlay_open());
     let frame = FRAME.get();
     FRAME.set(frame.wrapping_add(1));
@@ -56,6 +60,16 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
         .metrics
         .frame(game.save().metrics, &asks, platform, dt);
     hand(asks, platform);
+}
+
+/// Seconds from the Unix epoch by the device's clock; `SystemTime` panics on wasm32-unknown-unknown.
+fn unix_secs() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    return (js_sys::Date::now() / 1000.0) as u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Hands the game the platform's label for each of its buttons.
@@ -84,6 +98,8 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
         match ask {
             Ask::Unlock(id) => platform.unlock(id),
             Ask::RunEnded(_) => {}
+            Ask::DailyScore(day, score) => platform.submit_daily(&day.key(), score.packed()),
+            Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
         }
     }
 }

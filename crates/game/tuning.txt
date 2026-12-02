@@ -50,6 +50,10 @@ favor_weight 4  # ...as favor_weight says, on top of held_weight
 favor_level 6   # the level from which favor is offered
 breaker 2       # a rare card one level below the top breaks one past it, adding this many of its last step; 0 is off
 
+[daily]
+pool 11         # powerups the daily night deals from: its starting kit, then a draw by the day's seed from every one, unlocked or not; 0 is all
+unlock 2        # dawns reached before Daily opens, counting every difficulty
+
 [stroll]
 name Stroll
 blurb Slow nights and soft bites, for learning the farm
