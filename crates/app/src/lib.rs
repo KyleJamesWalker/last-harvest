@@ -86,10 +86,10 @@ pub fn lay_out_views(game: &mut last_harvest_game::Game, splits: bool, [w, h]: [
     } else {
         1
     };
-    game.set_view_sizes(
+    game.set_view_rects(
         last_harvest_render::split::split(views, [w, h])
             .iter()
-            .map(|r| [r[2] as f32, r[3] as f32])
+            .map(|r| r.map(|v| v as f32))
             .collect(),
     );
     views
