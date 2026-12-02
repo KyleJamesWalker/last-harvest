@@ -115,6 +115,8 @@ pub struct Teammate {
     /// The quick throw's R1 is down, to come up next step.
     throwing: bool,
     cards: Option<Cards>,
+    /// Walking steps to the cell it last headed for round something in the way.
+    route: Option<((usize, usize), Vec<u16>)>,
     waited: f32,
     standing: bool,
     pub tally: Tally,
@@ -131,6 +133,7 @@ impl Teammate {
             next_throw,
             throwing: false,
             cards: None,
+            route: None,
             waited: 0.0,
             standing: true,
             tally: Tally::default(),
@@ -203,7 +206,7 @@ impl Teammate {
                 self.waited += dt;
                 return (Input::default(), Rule::Wait);
             }
-            return (toward(me.pos, me.view_yaw, home, 0.0), Rule::Home);
+            return (self.walk_to(h, p, home, 0.0), Rule::Home);
         }
         let mine = share(p);
         let anyone_hurt = mates.iter().any(|&q| share(q) < 1.0);
@@ -219,9 +222,10 @@ impl Teammate {
                 })
                 .collect();
         let room = me.kit.magnet() + YIELD_ROOM;
+        // Off the leash it walks back through a drop rather than dither between leaving it and regrouping.
         if let Some(&(at, _)) = heals
             .iter()
-            .filter(|(at, theirs)| *theirs && len(sub(*at, me.pos)) < room)
+            .filter(|(at, theirs)| *theirs && !self.regrouping && len(sub(*at, me.pos)) < room)
             .min_by(|a, b| len(sub(a.0, me.pos)).total_cmp(&len(sub(b.0, me.pos))))
         {
             let away = [2.0 * me.pos[0] - at[0], 2.0 * me.pos[1] - at[1]];
@@ -239,7 +243,7 @@ impl Teammate {
             })
             .min_by(|a, b| len(sub(*a, me.pos)).total_cmp(&len(sub(*b, me.pos))));
         if let Some(z) = threat {
-            return (toward(me.pos, me.view_yaw, z, ENGAGE), Rule::Defend);
+            return (self.walk_to(h, p, z, ENGAGE), Rule::Defend);
         }
         if mine < HURT
             && let Some(&(at, _)) = heals
@@ -247,7 +251,7 @@ impl Teammate {
                 .filter(|(at, theirs)| !theirs && len(sub(*at, me.pos)) < HEAL_REACH)
                 .min_by(|a, b| len(sub(a.0, me.pos)).total_cmp(&len(sub(b.0, me.pos))))
         {
-            return (toward(me.pos, me.view_yaw, at, 0.0), Rule::Heal);
+            return (self.walk_to(h, p, at, 0.0), Rule::Heal);
         }
         let nearest = mates
             .iter()
@@ -261,19 +265,62 @@ impl Teammate {
                 d > LEASH
             };
             if self.regrouping {
-                return (
-                    toward(me.pos, me.view_yaw, them, CLOSE * 0.5),
-                    Rule::Regroup,
-                );
+                return (self.walk_to(h, p, them, CLOSE * 0.5), Rule::Regroup);
             }
         }
         self.veer = super::sandbox::avoid(h, p, self.veer);
+        let look = match nearest.filter(|them| len(sub(*them, me.pos)) > CLOSE) {
+            Some(them) => 0.5 * (self.veer + toward(me.pos, me.view_yaw, them, 0.0).look),
+            None => self.veer,
+        };
         let input = Input {
             held: Buttons::UP,
-            look: self.veer,
+            look,
             ..Input::default()
         };
         (input, Rule::Roam)
+    }
+
+    /// Walks seat `p` to within `stop` of `to`: straight with the way clear, else cell by cell round what's between.
+    fn walk_to(&mut self, h: &Harvest, p: PlayerId, to: [f32; 2], stop: f32) -> Input {
+        let me = &h.players[p];
+        if len(sub(to, me.pos)) <= stop || clear(h, me.pos, to) {
+            return toward(me.pos, me.view_yaw, to, stop);
+        }
+        let cell = ((to[0] / TILE) as usize, (to[1] / TILE) as usize);
+        if self.route.as_ref().is_none_or(|r| r.0 != cell) {
+            self.route = Some((cell, h.map.reach(to)));
+        }
+        let steps = self.route.as_ref().map_or(&[][..], |r| &r.1[..]);
+        let (x, y) = ((me.pos[0] / TILE) as i32, (me.pos[1] / TILE) as i32);
+        let walkable = |x: i32, y: i32| {
+            (x >= 0 && y >= 0 && (x as usize) < h.map.w)
+                .then(|| steps.get(y as usize * h.map.w + x as usize))
+                .flatten()
+                .is_some_and(|&d| d < u16::MAX)
+        };
+        if !walkable(x, y) {
+            // Standing in part of a cell that's solid, it first steps onto the nearest open cell it can walk straight to.
+            let centre = |x: i32, y: i32| [(x as f32 + 0.5) * TILE, (y as f32 + 0.5) * TILE];
+            let back = (-1..=1)
+                .flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy)))
+                .filter(|&(x, y)| walkable(x, y))
+                .map(|(x, y)| centre(x, y))
+                .filter(|&at| clear(h, me.pos, at))
+                .min_by(|a, b| len(sub(*a, me.pos)).total_cmp(&len(sub(*b, me.pos))));
+            if let Some(at) = back {
+                return toward(me.pos, me.view_yaw, at, 0.0);
+            }
+        }
+        match h.map.downhill(steps, me.pos) {
+            Some(d) => toward(
+                me.pos,
+                me.view_yaw,
+                [me.pos[0] + d[0] * TILE, me.pos[1] + d[1] * TILE],
+                0.0,
+            ),
+            None => toward(me.pos, me.view_yaw, to, stop),
+        }
     }
 
     /// Whether to lob a quick grenade now: its timer is up, one is ready, and a crowd stands ahead.
@@ -387,6 +434,17 @@ impl Harvest {
             prediction,
         }
     }
+}
+
+/// Whether a player could walk the straight line from `from` to `to` without touching anything solid.
+fn clear(h: &Harvest, from: [f32; 2], to: [f32; 2]) -> bool {
+    let half = crate::tuning::tuning().player_half();
+    let d = sub(to, from);
+    let n = (len(d) / (TILE * 0.25)).ceil().max(1.0) as u32;
+    (1..=n).all(|i| {
+        let k = i as f32 / n as f32;
+        !h.map.hits(from[0] + d[0] * k, from[1] + d[1] * k, half)
+    })
 }
 
 /// Walks a player at `from` facing `yaw` to within `stop` of `to`: turning on the spot when it faces well away,

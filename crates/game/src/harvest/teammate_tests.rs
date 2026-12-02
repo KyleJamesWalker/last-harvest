@@ -252,3 +252,156 @@ fn a_teammate_fighting_beside_a_hurt_player_still_leaves_them_the_health_drop() 
     let mut t = Teammate::new(1);
     assert_eq!(t.play(&h, DT).1, Rule::Yield);
 }
+
+/// How a local bot kept with a human over a night: share of the time within `LEASH`, and its rule tally.
+struct Kept {
+    near: f32,
+    secs: f32,
+    /// Tiles apart, sorted, one per counted tick; and the longest stretch beyond the leash, in seconds.
+    gaps: Vec<f32>,
+    longest_out: f32,
+    grenades: u32,
+    levels: u32,
+    tally: Tally,
+    kills: u32,
+    home: bool,
+}
+
+/// A night on a generated farm with an undying human in seat 0 who stands, or walks a loop round the spawn, and a
+/// local bot in seat 1 with a view of its own.
+fn kept(seed: u64, walking: bool, secs: f32) -> Kept {
+    kept_by(seed, walking, secs, None)
+}
+
+fn kept_by(
+    seed: u64,
+    walking: bool,
+    secs: f32,
+    brain: Option<super::super::player::Brain>,
+) -> Kept {
+    let mut h = Harvest::new(seed).with_bots(1).with_views(2);
+    if let Some(b) = brain {
+        h.bots[0].1 = b;
+    }
+    h.undying = true;
+    let centre = h.players[ME].pos;
+    let (mut near, mut total) = (0.0, 0.0);
+    let (mut gaps, mut out, mut longest_out) = (Vec::new(), 0.0f32, 0.0f32);
+    let levels0: u32 = h.players[1].kit.weapons.iter().map(|w| w.level).sum();
+    let mut sounds = Vec::new();
+    let mut flip = false;
+    // A whole night runs on into the morning to see the bot home.
+    let end = if secs >= dawn() { dawn() + 90.0 } else { secs };
+    for _ in 0..(end * 3.0 / DT) as u32 {
+        if matches!(h.phase, Phase::Over { .. }) || h.t >= end {
+            break;
+        }
+        flip = !flip;
+        let me = &h.players[ME];
+        let input = match h.phase {
+            Phase::LevelUp { .. } if flip => Input {
+                held: Buttons::X,
+                pressed: Buttons::X,
+                ..Input::default()
+            },
+            Phase::Playing if walking && h.t < secs => {
+                let a = h.t * 0.08;
+                let at = [
+                    centre[0] + fm::cos(a) * 8.0 * TILE,
+                    centre[1] + fm::sin(a) * 8.0 * TILE,
+                ];
+                toward(me.pos, me.view_yaw, at, 0.0)
+            }
+            _ => Input::default(),
+        };
+        if matches!(h.phase, Phase::Playing) && h.t < secs.min(dawn()) && h.players[1].alive() {
+            total += DT;
+            let gap = len(sub(h.players[1].pos, h.players[ME].pos));
+            gaps.push(gap / TILE);
+            if gap < LEASH {
+                near += DT;
+                out = 0.0;
+            } else {
+                out += DT;
+                longest_out = longest_out.max(out);
+            }
+        }
+        h.update(&input, DT, &mut sounds);
+        sounds.clear();
+    }
+    let t = match h.bots.first() {
+        Some((_, super::super::player::Brain::Mate(t))) => t.as_ref().clone(),
+        _ => Teammate::new(0),
+    };
+    gaps.sort_by(f32::total_cmp);
+    let levels: u32 = h.players[1].kit.weapons.iter().map(|w| w.level).sum();
+    Kept {
+        near,
+        secs: total,
+        gaps,
+        longest_out,
+        grenades: t.tally.grenades,
+        levels: levels - levels0,
+        tally: t.tally.clone(),
+        kills: h.kills_for_test(1),
+        home: matches!(h.phase, Phase::Over { won: true, .. }),
+    }
+}
+
+#[test]
+#[ignore = "a measurement: cargo test --release -- --ignored --nocapture local_bot_report"]
+fn local_bot_report() {
+    for (walker, walking) in [(false, false), (false, true), (true, false), (true, true)] {
+        for seed in 1..=4 {
+            let brain = walker.then(|| {
+                super::super::player::Brain::Walker(super::super::sandbox::Bot::new(
+                    super::super::sandbox::Walk::Avoid,
+                    0.25,
+                    0.0,
+                    12.0,
+                ))
+            });
+            let k = kept_by(seed, walking, dawn(), brain);
+            let rules: Vec<String> = Rule::ALL
+                .iter()
+                .zip(k.tally.secs)
+                .filter(|(_, s)| *s > 0.5)
+                .map(|(r, s)| format!("{}={:.0}", r.name(), s))
+                .collect();
+            let q = |f: f32| {
+                k.gaps
+                    .get((k.gaps.len() as f32 * f) as usize)
+                    .copied()
+                    .unwrap_or(0.0)
+            };
+            println!(
+                "walker={walker} walking={walking} seed={seed} near={:.0}% of {:.0}s median={:.1} p90={:.1} longest_out={:.0}s grenades={} levels+{} kills={} falls={} home={} {}",
+                100.0 * k.near / k.secs.max(1.0),
+                k.secs,
+                q(0.5),
+                q(0.9),
+                k.longest_out,
+                k.grenades,
+                k.levels,
+                k.kills,
+                k.tally.falls,
+                k.home,
+                rules.join(" ")
+            );
+        }
+    }
+}
+
+#[test]
+fn a_local_bot_keeps_with_a_human_standing_and_fights_beside_them() {
+    let k = kept(2, false, 60.0);
+    assert!(k.near > 0.9 * k.secs, "{} of {} s near", k.near, k.secs);
+    assert!(k.tally.secs[5] > 5.0, "defended: {:?}", k.tally.secs);
+}
+
+#[test]
+fn a_local_bot_keeps_with_a_human_walking_a_loop() {
+    let k = kept(3, true, 60.0);
+    assert!(k.near > 0.9 * k.secs, "{} of {} s near", k.near, k.secs);
+    assert!(k.longest_out < 5.0, "{} s off the leash", k.longest_out);
+}
