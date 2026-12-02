@@ -3204,7 +3204,7 @@ mod tests {
             ..Default::default()
         };
         game.load(played);
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 12);
         press(&mut game, Buttons::A);
         assert_eq!(
             game.save().records(Difficulty::HARD).kills,
@@ -3288,7 +3288,7 @@ mod tests {
     }
 
     #[test]
-    fn shake_flashes_and_text_size_change_by_pad_and_by_tap_from_the_title_and_a_run() {
+    fn shake_flashes_shapes_and_text_size_change_by_pad_and_by_tap_from_the_title_and_a_run() {
         let row_of = |game: &Game, s: menu::Setting| {
             game.settings_list()
                 .iter()
@@ -3304,12 +3304,16 @@ mod tests {
         press(&mut game, Buttons::RIGHT);
         assert!(!game.save().flashes);
         press(&mut game, Buttons::DOWN);
+        assert!(!game.save().shapes, "off by default");
+        press(&mut game, Buttons::A);
+        assert!(game.save().shapes);
+        press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.save().text, crate::TextSize::Large);
         press(&mut game, Buttons::LEFT);
         assert_eq!(game.save().text, crate::TextSize::Normal);
         let back = Save::parse(&game.save().to_text());
-        assert!(!back.shake && !back.flashes);
+        assert!(!back.shake && !back.flashes && back.shapes);
 
         game.draw();
         let tap = |game: &mut Game, s: menu::Setting| {
@@ -3331,8 +3335,9 @@ mod tests {
         };
         tap(&mut game, menu::Setting::Shake);
         tap(&mut game, menu::Setting::Flashes);
+        tap(&mut game, menu::Setting::Shapes);
         tap(&mut game, menu::Setting::TextSize);
-        assert!(game.save().shake && game.save().flashes);
+        assert!(game.save().shake && game.save().flashes && !game.save().shapes);
         assert_eq!(game.save().text, crate::TextSize::Large);
         press(&mut game, Buttons::B);
 
@@ -3346,12 +3351,13 @@ mod tests {
         for s in [
             menu::Setting::Shake,
             menu::Setting::Flashes,
+            menu::Setting::Shapes,
             menu::Setting::TextSize,
         ] {
             game.setting = row_of(&game, s);
             press(&mut game, Buttons::A);
         }
-        assert!(!game.save().shake && !game.save().flashes);
+        assert!(!game.save().shake && !game.save().flashes && game.save().shapes);
         assert_eq!(game.save().text, crate::TextSize::Large);
         game.update(&Input::default(), 0.016);
         assert!(
@@ -3719,7 +3725,7 @@ mod tests {
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Settings);
-        assert_eq!(game.settings_list().len(), 10);
+        assert_eq!(game.settings_list().len(), 11);
         let t = game.summary();
         game.update(&Input::default(), 1.0);
         assert_eq!(game.summary(), t, "the run stays paused");
@@ -3775,7 +3781,7 @@ mod tests {
     #[test]
     fn the_enemies_page_turns_kinds_off_but_never_the_last() {
         let mut game = Game::new(1);
-        settings_row(&mut game, 10);
+        settings_row(&mut game, 11);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Enemies);
         game.draw();
@@ -3873,7 +3879,7 @@ mod tests {
             "no folder to choose by default"
         );
         game.set_folder("");
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 12);
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Folder);
         game.draw();
         press(&mut game, Buttons::A);

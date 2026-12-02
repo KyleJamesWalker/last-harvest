@@ -1,5 +1,6 @@
-//! The player's comfort settings that change only how the game looks: screen shake, flashes and text size. The game
-//! sets them each frame, so every scene draws with them and nothing a run or a replay records depends on them.
+//! The player's comfort settings that change only how the game looks: screen shake, flashes, shapes for colors and
+//! text size. The game sets them each frame, so every scene draws with them and nothing a run or a replay records
+//! depends on them.
 
 use std::cell::Cell;
 
@@ -9,6 +10,7 @@ use crate::save::{Save, TextSize};
 pub(crate) struct Comfort {
     pub shake: bool,
     pub flashes: bool,
+    pub shapes: bool,
     pub text: TextSize,
 }
 
@@ -17,6 +19,7 @@ impl Default for Comfort {
         Self {
             shake: true,
             flashes: true,
+            shapes: false,
             text: TextSize::Normal,
         }
     }
@@ -27,6 +30,7 @@ impl Comfort {
         Self {
             shake: save.shake,
             flashes: save.flashes,
+            shapes: save.shapes,
             text: save.text,
         }
     }

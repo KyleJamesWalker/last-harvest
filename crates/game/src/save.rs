@@ -60,6 +60,8 @@ pub struct Save {
     pub shake: bool,
     /// Bright lights from shots and blasts, and the screen-wide flashes of a hit or a screenshot.
     pub flashes: bool,
+    /// Shapes and patterns beside the cues that otherwise differ only by color.
+    pub shapes: bool,
     pub text: TextSize,
     /// The most frames a second the platform draws, where it offers a cap; the game's step rate stays the same.
     pub frame_cap: FrameCap,
@@ -478,6 +480,7 @@ impl Default for Save {
             metrics: Consent::Unasked,
             shake: true,
             flashes: true,
+            shapes: false,
             text: TextSize::Normal,
             frame_cap: FrameCap::Sixty,
         }
@@ -514,7 +517,7 @@ impl Save {
             Consent::No => controls += "metrics=off\n",
         }
         format!(
-            "volume={}\nbrightness_top={}\nbrightness_bottom={}\nrumble={}\nfps={}\nlayout={}\ncorner_map={}\ngrenades={}\ntouch={}\nshake={}\nflashes={}\ntext={}\ndifficulty={}\nenemies_off={}\nplayer={}\nmap={}\nhow_to={}\n{controls}{}{}",
+            "volume={}\nbrightness_top={}\nbrightness_bottom={}\nrumble={}\nfps={}\nlayout={}\ncorner_map={}\ngrenades={}\ntouch={}\nshake={}\nflashes={}\nshapes={}\ntext={}\ndifficulty={}\nenemies_off={}\nplayer={}\nmap={}\nhow_to={}\n{controls}{}{}",
             self.volume,
             self.brightness[0],
             self.brightness[1],
@@ -526,6 +529,7 @@ impl Save {
             self.touch.key(),
             on_off(self.shake),
             on_off(self.flashes),
+            on_off(self.shapes),
             self.text.key(),
             self.difficulty.key(),
             off_ids(self.enemies_off),
@@ -646,6 +650,7 @@ impl Save {
                 "touch" => save.touch = TouchControls::from_key(value).unwrap_or(save.touch),
                 "shake" => save.shake = value != "off",
                 "flashes" => save.flashes = value != "off",
+                "shapes" => save.shapes = value == "on",
                 "text" => save.text = TextSize::from_key(value).unwrap_or(save.text),
                 "frame_cap" => save.frame_cap = FrameCap::from_key(value).unwrap_or(save.frame_cap),
                 "best" => legacy.best = value.parse().unwrap_or(legacy.best),
@@ -808,6 +813,7 @@ mod tests {
             joined: last_harvest_lobby::RoomCode::parse("FEDCA").ok(),
             shake: false,
             flashes: false,
+            shapes: true,
             text: TextSize::Large,
             frame_cap: FrameCap::Thirty,
             ..Save::default()
@@ -867,6 +873,23 @@ mod tests {
         );
         assert_eq!(TextSize::Normal.step(1), TextSize::Large);
         assert_eq!(TextSize::Normal.step(-1), TextSize::Large, "wraps");
+    }
+
+    #[test]
+    fn shapes_for_colors_round_trips_and_stays_off_in_an_old_or_odd_save() {
+        assert!(
+            !Save::parse("volume=3\nflashes=off\n").shapes,
+            "off in a save from before it"
+        );
+        assert!(!Save::parse("shapes=\n").shapes && !Save::parse("shapes=yes\n").shapes);
+        for shapes in [false, true] {
+            let save = Save {
+                shapes,
+                ..Save::default()
+            };
+            assert_eq!(Save::parse(&save.to_text()).shapes, shapes);
+        }
+        assert!(Save::default().to_text().contains("shapes=off\n"));
     }
 
     #[test]
