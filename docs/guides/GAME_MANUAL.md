@@ -472,8 +472,8 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | Export | Downloads the open card's or prop's PNG. On a map, downloads `<id>.pak` with the map and every prop it places. |
 | Export all | Downloads everything as one mod pack for the game's `data/mods`, named by the Pack name field beside it: Thanksgiving downloads `thanksgiving.pak`, which Settings > Mod packs lists as Thanksgiving. Without a name it is `my-cards.pak`. |
 | Sound | Gives an enemy card its own death sound: an Ogg, WAV or MP3, kept as an Ogg of up to 512 KB |
-| Delete | Removes the open card, prop or map. Press it twice. |
-| New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file and farm, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
+| Delete | Removes the open card, prop or map, or a change to the game's own sprite. Press it twice. |
+| New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file, farm and change to the game's sprites, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
 | Game data | Picks your own `game_data.pak`. See [Game data](#game-data). |
 | Help | A short guide to making a card |
 
@@ -520,6 +520,8 @@ Three props can make a crop, such as wheat, that a ground code grows down a fiel
 Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it.
 
 A truck on a map brings its driver, the Collector, and with him the soul harvest. A map without a truck has none.
+
+The game's own sprites list under their own headings, such as Buildings and props. Open one to change it in your pack: it opens blank, so draw it anew, or leave it blank to keep the game's frames and change only its stand or **No 3D** colors. **Delete** brings back the game's own. See [the game's own sprites](../../docs/modding.md#the-games-own-sprites).
 
 | Tool | What it does |
 |---|---|

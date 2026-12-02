@@ -30,6 +30,20 @@ pub struct Data {
     pub props: Vec<Card>,
     /// Hand-made maps, as found; install keeps the ones that read.
     pub maps: Vec<MapFile>,
+    /// Changes to the game's own sprites, by name.
+    pub sprites: Vec<SpriteFiles>,
+}
+
+/// A pack's `sprites/<NAME>/` folder: a change to the game's sprite NAME. Each part left out keeps the game's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpriteFiles {
+    pub name: String,
+    /// `0.png`, `1.png` and so on: each frame's size in texture pixels and its RGBA.
+    pub frames: Vec<([u32; 2], Vec<u8>)>,
+    /// `stand.txt`, such as `prop 12`.
+    pub stand: Option<String>,
+    /// `clear.txt`: the colors the 3D view leaves out, one hex color a line; empty for none.
+    pub clear: Option<String>,
 }
 
 /// A pack's own farm: `farms/<id>.txt` lays it out in place of `farm.txt`, and `farms/<id>.ground.txt` lays its
@@ -169,7 +183,16 @@ fn print_of(data: &Data) -> u64 {
         .maps
         .iter()
         .flat_map(|m| [m.file.as_bytes(), m.text.as_bytes()]);
-    crate::replay::fingerprint(tables.chain(cards).chain(farms).chain(maps))
+    let sprites = data.sprites.iter().flat_map(|s| {
+        [s.name.as_bytes()]
+            .into_iter()
+            .chain(s.frames.iter().map(|(_, px)| px.as_slice()))
+            .chain([
+                s.stand.as_deref().unwrap_or("").as_bytes(),
+                s.clear.as_deref().unwrap_or("").as_bytes(),
+            ])
+    });
+    crate::replay::fingerprint(tables.chain(cards).chain(farms).chain(maps).chain(sprites))
 }
 
 /// Keeps the app's account of what it loaded; the first one stays.
@@ -243,7 +266,8 @@ pub fn install(mut data: Data) -> Result<Vec<String>, String> {
     let cards = std::mem::take(&mut data.cards);
     let players = std::mem::take(&mut data.players);
     let props = std::mem::take(&mut data.props);
-    if !cards.is_empty() || !players.is_empty() || !props.is_empty() {
+    let sprites = std::mem::take(&mut data.sprites);
+    if !cards.is_empty() || !players.is_empty() || !props.is_empty() || !sprites.is_empty() {
         match data.atlas.take().or(built_in::ATLAS.map(<[u8]>::to_vec)) {
             Some(mut atlas) => {
                 let base = data
@@ -251,7 +275,9 @@ pub fn install(mut data: Data) -> Result<Vec<String>, String> {
                     .as_deref()
                     .or(built_in::ENEMIES)
                     .unwrap_or_else(|| missing("enemies.txt"));
-                notes = crate::harvest::install_cards(&cards, &players, &props, base, &mut atlas);
+                notes = crate::harvest::install_cards(
+                    &cards, &players, &props, &sprites, base, &mut atlas,
+                );
                 data.atlas = Some(atlas);
             }
             None => {
@@ -259,7 +285,9 @@ pub fn install(mut data: Data) -> Result<Vec<String>, String> {
                     .iter()
                     .chain(&players)
                     .chain(&props)
-                    .map(|c| format!("{}: no sprite atlas to draw it into", c.name))
+                    .map(|c| c.name.clone())
+                    .chain(sprites.iter().map(|s| format!("sprites/{}", s.name)))
+                    .map(|name| format!("{name}: no sprite atlas to draw it into"))
                     .collect()
             }
         }

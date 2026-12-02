@@ -62,6 +62,26 @@ pub(crate) fn set_added_worn(worn: Vec<(Art, Worn)>) {
 /// Each added sprite's detail, by place, as `Art::detail` says.
 static ADDED_DETAIL: OnceLock<Vec<u8>> = OnceLock::new();
 
+/// A pack's change to one packed sprite, by place: its frame drawn elsewhere, its stand, and its copy for the 3D view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Over {
+    pub rect: Option<[u16; 4]>,
+    pub stand: Option<Stand>,
+    /// Itself when the 3D view clears no color.
+    pub solid: Option<Art>,
+}
+
+static OVER: OnceLock<Vec<Over>> = OnceLock::new();
+
+/// Sets the packs' changes to packed sprites, by place; the texture must already hold their pixels.
+pub(crate) fn set_over(over: Vec<Over>) {
+    OVER.set(over).ok();
+}
+
+fn over(i: usize) -> Option<&'static Over> {
+    OVER.get()?.get(i)
+}
+
 /// Sets the added sprites' rects and details; the texture the game reads must already hold their pixels.
 pub(crate) fn set_added(rects: Vec<[u16; 4]>, detail: Vec<u8>) {
     ADDED.set(rects).ok();
@@ -225,6 +245,9 @@ impl Art {
     /// Pixel rect in the texture: x, y, w, h.
     pub fn rect(self) -> [u16; 4] {
         let i = self.0 as usize;
+        if let Some(r) = over(i).and_then(|o| o.rect) {
+            return r;
+        }
         match RECTS.get(i).or_else(|| added().get(i - RECTS.len())) {
             Some(&r) => r,
             None => LIVE.read().unwrap().rects[i - count()],
@@ -233,6 +256,9 @@ impl Art {
 
     /// How the catalog says this sprite stands, if it says.
     pub fn stand(self) -> Option<Stand> {
+        if let Some(s) = over(self.0 as usize).and_then(|o| o.stand) {
+            return Some(s);
+        }
         match STANDS.get(self.0 as usize) {
             Some(s) => *s,
             None => crate::harvest::stand_of(self),
@@ -241,6 +267,9 @@ impl Art {
 
     /// The top strip drawn for this sprite in the editor: one row whose colors cap its columns in the 3D view.
     pub fn top(self) -> Option<Art> {
+        if over(self.0 as usize).is_some_and(|o| o.rect.is_some()) {
+            return None;
+        }
         TOPS.get(self.0 as usize).copied().flatten()
     }
 
@@ -254,6 +283,9 @@ impl Art {
                 .iter()
                 .find(|(a, _)| *a == self)
                 .map_or(self, |&(_, s)| s);
+        }
+        if let Some(s) = over(self.0 as usize).and_then(|o| o.solid) {
+            return s;
         }
         match SOLIDS.get(self.0 as usize) {
             Some(s) => s.unwrap_or(self),

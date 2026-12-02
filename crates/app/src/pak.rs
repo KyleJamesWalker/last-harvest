@@ -687,6 +687,11 @@ fn install_noting(
     );
     let maps = read_maps(pak.take_dir(pack::MAPS), &mut problems);
     let props = read_props(pak.take_dir(pack::PROPS), &mut problems);
+    let sprites = pak
+        .sprites()
+        .into_iter()
+        .filter_map(|s| s.map_err(|e| problems.push(e)).ok())
+        .collect();
     let mut data = Data {
         atlas: pak.take(pack::ATLAS),
         font: pak.take(pack::FONT),
@@ -702,6 +707,7 @@ fn install_noting(
         players,
         props,
         maps,
+        sprites,
     };
     if missing_pack.is_some() && data.atlas.is_none() {
         data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize]);
