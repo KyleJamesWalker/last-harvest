@@ -22,11 +22,16 @@ use crate::{Align, Buttons, Canvas, Color, Frame, SCREEN_H, SCREEN_W, pad};
 impl Harvest {
     /// The run's screens; in photo mode, a `clean` frame is the capture, with no guides.
     pub fn draw(&self, f: &mut Frame, clean: bool) {
+        if self.reel.is_some() {
+            self.draw_reel(f, clean);
+            return;
+        }
         if self.photo.is_some() && !self.photo_by_other() {
             self.photo_frame(f, clean);
         } else {
             self.draw_screens(f);
             self.draw_range(&mut f.top, &mut f.bottom);
+            self.reel_offer(f);
         }
         if self.single {
             self.single_frame(f);
@@ -977,11 +982,22 @@ impl Harvest {
                 } else {
                     (line_y + 80.0, 32.0)
                 };
-                c.label(
-                    pad::hint("{A}: try another farm      {B}: menu"),
+                let keys = match (self.reel_ready(), self.single && self.taps) {
+                    (true, true) => {
+                        "{A}: try another farm      Tap: night in photos      {B}: menu"
+                    }
+                    (true, false) => {
+                        "{A}: try another farm      {Y}: night in photos      {B}: menu"
+                    }
+                    _ => "{A}: try another farm      {B}: menu",
+                };
+                crate::menu::fit_label(
+                    c,
+                    &pad::hint(keys),
                     SCREEN_W / 2.0,
                     keys_y,
                     keys_size,
+                    SCREEN_W - 48.0,
                     [1.0, 1.0, 1.0, 0.7 * a],
                     Align::Center,
                 );

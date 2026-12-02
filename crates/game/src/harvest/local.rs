@@ -375,14 +375,19 @@ impl Harvest {
                 let ready = if won { 1.0 } else { super::TURNED + 0.6 };
                 let pressed =
                     (0..self.views()).fold(crate::Buttons::NONE, |b, v| b | self.inputs[v].pressed);
-                if t > ready
+                let all = Input {
+                    pressed,
+                    ..self.inputs[ME]
+                };
+                let ready = t > ready && !self.reel_input(&all, sounds, &mut flow);
+                if ready
                     && self.net.role != super::online::Role::Off
                     && pressed.any(crate::Buttons::A | crate::Buttons::START | crate::Buttons::B)
                 {
                     flow.quit = true;
-                } else if t > ready && pressed.any(crate::Buttons::A | crate::Buttons::START) {
+                } else if ready && pressed.any(crate::Buttons::A | crate::Buttons::START) {
                     self.restart(sounds);
-                } else if t > ready && pressed.contains(crate::Buttons::B) {
+                } else if ready && pressed.contains(crate::Buttons::B) {
                     flow.quit = true;
                 }
             }

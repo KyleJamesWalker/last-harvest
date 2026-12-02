@@ -2939,6 +2939,7 @@ impl Harvest {
         }
         while let Some(i) = self.decoys.iter().position(|d| d.age >= d.life) {
             let d = self.decoys.swap_remove(i);
+            self.lights.burst();
             self.juice.tally.credit(d.owner, d.by);
             self.actor = d.owner;
             self.explode(

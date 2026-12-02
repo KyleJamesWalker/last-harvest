@@ -158,6 +158,18 @@ tuning! {
     map_mini = "map" "mini",
     map_mini_reach = "map" "mini_reach",
     photo_walk = "photo" "walk",
+    highlights = "photo" "highlights",
+    highlight_spacing = "photo" "spacing",
+    highlight_moment = "photo" "moment",
+    highlight_kill = "photo" "kill",
+    highlight_damage = "photo" "damage",
+    highlight_blast = "photo" "blast",
+    highlight_blast_min = "photo" "blast_min",
+    highlight_burst = "photo" "burst",
+    highlight_heavy = "photo" "heavy",
+    highlight_close = "photo" "close",
+    highlight_close_hp = "photo" "close_hp",
+    highlight_least = "photo" "least",
 }
 
 /// A difficulty: a `[section]` of `tuning.txt` that isn't one of the base sections. It names itself, says whose
