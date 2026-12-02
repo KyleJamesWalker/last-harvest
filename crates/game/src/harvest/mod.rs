@@ -5471,6 +5471,46 @@ mod tests {
         );
     }
 
+    /// Built-in cues have a synth voice; a group or death sound without a clip falls back to one or to silence.
+    #[test]
+    fn every_sound_group_and_death_sound_the_games_own_data_names_has_a_clip() {
+        let dir = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/private/sounds"
+        ));
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            eprintln!("no assets/private: the sound groups go unchecked");
+            return;
+        };
+        let clips: std::collections::BTreeSet<String> = entries
+            .flatten()
+            .filter_map(|e| {
+                let file = e.file_name().into_string().ok()?;
+                let stem = file
+                    .strip_suffix(".ogg")
+                    .or_else(|| file.strip_suffix(".wav"))?;
+                Some(match stem.rsplit_once('-') {
+                    Some((base, n)) if n.parse::<u32>().is_ok() => base.to_string(),
+                    _ => stem.to_string(),
+                })
+            })
+            .collect();
+        let book = powerups::parse(built_in_table("powerups.txt").unwrap()).unwrap();
+        let roster = enemies::parse(built_in_table("enemies.txt").unwrap()).unwrap();
+        assert!(!book.sounds.is_empty() && !roster.enemies.is_empty());
+        let missing: Vec<&str> = book
+            .sounds
+            .iter()
+            .chain(roster.enemies.iter().map(|e| &e.sound))
+            .map(String::as_str)
+            .filter(|name| !clips.contains(*name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no clip in assets/private/sounds for {missing:?}"
+        );
+    }
+
     #[test]
     fn an_editor_saves_neither_side_of_a_bullet_with_no_effect() {
         let own = |f: &str| built_in_table(f).map(str::to_string);
