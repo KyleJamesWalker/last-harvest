@@ -351,10 +351,10 @@ pub fn night(plan: &Plan) -> Night {
             took.extend(choose(&mut h, &plan.pick, &mut rng, &mut sounds));
             for p in 1..h.players.len() {
                 if h.players[p].alive() {
-                    h.op(Op::Relabel(p), &mut sounds);
+                    h.op(Op::As(p), &mut sounds);
                     h.op(Op::Deal, &mut sounds);
                     choose(&mut h, &plan.pick, &mut rng, &mut sounds);
-                    h.op(Op::Relabel(p), &mut sounds);
+                    h.op(Op::As(ME), &mut sounds);
                 }
             }
             sounds.clear();
@@ -653,7 +653,7 @@ pub(super) fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
                 + 3.0 * (dir[0] * back[0] + dir[1] * back[1])
                 + 2.0 * free
                 - if first < 0.5 { 100.0 } else { 0.0 }
-                + if off * veer > 0.0 { AVOID_KEEP } else { 0.0 };
+                + if off * veer >= 0.0 { AVOID_KEEP } else { 0.0 };
             (off, score)
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -692,7 +692,9 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
         }
     };
     let c = h.picking()[i];
-    if *pick != Pick::Random && h.me().kit.level(c.up) > 0 && book().defs[c.up].kind == Kind::Weapon
+    if *pick != Pick::Random
+        && h.eye().kit.level(c.up) > 0
+        && book().defs[c.up].kind == Kind::Weapon
     {
         h.op(Op::Favor(c.up), sounds);
     }
@@ -707,7 +709,7 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
 /// A card for a powerup the player holds, rare first; with none, it rerolls, then banishes a card it doesn't hold,
 /// while it can, and failing that takes a new one, rare first.
 fn stack(h: &mut Harvest, sounds: &mut Vec<Sfx>) -> usize {
-    let held = |h: &Harvest, c: &Choice| h.me().kit.level(c.up) > 0;
+    let held = |h: &Harvest, c: &Choice| h.eye().kit.level(c.up) > 0;
     while !h.picking().iter().any(|c| held(h, c)) {
         if h.rerolls > 0 {
             h.op(Op::Reroll, sounds);
@@ -937,6 +939,11 @@ mod tests {
             avoid(&h, ME, 0.0),
             0.0,
             "nothing seen, it walks straight on"
+        );
+        assert_eq!(
+            avoid(&h, ME, 1.0),
+            0.0,
+            "having turned, with nothing seen it straightens rather than circling"
         );
         let mut z = super::super::Zombie::new(
             super::super::Kind::common(),

@@ -57,7 +57,7 @@ On a desktop, `LAST_HARVEST_WINDOWS=2` opens one window per screen, as on the de
 
 At the title or on Play's page, Start on a second pad joins it as P2, and again leaves; the title names who joined. Each seated player picks their card on Play's page with their own Left and Right. A run then starts with one player and one view per seat, up to four. Split-screen runs on desktop, web and muOS only, never on a touch screen, a phone or the two-screen handhelds.
 
-Two views sit side by side in a wide or square window and stack in a tall one; three or four share a 2x2 grid, with the fourth cell black for three. The 3D view fills each view at its own aspect, and the HUD keeps to the view's edges. Each player has their own pad, view, corner map, L1 map, kit and cards. XP is shared: a level-up pauses everyone, deals each player three cards from their own kit and resumes once all have picked; banishes, rerolls and favors are each player's own. Start pauses everyone, and only the player who paused works the menu, its Settings, whose changes apply to everyone, and photo mode, which shows in their view only. Each pad rumbles for its own player: through gilrs on Windows (macOS pads have no force feedback in gilrs), the gamepad's vibration actuator in the browser, and SDL rumble for a joined pad on muOS, where player 1 keeps the device's motor. Hit-stop never freezes the shared night, and grenade aiming never slows it. A player who turns while others stand leads the dead: a gold-lit leader zombie rises from their body with a swarm around it, their pad steers it (X calls the dead near it into the swarm), and its bites are its only harm. Its swarm drops nothing and counts no kills. Once the leader falls, the player has 15 s to pick, on their map, where the next one rises, at least 10 tiles from the living, or it rises where a horde's leader would (`[leader]` in `tuning.txt`). The end screen adds how long each led and how many bites their swarm landed. The save records the run as one night, with player 1's build and damage.
+Two views sit side by side in a wide or square window and stack in a tall one; three or four share a 2x2 grid, with the fourth cell black for three. The 3D view fills each view at its own aspect, and the HUD keeps to the view's edges. Each player has their own pad, view, corner map, L1 map, kit and cards. XP is shared: a level-up pauses everyone, deals each player three cards from their own kit and resumes once all have picked; banishes, rerolls and favors are each player's own. Start pauses everyone, and only the player who paused works the menu, its Settings, whose changes apply to everyone, and photo mode, which shows in their view only. Each pad rumbles for its own player: through gilrs on Windows and on Linux with the `gamepads` feature (macOS pads have no force feedback in gilrs), the gamepad's vibration actuator in the browser, and SDL rumble for a joined pad on muOS, where player 1 keeps the device's motor. Hit-stop never freezes the shared night, and grenade aiming never slows it. A player who turns while others stand leads the dead: a gold-lit leader zombie rises from their body with a swarm around it, their pad steers it (X calls the dead near it into the swarm), and its bites are its only harm. Its swarm drops nothing and counts no kills. Once the leader falls, the player has 15 s to pick, on their map, where the next one rises, at least 10 tiles from the living, or it rises where a horde's leader would (`[leader]` in `tuning.txt`). The end screen adds how long each led and how many bites their swarm landed. The save records the run as one night, with player 1's build and damage.
 
 Without a second pad, `LAST_HARVEST_SPLIT=2` (up to `4`) shows at least that many views, and `LAST_HARVEST_BOTS` players fill the views past the seated ones. The web game takes `?split=2` instead.
 
@@ -141,6 +141,8 @@ The table and the CSV give, per build and per weapon in it, mean over seeds:
 
 The game records every night it plays or hosts: the night's setup, each tick's input that changed and a checksum of where every player and zombie stood. It writes the replay, gzipped, when the night ends, is left, or the game closes, into `replays/` beside `save.txt`, and keeps the last 10 as `night-<unix seconds>-<n>.lhr`. A 12-minute night is about 30 to 80 KB. An online client records nothing; the host's replay holds every seat's input as the host played it. The web game keeps its last 5 in the browser's local storage instead, and Android keeps its 10 in the app's internal storage. Stats > Replays plays one back in the game; see the [manual](guides/GAME_MANUAL.md#menus-and-settings).
 
+The viewer steps back by copying the whole night in memory: every 600 ticks played (about 0.3 to 0.5 MB each), and every 20 ticks near where it is (32 kept). A step back restores the nearest copy and plays on silently from there.
+
 The sandbox plays a replay again headless and checks it tick by tick. It prints the header, then `match`, or the first tick that drifted and the first checkpoint that differs, and exits 1. `--watch dogs` also counts what each player's dogs spent the night doing. `--record` writes a sandbox night as a replay.
 
 ```sh
@@ -148,13 +150,25 @@ target/release/last-harvest-sandbox --replay night-1795237918-00.lhr --watch dog
 target/release/last-harvest-sandbox pistol:3,dog:3 --seed 7 --pick held --walk avoid --record dog.lhr
 ```
 
-A replay plays exactly only with the same build and data: its header names the game's version, a fingerprint of the data, the pack, the mods and the device, and the sandbox flags any that differ here. The device may differ: a night recorded on the Mac replays on the RG DS, muOS, Windows or the web build. That holds only while the game crate's float functions come from `crates/game/src/fmath.rs` (the pure-Rust `libm`) rather than std's `sin`, `cos`, `atan2` or `powi`, which call each platform's own libm and round differently; `crates/game/clippy.toml` makes CI refuse them outside the drawing-only modules. `sqrt`, `rem_euclid`, `to_radians` and arithmetic are exact everywhere and stay on std. A change that moves the simulation's results bumps `replay::FORMAT`, so older replays say so instead of drifting. Pull replays from a handheld over SSH:
+A replay plays exactly only with the same build and data: its header names the game's version, a fingerprint of the data, the pack, the mods and the device, and the sandbox flags any that differ here. The device may differ: a night recorded on the Mac replays on the RG DS, muOS, Windows or the web build. That holds only while the game crate's float functions come from `crates/game/src/fmath.rs` (the pure-Rust `libm`) rather than std's `sin`, `cos`, `atan2` or `powi`, which call each platform's own libm and round differently; `crates/game/clippy.toml` makes CI refuse them outside the drawing-only modules. `sqrt`, `rem_euclid`, `to_radians` and arithmetic are exact everywhere and stay on std. A change that moves the simulation's results bumps `replay::FORMAT`, so older replays say so instead of drifting. A change only to how a replay is written bumps it too, and `Replay::read` keeps reading the format before it (`OLDEST`). Pull replays from a handheld over SSH:
 
 ```sh
 scp 'root@anbernic.local:/userdata/last-harvest/replays/*.lhr' .          # RG DS, deploy.sh
 scp 'root@anbernic.local:/mnt/sdcard/PORTS/last-harvest/replays/*.lhr' .  # RG DS, install.sh
 scp 'muos:/mnt/sdcard/MUOS/application/LastHarvest/replays/*.lhr' .       # muOS, card 2; /mnt/mmc for card 1
 ```
+
+#### Export a replay as an MP4
+
+The desktop binary renders a replay offscreen, one tick per frame at 60 fps, and pipes the raw frames to `ffmpeg` on the `PATH` (or `LAST_HARVEST_FFMPEG`), which encodes H.264. The sound is rendered offline beside it, so the export is the same on every run, then muxed in as AAC. Without ffmpeg it stops before rendering and says so. It opens a hidden GL window, so a headless Linux machine needs `xvfb-run`. Rendering runs as fast as the GPU and encoder allow; under Xvfb's software GL, 1080p runs at about a fifth of real time.
+
+```sh
+target/release/last-harvest --export-replay night-1795237918-00.lhr --out night.mp4
+target/release/last-harvest --export-replay night.lhr --out both.mp4 --screens both --size 1024x1536 --from 60 --to 90
+xvfb-run -a target/release/last-harvest --export-replay night.lhr --out night.mp4 --no-audio
+```
+
+`--size` is the whole video, each side even (default 1920x1080; 1024x1536 with `--screens both`, the top screen over the bottom). The 3D scene widens to fill it and the HUD keeps its proportions. `--from` and `--to` take seconds into the night, `--player N` follows another player's view, and `--export-replay` alone lists every option. The video shows the night without the replay viewer's controls or banner.
 
 ### Balance matrix
 
@@ -222,6 +236,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_TOUCH` | `off`: the desktop window plays without touch, as on muOS. |
 | `LAST_HARVEST_TOP` | The output for the top screen, such as `DSI-2`. |
 | `LAST_HARVEST_SAVE` | The save file. `replays/` and `screenshots/` go in its folder; `crash.log` stays beside the binary. |
+| `LAST_HARVEST_FFMPEG` | The `ffmpeg` that `--export-replay` runs. Default: `ffmpeg` on the `PATH`. |
 | `LAST_HARVEST_PAK` | The data pack. Default: `data/game_data.pak` beside the binary. |
 | `LAST_HARVEST_SOUNDS` | A folder of recorded sounds, over the pack's. Without a pack, the default is `sounds` beside the binary, then `assets/private/sounds`. |
 | `LAST_HARVEST_ENEMIES` | Enemy cards. Default: `data/enemies` beside the binary. |

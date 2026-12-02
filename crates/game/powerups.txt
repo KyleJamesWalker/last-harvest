@@ -43,10 +43,12 @@
 #   arc     PIXELS      for `does gun`, how high its shots climb before they dive onto their target; flying over
 #                       zombies and cover while high. 0 when left out
 #   through 1 | 0       for `does gun`, its shots pass through every zombie but the one they were fired at; 0 when left out
-#   lands   blast | fire | flare | tacks     for `does lob`, which throws count at a crowd within range, what it does
+#   lands   blast | fire | pool | flare | tacks     for `does lob`, which throws count at a crowd within range, what it does
 #                       where it lands, with damage, area, duration and slow; blast when left out. It flies as its
 #                       bullet effect, the grenade when left out, and plays its effect where it lands. A blast
 #                       lands clear of the thrower's hurt, moved out along the throw when the crowd is closer
+#                       A pool is a ring of fires that burns as one, with a flash and a soft boom; a flare is a lit
+#                       patch that burns, ringed as it lands
 #   pattern fan | ring | spray | burst     for `does gun`, how count shots spread: evenly across spread, evenly all
 #                       the way round, or at random across spread; fan when left out. A burst, for `does gun` and
 #                       `does pistol`, fires them one after another, gap seconds apart, each aimed as it fires,
@@ -543,6 +545,9 @@ duration  4
 [molotov]
 name      Molotov
 kind      weapon
+does      lob
+lands     pool
+bullet    molotov
 zone      far
 unlock    start
 blurb     Lobbed into a crowd, leaving a pool of fire
@@ -557,6 +562,9 @@ count     1 1 1 2 2 2 3 3
 [flare]
 name      Flare gun
 kind      weapon
+does      lob
+lands     flare
+bullet    flare
 zone      far
 unlock    night 540
 blurb     Lights up a far crowd, and burns it

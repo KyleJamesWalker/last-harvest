@@ -44,6 +44,7 @@ pub use art::Stand;
 pub use controls::Controls;
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
+pub use harvest::SPRITE_MAX_FRAME;
 pub use harvest::achievements;
 pub use harvest::online;
 pub use harvest::powerup_id;
@@ -58,15 +59,15 @@ pub use harvest::{
 };
 pub use harvest::{
     CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource,
-    PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_map,
-    check_map_on_any_farm, check_own_table, check_table, default_prop_depth, farm_file, farm_ids,
-    farm_of_file, map_ground, map_props, parse_props, set_farm, set_map_ground, table_kind,
-    use_farm, use_farm_text, valid_farm_id, valid_map_id,
+    PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_effect_names,
+    check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_table,
+    default_prop_depth, farm_file, farm_ids, farm_of_file, map_ground, map_props, parse_props,
+    set_farm, set_map_ground, table_kind, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 pub use harvest::{
     DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups, unlock_conditions,
-    valid_sound_group, weapon_aims, weapon_behaviours, weapon_levels, weapon_patterns,
-    weapon_sound_names, weapon_stats, weapon_targets,
+    valid_sound_group, weapon_aims, weapon_behaviours, weapon_lands, weapon_levels,
+    weapon_patterns, weapon_sound_names, weapon_stats, weapon_targets,
 };
 pub use harvest::{
     NamedProp, PROP_MAX_FRAME, PROP_MAX_FRAMES, PROP_PREFIX, PropByViews, PropFields,
@@ -80,14 +81,16 @@ pub use harvest::{SwingShow, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
-pub use save::{Consent, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key};
+pub use save::{
+    Consent, FrameCap, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key,
+};
 pub use sfx::Sfx;
 pub use system::{Ask, Battery, Outputs, System};
 
 use crate::fmath as fm;
 use menu::Page;
 use rng::Rng;
-use save::LEVELS;
+pub use save::LEVELS;
 
 pub const SCREEN_W: f32 = 1024.0;
 pub const SCREEN_H: f32 = 768.0;
@@ -207,6 +210,8 @@ pub struct Game {
     phone: Option<[f32; 2]>,
     /// The platform sets the screens' backlights, so Settings offers their brightness.
     backlights: bool,
+    /// The platform holds its frame rate to `Save::frame_cap`, so Settings offers it.
+    frame_caps: bool,
     /// The phone's screen takes touches, so Settings offers the on-screen controls and touch grenades.
     touch_ui: bool,
     /// The main menu offers Quit, where the platform can close the game.
@@ -331,6 +336,7 @@ impl Game {
             single_scene: false,
             phone: None,
             backlights: true,
+            frame_caps: false,
             touch_ui: true,
             can_quit: false,
             quit_asked: false,
@@ -675,6 +681,14 @@ impl Game {
         self.backlights = on;
     }
 
+    pub fn set_frame_caps(&mut self, on: bool) {
+        self.frame_caps = on;
+    }
+
+    pub fn frame_cap(&self) -> FrameCap {
+        self.save.frame_cap
+    }
+
     /// Offers Quit in the main menu; the platform closes the game once `quit_asked` says so.
     pub fn set_quit(&mut self, on: bool) {
         self.can_quit = on;
@@ -821,6 +835,10 @@ impl Game {
 
     pub(crate) fn has_backlights(&self) -> bool {
         self.backlights
+    }
+
+    pub(crate) fn has_frame_caps(&self) -> bool {
+        self.frame_caps
     }
 
     pub(crate) fn is_phone(&self) -> bool {
@@ -1390,7 +1408,12 @@ impl Game {
             } else {
                 8.0
             };
-            system::draw_perf(&mut f.top, &self.system, top);
+            let target = if self.frame_caps {
+                self.save.frame_cap.fps()
+            } else {
+                60
+            };
+            system::draw_perf(&mut f.top, &self.system, top, target);
         } else if matches!(self.state, State::Title) {
             system::draw_battery(&mut f.top, &self.system, 16.0);
         }
@@ -2576,6 +2599,41 @@ mod tests {
     }
 
     #[test]
+    fn paused_taps_on_back_and_step_step_a_replay_and_photo_mode_opens_there() {
+        let mut game = watching(recorded_night(300));
+        hold_for(&mut game, Buttons::NONE, 100);
+        let tap = |game: &mut Game, i: f32| {
+            let x = (SCREEN_W - 972.0) / 2.0 + i * 164.0 + 76.0;
+            game.update(
+                &Input {
+                    touch: Some([x, 90.0]),
+                    touch_started: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            )
+        };
+        tap(&mut game, 2.0);
+        let at = watched(&game).at();
+        tap(&mut game, 3.0);
+        assert_eq!(watched(&game).at().0, at.0 + 1, "Step steps a tick");
+        tap(&mut game, 1.0);
+        tap(&mut game, 1.0);
+        assert_eq!(watched(&game).at().0, at.0 - 1, "Back steps back");
+        assert!(watched(&game).paused());
+        let stepped = watched(&game).at();
+        press(&mut game, Buttons::X);
+        assert!(game.in_photo());
+        press(&mut game, Buttons::B);
+        assert!(!game.in_photo());
+        assert_eq!(
+            watched(&game).at(),
+            stepped,
+            "photo mode leaves the stepped tick as it was"
+        );
+    }
+
+    #[test]
     fn paused_left_and_right_step_a_replay_a_tick_back_and_forth() {
         let mut game = watching(recorded_night(300));
         hold_for(&mut game, Buttons::NONE, 100);
@@ -3188,6 +3246,45 @@ mod tests {
         press(&mut game, Buttons::B);
         assert_eq!(game.page, Page::Main);
         assert!(matches!(game.state, State::Title));
+    }
+
+    #[test]
+    fn the_frame_cap_shows_only_where_the_platform_holds_it_and_changes_by_pad_and_by_tap() {
+        let mut game = Game::new(1);
+        assert!(!game.settings_list().contains(&menu::Setting::FrameCap));
+        game.set_frame_caps(true);
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::FrameCap)
+            .expect("the row shows");
+        settings_row(&mut game, at);
+        press(&mut game, Buttons::A);
+        assert_eq!(game.save().frame_cap, crate::FrameCap::Thirty);
+        press(&mut game, Buttons::LEFT);
+        assert_eq!(game.save().frame_cap, crate::FrameCap::Sixty);
+
+        game.draw();
+        let list = game.settings_list();
+        let [x, y, _, h] = menu::setting_row(at - game.setting_top, list.len().min(10));
+        game.update(
+            &Input {
+                touch: Some([x + 40.0, y + h / 2.0]),
+                touch_started: true,
+                ..Default::default()
+            },
+            0.016,
+        );
+        game.update(&Input::default(), 0.016);
+        assert_eq!(
+            game.save().frame_cap,
+            crate::FrameCap::Thirty,
+            "a tap steps it"
+        );
+        assert_eq!(
+            Save::parse(&game.save().to_text()).frame_cap,
+            crate::FrameCap::Thirty
+        );
     }
 
     #[test]

@@ -568,6 +568,7 @@ pub(crate) fn install_cards(
     cards: &[Card],
     players: &[Card],
     props: &[Card],
+    sprites: &[crate::data::SpriteFiles],
     base: &str,
     atlas: &mut [u8],
 ) -> Vec<String> {
@@ -585,6 +586,12 @@ pub(crate) fn install_cards(
     details.extend(prop_details);
     rects.extend(prop_rects);
     super::props::set_props(named);
+    let (more, over_rects, over_details, over) =
+        super::overrides::pack(sprites, atlas, &mut cursor, art::RECTS.len() + rects.len());
+    notes.extend(more);
+    rects.extend(over_rects);
+    details.extend(over_details);
+    art::set_over(over);
     art::set_added(rects, details);
     CARDS.set(kept).ok();
     super::players::install(packed.looks);

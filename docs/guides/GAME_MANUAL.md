@@ -271,7 +271,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 - **How to play** sums up the controls, hearts and level-ups, grenades, the map and the run home at dawn, in the buttons or touch controls you play with. A new save shows it at the first Start: A or a tap then starts the run, and B goes back to Play's page. Elsewhere A, B, Start or a tap closes it.
 - **Stats** lists the chosen difficulty's records, including the best damage a second over a whole run. It also counts the cards and mod packs that loaded.
 - **History**, from Stats with A or its button, shows the last 10 runs, newest first, five to a page. Each run lists its difficulty, Turned or Home at dawn, its time, level and damage a second, and the powerups it ended with. Left and Right turn the page.
-- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused, Right or Y steps one tick forward and Left one back; a step back plays the night again from its start, so late in a long night it can take a few seconds on a handheld. L1 and R1 switch whose view it follows in a night with more than one player. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
+- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back; on the strip, Slower and Faster become Back and Step. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
 - **Credits** names who made the game, its art, its template and its font, then the source and license of the art, font and sounds, then every open-source crate built into the game under its license. Left and Right, L1 and R1, Up and Down, A, or the buttons beside Back turn the page.
 - **Online** hosts or joins a night with players on other devices. See [Online](#online).
 
@@ -281,6 +281,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 | Volume, Rumble | Sound level, and the motor on and off |
 | Mouse speed | How far a mouse movement turns you in a run. Shown on a computer, and in a browser with a mouse. |
 | Show FPS | The frame-rate overlay |
+| Frame rate | 60 or 30 frames a second. 30 saves battery; the game runs at the same speed either way. Android only. |
 | Screens | One or two screens for a run. Not shown on a phone. |
 | Corner map | On one screen, the small map in the top right corner of the view while you play. Shown only on one screen. |
 | Touch controls, Grenades | See [Touch](#touch). Shown only where the screen takes touches. |
@@ -471,8 +472,8 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | Export | Downloads the open card's or prop's PNG. On a map, downloads `<id>.pak` with the map and every prop it places. |
 | Export all | Downloads everything as one mod pack for the game's `data/mods`, named by the Pack name field beside it: Thanksgiving downloads `thanksgiving.pak`, which Settings > Mod packs lists as Thanksgiving. Without a name it is `my-cards.pak`. |
 | Sound | Gives an enemy card its own death sound: an Ogg, WAV or MP3, kept as an Ogg of up to 512 KB |
-| Delete | Removes the open card, prop or map. Press it twice. |
-| New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file and farm, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
+| Delete | Removes the open card, prop or map, or a change to the game's own sprite. Press it twice. |
+| New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file, farm and change to the game's sprites, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
 | Game data | Picks your own `game_data.pak`. See [Game data](#game-data). |
 | Help | A short guide to making a card |
 
@@ -520,6 +521,8 @@ Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a l
 
 A truck on a map brings its driver, the Collector, and with him the soul harvest. A map without a truck has none.
 
+The game's own sprites list under their own headings, such as Buildings and props. Open one to change it in your pack: it opens blank, so draw it anew, or leave it blank to keep the game's frames and change only its stand or **No 3D** colors. **Delete** brings back the game's own. See [the game's own sprites](../../docs/modding.md#the-games-own-sprites).
+
 | Tool | What it does |
 |---|---|
 | Ground | Paints a ground code. A road paints three lanes wide. Shift-click paints a straight line. |
@@ -556,7 +559,7 @@ A weapon in `powerups.txt` opens as a weapon page:
 
 - **Does** picks its behavior.
 - Each stat shows its value at every level. Pick a level, then - and + step that level's value.
-- The pickers sit on six tabs: **Shots** (effect, bullet, pattern, `explode`), **Aim** (`aim`, `homing`, `through`, `teammate`), **Flight** (`arc`, targets, `outside`), **Sound** (sound, `sound_every`, `sound_hit`), **After** (`sound_after`, `sound_delay`) and **Player & dog** (player, `kill_resets`, `fetches`, `charge`).
+- The pickers sit on seven tabs: **Shots** (effect, bullet, pattern), **Lob** (`lands`, `patch`), **Aim** (`aim`, `homing`, `through`, `teammate`), **Flight** (`explode`, `arc`, targets, `outside`), **Sound** (sound, `sound_every`, `sound_hit`), **After** (`sound_after`, `sound_delay`) and **Player & dog** (player, `kill_resets`, `fetches`, `charge`).
 - < and > step its effect, bullet and sound (the six voices, then each sound group in your game data), how many rounds go by for each sound (`sound_every`), the sound its shots and throws make where they hit or land (`sound_hit`), a sound that follows it and how long it waits (`sound_after`, `sound_delay`), a gun's pattern, `aim` and targets, its `homing`, degrees a second its shots turn, `explode`, the pixels each pops in, `arc`, how high its shots climb before they dive onto their target, and `through`, 1 for shots that pass every zombie but their target, `outside`, how far a burst's later shots reach outside the view, a dog's `kill_resets`, 1 to bite again at once after a kill, its `fetches`, 1 to bring back hearts, and its `charge`, how far it runs into a horde, and jumper cables' `teammate`, 1 to arc to the nearest teammate too. **Own** goes back to the behavior's own.
 - **player** makes the weapon one player card's own: < and > step through the player cards, and **Everyone** gives it back to every player. Only that player is offered it, unlocks it or starts with it; see [a player's own weapons](../../docs/modding.md#a-players-own-weapons).
 - A panel plays the effect and bullet. **Style** opens the bullet's shot style, where **Paint** opens a sprite to draw.

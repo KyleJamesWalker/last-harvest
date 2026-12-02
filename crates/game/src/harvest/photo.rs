@@ -6,7 +6,7 @@
 
 use super::juice::{CORPSE_FALL, Corpse};
 use super::map::TILE;
-use super::{Facing, Flow, Harvest, ME, PAUSE_PHOTO, Zombie, len, map_scale, norm, sub, view3d};
+use super::{Facing, Flow, Harvest, PAUSE_PHOTO, Zombie, len, map_scale, norm, sub, view3d};
 use crate::art::{self, Art, Stand};
 use crate::icon::Orbit;
 use crate::scene3d::CardScene;
@@ -107,6 +107,7 @@ impl Setting {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Photo {
     /// The player's heading, which the camera turns back to on leaving.
     heading: f32,
@@ -454,9 +455,7 @@ impl Harvest {
         };
         self.set_device(device);
         self.paused_by = seen;
-        self.relabel(seen);
-        self.open_photo();
-        self.relabel(seen);
+        self.as_view(seen, Self::open_photo);
         over
     }
 
@@ -469,9 +468,7 @@ impl Harvest {
         sounds: &mut Vec<Sfx>,
     ) -> (Flow, Option<Over>) {
         let mut flow = Flow::default();
-        self.relabel(over.seen);
-        self.photo(input, dt, sounds, &mut flow);
-        self.relabel(over.seen);
+        self.as_view(over.seen, |h| h.photo(input, dt, sounds, &mut flow));
         if self.photo.is_some() {
             return (flow, Some(over));
         }
@@ -483,9 +480,7 @@ impl Harvest {
 
     /// The night drawn as `over`'s player sees it in photo mode.
     pub(super) fn draw_photo_over(&mut self, over: &Over, f: &mut Frame, clean: bool) {
-        self.relabel(over.seen);
-        self.draw(f, clean);
-        self.relabel(over.seen);
+        self.as_view(over.seen, |h| h.draw(f, clean));
     }
 
     pub(super) fn open_photo(&mut self) {
@@ -535,15 +530,15 @@ impl Harvest {
     pub(super) fn photo(&mut self, input: &Input, dt: f32, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
         let (focus, yaw, pos, size) = (
             self.focus(),
-            self.me().view_yaw,
+            self.eye().view_yaw,
             self.anchor(),
             [self.map.width_px(), self.map.height_px()],
         );
-        let me = self.me().pos;
+        let me = self.eye().pos;
         let keep = |at| within(at, pos, size);
         let Some(p) = &mut self.photo else { return };
         if input.pressed.any(Buttons::B | Buttons::START) {
-            (self.players[ME].view_yaw, self.zoom, self.lift) = (p.heading, 1.0, 0.0);
+            (self.players[self.viewer].view_yaw, self.zoom, self.lift) = (p.heading, 1.0, 0.0);
             for (i, z) in std::mem::take(&mut p.posed) {
                 self.zombies[i] = z;
             }
@@ -622,12 +617,12 @@ impl Harvest {
             (steer.held, steer.stick) = (input.held & (Buttons::LEFT | Buttons::RIGHT), [0.0; 2]);
         }
         let mut cam = Orbit {
-            yaw: self.me().view_yaw,
+            yaw: self.eye().view_yaw,
             zoom: self.zoom,
             lift: self.lift,
         };
         cam.steer(&steer, dt, lifting, MIN_ZOOM);
-        (self.me_mut().view_yaw, self.zoom, self.lift) = (cam.yaw, cam.zoom, cam.lift);
+        (self.eye_mut().view_yaw, self.zoom, self.lift) = (cam.yaw, cam.zoom, cam.lift);
         flow.capture = input.pressed.contains(Buttons::R1) || input.touch_started;
     }
 

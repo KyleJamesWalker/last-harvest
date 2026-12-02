@@ -649,7 +649,10 @@ impl Editor {
             (last_harvest_game::built_in_table(&file) != Some(text.as_str()))
                 .then(|| (file, text.into_bytes()))
         });
-        maps.chain(props).chain(tables).collect()
+        maps.chain(props)
+            .chain(tables)
+            .chain(self.store.sprite_files())
+            .collect()
     }
 
     /// Takes in props, then maps, by file name, as Import does from a `.map.txt`, a `.prop.png` or a pack's

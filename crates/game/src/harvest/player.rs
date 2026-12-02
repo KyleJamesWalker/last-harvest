@@ -19,6 +19,7 @@ pub(super) const ME: PlayerId = 0;
 /// The most players a run takes.
 pub const MAX_PLAYERS: usize = 4;
 
+#[derive(Clone)]
 pub(super) struct Player {
     pub pos: [f32; 2],
     pub hp: f32,
@@ -133,9 +134,13 @@ impl Harvest {
         &self.players[ME]
     }
 
-    /// The player the view being drawn belongs to; ME outside `draw_view`.
+    /// The player the view being drawn or worked belongs to; ME outside `as_view`.
     pub(super) fn eye(&self) -> &Player {
         &self.players[self.viewer]
+    }
+
+    pub(super) fn eye_mut(&mut self) -> &mut Player {
+        &mut self.players[self.viewer]
     }
 
     pub(super) fn me_mut(&mut self) -> &mut Player {

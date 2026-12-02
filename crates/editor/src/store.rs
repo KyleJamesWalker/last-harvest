@@ -62,6 +62,21 @@ pub trait Store {
         Err("cards are removed from the enemies and players folders here".into())
     }
 
+    /// Every change to the game's own sprites, by its path in a pack, for the mod editor's Export all.
+    fn sprite_files(&self) -> Vec<(String, Vec<u8>)> {
+        Vec::new()
+    }
+
+    /// Takes in a pack's changes to the game's own sprites, by their paths in it; returns the sprites changed.
+    fn import_sprites(&self, _files: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
+        Err("the game's sprites are saved to the sprites folder here".into())
+    }
+
+    /// Drops the change to the game's sprite `name`, as the mod editor's Delete does.
+    fn delete_change(&self, _name: &str) -> Result<(), String> {
+        Err("the game's sprites go back by deleting their folder here".into())
+    }
+
     /// Removes a player's prop for good, by id.
     fn delete_prop(&self, _id: &str) -> Result<(), String> {
         Err("props are removed from the props folder here".into())
@@ -648,10 +663,278 @@ pub mod cards {
     }
 }
 
+/// The mod editor's changes to the game's own sprites, kept as the files of a pack's `sprites/<NAME>/` folder: the
+/// frames when drawn, `stand.txt` when it differs from the game's, and `clear.txt`.
+pub mod own {
+    use last_harvest_game::art::{self, Art};
+    use last_harvest_pack::browser::{SPRITE_KEY, from_text, to_text};
+    use last_harvest_pack::{CLEAR_FILE, SPRITES, STAND_FILE};
+
+    use crate::sprite::{self, Frame, Sprite};
+
+    /// Text kept by key, as the browser's local storage keeps it.
+    pub trait Keyed {
+        fn get(&self, key: &str) -> Option<String>;
+        fn set(&self, key: &str, value: &str) -> Result<(), String>;
+        fn remove(&self, key: &str);
+        fn keys(&self) -> Vec<String>;
+    }
+
+    /// The game's sprite `name`'s frames, if it has one by that name.
+    pub fn frames(name: &str) -> Option<&'static [Art]> {
+        art::ALL
+            .iter()
+            .find(|(n, _)| *n == name && *n != "SCRATCH")
+            .map(|(_, f)| *f)
+    }
+
+    fn key(name: &str, file: &str) -> String {
+        format!("{SPRITE_KEY}{name}/{file}")
+    }
+
+    /// A file kept for the game's sprite `name`.
+    pub fn read(keyed: &dyn Keyed, name: &str, file: &str) -> Option<Vec<u8>> {
+        from_text(&keyed.get(&key(name, file))?)
+    }
+
+    /// Every game sprite with its change: the catalog, with whether each has one.
+    pub fn names(keyed: &dyn Keyed) -> Vec<(String, bool)> {
+        let changed = changed(keyed);
+        art::ALL
+            .iter()
+            .filter(|(n, _)| *n != "SCRATCH")
+            .map(|(n, _)| (n.to_string(), changed.iter().any(|c| c == n)))
+            .collect()
+    }
+
+    fn changed(keyed: &dyn Keyed) -> Vec<String> {
+        let mut names: Vec<String> = keyed
+            .keys()
+            .iter()
+            .filter_map(|k| Some(k.strip_prefix(SPRITE_KEY)?.split_once('/')?.0.to_string()))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The change as last saved, its frames blank where the game's own are kept: the mod editor never copies the
+    /// game's pixels into a mod.
+    pub fn load(keyed: &dyn Keyed, name: &str) -> Option<Sprite> {
+        let arts = frames(name)?;
+        let mut sprite = Sprite::load_from(name, |file| read(keyed, name, file))?;
+        if read(keyed, name, "0.png").is_none() {
+            sprite.frames = arts
+                .iter()
+                .map(|a| {
+                    let [_, _, w, h] = a.rect();
+                    Frame::blank(w as usize, h as usize)
+                })
+                .collect();
+        }
+        sprite.detail = arts[0].detail();
+        Some(sprite)
+    }
+
+    /// Keeps the frames, unless all are blank, and `clear.txt`.
+    pub fn save(keyed: &dyn Keyed, sprite: &Sprite) -> Result<(), String> {
+        let name = &sprite.name;
+        frames(name).ok_or_else(|| format!("the game has no sprite {name}"))?;
+        let drawn = sprite.frames.iter().any(|f| f.px.iter().any(|p| p[3] > 0));
+        for k in keyed.keys() {
+            let file = k.strip_prefix(&key(name, ""));
+            if file.is_some_and(|f| f.ends_with(".png") || f == CLEAR_FILE) {
+                keyed.remove(&k);
+            }
+        }
+        for (file, bytes) in sprite.files() {
+            let png = file
+                .strip_suffix(".png")
+                .is_some_and(|n| n.parse::<usize>().is_ok());
+            if (png && drawn) || file == CLEAR_FILE {
+                keyed.set(&key(name, &file), &to_text(&bytes))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How the game's sprite stands, as changed, else as the game stands it.
+    pub fn stand(keyed: &dyn Keyed, name: &str) -> Option<String> {
+        read(keyed, name, STAND_FILE)
+            .and_then(|b| String::from_utf8(b).ok())
+            .map(|t| t.trim().to_string())
+            .or_else(|| Some(sprite::stand_text(frames(name)?.first()?.stand()?)))
+    }
+
+    /// Keeps a stand that differs from the game's; one the same drops the change.
+    pub fn save_stand(keyed: &dyn Keyed, name: &str, how: &str) -> Result<(), String> {
+        let arts = frames(name).ok_or_else(|| format!("the game has no sprite {name}"))?;
+        let own = arts[0].stand().map(sprite::stand_text);
+        if own.as_deref() == Some(how) {
+            keyed.remove(&key(name, STAND_FILE));
+            return Ok(());
+        }
+        if sprite::parse_stand(how).is_none() {
+            return Err(
+                "a mod can stand the game's sprites as a prop, fold, slab, figure or ground".into(),
+            );
+        }
+        keyed.set(
+            &key(name, STAND_FILE),
+            &to_text(format!("{how}\n").as_bytes()),
+        )
+    }
+
+    /// Every change, by its path in a pack.
+    pub fn files(keyed: &dyn Keyed) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = keyed
+            .keys()
+            .iter()
+            .filter_map(|k| {
+                let path = k.strip_prefix(SPRITE_KEY)?;
+                Some((format!("{SPRITES}{path}"), read_key(keyed, k)?))
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn read_key(keyed: &dyn Keyed, k: &str) -> Option<Vec<u8>> {
+        from_text(&keyed.get(k)?)
+    }
+
+    /// Takes in a pack's changes, by their paths in it, each sprite's replacing what was kept; returns the sprites.
+    pub fn import(keyed: &dyn Keyed, files: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
+        let pak = last_harvest_pack::Pak::from_files(files.to_vec());
+        let names: Vec<String> = pak
+            .sprites()
+            .into_iter()
+            .map(|change| change.map(|c| c.name))
+            .collect::<Result<_, _>>()?;
+        for name in &names {
+            delete(keyed, name);
+        }
+        for (path, bytes) in files {
+            if let Some(rest) = path.strip_prefix(SPRITES) {
+                keyed.set(&format!("{SPRITE_KEY}{rest}"), &to_text(bytes))?;
+            }
+        }
+        Ok(names)
+    }
+
+    /// Drops the change, so the game's own sprite comes back.
+    pub fn delete(keyed: &dyn Keyed, name: &str) {
+        for k in keyed
+            .keys()
+            .iter()
+            .filter(|k| k.starts_with(&key(name, "")))
+        {
+            keyed.remove(k);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::cards::{from_text, to_text};
     use crate::sprite::{self, Frame, Sprite};
+
+    #[derive(Default)]
+    struct Mem(std::cell::RefCell<std::collections::BTreeMap<String, String>>);
+
+    impl super::own::Keyed for Mem {
+        fn get(&self, key: &str) -> Option<String> {
+            self.0.borrow().get(key).cloned()
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.0.borrow_mut().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, key: &str) {
+            self.0.borrow_mut().remove(key);
+        }
+        fn keys(&self) -> Vec<String> {
+            self.0.borrow().keys().cloned().collect()
+        }
+    }
+
+    #[test]
+    fn a_change_to_a_games_sprite_keeps_only_what_the_mod_set_and_packs_as_the_game_reads_it() {
+        use super::own;
+        use last_harvest_game::Stand;
+        let mem = Mem::default();
+        let (name, car) = *last_harvest_game::art::ALL
+            .iter()
+            .find(|(_, f)| matches!(f[0].stand(), Some(Stand::Prop { .. } | Stand::Slab { .. })))
+            .unwrap();
+        let file = |f: &str| format!("sprites/{name}/{f}");
+        let [_, _, w, h] = car[0].rect();
+        let mut sprite = own::load(&mem, name).unwrap();
+        assert_eq!(
+            (sprite.frames.len(), sprite.frames[0].w, sprite.frames[0].h),
+            (car.len(), w as usize, h as usize),
+            "blank at the game's size"
+        );
+        assert!(
+            sprite.frames.iter().all(|f| f.px.iter().all(|p| p[3] == 0)),
+            "never the game's pixels"
+        );
+        let games = own::stand(&mem, name).unwrap();
+        assert_eq!(
+            Some(games.as_str()),
+            car[0].stand().map(sprite::stand_text).as_deref()
+        );
+
+        sprite.clear_in_3d = vec![[0x5A, 0x6E, 0x3C, 255]];
+        own::save(&mem, &sprite).unwrap();
+        own::save_stand(&mem, name, "ground").unwrap();
+        let paths =
+            |mem: &Mem| -> Vec<String> { own::files(mem).into_iter().map(|(p, _)| p).collect() };
+        assert_eq!(
+            paths(&mem),
+            [file("clear.txt"), file("stand.txt")],
+            "blank frames keep the game's"
+        );
+        assert_eq!(
+            own::names(&mem)
+                .iter()
+                .filter(|(_, changed)| *changed)
+                .count(),
+            1
+        );
+
+        sprite.frames[0].set(0, 0, [0x5A, 0x6E, 0x3C, 255]);
+        own::save(&mem, &sprite).unwrap();
+        own::save_stand(&mem, name, &games).unwrap();
+        assert_eq!(
+            paths(&mem),
+            (0..car.len())
+                .map(|i| file(&format!("{i}.png")))
+                .chain([file("clear.txt")])
+                .collect::<Vec<_>>(),
+            "the game's own stand needs no stand.txt"
+        );
+        assert!(own::save_stand(&mem, name, "carve").is_err());
+
+        let pak = last_harvest_pack::Pak::from_files(own::files(&mem));
+        let read = pak.sprites().remove(0).unwrap();
+        assert_eq!(read.name, name);
+        assert_eq!(read.frames[0].0, [w as u32, h as u32]);
+        assert_eq!(read.clear.as_deref(), Some("#5A6E3C\n"));
+
+        let other = Mem::default();
+        assert_eq!(own::import(&other, &own::files(&mem)).unwrap(), [name]);
+        assert_eq!(
+            own::files(&other),
+            own::files(&mem),
+            "Import takes back what Export gave"
+        );
+        let reopened = own::load(&other, name).unwrap();
+        assert_eq!(reopened.frames[0].get(0, 0), Some([0x5A, 0x6E, 0x3C, 255]));
+
+        own::delete(&other, name);
+        assert!(own::files(&other).is_empty());
+    }
 
     #[test]
     fn a_prop_keeps_its_views_and_stands_by_them() {
@@ -1173,6 +1456,7 @@ mod fs {
                 return std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()));
             }
             last_harvest_game::check_own_table(file, text)?;
+            last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
             let path = self.catalog.with_file_name(file);
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
         }

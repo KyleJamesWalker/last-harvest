@@ -19,7 +19,7 @@ impl Harvest {
     /// throws on release; with none ready, R1 only clicks.
     pub(super) fn quick_throw(&mut self, input: &Input, dt: f32, sounds: &mut Vec<Sfx>) {
         if input.pressed.contains(Buttons::R1) {
-            if self.me().grenades >= 1.0 {
+            if self.eye().grenades >= 1.0 {
                 self.quick = Some(0.0);
                 return;
             }

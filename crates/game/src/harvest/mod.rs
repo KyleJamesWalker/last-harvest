@@ -13,6 +13,7 @@ mod leader;
 mod local;
 mod map;
 pub mod online;
+mod overrides;
 mod photo;
 mod player;
 mod players;
@@ -61,6 +62,7 @@ pub use map::{
     set_ground as set_map_ground, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 use map::{Map, TILE};
+pub use overrides::MAX_FRAME as SPRITE_MAX_FRAME;
 use player::{ME, Player, PlayerId};
 pub use players::{
     BASE_KEYS as PLAYER_BASE_KEYS, ID_MAX as PLAYER_ID_MAX, PlayerFields, PlayerLook,
@@ -71,8 +73,8 @@ pub use powerups::{
     DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids, found_ids,
     hidden_for as hidden_powerups, owners as powerup_owners, powerup_id, powerup_index,
     powerup_zones, sound_group, sound_groups, unlock_conditions, valid_sound_group, weapon_aims,
-    weapon_behaviours, weapon_levels, weapon_patterns, weapon_sound_names, weapon_stats,
-    weapon_targets,
+    weapon_behaviours, weapon_lands, weapon_levels, weapon_patterns, weapon_sound_names,
+    weapon_stats, weapon_targets,
 };
 use powerups::{Kind as Card, book};
 pub use props::{
@@ -389,6 +391,42 @@ pub fn check_own_table(file: &str, text: &str) -> Result<(), String> {
     }
 }
 
+/// Checks that every effects.txt section powerups.txt's `effect`, `bullet` and `patch` lines name is in `effects`,
+/// the effects.txt read beside it. Errors name powerups.txt's line. Reads none of the game's data.
+pub fn check_effect_names(powerups: &str, effects: &str) -> Result<(), String> {
+    let (_, extra) = effects::parse(effects).map_err(|e| format!("effects.txt:{e}"))?;
+    for (i, line) in powerups.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let (key, name) = line
+            .split_once(char::is_whitespace)
+            .map_or((line, ""), |(k, v)| (k, v.trim()));
+        if matches!(key, "effect" | "bullet" | "patch")
+            && !effects::NAMES.contains(&name)
+            && !extra.iter().any(|(k, _)| k == name)
+        {
+            return Err(format!(
+                "powerups.txt:{}: {key} {name}: no [{name}] in effects.txt",
+                i + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `check_effect_names` for `text` as `file`, with `other` giving the table it's read beside: a powerups.txt's
+/// effects.txt, or an effects.txt's powerups.txt.
+pub fn check_effect_names_beside(
+    file: &str,
+    text: &str,
+    other: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    match file {
+        "powerups.txt" => other("effects.txt").map_or(Ok(()), |e| check_effect_names(text, &e)),
+        "effects.txt" => other("powerups.txt").map_or(Ok(()), |p| check_effect_names(&p, text)),
+        _ => Ok(()),
+    }
+}
+
 /// How heavy the zombie kind a `Sfx::Kill` names is, which divides its knockback; 1 for a kind that's gone.
 pub fn kill_weight(kind: u8) -> f32 {
     roster().enemies.get(kind as usize).map_or(1.0, |e| e.mass)
@@ -508,6 +546,7 @@ impl Zombie {
 }
 
 /// A zombie about to break out of the ground.
+#[derive(Clone)]
 struct Tell {
     kind: Kind,
     pos: [f32; 2],
@@ -519,6 +558,7 @@ struct Tell {
 }
 
 /// A crow pecking at the fields until something startles it.
+#[derive(Clone)]
 struct Bird {
     pos: [f32; 2],
     z: f32,
@@ -567,6 +607,7 @@ impl Flow {
 }
 
 /// A ranged zombie's spit, flying straight at where the player stood.
+#[derive(Clone)]
 struct Spit {
     kind: Kind,
     pos: [f32; 2],
@@ -586,6 +627,7 @@ impl Spit {
     }
 }
 
+#[derive(Clone)]
 struct Bullet {
     pos: [f32; 2],
     vel: [f32; 2],
@@ -728,6 +770,7 @@ enum DropKind {
     Chest,
 }
 
+#[derive(Clone)]
 struct Drop {
     kind: DropKind,
     pos: [f32; 2],
@@ -784,16 +827,6 @@ enum Thrown {
     Grenade,
     /// A small one a grenade belt scatters.
     Bomblet,
-    Molotov {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
-    Flare {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
     /// A `does lob` weapon's throw, by its place in the powerup book.
     Lob {
         def: usize,
@@ -805,6 +838,7 @@ enum Thrown {
 }
 
 /// A grenade or the like in the air from `from` to `to`, `t` seconds after the throw.
+#[derive(Clone)]
 struct Grenade {
     from: [f32; 2],
     to: [f32; 2],
@@ -819,8 +853,6 @@ impl Grenade {
     fn art(&self) -> Art {
         match self.kind {
             Thrown::Grenade | Thrown::Bomblet => effects::effects().grenade.looping(self.t),
-            Thrown::Molotov { .. } => effects::effects().molotov.looping(self.t),
-            Thrown::Flare { .. } => effects::effects().flare.looping(self.t),
             Thrown::Lob { def, .. } => {
                 let named = powerups::book().defs[def]
                     .bullet
@@ -845,6 +877,7 @@ impl Grenade {
 /// How much brighter a prop draws while it flashes from a hit.
 const PROP_FLASH: f32 = 3.0;
 
+#[derive(Clone)]
 struct Barrel {
     /// Top-left in world pixels; the barrel fills one cell.
     pos: [f32; 2],
@@ -959,6 +992,7 @@ fn player_pose(h: &Harvest, p: PlayerId, facing: Facing) -> (Art, f32) {
 }
 
 /// A short animation in world space.
+#[derive(Clone)]
 struct Fx {
     frames: &'static [Art],
     fps: f32,
@@ -1037,6 +1071,7 @@ pub struct Flow {
     pub capture: bool,
 }
 
+#[derive(Clone)]
 pub struct Harvest {
     rng: Rng,
     map: Map,
@@ -1217,9 +1252,7 @@ pub struct Harvest {
     locals: Vec<local::Local>,
     /// The player whose Start opened the pause menu, who alone works it.
     paused_by: PlayerId,
-    /// The player ME stands for while `relabel` has traded them; ME otherwise.
-    swapped: PlayerId,
-    /// The player whose view `draw_view` is drawing.
+    /// The player whose view is being drawn or worked, by `as_view`; ME otherwise.
     viewer: PlayerId,
     net: online::Net,
     /// The size the view being drawn is laid out to, as `Canvas::refit` takes it; a screen's outside split-screen.
@@ -1514,7 +1547,6 @@ impl Harvest {
             views: 1,
             locals: Vec::new(),
             paused_by: ME,
-            swapped: ME,
             viewer: ME,
             net: online::Net::default(),
             canvas: [SCREEN_W, SCREEN_H],
@@ -2142,7 +2174,7 @@ impl Harvest {
             ..
         } = self.phase
         {
-            let kit = &self.me().kit;
+            let kit = &self.eye().kit;
             self.card_levels = choices.map(|c| {
                 (
                     kit.level(c.up),
@@ -2270,12 +2302,12 @@ impl Harvest {
         self.quick_throw(input, dt, sounds);
         for v in 1..self.views {
             if self.players[v].alive() {
-                self.relabel(v);
-                let own = self.inputs[ME];
-                self.targeting = own.held.contains(Buttons::X);
-                self.lean += (own.dir()[0] - self.lean) * (8.0 * dt).min(1.0);
-                self.quick_throw(&own, dt, sounds);
-                self.relabel(v);
+                let own = self.inputs[v];
+                self.as_view(v, |h| {
+                    h.targeting = own.held.contains(Buttons::X);
+                    h.lean += (own.dir()[0] - h.lean) * (8.0 * dt).min(1.0);
+                    h.quick_throw(&own, dt, sounds);
+                });
             }
         }
         self.fly(dt, sounds, flow);
@@ -2335,9 +2367,7 @@ impl Harvest {
         self.juice.tick(dt);
         self.feel(dt);
         for v in 1..self.views {
-            self.relabel(v);
-            self.feel_hp(dt);
-            self.relabel(v);
+            self.as_view(v, |h| h.feel_hp(dt));
         }
         self.remember(dt);
 
@@ -2852,9 +2882,9 @@ impl Harvest {
         let pool: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
                 self.progress.owns(i)
-                    && self.me().kit.offerable(i)
+                    && self.eye().kit.offerable(i)
                     && self.banished & 1 << i == 0
-                    && (tonight & 1 << i != 0 || self.me().kit.level(i) > 0)
+                    && (tonight & 1 << i != 0 || self.eye().kit.level(i) > 0)
             })
             .filter(free)
             .collect();
@@ -2866,7 +2896,7 @@ impl Harvest {
         let up = match if fresh.is_empty() { pool } else { fresh } {
             from if !from.is_empty() => {
                 let favor = crate::tuning::tuning().favor_weight;
-                let weights: Vec<f32> = from.iter().map(|&i| if self.me().kit.level(i) > 0 { self.held_weight } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
+                let weights: Vec<f32> = from.iter().map(|&i| if self.eye().kit.level(i) > 0 { self.held_weight } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
                 let mut r = self.rng.range(0.0, weights.iter().sum());
                 let at = weights.iter().position(|w| {
                     r -= w;
@@ -2887,7 +2917,7 @@ impl Harvest {
                 }
             }
         };
-        let rare = crate::tuning::tuning().rare + self.me().kit.mods.luck;
+        let rare = crate::tuning::tuning().rare + self.eye().kit.mods.luck;
         let roll = self.rng.range(0.0, 1.0);
         Choice {
             up,
@@ -2935,7 +2965,7 @@ impl Harvest {
         let finds: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
                 self.progress.findable(i)
-                    && self.me().kit.offerable(i)
+                    && self.eye().kit.offerable(i)
                     && self.banished & 1 << i == 0
                     && minutes >= b.defs[i].after
                     && (chest || !b.defs[i].chest)
@@ -2963,7 +2993,7 @@ impl Harvest {
                 2.4,
             );
         }
-        let (from, to) = self.me_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
+        let (from, to) = self.eye_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
         if to > def.max {
             self.broke = true;
             self.juice.banner(
@@ -2974,9 +3004,9 @@ impl Harvest {
             self.juice.shake(0.3);
         }
         let heal = def.at(powerups::Stat::Heal, to) * (to - from).max(1) as f32;
-        self.me_mut().hp = (self.me().hp + heal).min(self.me().kit.max_hp());
+        self.eye_mut().hp = (self.eye().hp + heal).min(self.eye().kit.max_hp());
         if def.at(powerups::Stat::Refill, 1) > 0.0 {
-            self.me_mut().grenades = self.me().kit.grenades();
+            self.eye_mut().grenades = self.eye().kit.grenades();
         }
         self.xp += def.at(powerups::Stat::Money, 1) as u32;
     }
@@ -4381,7 +4411,7 @@ impl Harvest {
     }
 
     fn throw_at(&mut self, to: [f32; 2], sounds: &mut Vec<Sfx>) {
-        self.throw_by(ME, to, sounds);
+        self.throw_by(self.viewer, to, sounds);
     }
 
     /// Player `p` lobs a grenade at `to`, if one is ready.
@@ -4939,12 +4969,12 @@ impl Harvest {
         self.kill_bump += dt;
     }
 
-    /// The health bar's trailing chunk catches down to ME's health.
+    /// The health bar's trailing chunk catches down to the viewer's health.
     fn feel_hp(&mut self, dt: f32) {
-        if self.me().hurt < self.difficulty.hurt_time() - 0.35 {
-            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.me().hp);
+        if self.eye().hurt < self.difficulty.hurt_time() - 0.35 {
+            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.eye().hp);
         }
-        self.hp_shown = self.hp_shown.max(self.me().hp);
+        self.hp_shown = self.hp_shown.max(self.eye().hp);
     }
 
     /// Shakes every viewed player's camera by `amount` of where they stand, and punches it in by `punch`.
@@ -5483,6 +5513,72 @@ mod tests {
         );
     }
 
+    /// Built-in cues have a synth voice; a group or death sound without a clip falls back to one or to silence.
+    #[test]
+    fn every_sound_group_and_death_sound_the_games_own_data_names_has_a_clip() {
+        let dir = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/private/sounds"
+        ));
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            eprintln!("no assets/private: the sound groups go unchecked");
+            return;
+        };
+        let clips: std::collections::BTreeSet<String> = entries
+            .flatten()
+            .filter_map(|e| {
+                let file = e.file_name().into_string().ok()?;
+                let stem = file
+                    .strip_suffix(".ogg")
+                    .or_else(|| file.strip_suffix(".wav"))?;
+                Some(match stem.rsplit_once('-') {
+                    Some((base, n)) if n.parse::<u32>().is_ok() => base.to_string(),
+                    _ => stem.to_string(),
+                })
+            })
+            .collect();
+        let book = powerups::parse(built_in_table("powerups.txt").unwrap()).unwrap();
+        let roster = enemies::parse(built_in_table("enemies.txt").unwrap()).unwrap();
+        assert!(!book.sounds.is_empty() && !roster.enemies.is_empty());
+        let missing: Vec<&str> = book
+            .sounds
+            .iter()
+            .chain(roster.enemies.iter().map(|e| &e.sound))
+            .map(String::as_str)
+            .filter(|name| !clips.contains(*name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no clip in assets/private/sounds for {missing:?}"
+        );
+    }
+
+    #[test]
+    fn an_editor_saves_neither_side_of_a_bullet_with_no_effect() {
+        let own = |f: &str| built_in_table(f).map(str::to_string);
+        let typo = built_in_table("powerups.txt").unwrap().replacen(
+            "bullet    pistol_shot",
+            "bullet    pistol_shoot",
+            1,
+        );
+        assert!(check_effect_names_beside("powerups.txt", &typo, own).is_err());
+        let gone =
+            built_in_table("effects.txt")
+                .unwrap()
+                .replacen("[pistol_shot]", "[pistol_shoot]", 1);
+        assert!(
+            check_effect_names_beside("effects.txt", &gone, own)
+                .unwrap_err()
+                .contains("bullet pistol_shot")
+        );
+        let added = format!("{gone}\n[pistol_shot]\nart BULLET");
+        assert_eq!(
+            check_effect_names_beside("effects.txt", &added, own),
+            Ok(())
+        );
+        assert_eq!(check_effect_names_beside("enemies.txt", "", own), Ok(()));
+    }
+
     #[test]
     fn the_games_own_data_must_be_whole_and_name_its_sprites() {
         for file in TABLES {
@@ -5490,6 +5586,27 @@ mod tests {
                 check_own_table(file, built_in_table(file).unwrap()),
                 Ok(()),
                 "{file}"
+            );
+        }
+        let (powerups, effects) = (
+            built_in_table("powerups.txt").unwrap(),
+            built_in_table("effects.txt").unwrap(),
+        );
+        assert_eq!(check_effect_names(powerups, effects), Ok(()));
+        for (from, to) in [
+            ("bullet    pistol_shot", "bullet    pistol_shoot"),
+            ("effect    muzzle_varmint", "effect    muzzle_varmit"),
+            ("patch     wire_patch", "patch     wire_pach"),
+        ] {
+            let typo = powerups.replacen(from, to, 1);
+            let line = 1 + typo.lines().position(|l| l.trim() == to).unwrap();
+            let (key, name) = to.split_once(' ').unwrap();
+            assert_eq!(
+                check_effect_names(&typo, effects),
+                Err(format!(
+                    "powerups.txt:{line}: {key} {}: no [{0}] in effects.txt",
+                    name.trim()
+                ))
             );
         }
         assert!(

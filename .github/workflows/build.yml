@@ -56,7 +56,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-ndk@4.1.2
 
@@ -119,7 +119,7 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-zigbuild@0.22.3
 
@@ -180,7 +180,7 @@ jobs:
 
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Build
         env:
@@ -188,7 +188,7 @@ jobs:
           # Released builds ship without symbols or line tables; dev builds keep them for crash.log.
           CARGO_PROFILE_RELEASE_STRIP: symbols
           CARGO_PROFILE_RELEASE_DEBUG: "false"
-        run: cargo build --locked --release -p last-harvest --bin last-harvest --target ${{ matrix.target }} --no-default-features
+        run: cargo build --locked --release -p last-harvest --bin last-harvest --target ${{ matrix.target }} --no-default-features --features gamepads
 
       - name: Package
         run: |

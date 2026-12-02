@@ -27,6 +27,10 @@ pub const FARMS: &str = last_harvest_game::FARM_DIR;
 pub const SOUNDS: &str = "sounds/";
 pub const ENEMY_CARDS: &str = "enemies/";
 pub const PLAYER_CARDS: &str = "players/";
+/// Changes to the game's own sprites: `sprites/<NAME>/0.png`, `1.png` and so on, `stand.txt` and `clear.txt`.
+pub const SPRITES: &str = "sprites/";
+pub const STAND_FILE: &str = "stand.txt";
+pub const CLEAR_FILE: &str = "clear.txt";
 
 /// The manifest of a mod pack named `id`.
 pub fn mod_manifest(id: &str) -> String {
@@ -219,6 +223,63 @@ impl Pak {
             .collect()
     }
 
+    /// The pack's changes to the game's own sprites, by name, each one or why it won't read. Reads none of the game's
+    /// data.
+    pub fn sprites(&self) -> Vec<Result<last_harvest_game::data::SpriteFiles, String>> {
+        let mut names: Vec<&str> = self
+            .files
+            .keys()
+            .filter_map(|p| Some(p.strip_prefix(SPRITES)?.split_once('/')?.0))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names.into_iter().map(|name| self.sprite(name)).collect()
+    }
+
+    fn sprite(&self, name: &str) -> Result<last_harvest_game::data::SpriteFiles, String> {
+        let dir = format!("{SPRITES}{name}/");
+        if !art::ALL.iter().any(|(n, _)| *n == name) {
+            return Err(format!("{dir}: the game has no sprite {name}"));
+        }
+        let text = |file: &str| -> Result<Option<String>, String> {
+            self.get(&format!("{dir}{file}"))
+                .map(|b| {
+                    String::from_utf8(b.to_vec()).map_err(|_| format!("{dir}{file} is not UTF-8"))
+                })
+                .transpose()
+        };
+        let mut frames = Vec::new();
+        while let Some(bytes) = self.get(&format!("{dir}{}.png", frames.len())) {
+            let path = format!("{dir}{}.png", frames.len());
+            frames.push(crate::card::decode_plain(
+                &path,
+                bytes,
+                last_harvest_game::SPRITE_MAX_FRAME,
+            )?);
+        }
+        let known = |file: &str| {
+            [STAND_FILE, CLEAR_FILE].contains(&file)
+                || file
+                    .strip_suffix(".png")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .is_some_and(|n| n < frames.len())
+        };
+        if let Some(stray) = self.files.keys().find(|p| {
+            p.strip_prefix(dir.as_str())
+                .is_some_and(|file| !known(file))
+        }) {
+            return Err(format!(
+                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {STAND_FILE} and {CLEAR_FILE}"
+            ));
+        }
+        Ok(last_harvest_game::data::SpriteFiles {
+            name: name.to_string(),
+            frames,
+            stand: text(STAND_FILE)?,
+            clear: text(CLEAR_FILE)?,
+        })
+    }
+
     /// Each of the game's tables in this pack that wouldn't read, and why, so a base pack can leave out just those.
     /// Reads none of the game's data, so it can run before `data::install`.
     pub fn table_problems(&self) -> Vec<(&'static str, String)> {
@@ -229,7 +290,7 @@ impl Pak {
             };
             Some((file, e))
         };
-        [
+        let mut problems: Vec<(&'static str, String)> = [
             PROPS_TABLE,
             POWERUPS,
             ENEMIES,
@@ -240,7 +301,20 @@ impl Pak {
         ]
         .into_iter()
         .filter_map(check)
-        .collect()
+        .collect();
+        let refused = |file| problems.iter().any(|(f, _)| *f == file);
+        if !refused(POWERUPS)
+            && let Some(Ok(powerups)) = self.get(POWERUPS).map(std::str::from_utf8)
+        {
+            let effects = match self.get(EFFECTS).map(std::str::from_utf8) {
+                Some(Ok(text)) if !refused(EFFECTS) => text,
+                _ => last_harvest_game::built_in_table(EFFECTS).unwrap_or_default(),
+            };
+            if let Err(e) = last_harvest_game::check_effect_names(powerups, effects) {
+                problems.push((POWERUPS, e));
+            }
+        }
+        problems
     }
 
     /// Every file's path, sorted.
@@ -329,6 +403,76 @@ mod tests {
         let mut buf = Cursor::new(Vec::new());
         write(&mut buf, &files).unwrap();
         buf.into_inner()
+    }
+
+    fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(rgba)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn a_sprites_change_round_trips_and_a_later_pack_replaces_it_file_by_file() {
+        let frame = [0x5A, 0x6E, 0x3C, 255, 0, 0, 0, 0];
+        let first = pack(&[
+            (MANIFEST, mod_manifest("first").as_bytes()),
+            ("sprites/CAR_H/0.png", &png(2, 1, &frame)),
+            ("sprites/CAR_H/stand.txt", b"prop 4\n"),
+        ]);
+        let mut base = Pak::read(Cursor::new(first)).unwrap();
+        let car = base.sprites().remove(0).unwrap();
+        assert_eq!(
+            car,
+            last_harvest_game::data::SpriteFiles {
+                name: "CAR_H".into(),
+                frames: vec![([2, 1], frame.to_vec())],
+                stand: Some("prop 4\n".into()),
+                clear: None,
+            }
+        );
+        let later = pack(&[
+            (MANIFEST, mod_manifest("later").as_bytes()),
+            ("sprites/CAR_H/stand.txt", b"slab 2\n"),
+            ("sprites/CAR_H/clear.txt", b"#5A6E3C\n"),
+        ]);
+        base.overlay(Pak::read(Cursor::new(later)).unwrap());
+        let car = base.sprites().remove(0).unwrap();
+        assert_eq!(car.frames.len(), 1, "the first pack's frame stays");
+        assert_eq!(
+            (car.stand.as_deref(), car.clear.as_deref()),
+            (Some("slab 2\n"), Some("#5A6E3C\n"))
+        );
+    }
+
+    #[test]
+    fn a_sprites_change_that_wont_read_is_left_out_and_the_pack_kept() {
+        for (path, says) in [
+            ("sprites/NO_SUCH_SPRITE/stand.txt", "the game has no sprite"),
+            ("sprites/CAR_H/1.png", "none missing"),
+            ("sprites/CAR_H/top.png", "none missing"),
+        ] {
+            let bytes = pack(&[
+                (MANIFEST, mod_manifest("bad").as_bytes()),
+                (path, b"ground"),
+                ("sprites/HOUSE/stand.txt", b"ground"),
+            ]);
+            let pak = Pak::read(Cursor::new(bytes)).unwrap();
+            assert!(pak.check_mod().is_ok(), "{path}");
+            let read = pak.sprites();
+            let e = read.iter().find_map(|r| r.clone().err()).unwrap();
+            assert!(e.contains(says), "{path}: {e}");
+            assert!(
+                read.iter()
+                    .any(|r| r.as_ref().is_ok_and(|s| s.name == "HOUSE"))
+            );
+        }
     }
 
     #[test]
@@ -476,6 +620,27 @@ mod tests {
                 .unwrap_err()
                 .contains("UTF-8")
         );
+        let powerups = include_str!("../../game/powerups.txt");
+        let typo = powerups.replacen("bullet    pistol_shot", "bullet    pistol_shoot", 1);
+        let line = 1 + typo
+            .lines()
+            .position(|l| l.contains("pistol_shoot"))
+            .unwrap();
+        assert_eq!(
+            check(&[(POWERUPS, typo.as_bytes())]),
+            Err(format!(
+                "powerups.txt:{line}: bullet pistol_shoot: no [pistol_shoot] in effects.txt"
+            ))
+        );
+        let effects = format!(
+            "{}\n[pistol_shoot]\nart BULLET",
+            include_str!("../../game/effects.txt")
+        );
+        assert!(
+            check(&[(POWERUPS, typo.as_bytes()), (EFFECTS, effects.as_bytes())]).is_ok(),
+            "a mod's bullet may fly as its own effects.txt's section"
+        );
+        assert!(check(&[(POWERUPS, powerups.as_bytes())]).is_ok());
     }
 
     #[test]

@@ -49,6 +49,22 @@ pub(super) struct Net {
     pub remote_pause: f32,
 }
 
+/// A copy plays offline or as host: a client's link to its host stays with the original.
+impl Clone for Net {
+    fn clone(&self) -> Self {
+        Self {
+            role: self.role,
+            drawn: self.drawn,
+            seats: self.seats.clone(),
+            placed: self.placed.clone(),
+            blasts: self.blasts.clone(),
+            client: None,
+            away: self.away.clone(),
+            remote_pause: self.remote_pause,
+        }
+    }
+}
+
 impl Harvest {
     /// Hosts an online night: the first `local` players play here, and the rest, each with a view of their own on a
     /// client, by the input `steer` gives them.
@@ -615,8 +631,6 @@ impl Extract {
             let sub = match g.kind {
                 Thrown::Grenade => 0,
                 Thrown::Bomblet => 1,
-                Thrown::Molotov { .. } => 2,
-                Thrown::Flare { .. } => 3,
                 Thrown::Lob { def, .. } => 4 + def.min(250) as u8,
             };
             let to = q_pos(g.to);

@@ -80,12 +80,19 @@ pub struct Station {
     pub car: &'static [Art],
     pub truck: &'static [Art],
     pub driver: &'static [Art],
+    /// Frames a second the truck and its driver play at.
+    pub truck_fps: f32,
+    pub driver_fps: f32,
+    /// How many tiles from the forecourt the truck and car may park.
+    pub parked: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct Windmill {
     pub mill: &'static [Art],
     pub fan: &'static [Art],
+    /// Frames a second the fan turns at.
+    pub fan_fps: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +152,8 @@ const MAX_FIELD: usize = 40;
 const MAX_WRECKS: usize = 64;
 const MAX_SIGNS: usize = 64;
 const MAX_WEIGHT: usize = 1000;
+const MAX_FPS: usize = 60;
+const MAX_PARKED: usize = 16;
 
 /// The sections that aren't buildings.
 const SECTIONS: [&str; 7] = [
@@ -216,10 +225,14 @@ impl Default for Farm {
                 car: own("CAR_V"),
                 truck: own("TRUCK"),
                 driver: own("TRUCK_DRIVER"),
+                truck_fps: 3.0,
+                driver_fps: 3.0,
+                parked: 4,
             },
             windmill: Windmill {
                 mill: own("WINDMILL"),
                 fan: own("WINDMILL_FAN"),
+                fan_fps: 8.0,
             },
             graveyard: Graveyard {
                 tombstone: own("TOMBSTONE"),
@@ -380,6 +393,25 @@ pub fn parse(text: &str) -> Result<Farm, String> {
             }
             Ok(())
         };
+        let animated = |into: &mut &'static [Art], fps: &mut f32| -> Result<(), String> {
+            let bad = || {
+                format!("{n}: {key} is a sprite and its frames a second if any, up to {MAX_FPS}")
+            };
+            let (name, rate) = match words[..] {
+                [name] => (name, None),
+                [name, rate] => (name, Some(rate)),
+                _ => return Err(bad()),
+            };
+            if let Some(rate) = rate {
+                let [rate] =
+                    numbers::<1>(n, key, &[rate], MAX_FPS, "a sprite and its frames a second")?;
+                *fps = rate as f32;
+            }
+            if let Some(set) = sprite(n, name)? {
+                *into = set;
+            }
+            Ok(())
+        };
         let weights = |into: &mut Vec<(u8, usize)>| -> Result<(), String> {
             let bad = || {
                 format!(
@@ -535,17 +567,21 @@ pub fn parse(text: &str) -> Result<Farm, String> {
                 "station" => one(&mut f.station.station)?,
                 "pump" => one(&mut f.station.pump)?,
                 "car" => one(&mut f.station.car)?,
-                "truck" => one(&mut f.station.truck)?,
-                "driver" => one(&mut f.station.driver)?,
+                "truck" => animated(&mut f.station.truck, &mut f.station.truck_fps)?,
+                "driver" => animated(&mut f.station.driver, &mut f.station.driver_fps)?,
+                "parked" => {
+                    [f.station.parked] =
+                        numbers::<1>(n, key, &words, MAX_PARKED, "how many tiles")?;
+                }
                 _ => {
                     return Err(format!(
-                        "{n}: {key} isn't something [gas_station] sets; there's station, pump, car, truck and driver"
+                        "{n}: {key} isn't something [gas_station] sets; there's station, pump, car, truck, driver and parked"
                     ));
                 }
             },
             "windmill" => match key {
                 "mill" => one(&mut f.windmill.mill)?,
-                "fan" => one(&mut f.windmill.fan)?,
+                "fan" => animated(&mut f.windmill.fan, &mut f.windmill.fan_fps)?,
                 _ => {
                     return Err(format!(
                         "{n}: {key} isn't something [windmill] sets; there's mill and fan"
@@ -817,6 +853,16 @@ mod tests {
             f.windmill.fan, today.windmill.fan,
             "a prop that isn't loaded keeps the sprite"
         );
+        let f = parse(&format!(
+            "{base}[gas_station]\ntruck CAR_V 12\ndriver TRUCK_DRIVER\nparked 9\n[windmill]\nfan WINDMILL_FAN 0"
+        ))
+        .unwrap();
+        assert_eq!(
+            (f.station.truck, f.station.truck_fps, f.station.driver_fps),
+            (&[art::CAR_V][..], 12.0, today.station.driver_fps),
+            "a sprite with no rate keeps today's"
+        );
+        assert_eq!((f.station.parked, f.windmill.fan_fps), (9, 0.0));
         for (text, error) in [
             ("[fields]\ncrops c", "8: crops is ground codes"),
             ("[fields]\ncrops cc 1", "8: crops is a ground code"),
@@ -838,6 +884,13 @@ mod tests {
                 "[gas_station]\npump GAS_PUMP CAR_V",
                 "8: pump is one sprite",
             ),
+            ("[gas_station]\ntruck TRUCK 61", "8: truck is a sprite"),
+            (
+                "[gas_station]\ndriver TRUCK_DRIVER 3 4",
+                "8: driver is a sprite",
+            ),
+            ("[gas_station]\nparked 17", "8: parked is how many tiles"),
+            ("[windmill]\nfan WINDMILL_FAN fast", "8: fan is a sprite"),
             (
                 "[windmill]\nsail WINDMILL",
                 "8: sail isn't something [windmill] sets",

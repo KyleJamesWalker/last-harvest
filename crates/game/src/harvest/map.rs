@@ -164,7 +164,7 @@ const CHEW_HP_PER_STEP: f32 = 8.0;
 const MAX_STEP: usize = 15;
 
 /// Room a flow field rebuild reuses: its ring of buckets and the two queues of cells at the current distance.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Steps {
     ring: [Vec<u32>; MAX_STEP + 1],
     now: Vec<u32>,
@@ -1150,27 +1150,27 @@ impl Map {
                     self.prop(pump, 0.0, px, y + th);
                 }
                 if let Some((tx, ty, _, _)) =
-                    self.place_near(rng, s.truck, [x + tw / 2, y + th + 3], 4, 0)
+                    self.place_near(rng, s.truck, [x + tw / 2, y + th + 3], s.parked, 0)
                 {
                     let last = self.props.len() - 1;
-                    self.props[last].fps = 3.0;
-                    self.drive(s.truck[0], s.driver, tx, ty);
+                    self.props[last].fps = s.truck_fps;
+                    self.drive(s.truck[0], s.driver, s.driver_fps, tx, ty);
                 }
                 let car = one_of(rng, s.car);
-                self.place_near(rng, car, [x + tw / 2, y + th + 2], 4, 0);
+                self.place_near(rng, car, [x + tw / 2, y + th + 2], s.parked, 0);
                 return;
             }
         }
     }
 
     /// Leans the truck's driver on the back of `truck`, placed at tile (x, y), smoking, his feet on its ground line.
-    fn drive(&mut self, truck: Art, driver: &'static [Art], x: usize, y: usize) {
+    fn drive(&mut self, truck: Art, driver: &'static [Art], fps: f32, x: usize, y: usize) {
         let h = driver[0].h();
         let (px, py) = (
             x as f32 * TILE + truck.w() - 2.0,
             y as f32 * TILE + truck.h() - h,
         );
-        self.props.push(Prop::new(driver, 3.0, px, py, py + h, 2.0));
+        self.props.push(Prop::new(driver, fps, px, py, py + h, 2.0));
         self.driver = Some([px + driver[0].w() / 2.0, py + h]);
     }
 
@@ -1180,7 +1180,8 @@ impl Map {
         if let Some((x, y, _, _)) = self.place_near(rng, mill, at, 8, 1) {
             let (px, py) = (x as f32 * TILE, y as f32 * TILE - 6.0);
             let base = py + 6.0 + mill[0].h() + 0.1;
-            self.props.push(Prop::new(w.fan, 8.0, px, py, base, 2.0));
+            self.props
+                .push(Prop::new(w.fan, w.fan_fps, px, py, base, 2.0));
         }
     }
 

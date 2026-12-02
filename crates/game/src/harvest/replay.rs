@@ -2,14 +2,16 @@
 //! the night plays again exactly and says the first tick it stopped matching.
 
 pub use super::photo::Device;
-use super::player::PlayerId;
+use super::player::{ME, PlayerId};
 use super::powerups::Progress;
 use super::sandbox::{Bot, Walk, build_text, parse_build};
 use super::weapons::Kit;
 use super::{Choice, Flow, Harvest, Phase};
 use crate::{Difficulty, Input, MAX_TOUCHES, Sfx};
 
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
+/// The oldest format this build plays: 3 differs only in writing `Op::As` as a toggle.
+const OLDEST: u32 = 3;
 const MAGIC: &[u8; 4] = b"LHRP";
 /// Ticks between full checkpoints; every tick also keeps one byte of its checksum.
 pub const CHECK_EVERY: u64 = 60;
@@ -350,7 +352,8 @@ pub(super) enum Op {
     Banish(usize),
     Favor(usize),
     Take(usize),
-    Relabel(PlayerId),
+    /// The ops below are player `p`'s, worked in their view, until another `As`; `As(ME)` ends it.
+    As(PlayerId),
     /// Deals a level-up's cards afresh.
     Deal,
     /// Back to play from a level-up.
@@ -397,7 +400,14 @@ impl Harvest {
                 self.favor(up);
             }
             Op::Take(i) => self.take(self.picking.0[i], sounds),
-            Op::Relabel(p) => self.relabel(p),
+            Op::As(p) => {
+                if self.viewer != ME {
+                    self.leave_view();
+                }
+                if p != ME && p < self.players.len() {
+                    self.enter_view(p);
+                }
+            }
             Op::Deal => {
                 self.phase = Phase::LevelUp {
                     choices: self.roll_choices(&[]),
@@ -516,6 +526,7 @@ impl Harvest {
 }
 
 /// A night's recording and the replays it has finished.
+#[derive(Clone)]
 pub(super) struct Tape {
     info: Vec<(String, String)>,
     rec: Option<Recorder>,
@@ -541,6 +552,7 @@ const SEAT: u8 = 5;
 const UNSEAT: u8 = 6;
 const OP: u8 = 7;
 
+#[derive(Clone)]
 struct Recorder {
     bytes: Vec<u8>,
     tick: u64,
@@ -631,7 +643,7 @@ impl Recorder {
             Op::Banish(i) => out.extend([3, i as u8]),
             Op::Favor(up) => out.extend([4, up as u8]),
             Op::Take(i) => out.extend([5, i as u8]),
-            Op::Relabel(p) => out.extend([6, p as u8]),
+            Op::As(p) => out.extend([9, p as u8]),
             Op::Deal => out.push(7),
             Op::Resume => out.push(8),
         }
@@ -990,12 +1002,12 @@ impl Replay {
         }
         let mut r = Reader { bytes, at: 4 };
         let format = r.u32()?;
-        if format < FORMAT {
+        if format < OLDEST {
             return Err(format!(
                 "replay format {format}, from an older build whose math differs; this build reads {FORMAT}"
             ));
         }
-        if format != FORMAT {
+        if format > FORMAT {
             return Err(format!("replay format {format}; this build reads {FORMAT}"));
         }
         let len = r.varint()? as usize;
@@ -1019,6 +1031,7 @@ impl Replay {
         }
         let setup = Setup::from_text(&setup)?;
         let (mut events, mut tick, mut seats) = (Vec::new(), 0u64, Vec::<Input>::new());
+        let mut toggled = None;
         loop {
             tick += r.varint()?;
             let e = match r.u8()? {
@@ -1069,9 +1082,23 @@ impl Replay {
                     3 => Op::Banish(r.u8()? as usize),
                     4 => Op::Favor(r.u8()? as usize),
                     5 => Op::Take(r.u8()? as usize),
-                    6 => Op::Relabel(r.u8()? as usize),
+                    6 if format == 3 => {
+                        let p = r.u8()? as usize;
+                        match toggled {
+                            None => {
+                                toggled = Some(p);
+                                Op::As(p)
+                            }
+                            Some(q) if q == p => {
+                                toggled = None;
+                                Op::As(ME)
+                            }
+                            Some(_) => return Err("replay: a relabel inside another".into()),
+                        }
+                    }
                     7 => Op::Deal,
                     8 => Op::Resume,
+                    9 if format > 3 => Op::As(r.u8()? as usize),
                     n => return Err(format!("replay: unknown op {n}")),
                 }),
                 n => return Err(format!("replay: unknown event {n}")),
@@ -1168,6 +1195,7 @@ pub fn play(r: &Replay, watch: &mut dyn Watch) -> Outcome {
 }
 
 /// A replay part way through: the night as it stands and where its events are up to.
+#[derive(Clone)]
 struct Cursor {
     h: Harvest,
     seats: Vec<Input>,
@@ -1253,10 +1281,19 @@ impl Cursor {
     }
 }
 
+/// Ticks between the saved points a step back starts from, and between the denser ones kept around where it is.
+const SPARSE: u64 = 600;
+const NEAR: u64 = 20;
+const NEAR_KEPT: usize = 32;
+
 /// A replay played to watch, a tick at a time, drawn as any player in it saw the night.
 pub struct Viewer {
     r: Replay,
     c: Cursor,
+    /// The night after every `SPARSE` ticks played so far, from the start.
+    sparse: Vec<Cursor>,
+    /// The night every `NEAR` ticks close to where it is, by tick.
+    near: std::collections::BTreeMap<u64, Cursor>,
     /// Photo mode open on the night where it stands.
     over: Option<super::photo::Over>,
 }
@@ -1264,12 +1301,38 @@ pub struct Viewer {
 impl Viewer {
     pub fn new(r: Replay) -> Self {
         let c = Cursor::new(&r);
-        Self { r, c, over: None }
+        Self {
+            sparse: vec![c.clone()],
+            r,
+            c,
+            near: Default::default(),
+            over: None,
+        }
     }
 
     /// Plays the next tick, its sounds into `sounds`; false once the replay has ended.
     pub fn step(&mut self, sounds: &mut Vec<Sfx>) -> bool {
-        self.c.step(&self.r, sounds)
+        if !self.c.step(&self.r, sounds) {
+            return false;
+        }
+        let tick = self.c.tick;
+        if tick.is_multiple_of(SPARSE) && self.sparse.len() as u64 == tick / SPARSE {
+            self.sparse.push(self.c.clone());
+        }
+        if tick.is_multiple_of(NEAR) && !self.near.contains_key(&tick) {
+            self.near.insert(tick, self.c.clone());
+            if self.near.len() > NEAR_KEPT {
+                let first = *self.near.keys().next().expect("kept");
+                let last = *self.near.keys().next_back().expect("kept");
+                self.near
+                    .remove(if tick.abs_diff(first) >= tick.abs_diff(last) {
+                        &first
+                    } else {
+                        &last
+                    });
+            }
+        }
+        true
     }
 
     /// No tick plays this frame, so the night draws where it stands.
@@ -1277,22 +1340,32 @@ impl Viewer {
         self.c.h.hold_still();
     }
 
-    /// Back one tick, the night played again from its start to there, silently; false at the start.
+    /// Back one tick, from the nearest saved point before it played on silently; false at the start.
     pub fn step_back(&mut self) -> bool {
         let Some(to) = self.c.tick.checked_sub(1) else {
             return false;
         };
-        self.rewind();
+        self.seek(to);
+        true
+    }
+
+    /// The night after `to` ticks, played on from the nearest saved point at or before it.
+    fn seek(&mut self, to: u64) {
+        let sparse = &self.sparse[(to / SPARSE) as usize];
+        let from = match self.near.range(..=to).next_back() {
+            Some((&t, c)) if t > sparse.tick => c,
+            _ => sparse,
+        };
+        self.c = from.clone();
         let mut quiet = Vec::new();
-        while self.c.tick < to && self.c.step(&self.r, &mut quiet) {
+        while self.c.tick < to && self.step(&mut quiet) {
             quiet.clear();
         }
-        true
     }
 
     /// Back to the start of the night.
     pub fn rewind(&mut self) {
-        self.c = Cursor::new(&self.r);
+        self.c = self.sparse[0].clone();
     }
 
     pub fn replay(&self) -> &Replay {
@@ -1385,9 +1458,7 @@ impl Viewer {
         let h = &mut self.c.h;
         let undo = h.blend(alpha);
         let seen = h.followed(p.min(h.players.len() - 1));
-        h.relabel(seen);
-        h.draw(f, false);
-        h.relabel(seen);
+        h.as_view(seen, |h| h.draw(f, false));
         if let Some(undo) = undo {
             h.unblend(undo);
         }
@@ -1709,6 +1780,58 @@ mod tests {
         Replay::read(&n.replay.expect("a recording")).unwrap()
     }
 
+    /// Where the night stands after each tick of a straight replay: the whole checksum and the next event.
+    fn straight(r: &Replay) -> Vec<(u64, usize)> {
+        let mut v = Viewer::new(r.clone());
+        let mut at = vec![(checksum(&v.c.h), v.c.next)];
+        let mut quiet = Vec::new();
+        while v.step(&mut quiet) {
+            quiet.clear();
+            at.push((checksum(&v.c.h), v.c.next));
+        }
+        at
+    }
+
+    fn at(v: &Viewer) -> (u64, usize) {
+        (checksum(&v.c.h), v.c.next)
+    }
+
+    #[test]
+    fn stepping_back_lands_on_the_night_a_straight_replay_has_there() {
+        let r = recorded(short());
+        let want = straight(&r);
+        assert!(
+            r.ticks > 2 * SPARSE + NEAR,
+            "the night crosses saved points"
+        );
+        let mut v = Viewer::new(r.clone());
+        let mut quiet = Vec::new();
+        while v.c.tick < 2 * SPARSE + 50 {
+            v.step(&mut quiet);
+        }
+        for to in (2 * SPARSE - 50..2 * SPARSE + 50).rev() {
+            assert!(v.step_back());
+            assert_eq!(v.c.tick, to);
+            assert_eq!(at(&v), want[to as usize], "a tick back to {to}");
+        }
+        for to in [SPARSE + 1, SPARSE, SPARSE - 1, NEAR, 1, 0, 2 * SPARSE + 7] {
+            v.seek(to);
+            assert_eq!(v.c.tick, to);
+            assert_eq!(at(&v), want[to as usize], "back to {to}");
+        }
+        v.seek(SPARSE - 3);
+        while v.step(&mut quiet) {
+            assert_eq!(at(&v), want[v.c.tick as usize], "on from a step back");
+        }
+        assert!(v.ended() && v.drift().is_none());
+        assert!(v.step_back());
+        assert_eq!(at(&v), want[r.ticks as usize - 1], "back from the end");
+        assert!(v.near.len() <= NEAR_KEPT);
+        v.rewind();
+        assert_eq!(at(&v), want[0]);
+        assert!(!v.step_back(), "nothing before the start");
+    }
+
     fn short() -> Plan {
         Plan {
             seed: 3,
@@ -1840,6 +1963,68 @@ mod tests {
             out.checks,
             r.ticks
         );
+    }
+
+    /// `r` as format 3 wrote it, where each player's level-up ops sat between two toggling relabels.
+    fn as_format_3(r: &Replay) -> Vec<u8> {
+        let mut rec = Recorder::new(&r.info, &r.setup);
+        rec.bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
+        let (mut seats, mut open) = (Vec::<Input>::new(), ME);
+        for (tick, e) in &r.events {
+            rec.tick = *tick;
+            match e {
+                Event::Input(seat, now) => {
+                    seats.resize(seats.len().max(seat + 1), Input::default());
+                    let mut diff = Vec::new();
+                    let mask = write_input(&mut diff, &seats[*seat], now);
+                    seats[*seat] = *now;
+                    let out = rec.event(INPUT);
+                    out.push(*seat as u8);
+                    out.extend(mask.to_le_bytes());
+                    out.extend(diff);
+                }
+                Event::Dt(dt) => rec.event(DT).extend(dt.to_bits().to_le_bytes()),
+                Event::Set(set) => rec.set(*set),
+                Event::Check(c) => c.write(rec.event(CHECK)),
+                Event::Seat(p, look) => rec.seat(*p, look),
+                Event::Unseat(p) => rec.unseat(*p),
+                Event::Op(Op::As(p)) => {
+                    let p = if *p == ME { open } else { *p };
+                    open = if open == ME { p } else { ME };
+                    rec.event(OP).extend([6, p as u8]);
+                }
+                Event::Op(op) => rec.op(*op),
+            }
+        }
+        (rec.tick, rec.sums) = (r.ticks, r.sums.clone());
+        rec.finish()
+    }
+
+    #[test]
+    fn a_format_3_replay_plays_to_the_same_end() {
+        let plan = Plan {
+            players: 3,
+            until: Some(120.0),
+            ..short()
+        };
+        let n = night(&Plan {
+            record: Some(info()),
+            ..plan
+        });
+        let now = Replay::read(n.replay.as_ref().unwrap()).unwrap();
+        let old = as_format_3(&now);
+        assert_eq!(old[4..8], 3u32.to_le_bytes());
+        let relabels = old.windows(3).filter(|w| w[0] == OP && w[1] == 6).count();
+        assert!(relabels >= 4, "the night has others' level-ups: {relabels}");
+        let then = Replay::read(&old).unwrap();
+        let (a, b) = (play(&now, &mut Nothing), play(&then, &mut Nothing));
+        assert_eq!((a.drift, b.drift), (None, None));
+        assert!(b.checks as u64 >= then.ticks / CHECK_EVERY);
+        assert_eq!(
+            (b.ticks, b.kills, b.level, b.checks),
+            (a.ticks, a.kills, a.level, a.checks)
+        );
+        assert_eq!((b.kills, b.level), (n.kills, n.level));
     }
 
     #[test]

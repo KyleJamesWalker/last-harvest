@@ -9,7 +9,7 @@ use web_sys::Storage;
 
 use sprite_editor::history::Commit;
 use sprite_editor::sprite::{self, CardKind, Sprite};
-use sprite_editor::store::{Store, cards, props};
+use sprite_editor::store::{Store, cards, own, props};
 
 use last_harvest_pack::browser::{MAP_KEY, PROP_KEY, TABLE_KEY};
 
@@ -114,6 +114,29 @@ impl LocalStore {
     }
 }
 
+impl own::Keyed for LocalStore {
+    fn get(&self, key: &str) -> Option<String> {
+        self.storage.get_item(key).ok()?
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.storage
+            .set_item(key, value)
+            .map_err(|_| "the browser's storage for this page is full".into())
+    }
+
+    fn remove(&self, key: &str) {
+        let _ = self.storage.remove_item(key);
+    }
+
+    fn keys(&self) -> Vec<String> {
+        let n = self.storage.length().unwrap_or(0);
+        (0..n)
+            .filter_map(|i| self.storage.key(i).ok().flatten())
+            .collect()
+    }
+}
+
 impl Store for LocalStore {
     fn names(&self) -> Vec<(String, bool)> {
         let mut names: Vec<(String, bool)> = [CardKind::Enemy, CardKind::Player]
@@ -125,10 +148,14 @@ impl Store for LocalStore {
                 .iter()
                 .map(|id| (props::name(id), true)),
         );
+        names.extend(own::names(self));
         names
     }
 
     fn read(&self, name: &str, file: &str) -> Option<Vec<u8>> {
+        if own::frames(name).is_some() {
+            return own::read(self, name, file);
+        }
         if let Some(id) = props::id(name) {
             return props::file(&self.prop_bytes(&id)?, file);
         }
@@ -136,7 +163,17 @@ impl Store for LocalStore {
         cards::file(&self.get(kind, &id)?, name, file)
     }
 
+    fn load(&self, name: &str) -> Option<Sprite> {
+        match own::frames(name) {
+            Some(_) => own::load(self, name),
+            None => Sprite::load_from(name, |file| self.read(name, file)),
+        }
+    }
+
     fn save(&self, sprite: &Sprite) -> Result<(), String> {
+        if own::frames(&sprite.name).is_some() {
+            return own::save(self, sprite);
+        }
         if let Some(id) = props::id(&sprite.name) {
             return self.put_prop(&id, &props::from_sprite(sprite)?);
         }
@@ -147,6 +184,9 @@ impl Store for LocalStore {
     }
 
     fn stand(&self, name: &str) -> Option<String> {
+        if own::frames(name).is_some() {
+            return own::stand(self, name);
+        }
         match props::id(name) {
             Some(id) => props::stand(&self.prop_bytes(&id)?),
             None => Some("figure".into()),
@@ -154,6 +194,9 @@ impl Store for LocalStore {
     }
 
     fn save_stand(&self, name: &str, how: &str) -> Result<(), String> {
+        if own::frames(name).is_some() {
+            return own::save_stand(self, name, how);
+        }
         let Some(id) = props::id(name) else {
             return Ok(());
         };
@@ -284,6 +327,19 @@ impl Store for LocalStore {
         Ok(())
     }
 
+    fn sprite_files(&self) -> Vec<(String, Vec<u8>)> {
+        own::files(self)
+    }
+
+    fn import_sprites(&self, files: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
+        own::import(self, files)
+    }
+
+    fn delete_change(&self, name: &str) -> Result<(), String> {
+        own::delete(self, name);
+        Ok(())
+    }
+
     fn delete_prop(&self, id: &str) -> Result<(), String> {
         self.storage
             .remove_item(&format!("{PROP_KEY}{id}"))
@@ -345,6 +401,7 @@ impl Store for LocalStore {
     /// Keeps a data file the mod changes; one the same as the game's own is dropped, so Export leaves it out.
     fn save_table(&self, file: &str, text: &str) -> Result<(), String> {
         last_harvest_game::check_table(file, text)?;
+        last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
         let key = format!("{TABLE_KEY}{file}");
         if last_harvest_game::farm_of_file(file).is_none()
             && last_harvest_game::built_in_table(file) == Some(text)

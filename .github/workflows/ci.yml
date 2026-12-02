@@ -62,17 +62,25 @@ jobs:
       - if: steps.key.outputs.present
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - if: steps.key.outputs.present
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev gcc-mingw-w64-x86-64
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev gcc-mingw-w64-x86-64
 
       - if: steps.key.outputs.present
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: steps.key.outputs.present
         run: cargo test --workspace --locked
-      - name: The Windows and muOS builds compile
+      - name: The Windows, Linux gamepad and muOS builds compile
         if: steps.key.outputs.present
         run: |
           cargo clippy --locked --target x86_64-pc-windows-gnu -p last-harvest --bin last-harvest --no-default-features -- -D warnings
+          cargo clippy --locked -p last-harvest --bin last-harvest --no-default-features --features gamepads -- -D warnings
           cargo clippy --locked -p last-harvest --bin last-harvest-muos --no-default-features --features muos -- -D warnings
+      - name: The device builds don't link libudev
+        if: steps.key.outputs.present
+        run: |
+          for f in '' muos; do
+            cargo tree -e normal -p last-harvest --no-default-features ${f:+--features $f} --target aarch64-unknown-linux-gnu \
+              | grep -q libudev && { echo "the device build ${f:+($f) }links libudev"; exit 1; } || true
+          done
       - name: The store build compiles with its pack built in
         if: steps.key.outputs.present
         run: |

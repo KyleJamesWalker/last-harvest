@@ -11,6 +11,7 @@ use crate::art::{Art, Stand};
 use crate::{Canvas, Color};
 
 /// The sprite on show, centered at `pos` with its feet on the ground.
+#[derive(Clone)]
 pub(super) struct Shown {
     pub frames: Vec<Art>,
     pub stand: Stand,

@@ -131,6 +131,7 @@ A mod pack is a `.pak` file: a ZIP in the same layout as `game_data.pak`. The ga
 - a card in `enemies/` or `players/`
 - a prop in `props/` or a map in `maps/`
 - a [data file](#data-files), or a [farm](#a-players-own-farm) in `farms/`
+- a file of a [change to the game's own sprite](#the-games-own-sprites) in `sprites/<NAME>/`
 
 A card in `data/enemies/` or `data/players/` replaces a pack's card with the same file name. A pack with an atlas works only with the game version it came from. The game leaves out a pack that would break it, and Stats counts the cards and packs that loaded.
 
@@ -144,6 +145,25 @@ format = 1
 ```
 
 For a card with its own death sound as a separate file, put `enemies/ghoul.enemy.png` and `sounds/kill-ghoul.ogg` in a folder and run the packer's `mod` command.
+
+## The game's own sprites
+
+A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite editor](sprite-editor.md) and the game's `art.txt` name it, such as `CAR_H`. The folder holds any of these, and each one left out keeps the game's:
+
+| File | Changes |
+|---|---|
+| `0.png`, `1.png` and so on | The frames, with none missing. Give as many as the game's sprite has, or a number that goes into it: frame N then repeats every that many frames. A frame is 1 to 256 pixels a side, at the game's sprite's [detail](#detail). |
+| `stand.txt` | How it stands in 3D: `prop N`, `fold N`, `slab N`, `slab N float N`, `figure`, `figure float N` or `ground`. See [stands](sprite-editor.md#stands). |
+| `clear.txt` | The colors the 3D view leaves out, as [No 3D](sprite-editor.md#no-3d) sets them: one hex color a line, such as `#5A6E3C`. An empty file leaves out none. |
+
+- New frames keep the game's other colors out of 3D unless `clear.txt` says otherwise.
+- A sprite that carves or turns keeps its frames' size unless `stand.txt` gives it another stand, since its views are drawn to that size.
+- Sprites that share an identical frame in the game share its change.
+- Packs layer file by file, so a later pack's `stand.txt` replaces an earlier pack's and leaves its frames.
+- The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
+- A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
+
+The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames once anything is drawn, the stand when it differs from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
 
 ## Sounds
 
@@ -289,8 +309,8 @@ Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with sever
 - `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, and `corpse` a corpse's sprite.
 - `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence, and `scarecrow NAME N` stands in one plain field in N.
 - `[road]` sets the road's `ground` code, `signs N NAME ...` on its shoulders, its `barrier`, and `wrecks LEAST MOST NAME` on it.
-- `[gas_station]` sets its `station`, `pump`, `car`, `truck` and the truck's `driver`.
-- `[windmill]` sets its `mill` and turning `fan`; `[graveyard]` its `tombstone` and `fence`.
+- `[gas_station]` sets its `station`, `pump`, `car`, `truck NAME [FPS]` and the truck's `driver NAME [FPS]`, each playing its frames at FPS a second, and `parked N`, the most tiles from the forecourt the truck and car park.
+- `[windmill]` sets its `mill` and turning `fan NAME [FPS]`; `[graveyard]` its `tombstone` and `fence`.
 - `[scatter]` lists props strewn on free ground, as a sprite and a count.
 - Every other section is a building. The first building that stands is home. Each takes these lines:
     - `sprites NAME ...`: the sprites it picks from at random.
@@ -400,7 +420,7 @@ A new weapon needs no code. Copy a weapon's section under a new id and change it
 - `does jumper_cables` drives a stake in behind the player every `cooldown`; each stands for `duration` seconds, and a player has at most `count` standing, the oldest pulled first. Current arcs from the player to each of their stakes within `range`, and every zombie on an arc, `area` wide, takes `damage` a second. With `teammate 1`, an arc also runs to the nearest living teammate within `range`; arcs never hurt players. Left out or 0, it reaches only stakes. The jumper cables have it on.
 - `does dog` runs `count` dogs at `speed` to the zombie nearest the player within `range`, each biting for `damage` every `cooldown`. With `kill_resets 1`, a bite that kills is ready again at once, so a dog runs straight on through weak zombies; left out or 0, every bite waits its `cooldown`. With `fetches 1`, a dog with nothing to bite picks up a heart lying past its player's magnet, within `range` (or `charge`, if farther), and carries it back; the heart counts for that dog's player. With `charge N`, a dog with nothing to bite or fetch runs into a horde up to N pixels from its player: a zombie with `[weapons]` `dog_horde` others within `dog_horde_spread` pixels. Dogs take no damage, so a charge costs only the time away. The farm dog has all three on, with `charge 160`.
 - `does sprayer` wets everything in a cone `range` long and `spread` degrees wide along the player's heading, for `damage` and `knockback`, once anything is in it. With `soak`, that wets it in fuel.
-- `does lob` throws `count` at a crowd within `range`. `lands` sets what happens there, with its `damage`, `area`, `duration` and `slow`: `blast` (the default), `fire`, `flare` or `tacks`. A blast lands far enough out that its thrower stands clear of its hurt, `tuning.txt`'s `[blast] near` of its radius plus `[blast] clear` pixels.
+- `does lob` throws `count` at a crowd within `range`. `lands` sets what happens there, with its `damage`, `area`, `duration` and `slow`: `blast` (the default), `fire`, `pool` (a ring of fires that burns as one pool, with a flash and a soft boom), `flare` (a lit patch that burns, ringed as it lands) or `tacks`. The Molotov lands as a pool and the Flare gun as a flare. `does molotov` is also a lob, with `lands pool` and `bullet molotov` unless the section says otherwise, and `does flare` one with `lands flare` and `bullet flare`; a `[molotov]` or `[flare]` section with no `does` is the same. A blast lands far enough out that its thrower stands clear of its hurt, `tuning.txt`'s `[blast] near` of its radius plus `[blast] clear` pixels.
 
 Any weapon's `soak` line wets each zombie its hits, bullets and burner flame reach, crows, dogs and drones included, for that many seconds. Fire pools, tacks, throws and blasts don't soak. Fire then burns a soaked zombie `soak_burn` times hotter and longer, credited to whoever lit it. A burning soaked zombie sets soaked zombies within `soak_spread` alight, and a blast lights the soaked ones it catches. The Kerosene sprayer is `does sprayer` with `soak`.
 
@@ -418,6 +438,8 @@ Any weapon can also take:
 | `sound_hit NAME` | A sound group its shots play where they hit a zombie, its shots' pops play, and its throws play where they land, in place of the thud or boom. A group with no clips plays nothing. |
 | `kick N`, `punch N`, `shake N` | The camera's kick back, punch in and shake on each attack |
 | `flash R G B REACH SECONDS` | A flash of light on each attack. A color above 1 is brighter than white. REACH is in tiles. |
+
+An `effect`, `bullet` or `patch` must name a section of the pack's own `effects.txt`, or of the game's when the pack has none. The packer and the editors refuse any other name, giving the `powerups.txt` line.
 
 #### A player's own weapons
 
