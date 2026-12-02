@@ -20,6 +20,8 @@ const JITTER: f32 = 0.05;
 const DRONE_GAIN: f32 = 0.5;
 /// Music at full dread; it eases between a third of this and all of it as the danger grows.
 const MUSIC_GAIN: f32 = 0.6;
+/// Music with no danger, such as in the menus, while the beds are on.
+const CALM_MUSIC: f32 = MUSIC_GAIN * 0.33;
 /// The ambience beds that play under everything, by file name, and how loud each sits.
 const BEDS: [(&str, f32); 3] = [
     ("ambience", 0.15),
@@ -506,12 +508,13 @@ impl Synth {
     fn under(&mut self) -> [f32; 2] {
         let ease = (self.dt * 0.5).min(1.0);
         let dread = f32::from_bits(self.dread.load(Ordering::Relaxed));
+        let on = f32::from_bits(self.beds_on.load(Ordering::Relaxed));
         let mut out = match &mut self.music {
             Some(music) => {
                 let target = if dread > 0.0 {
                     MUSIC_GAIN * (0.33 + 0.67 * dread)
                 } else {
-                    0.0
+                    CALM_MUSIC * on
                 };
                 self.music_level += (target - self.music_level) * ease;
                 if self.music_level < SILENT {
@@ -523,7 +526,6 @@ impl Synth {
             }
             None => [self.drone_sample(); 2],
         };
-        let on = f32::from_bits(self.beds_on.load(Ordering::Relaxed));
         self.beds_level += (on - self.beds_level) * ease;
         if self.beds_level < SILENT {
             return out;
@@ -706,7 +708,7 @@ impl Audio {
             .store(effects.to_bits(), Ordering::Relaxed);
     }
 
-    /// Whether the ambience beds play; they fade out while the game is paused.
+    /// Whether the ambience beds and the calm music play; they fade out while the game is paused.
     pub fn set_beds(&self, on: bool) {
         self.beds_on
             .store(if on { 1f32 } else { 0f32 }.to_bits(), Ordering::Relaxed);
@@ -863,6 +865,41 @@ mod tests {
             "no effects leaves the drone alone"
         );
         assert!(level(0.5, 0.5, false) < drone);
+    }
+
+    #[test]
+    fn recorded_music_plays_quietly_with_no_danger_until_the_beds_stop() {
+        let dir = std::env::temp_dir().join(format!("lh-music-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = std::process::Command::new("sox")
+            .args(["-n", "-r", "48000", "-c", "2"])
+            .arg(dir.join("music.ogg"))
+            .args(["synth", "1", "sine", "220"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            std::fs::remove_dir_all(&dir).ok();
+            eprintln!("sox isn't installed; skipping");
+            return;
+        }
+        let files = samples::read_files(&dir, &["ogg"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (tx, rx) = sync_channel(QUEUED_CUES);
+        let mut s = Synth::with_tracks(rx, &files, RATE, true);
+        drop(tx);
+        assert!(s.music.is_some());
+        s.music_volume.store(1f32.to_bits(), Ordering::Relaxed);
+        let calm = render(&mut s, 4.0);
+        assert!(calm > 0.01, "the menus have music: {calm}");
+        s.dread.store(1f32.to_bits(), Ordering::Relaxed);
+        assert!(render(&mut s, 4.0) > calm * 2.0, "and it swells in a night");
+        s.dread.store(0f32.to_bits(), Ordering::Relaxed);
+        s.beds_on.store(0f32.to_bits(), Ordering::Relaxed);
+        render(&mut s, 8.0);
+        assert!(render(&mut s, 0.5) < calm * 0.1, "a pause quiets it");
+        s.beds_on.store(1f32.to_bits(), Ordering::Relaxed);
+        s.music_volume.store(0f32.to_bits(), Ordering::Relaxed);
+        assert_eq!(render(&mut s, 1.0), 0.0, "and the music volume silences it");
     }
 
     #[test]
