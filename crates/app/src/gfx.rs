@@ -196,6 +196,56 @@ impl Gfx {
 }
 
 /// The game's icon for its windows, where the system shows one: macOS takes the app bundle's instead.
+/// A GL context on a window never shown, for drawing into framebuffers of the caller's own.
+pub struct Hidden {
+    pub renderer: Renderer,
+    pub gl: glow::Context,
+    _context: PossiblyCurrentContext,
+    _surface: Surface<WindowSurface>,
+    _window: Window,
+}
+
+impl Hidden {
+    pub fn new(el: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
+        let attrs = Window::default_attributes()
+            .with_title("Last Harvest export")
+            .with_visible(false)
+            .with_inner_size(PhysicalSize::new(64, 64));
+        let mut template = ConfigTemplateBuilder::new().with_depth_size(24);
+        if PROFILE == Profile::Gles {
+            template = template.with_api(glutin::config::Api::GLES3);
+        }
+        let (window, config) = DisplayBuilder::new()
+            .with_window_attributes(Some(attrs))
+            .build(el, template, |mut configs| {
+                configs.next().expect("no GL config")
+            })?;
+        let window = window.ok_or("display builder made no window")?;
+        let api = match PROFILE {
+            Profile::Gles => ContextApi::Gles(Some(Version::new(3, 0))),
+            Profile::Desktop => ContextApi::OpenGl(Some(Version::new(3, 3))),
+        };
+        let context_attrs = ContextAttributesBuilder::new()
+            .with_profile(GlProfile::Core)
+            .with_context_api(api)
+            .build(Some(window.window_handle()?.as_raw()));
+        let display = config.display();
+        let not_current = unsafe { display.create_context(&config, &context_attrs)? };
+        let surface = Screen::new(window, &config)?;
+        let context = not_current.make_current(&surface.surface)?;
+        let gl =
+            unsafe { glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) };
+        let renderer = Renderer::new(&gl, PROFILE)?;
+        Ok(Self {
+            renderer,
+            gl,
+            _context: context,
+            _surface: surface.surface,
+            _window: surface.window,
+        })
+    }
+}
+
 fn icon() -> Option<Icon> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!(
         "../../../assets/private/icons/game-32.png"

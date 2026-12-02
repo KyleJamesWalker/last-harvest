@@ -242,6 +242,7 @@ fn key_at([x, y]: [f32; 2], down: f32) -> Option<Key> {
         .map(|i| ALL_KEYS[i])
 }
 
+#[derive(Clone)]
 pub(super) struct Range {
     /// The weapon, by its place in the book.
     def: usize,

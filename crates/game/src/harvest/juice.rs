@@ -91,6 +91,7 @@ pub fn soak() -> [f32; 3] {
 }
 
 /// A speck in the world, in map pixels with `z` its height above the ground.
+#[derive(Clone)]
 pub struct Particle {
     pub pos: [f32; 2],
     pub z: f32,
@@ -157,6 +158,7 @@ pub enum Tone {
 }
 
 /// A number drifting up from where it landed.
+#[derive(Clone)]
 pub struct Popup {
     pub pos: [f32; 2],
     pub value: u32,
@@ -185,6 +187,7 @@ impl Popup {
 }
 
 /// A zombie that has stopped: it topples over, lies there a while, then sinks into the dirt.
+#[derive(Clone)]
 pub struct Corpse {
     pub art: Art,
     /// Its own dead frames, per facing, and the way the body faces; they tip over in place of `art`.
@@ -214,6 +217,7 @@ impl Corpse {
 }
 
 /// A ring rolling out across the ground from a blast or a level-up.
+#[derive(Clone)]
 pub struct Ring {
     pub center: [f32; 2],
     pub radius: f32,
@@ -230,6 +234,7 @@ impl Ring {
 }
 
 /// A brief light in the world, in map pixels with a height.
+#[derive(Clone)]
 pub struct Flash {
     pub pos: [f32; 2],
     pub z: f32,
@@ -247,6 +252,7 @@ impl Flash {
 }
 
 /// A muzzle flare: white-hot rays out of a gun's muzzle for a frame or two, in map pixels with a height.
+#[derive(Clone)]
 pub struct Flare {
     pub pos: [f32; 2],
     pub z: f32,
@@ -279,6 +285,7 @@ impl Flare {
 }
 
 /// A line of text across the top screen that slides in and fades out.
+#[derive(Clone)]
 pub struct Banner {
     pub text: String,
     pub color: [f32; 4],
@@ -289,6 +296,7 @@ pub struct Banner {
 }
 
 /// Money on its way from where it was picked up to the XP bar.
+#[derive(Clone)]
 pub struct Mote {
     pub pos: [f32; 2],
     pub age: f32,
@@ -296,6 +304,7 @@ pub struct Mote {
 
 pub const MOTE_TIME: f32 = 0.4;
 
+#[derive(Clone)]
 pub struct Juice {
     pub rng: Rng,
     /// What only shows draws from this, so a seed plays the same whatever the effects look like.

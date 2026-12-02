@@ -7,9 +7,11 @@ mod debug;
 #[cfg(target_os = "linux")]
 #[path = "device.rs"]
 mod device;
+#[path = "export.rs"]
+mod export;
 #[path = "gfx.rs"]
 mod gfx;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(pads)]
 #[path = "pads.rs"]
 mod pads;
 #[path = "persist.rs"]
@@ -66,12 +68,12 @@ struct App {
     audio_retry: Option<(Instant, Duration)>,
     #[cfg(target_os = "linux")]
     device: Option<device::Device>,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(pads)]
     pads: pads::Pads,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(pads)]
     seats: last_harvest::controllers::Seats,
     /// Players 2 onward's presses, by seat.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(pads)]
     trackers: Vec<InputTracker>,
     keys: Buttons,
     lid_key: bool,
@@ -182,11 +184,11 @@ impl App {
             audio_retry: None,
             #[cfg(target_os = "linux")]
             device,
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(pads)]
             pads: pads::Pads::open(),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(pads)]
             seats: Default::default(),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(pads)]
             trackers: Vec::new(),
             keys: Buttons::NONE,
             lid_key: false,
@@ -378,9 +380,9 @@ impl App {
         raw.wheel = std::mem::take(&mut self.wheel);
         raw.hover = self.cursor.filter(|_| !self.mouse_down && !self.mouse_look);
         self.orbit = [0.0; 2];
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(not(pads))]
         let others = Vec::new();
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(pads)]
         let others = {
             let (pads, used) = self.pads.read();
             if let Some(family) = used {
@@ -455,7 +457,7 @@ impl App {
             self.game.set_saved_replays(persist::saved_replays());
         }
         self.online.send(&mut self.game);
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(pads)]
         self.pads
             .rumble(&self.seats, |seat| self.game.rumble_for(seat));
         self.stats.work_ms[0] += started.elapsed().as_secs_f32() * 1000.0;
@@ -650,7 +652,7 @@ impl ApplicationHandler for App {
                     _ => {
                         if let Some(b) = key_button(code) {
                             self.keys.set(b, down);
-                            #[cfg(any(target_os = "macos", windows))]
+                            #[cfg(pads)]
                             if down {
                                 self.game
                                     .set_pad_family(last_harvest_game::PadFamily::Keyboard);
@@ -763,11 +765,14 @@ impl ApplicationHandler for App {
 
 const USAGE: &str = "\
 usage: last-harvest [--version | --help]
+       last-harvest --export-replay FILE --out OUT.mp4 [options]
 
 Runs the game in two windows, reading data/game_data.pak beside the binary.
 
   --version  print the release this binary was built for
   --help     print this
+  --export-replay FILE
+             write a replay to an MP4 through ffmpeg; --export-replay alone lists its options
 
 Environment:
   LAST_HARVEST_PAK         the data pack, instead of data/game_data.pak
@@ -795,6 +800,14 @@ pub fn run(platform: Box<dyn Platform>) {
     match std::env::args().nth(1).as_deref() {
         Some("--version") => return println!("{VERSION}"),
         Some("--help" | "-h") => return print!("{USAGE}"),
+        Some("--export-replay") => {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            if let Err(e) = export::run(&args) {
+                eprintln!("last-harvest: {e}");
+                std::process::exit(2);
+            }
+            return;
+        }
         Some(arg) => {
             eprint!("last-harvest: unknown argument {arg}\n\n{USAGE}");
             std::process::exit(2);

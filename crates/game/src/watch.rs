@@ -218,9 +218,14 @@ impl Watching {
             }
             sounds.push(Sfx::Tick(if self.paused { 0 } else { 6 }));
         }
-        let stepping = self.paused;
-        let by = ((pressed(Buttons::RIGHT) && !stepping) || tapped == Some(Control::Faster)) as i32
-            - ((pressed(Buttons::LEFT) && !stepping) || tapped == Some(Control::Slower)) as i32;
+        let stepping = self.stepping();
+        let slower = pressed(Buttons::LEFT) || tapped == Some(Control::Slower);
+        let faster = pressed(Buttons::RIGHT) || tapped == Some(Control::Faster);
+        let by = if stepping {
+            0
+        } else {
+            faster as i32 - slower as i32
+        };
         let speed = (self.speed as i32 + by).clamp(0, SPEEDS.len() as i32 - 1) as usize;
         if speed != self.speed {
             self.speed = speed;
@@ -233,16 +238,16 @@ impl Watching {
             self.follow = (self.follow as i32 + turn).rem_euclid(n as i32) as usize;
             sounds.push(Sfx::Tick(self.follow as u8 * 3));
         }
-        self.stepped = false;
-        if stepping && pressed(Buttons::LEFT) {
+        if stepping && slower {
             if self.viewer.step_back() {
+                self.paused = true;
                 sounds.push(Sfx::Tick(0));
             }
             self.owed = 0.0;
             self.viewer.hold();
             return true;
         }
-        let once = self.paused && input.pressed.any(Buttons::Y | Buttons::RIGHT);
+        let once = stepping && (faster || pressed(Buttons::Y));
         if (self.paused && !once) || self.viewer.ended() {
             self.owed = 0.0;
             self.viewer.hold();
@@ -304,6 +309,11 @@ impl Watching {
     #[cfg(test)]
     pub fn drift(&self) -> Option<&crate::harvest::replay::Drift> {
         self.viewer.drift()
+    }
+
+    /// Left and Right step a tick instead of setting the speed.
+    fn stepping(&self) -> bool {
+        self.paused || self.viewer.ended()
     }
 
     pub fn dread(&self) -> f32 {
@@ -424,19 +434,25 @@ impl Watching {
         } else {
             "Pause"
         };
+        let stepping = self.stepping();
         for (i, control) in CONTROLS.into_iter().enumerate() {
             let [x, y, w, h] = button(i, top);
-            let off = control == Control::Player && n < 2;
+            let off = (control == Control::Player && n < 2)
+                || (control == Control::Faster && self.viewer.ended());
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.12 }]);
             let text = match (control, hints) {
                 (Control::Leave, true) => pad::hint("{B}: Leave"),
                 (Control::Leave, false) => "Leave".into(),
-                (Control::Slower, true) if !self.paused => "Left: Slower".into(),
-                (Control::Slower, _) => "Slower".into(),
+                (Control::Slower, true) if stepping => "Left: Back".into(),
+                (Control::Slower, true) => "Left: Slower".into(),
+                (Control::Slower, false) if stepping => "Back".into(),
+                (Control::Slower, false) => "Slower".into(),
                 (Control::Play, true) => pad::hint(&format!("{{A}}: {play}")),
                 (Control::Play, false) => play.into(),
-                (Control::Faster, true) if !self.paused => "Right: Faster".into(),
-                (Control::Faster, _) => "Faster".into(),
+                (Control::Faster, true) if stepping => "Right: Step".into(),
+                (Control::Faster, true) => "Right: Faster".into(),
+                (Control::Faster, false) if stepping => "Step".into(),
+                (Control::Faster, false) => "Faster".into(),
                 (Control::Player, true) => pad::hint("{L1} {R1}: Player"),
                 (Control::Player, false) => "Player".into(),
                 (Control::Photo, true) => pad::hint("{X}: Photo"),
@@ -455,7 +471,7 @@ impl Watching {
         }
         if hints && self.paused && !self.viewer.ended() {
             c.label(
-                pad::hint("Left / Right or {Y}: step a tick"),
+                pad::hint("{Y}: step a tick"),
                 bx + bw,
                 top + STRIP_H - 4.0,
                 20.0,

@@ -360,10 +360,10 @@ pub fn night(plan: &Plan) -> Night {
             took.extend(choose(&mut h, &plan.pick, &mut rng, &mut sounds));
             for p in 1..h.players.len() {
                 if h.players[p].alive() {
-                    h.op(Op::Relabel(p), &mut sounds);
+                    h.op(Op::As(p), &mut sounds);
                     h.op(Op::Deal, &mut sounds);
                     choose(&mut h, &plan.pick, &mut rng, &mut sounds);
-                    h.op(Op::Relabel(p), &mut sounds);
+                    h.op(Op::As(ME), &mut sounds);
                 }
             }
             sounds.clear();
@@ -716,7 +716,7 @@ impl Shown {
             .iter()
             .filter(|c| !c.found && book().defs[c.up].kind != Kind::Filler)
         {
-            self.cards[(h.me().kit.level(c.up) == 0) as usize] += 1;
+            self.cards[(h.eye().kit.level(c.up) == 0) as usize] += 1;
         }
     }
 
@@ -766,7 +766,9 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
         }
     };
     let c = h.picking()[i];
-    if *pick != Pick::Random && h.me().kit.level(c.up) > 0 && book().defs[c.up].kind == Kind::Weapon
+    if *pick != Pick::Random
+        && h.eye().kit.level(c.up) > 0
+        && book().defs[c.up].kind == Kind::Weapon
     {
         h.op(Op::Favor(c.up), sounds);
     }
@@ -784,7 +786,7 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
 /// A card for a powerup the player holds, rare first; with none, it rerolls, then banishes a card it doesn't hold,
 /// while it can, and failing that takes a new one, rare first.
 fn stack(h: &mut Harvest, shown: &mut Shown, sounds: &mut Vec<Sfx>) -> usize {
-    let held = |h: &Harvest, c: &Choice| h.me().kit.level(c.up) > 0;
+    let held = |h: &Harvest, c: &Choice| h.eye().kit.level(c.up) > 0;
     while !h.picking().iter().any(|c| held(h, c)) {
         if h.rerolls > 0 {
             shown.reroll(h, sounds);

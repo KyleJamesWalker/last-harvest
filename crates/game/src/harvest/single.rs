@@ -93,7 +93,7 @@ impl Harvest {
             return (own, dt);
         }
         if input.pressed.contains(Buttons::L2) && !self.touch_aim {
-            if self.me().grenades >= 1.0 {
+            if self.eye().grenades >= 1.0 {
                 let t = crate::tuning::tuning();
                 self.aiming = Some(Aiming {
                     at: self.default_target(),
@@ -127,8 +127,8 @@ impl Harvest {
         if !input.held.contains(Buttons::L2) || aim.left <= 0.0 {
             self.aiming = None;
             self.throw_at(aim.at, sounds);
-            let off = [aim.at[0] - self.me().pos[0], aim.at[1] - self.me().pos[1]];
-            self.last_throw = Some([fm::atan2(off[1], off[0]) - self.me().view_yaw, len(off)]);
+            let off = [aim.at[0] - self.eye().pos[0], aim.at[1] - self.eye().pos[1]];
+            self.last_throw = Some([fm::atan2(off[1], off[0]) - self.eye().view_yaw, len(off)]);
             self.since_throw = 0.0;
             return (own, dt);
         }
@@ -151,10 +151,10 @@ impl Harvest {
             .last_throw
             .filter(|_| self.since_throw < t.aim_memory)
             .unwrap_or([0.0, t.aim_ahead]);
-        let a = self.me().view_yaw + turn;
+        let a = self.eye().view_yaw + turn;
         self.on_view([
-            self.me().pos[0] + fm::cos(a) * dist,
-            self.me().pos[1] + fm::sin(a) * dist,
+            self.eye().pos[0] + fm::cos(a) * dist,
+            self.eye().pos[1] + fm::sin(a) * dist,
         ])
     }
 

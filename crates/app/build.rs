@@ -36,6 +36,18 @@ fn main() {
     println!("cargo:rustc-env=LAST_HARVEST_BUILD={version}");
     windows_icon();
     store_pak();
+    pads();
+}
+
+/// Sets `cfg(pads)` where the desktop reads gamepads through gilrs: always on macOS and Windows, and on Linux only
+/// with the `gamepads` feature.
+fn pads() {
+    println!("cargo::rustc-check-cfg=cfg(pads)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let linux = os == "linux" && std::env::var_os("CARGO_FEATURE_GAMEPADS").is_some();
+    if matches!(os.as_str(), "macos" | "windows") || linux {
+        println!("cargo::rustc-cfg=pads");
+    }
 }
 
 /// Points a store build at the `game_data.pak` it builds in: `LAST_HARVEST_STORE_PAK`, else the packer's

@@ -71,8 +71,8 @@ pub use powerups::{
     DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids, found_ids,
     hidden_for as hidden_powerups, owners as powerup_owners, powerup_id, powerup_index,
     powerup_zones, sound_group, sound_groups, unlock_conditions, valid_sound_group, weapon_aims,
-    weapon_behaviours, weapon_levels, weapon_patterns, weapon_sound_names, weapon_stats,
-    weapon_targets,
+    weapon_behaviours, weapon_lands, weapon_levels, weapon_patterns, weapon_sound_names,
+    weapon_stats, weapon_targets,
 };
 use powerups::{Kind as Card, book};
 pub use props::{
@@ -508,6 +508,7 @@ impl Zombie {
 }
 
 /// A zombie about to break out of the ground.
+#[derive(Clone)]
 struct Tell {
     kind: Kind,
     pos: [f32; 2],
@@ -519,6 +520,7 @@ struct Tell {
 }
 
 /// A crow pecking at the fields until something startles it.
+#[derive(Clone)]
 struct Bird {
     pos: [f32; 2],
     z: f32,
@@ -567,6 +569,7 @@ impl Flow {
 }
 
 /// A ranged zombie's spit, flying straight at where the player stood.
+#[derive(Clone)]
 struct Spit {
     kind: Kind,
     pos: [f32; 2],
@@ -586,6 +589,7 @@ impl Spit {
     }
 }
 
+#[derive(Clone)]
 struct Bullet {
     pos: [f32; 2],
     vel: [f32; 2],
@@ -728,6 +732,7 @@ enum DropKind {
     Chest,
 }
 
+#[derive(Clone)]
 struct Drop {
     kind: DropKind,
     pos: [f32; 2],
@@ -784,16 +789,6 @@ enum Thrown {
     Grenade,
     /// A small one a grenade belt scatters.
     Bomblet,
-    Molotov {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
-    Flare {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
     /// A `does lob` weapon's throw, by its place in the powerup book.
     Lob {
         def: usize,
@@ -805,6 +800,7 @@ enum Thrown {
 }
 
 /// A grenade or the like in the air from `from` to `to`, `t` seconds after the throw.
+#[derive(Clone)]
 struct Grenade {
     from: [f32; 2],
     to: [f32; 2],
@@ -819,8 +815,6 @@ impl Grenade {
     fn art(&self) -> Art {
         match self.kind {
             Thrown::Grenade | Thrown::Bomblet => effects::effects().grenade.looping(self.t),
-            Thrown::Molotov { .. } => effects::effects().molotov.looping(self.t),
-            Thrown::Flare { .. } => effects::effects().flare.looping(self.t),
             Thrown::Lob { def, .. } => {
                 let named = powerups::book().defs[def]
                     .bullet
@@ -845,6 +839,7 @@ impl Grenade {
 /// How much brighter a prop draws while it flashes from a hit.
 const PROP_FLASH: f32 = 3.0;
 
+#[derive(Clone)]
 struct Barrel {
     /// Top-left in world pixels; the barrel fills one cell.
     pos: [f32; 2],
@@ -959,6 +954,7 @@ fn player_pose(h: &Harvest, p: PlayerId, facing: Facing) -> (Art, f32) {
 }
 
 /// A short animation in world space.
+#[derive(Clone)]
 struct Fx {
     frames: &'static [Art],
     fps: f32,
@@ -1037,6 +1033,7 @@ pub struct Flow {
     pub capture: bool,
 }
 
+#[derive(Clone)]
 pub struct Harvest {
     rng: Rng,
     map: Map,
@@ -1214,9 +1211,7 @@ pub struct Harvest {
     locals: Vec<local::Local>,
     /// The player whose Start opened the pause menu, who alone works it.
     paused_by: PlayerId,
-    /// The player ME stands for while `relabel` has traded them; ME otherwise.
-    swapped: PlayerId,
-    /// The player whose view `draw_view` is drawing.
+    /// The player whose view is being drawn or worked, by `as_view`; ME otherwise.
     viewer: PlayerId,
     net: online::Net,
     /// The size the view being drawn is laid out to, as `Canvas::refit` takes it; a screen's outside split-screen.
@@ -1518,7 +1513,6 @@ impl Harvest {
             views: 1,
             locals: Vec::new(),
             paused_by: ME,
-            swapped: ME,
             viewer: ME,
             net: online::Net::default(),
             canvas: [SCREEN_W, SCREEN_H],
@@ -2146,7 +2140,7 @@ impl Harvest {
             ..
         } = self.phase
         {
-            let kit = &self.me().kit;
+            let kit = &self.eye().kit;
             self.card_levels = choices.map(|c| {
                 (
                     kit.level(c.up),
@@ -2274,12 +2268,12 @@ impl Harvest {
         self.quick_throw(input, dt, sounds);
         for v in 1..self.views {
             if self.players[v].alive() {
-                self.relabel(v);
-                let own = self.inputs[ME];
-                self.targeting = own.held.contains(Buttons::X);
-                self.lean += (own.dir()[0] - self.lean) * (8.0 * dt).min(1.0);
-                self.quick_throw(&own, dt, sounds);
-                self.relabel(v);
+                let own = self.inputs[v];
+                self.as_view(v, |h| {
+                    h.targeting = own.held.contains(Buttons::X);
+                    h.lean += (own.dir()[0] - h.lean) * (8.0 * dt).min(1.0);
+                    h.quick_throw(&own, dt, sounds);
+                });
             }
         }
         self.fly(dt, sounds, flow);
@@ -2339,9 +2333,7 @@ impl Harvest {
         self.juice.tick(dt);
         self.feel(dt);
         for v in 1..self.views {
-            self.relabel(v);
-            self.feel_hp(dt);
-            self.relabel(v);
+            self.as_view(v, |h| h.feel_hp(dt));
         }
         self.remember(dt);
 
@@ -2854,7 +2846,7 @@ impl Harvest {
         let free = |i: &usize| !shown.iter().any(|c| c.up == *i);
         let pool: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
-                self.progress.owns(i) && self.me().kit.offerable(i) && self.banished & 1 << i == 0
+                self.progress.owns(i) && self.eye().kit.offerable(i) && self.banished & 1 << i == 0
             })
             .filter(free)
             .collect();
@@ -2866,9 +2858,12 @@ impl Harvest {
         let up = match if fresh.is_empty() { pool } else { fresh } {
             from if !from.is_empty() => {
                 let favor = crate::tuning::tuning().favor_weight;
-                let held = from.iter().filter(|&&i| self.me().kit.level(i) > 0).count();
+                let held = from
+                    .iter()
+                    .filter(|&&i| self.eye().kit.level(i) > 0)
+                    .count();
                 let w = held_weight(self.held_weight, self.new_share, held, from.len() - held);
-                let weights: Vec<f32> = from.iter().map(|&i| if self.me().kit.level(i) > 0 { w } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
+                let weights: Vec<f32> = from.iter().map(|&i| if self.eye().kit.level(i) > 0 { w } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
                 let mut r = self.rng.range(0.0, weights.iter().sum());
                 let at = weights.iter().position(|w| {
                     r -= w;
@@ -2889,7 +2884,7 @@ impl Harvest {
                 }
             }
         };
-        let rare = crate::tuning::tuning().rare + self.me().kit.mods.luck;
+        let rare = crate::tuning::tuning().rare + self.eye().kit.mods.luck;
         let roll = self.rng.range(0.0, 1.0);
         Choice {
             up,
@@ -2909,7 +2904,7 @@ impl Harvest {
         let finds: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
                 self.progress.findable(i)
-                    && self.me().kit.offerable(i)
+                    && self.eye().kit.offerable(i)
                     && self.banished & 1 << i == 0
                     && minutes >= b.defs[i].after
                     && (chest || !b.defs[i].chest)
@@ -2937,7 +2932,7 @@ impl Harvest {
                 2.4,
             );
         }
-        let (from, to) = self.me_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
+        let (from, to) = self.eye_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
         if to > def.max {
             self.broke = true;
             self.juice.banner(
@@ -2948,9 +2943,9 @@ impl Harvest {
             self.juice.shake(0.3);
         }
         let heal = def.at(powerups::Stat::Heal, to) * (to - from).max(1) as f32;
-        self.me_mut().hp = (self.me().hp + heal).min(self.me().kit.max_hp());
+        self.eye_mut().hp = (self.eye().hp + heal).min(self.eye().kit.max_hp());
         if def.at(powerups::Stat::Refill, 1) > 0.0 {
-            self.me_mut().grenades = self.me().kit.grenades();
+            self.eye_mut().grenades = self.eye().kit.grenades();
         }
         self.xp += def.at(powerups::Stat::Money, 1) as u32;
     }
@@ -4355,7 +4350,7 @@ impl Harvest {
     }
 
     fn throw_at(&mut self, to: [f32; 2], sounds: &mut Vec<Sfx>) {
-        self.throw_by(ME, to, sounds);
+        self.throw_by(self.viewer, to, sounds);
     }
 
     /// Player `p` lobs a grenade at `to`, if one is ready.
@@ -4913,12 +4908,12 @@ impl Harvest {
         self.kill_bump += dt;
     }
 
-    /// The health bar's trailing chunk catches down to ME's health.
+    /// The health bar's trailing chunk catches down to the viewer's health.
     fn feel_hp(&mut self, dt: f32) {
-        if self.me().hurt < self.difficulty.hurt_time() - 0.35 {
-            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.me().hp);
+        if self.eye().hurt < self.difficulty.hurt_time() - 0.35 {
+            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.eye().hp);
         }
-        self.hp_shown = self.hp_shown.max(self.me().hp);
+        self.hp_shown = self.hp_shown.max(self.eye().hp);
     }
 
     /// Shakes every viewed player's camera by `amount` of where they stand, and punches it in by `punch`.

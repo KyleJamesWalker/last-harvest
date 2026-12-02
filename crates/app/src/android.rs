@@ -637,6 +637,8 @@ struct Gl {
     surface: Surface<WindowSurface>,
     context: PossiblyCurrentContext,
     window: ndk::native_window::NativeWindow,
+    /// The frame rate last asked of Android for this window.
+    hinted: Option<u32>,
 }
 
 struct App {
@@ -645,6 +647,7 @@ struct App {
     platform: crate::platform::Hooks,
     tracker: InputTracker,
     ticker: crate::clock::Ticker,
+    pacer: crate::clock::Pacer,
     gl: Option<Gl>,
     config: Option<Config>,
     display: Option<Display>,
@@ -688,6 +691,21 @@ fn keep_replays(dir: Option<&Path>, raws: Vec<Vec<u8>>) {
 
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// Asks the compositor to run the display at `fps` where it can; `ANativeWindow_setFrameRate` is API 30, so it is
+/// looked up at run time.
+fn hint_frame_rate(window: &ndk::native_window::NativeWindow, fps: u32) {
+    type SetFrameRate = unsafe extern "C" fn(*mut std::ffi::c_void, f32, i8) -> i32;
+    let sym = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"ANativeWindow_setFrameRate".as_ptr()) };
+    if sym.is_null() {
+        return;
+    }
+    let set: SetFrameRate = unsafe { std::mem::transmute(sym) };
+    let err = unsafe { set(window.ptr().as_ptr().cast(), fps as f32, 0) };
+    if err != 0 {
+        log!("frame rate {fps}: error {err}");
+    }
 }
 
 fn size(window: &ndk::native_window::NativeWindow) -> Result<[NonZeroU32; 2], String> {
@@ -758,6 +776,7 @@ impl App {
             surface,
             context,
             window,
+            hinted: None,
         });
         second(|s| s.fresh |= s.window.is_some());
         self.last = Instant::now();
@@ -1004,6 +1023,12 @@ impl App {
             return self.away();
         };
         let now = Instant::now();
+        let fps = self.game.frame_cap().fps();
+        self.pacer.frame(now, fps);
+        if g.hinted != Some(fps) {
+            g.hinted = Some(fps);
+            hint_frame_rate(&g.window, fps);
+        }
         let frame = now.duration_since(self.last);
         let frame_ms = frame.as_secs_f32() * 1000.0;
         let dt = (frame_ms / 1000.0).min(0.05);
@@ -1335,6 +1360,7 @@ fn run(android: AndroidApp) -> Result<(), String> {
     game.load(saved);
     game.record_replays(crate::replays::info());
     game.set_backlights(false);
+    game.set_frame_caps(true);
     game.set_captures(true);
     game.set_buttons_by_name(true);
     game.set_folder(&folder_name(&android));
@@ -1348,6 +1374,7 @@ fn run(android: AndroidApp) -> Result<(), String> {
         ),
         tracker: InputTracker::default(),
         ticker: crate::clock::Ticker::default(),
+        pacer: crate::clock::Pacer::default(),
         gl: None,
         config: None,
         display: None,
@@ -1378,9 +1405,9 @@ fn run(android: AndroidApp) -> Result<(), String> {
             .ok();
     }
     while !app.quit {
-        // With a window, vsync in swap_buffers paces the loop; without one, wait for Android to give it back.
+        // With a window, vsync in swap_buffers and the frame cap pace the loop; without one, wait for Android to give it back.
         let timeout = if app.gl.is_some() {
-            Some(Duration::ZERO)
+            Some(app.pacer.wait(Instant::now()))
         } else {
             app.game.net_traffic().map(|_| AWAY_POLL)
         };
@@ -1390,6 +1417,9 @@ fn run(android: AndroidApp) -> Result<(), String> {
         }
         app.read_input();
         app.follow_second();
+        if app.gl.is_some() && !app.pacer.wait(Instant::now()).is_zero() {
+            continue;
+        }
         app.tick();
     }
     if WITHOUT_DATA.load(Ordering::SeqCst) {

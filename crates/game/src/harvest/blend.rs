@@ -8,7 +8,7 @@ const JUMP: f32 = 2.0 * TILE;
 const CUT: f32 = 1.0;
 
 /// The world as the last step found it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Before {
     taken: bool,
     /// Each player's place and yaw, by index.
