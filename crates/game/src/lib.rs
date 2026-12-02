@@ -3219,7 +3219,11 @@ mod tests {
             "the question times out"
         );
         press(&mut game, Buttons::A);
-        assert_eq!(game.save(), kept);
+        assert_eq!(
+            game.save(),
+            Save { reset: 1, ..kept },
+            "marked so a cloud copy doesn't undo it"
+        );
         assert!(game.reset_shown > 0.0, "the title says so");
     }
 

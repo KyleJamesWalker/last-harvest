@@ -35,6 +35,8 @@ pub struct Save {
     pub difficulty: Difficulty,
     /// Each difficulty's records and unlocks, by its id; an empty id is a free slot.
     pub records: [(PresetId, Records); RECORD_SLOTS],
+    /// How many times progress has been reset; a merge keeps only the progress of the copy reset more often.
+    pub reset: u32,
     /// Zombie kinds turned off, kept by id.
     pub enemies_off: u64,
     /// The player's look, by id; the farmer's is empty.
@@ -466,6 +468,7 @@ impl Default for Save {
             touch: TouchControls::Auto,
             difficulty: Difficulty::default(),
             records: [(PresetId::default(), Records::default()); RECORD_SLOTS],
+            reset: 0,
             enemies_off: 0,
             player: LookId::default(),
             map: LookId::default(),
@@ -509,6 +512,9 @@ impl Save {
             if let Some(code) = code {
                 controls += &format!("{key}={code}\n");
             }
+        }
+        if self.reset > 0 {
+            controls += &format!("reset={}\n", self.reset);
         }
         match self.metrics {
             Consent::Unasked => {}
@@ -556,25 +562,37 @@ impl Save {
         self.history[0] = Some(run);
     }
 
-    /// The run records and found powerups wiped, keeping the settings.
+    /// The run records and found powerups wiped, keeping the settings, and marked so a merge doesn't bring them back.
     pub fn without_progress(self) -> Self {
         Self {
             records: Save::default().records,
             history: [None; HISTORY],
+            reset: self.reset.saturating_add(1),
             ..self
         }
     }
 
     /// This save with `other`'s progress folded in, keeping this save's settings: each record the higher of the two,
-    /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own.
+    /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
+    /// reset more often than the other wins outright: its progress replaces the other's.
     pub fn with_progress_of(self, other: &Save) -> Self {
         let mut out = self;
+        out.how_to_seen |= other.how_to_seen;
+        match other.reset.cmp(&self.reset) {
+            std::cmp::Ordering::Less => return out,
+            std::cmp::Ordering::Greater => {
+                out.records = other.records;
+                out.history = other.history;
+                out.reset = other.reset;
+                return out;
+            }
+            std::cmp::Ordering::Equal => {}
+        }
         for (id, theirs) in other.records.iter().filter(|(id, _)| id.len > 0) {
             if let Some(r) = out.records_kept(id.as_str()) {
                 *r = r.max(*theirs);
             }
         }
-        out.how_to_seen |= other.how_to_seen;
         let mut runs: Vec<Run> = self.history.iter().flatten().copied().collect();
         let mut unmatched: Vec<String> = runs.iter().map(run_text).collect();
         for run in other.history.iter().flatten() {
@@ -700,6 +718,7 @@ impl Save {
                 }
                 "hosted" => save.hosted = last_harvest_lobby::RoomCode::parse(value).ok(),
                 "joined" => save.joined = last_harvest_lobby::RoomCode::parse(value).ok(),
+                "reset" => save.reset = value.parse().unwrap_or(0),
                 "run" if runs < HISTORY => {
                     if let Some(run) = run_from_text(value) {
                         save.history[runs] = Some(run);
@@ -1329,15 +1348,19 @@ mod tests {
             assert_eq!(Save::parse(&save.to_text()).metrics, metrics);
             assert_eq!(save.without_progress().metrics, metrics, "a reset keeps it");
             for cloud in [Consent::Unasked, Consent::Yes, Consent::No] {
-                let other = Save {
-                    metrics: cloud,
-                    ..Save::default()
-                };
-                assert_eq!(
-                    save.with_progress_of(&other).metrics,
-                    metrics,
-                    "consent is per device: a cloud copy never changes it"
-                );
+                for reset in [0, 1, 2] {
+                    let other = Save {
+                        metrics: cloud,
+                        reset,
+                        ..Save::default()
+                    };
+                    let mine = Save { reset: 1, ..save };
+                    assert_eq!(
+                        mine.with_progress_of(&other).metrics,
+                        metrics,
+                        "consent is per device: a cloud copy never changes it, reset more, less or as often"
+                    );
+                }
             }
         }
         for text in [
@@ -1355,6 +1378,80 @@ mod tests {
         save.records_mut(d).unwrap().kills += kills;
         save.record(run(kills, 1));
         save
+    }
+
+    #[test]
+    fn the_reset_count_round_trips_and_a_save_from_before_it_reads_as_never_reset() {
+        assert_eq!(Save::parse("volume=3\n").reset, 0);
+        assert!(!Save::default().to_text().contains("reset="));
+        let reset = Save::default().without_progress().without_progress();
+        assert_eq!(reset.reset, 2);
+        assert_eq!(Save::parse(&reset.to_text()), reset);
+        assert_eq!(Save::parse("reset=oops\n").reset, 0);
+    }
+
+    #[test]
+    fn a_merge_keeps_the_progress_of_the_copy_reset_more_often() {
+        let played = with_kills(Save::default(), Difficulty::NORMAL, 100);
+        let reset = Save {
+            volume: 9,
+            ..played.without_progress()
+        };
+
+        let kept = reset.with_progress_of(&played);
+        assert_eq!(
+            kept, reset,
+            "an older cloud copy doesn't bring the progress back"
+        );
+        let taken = played.with_progress_of(&reset);
+        assert_eq!(
+            taken,
+            Save {
+                volume: played.volume,
+                ..reset
+            },
+            "the other device reset since: its progress comes over, this device's settings stay"
+        );
+
+        let a = with_kills(reset, Difficulty::NORMAL, 5);
+        let b = with_kills(taken, Difficulty::HARD, 7);
+        let merged = a.with_progress_of(&b);
+        assert_eq!(merged.reset, 1);
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 5);
+        assert_eq!(merged.records(Difficulty::HARD).kills, 7);
+        assert_eq!(merged.history.iter().flatten().count(), 2);
+        let other_way = b.with_progress_of(&a);
+        for d in [Difficulty::NORMAL, Difficulty::HARD] {
+            assert_eq!(
+                other_way.records(d),
+                merged.records(d),
+                "progress after the reset merges either way"
+            );
+        }
+
+        for (mine, theirs) in [(reset, played), (played, reset), (a, b)] {
+            let once = mine.with_progress_of(&theirs);
+            assert_eq!(
+                once.with_progress_of(&theirs),
+                once,
+                "merging twice adds nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reset_drops_the_older_copys_records_even_for_difficulties_this_build_doesnt_know() {
+        let mut played = Save::parse("record.from_a_newer_build=kills:9\n");
+        played = with_kills(played, Difficulty::NORMAL, 3);
+        let reset = played.without_progress();
+        assert_eq!(
+            reset.with_progress_of(&played).records,
+            Save::default().records
+        );
+        assert_eq!(
+            played.with_progress_of(&reset).records,
+            Save::default().records
+        );
     }
 
     fn ids(save: &Save) -> Vec<&str> {
