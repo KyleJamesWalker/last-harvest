@@ -13,6 +13,8 @@ pub const MOUSE_DEFAULT: u8 = 5;
 pub const HISTORY: usize = 10;
 /// Most characters a run's powerups take in its `run=` line.
 const KIT_TEXT_MAX: usize = 240;
+/// Record slots: room for every difficulty this build loads and as many from a newer build or a mod pack.
+pub const RECORD_SLOTS: usize = 2 * PRESETS_MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Save {
@@ -32,7 +34,7 @@ pub struct Save {
     pub touch: TouchControls,
     pub difficulty: Difficulty,
     /// Each difficulty's records and unlocks, by its id; an empty id is a free slot.
-    pub records: [(PresetId, Records); PRESETS_MAX],
+    pub records: [(PresetId, Records); RECORD_SLOTS],
     /// Zombie kinds turned off, kept by id.
     pub enemies_off: u64,
     /// The player's look, by id; the farmer's is empty.
@@ -463,7 +465,7 @@ impl Default for Save {
             touch_grenades: true,
             touch: TouchControls::Auto,
             difficulty: Difficulty::default(),
-            records: [(PresetId::default(), Records::default()); PRESETS_MAX],
+            records: [(PresetId::default(), Records::default()); RECORD_SLOTS],
             enemies_off: 0,
             player: LookId::default(),
             map: LookId::default(),
@@ -568,7 +570,7 @@ impl Save {
     pub fn with_progress_of(self, other: &Save) -> Self {
         let mut out = self;
         for (id, theirs) in other.records.iter().filter(|(id, _)| id.len > 0) {
-            if let Some(r) = out.records_for(id.as_str(), |_| true) {
+            if let Some(r) = out.records_kept(id.as_str()) {
                 *r = r.max(*theirs);
             }
         }
@@ -603,6 +605,17 @@ impl Save {
     /// `d`'s records to change: its own slot, else a free one, else one whose difficulty isn't loaded.
     pub fn records_mut(&mut self, d: Difficulty) -> Option<&mut Records> {
         self.records_for(d.key(), |id| Difficulty::from_key(id).is_some())
+    }
+
+    /// `key`'s records to keep from another copy: a difficulty this build loads may take the slot of one it doesn't,
+    /// but one it doesn't load only gets its own slot or a free one.
+    fn records_kept(&mut self, key: &str) -> Option<&mut Records> {
+        let loaded = |id: &str| Difficulty::from_key(id).is_some();
+        if loaded(key) {
+            self.records_for(key, loaded)
+        } else {
+            self.records_for(key, |_| true)
+        }
     }
 
     fn records_for(&mut self, key: &str, loaded: impl Fn(&str) -> bool) -> Option<&mut Records> {
@@ -668,7 +681,7 @@ impl Save {
                 key if key.starts_with("record.") => {
                     let id = &key["record.".len()..];
                     if crate::tuning::valid_preset_id(id)
-                        && let Some(r) = save.records_for(id, |_| true)
+                        && let Some(r) = save.records_kept(id)
                     {
                         *r = Records::from_text(value);
                         any_record = true;
@@ -1336,6 +1349,70 @@ mod tests {
         ] {
             assert_eq!(Save::parse(text).metrics, Consent::Unasked, "{text:?}");
         }
+    }
+
+    fn with_kills(mut save: Save, d: Difficulty, kills: u32) -> Save {
+        save.records_mut(d).unwrap().kills += kills;
+        save.record(run(kills, 1));
+        save
+    }
+
+    fn ids(save: &Save) -> Vec<&str> {
+        save.records
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn records_this_build_doesnt_know_survive_a_round_trip_and_a_merge() {
+        let line = "record.from_a_newer_build=best:5 kills:9 level:2 nights:3 dawns:1 breakers:0 breaker_dawns:0 dps:4 found:\n";
+        let theirs = Save::parse(line);
+        assert!(theirs.to_text().contains(line), "{}", theirs.to_text());
+        let mine = with_kills(Save::default(), Difficulty::NORMAL, 4);
+        let merged = mine.with_progress_of(&theirs);
+        assert!(merged.to_text().contains(line), "{}", merged.to_text());
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 4);
+        let mut played = merged;
+        played.records_mut(Difficulty::HARD).unwrap().kills = 1;
+        assert!(played.to_text().contains(line), "playing keeps it");
+    }
+
+    #[test]
+    fn more_unknown_difficulties_than_a_build_loads_are_kept_and_known_ones_win_a_full_table() {
+        let many = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("record.mod_{i}=kills:{}\n", i + 1))
+                .collect()
+        };
+        let cloud = Save::parse(&many(PRESETS_MAX + 4));
+        let mine = with_kills(
+            with_kills(Save::default(), Difficulty::EASY, 1),
+            Difficulty::NORMAL,
+            2,
+        );
+        let merged = mine.with_progress_of(&cloud);
+        assert_eq!(
+            ids(&merged).len(),
+            ids(&mine).len() + PRESETS_MAX + 4,
+            "nothing dropped past 16"
+        );
+        assert_eq!(Save::parse(&merged.to_text()), merged);
+
+        let full = Save::parse(&many(RECORD_SLOTS + 1));
+        assert_eq!(ids(&full).len(), RECORD_SLOTS);
+        let merged = mine.with_progress_of(&full);
+        assert_eq!(merged.records(Difficulty::EASY).kills, 1);
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 2);
+        let merged = full.with_progress_of(&mine);
+        assert_eq!(
+            merged.records(Difficulty::EASY).kills,
+            1,
+            "a known difficulty takes an unknown one's slot"
+        );
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 2);
+        assert_eq!(ids(&merged).len(), RECORD_SLOTS);
     }
 
     #[test]
