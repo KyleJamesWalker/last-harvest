@@ -1173,6 +1173,7 @@ mod fs {
                 return std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()));
             }
             last_harvest_game::check_own_table(file, text)?;
+            last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
             let path = self.catalog.with_file_name(file);
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
         }
