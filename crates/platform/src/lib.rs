@@ -341,7 +341,7 @@ impl Leaderboards for Recorder {
             Some((_, best)) => *best = (*best).max(score),
             None => board.push(("you".into(), score)),
         }
-        board.sort_by(|a, b| b.1.cmp(&a.1));
+        board.sort_by_key(|e| std::cmp::Reverse(e.1));
     }
 
     fn fetch_daily(&mut self, day: &str) {
