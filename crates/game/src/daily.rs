@@ -192,6 +192,7 @@ impl Game {
             self.save.daily = Some((day, score));
         }
         self.asks.push(crate::Ask::DailyScore(day, score));
+        self.asks.push(crate::Ask::DailyBoard(day));
     }
 
     pub(crate) fn daily_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
@@ -403,7 +404,9 @@ mod tests {
             game.take_asks(),
             [
                 Ask::DailyScore(Day(20_789), best),
-                Ask::DailyScore(Day(20_789), Score::of(&run(false, 40)))
+                Ask::DailyBoard(Day(20_789)),
+                Ask::DailyScore(Day(20_789), Score::of(&run(false, 40))),
+                Ask::DailyBoard(Day(20_789)),
             ]
         );
         game.set_daily_board("2026-12-01", vec![("old".into(), 9)]);

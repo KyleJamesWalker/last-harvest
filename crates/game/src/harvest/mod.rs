@@ -6149,6 +6149,8 @@ mod tests {
                 let up = h.deal(&[], &[]).up;
                 assert!(pool & 1 << up != 0, "{}", b.defs[up].id);
             }
+            assert!(!(0..b.defs.len()).any(|i| h.progress.findable(i)));
+            assert_eq!(h.find(true), None, "nothing is found");
         }
         assert!(locked > 20, "{locked} locked powerups over 20 days");
     }
