@@ -111,6 +111,11 @@ pub struct Took {
     pub secs: f32,
     pub up: usize,
     pub rare: bool,
+    /// Cards dealt for this level-up, rerolls and banishes included, for powerups held and new; finds and fillers
+    /// aside.
+    pub shown: [u8; 2],
+    pub rerolls: u8,
+    pub banishes: u8,
 }
 
 /// One night to play.
@@ -126,6 +131,8 @@ pub struct Plan {
     pub pick: Pick,
     /// Every powerup can come up on a card, as for a player who has unlocked them all.
     pub unlocked: bool,
+    /// Powerups unlocked past the start ones when not `unlocked`, one bit each by their place in the book.
+    pub found: u64,
     /// How hard the walk turns, as a share of the turn buttons' full speed.
     pub turn: f32,
     /// Seconds between turnarounds, and between grenades; 0 for never.
@@ -152,6 +159,7 @@ impl Plan {
             walk: Walk::Circle,
             pick: Pick::None,
             unlocked: true,
+            found: 0,
             turn: 0.25,
             turn_every: 6.0,
             throw_every: 12.0,
@@ -172,6 +180,7 @@ impl Plan {
         };
         let progress = Progress {
             everything: self.unlocked,
+            found: self.found,
             ..Progress::default()
         };
         Setup {
@@ -661,6 +670,69 @@ pub(super) fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
     (best * 3.0).clamp(-1.0, 1.0)
 }
 
+/// The powerups a save with `n` unlocked owns past the start ones, as `Progress::found` bits: the locked ones
+/// in book order, weapons and passives taken in step so each kind opens the same share of its locked ones.
+pub fn unlocks(n: usize) -> Result<u64, String> {
+    let b = book();
+    let locked = |k: Kind| -> Vec<usize> {
+        (0..b.defs.len())
+            .filter(|&i| b.defs[i].kind == k && !Progress::default().owns(i))
+            .collect()
+    };
+    let (weapons, passives) = (locked(Kind::Weapon), locked(Kind::Passive));
+    let start = (0..b.defs.len())
+        .filter(|&i| b.defs[i].kind != Kind::Filler && Progress::default().owns(i))
+        .count();
+    let most = start + weapons.len() + passives.len();
+    if !(start..=most).contains(&n) {
+        return Err(format!("{n} is not from {start} to {most}"));
+    }
+    let (mut w, mut p, mut found) = (0, 0, 0u64);
+    for _ in start..n {
+        let weapon_next =
+            p == passives.len() || w < weapons.len() && w * passives.len() <= p * weapons.len();
+        if weapon_next {
+            found |= 1 << weapons[w];
+            w += 1;
+        } else {
+            found |= 1 << passives[p];
+            p += 1;
+        }
+    }
+    Ok(found)
+}
+
+/// Cards dealt for a level-up, held and new, and the rerolls and banishes spent.
+#[derive(Default)]
+struct Shown {
+    cards: [u8; 2],
+    rerolls: u8,
+    banishes: u8,
+}
+
+impl Shown {
+    fn count(&mut self, h: &Harvest, cards: &[Choice]) {
+        for c in cards
+            .iter()
+            .filter(|c| !c.found && book().defs[c.up].kind != Kind::Filler)
+        {
+            self.cards[(h.eye().kit.level(c.up) == 0) as usize] += 1;
+        }
+    }
+
+    fn reroll(&mut self, h: &mut Harvest, sounds: &mut Vec<Sfx>) {
+        h.op(Op::Reroll, sounds);
+        self.rerolls += 1;
+        self.count(h, &h.picking());
+    }
+
+    fn banish(&mut self, h: &mut Harvest, i: usize, sounds: &mut Vec<Sfx>) {
+        h.op(Op::Banish(i), sounds);
+        self.banishes += 1;
+        self.count(h, &h.picking()[i..=i]);
+    }
+}
+
 /// Takes a card from the level-up on show by `pick`'s strategy: what it took, or None for `Pick::None`.
 fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) -> Option<Took> {
     let Phase::LevelUp { choices, .. } = h.phase else {
@@ -670,10 +742,12 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
         return None;
     }
     h.op(Op::Begin, sounds);
+    let mut shown = Shown::default();
+    shown.count(h, &h.picking());
     let i = match pick {
         Pick::None => return None,
         Pick::Random => rng.below(choices.len()),
-        Pick::Held => stack(h, sounds),
+        Pick::Held => stack(h, &mut shown, sounds),
         Pick::First(order) => {
             let first = |cs: &[Choice; 3]| {
                 cs.iter()
@@ -683,11 +757,11 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
                     .map(|(_, i)| i)
             };
             if first(&h.picking()).is_none() && h.rerolls > 0 {
-                h.op(Op::Reroll, sounds);
+                shown.reroll(h, sounds);
             }
             match first(&h.picking()) {
                 Some(i) => i,
-                None => stack(h, sounds),
+                None => stack(h, &mut shown, sounds),
             }
         }
     };
@@ -703,22 +777,25 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
         secs: h.t,
         up: c.up,
         rare: c.rare,
+        shown: shown.cards,
+        rerolls: shown.rerolls,
+        banishes: shown.banishes,
     })
 }
 
 /// A card for a powerup the player holds, rare first; with none, it rerolls, then banishes a card it doesn't hold,
 /// while it can, and failing that takes a new one, rare first.
-fn stack(h: &mut Harvest, sounds: &mut Vec<Sfx>) -> usize {
+fn stack(h: &mut Harvest, shown: &mut Shown, sounds: &mut Vec<Sfx>) -> usize {
     let held = |h: &Harvest, c: &Choice| h.eye().kit.level(c.up) > 0;
     while !h.picking().iter().any(|c| held(h, c)) {
         if h.rerolls > 0 {
-            h.op(Op::Reroll, sounds);
+            shown.reroll(h, sounds);
         } else if let Some(i) = h
             .picking()
             .iter()
             .position(|c| h.banishes > 0 && book().defs[c.up].kind != Kind::Filler)
         {
-            h.op(Op::Banish(i), sounds);
+            shown.banish(h, i, sounds);
         } else {
             break;
         }
