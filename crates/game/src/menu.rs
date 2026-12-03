@@ -916,7 +916,7 @@ impl Game {
             wrap_label(c, how, mid, y + 62.0, 28.0, 800.0, 2, WHITE, Align::Center);
             return;
         }
-        if self.title_on_one() {
+        if self.title_on_one() && !self.has_touch() {
             c.hint(
                 "D-pad: walk.   {Y} / {A}: turn.   {B}: turn around.",
                 SCREEN_W / 2.0,

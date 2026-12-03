@@ -435,7 +435,7 @@ A photo leaves out the HUD and the guides. It saves the top screen as `screensho
 - **Browser:** pick One screen or Two screens at the start. The top-left button fills the screen, where the browser allows it. Sound starts with your first click or key. The save stays in the browser. Screenshots, brightness and rumble do nothing, and neither do Esc and Home.
 - **Android:** one screen, locked to landscape, with the system bars hidden. A swipe from the edge shows them for a moment. On a dual-screen handheld, the second screen shows the bottom screen and plays as on the RG DS.
 - **muOS:** one screen, no touch. L2 aims grenades. Main menu > Quit, or holding Menu for a second, returns to muOS.
-- **Desktop:** one window that plays as on a phone. Menus show both screens side by side, or stacked in a narrow window. The mouse works the touch controls.
+- **Desktop:** one window that plays as on a phone. The night fills the window, and menus show one screen. The mouse works the touch controls. In Steam's Gaming Mode, as on the Steam Deck, the window fills the screen.
 
 ## Make your own
 
