@@ -69,16 +69,15 @@ fn fit([x, y, w, h]: Rect) -> Rect {
     [x + (w - fw) / 2.0, y + (h - fh) / 2.0, fw, fh]
 }
 
-/// A run shows one screen with the controls around it; menus show both screens, side by side or stacked. Without
-/// `touch` there are no controls: a run's screen fills the window, and menus show the bottom screen alone. A run in
-/// `photo` mode has the photo keys.
+/// A run shows one screen with the controls around it, or filling the window without `touch` or room beside it; menus
+/// show the bottom screen alone. A run in `photo` mode has the photo keys.
 pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
     let [w, h] = size;
     let wide = w >= h;
     let none = (Buttons::NONE, Face::Icon(art::WHITE), [0.0; 4]);
-    if !touch {
+    if !run || !touch {
         let (top, bottom) = if run {
-            (Some(fit([0.0, 0.0, w, h])), None)
+            (Some([0.0, 0.0, w, h]), None)
         } else {
             (None, Some(fit([0.0, 0.0, w, h])))
         };
@@ -92,30 +91,18 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
             keys: [none; 5],
         };
     }
-    if !run {
-        let side_by_side = w * SCREEN_H >= h * SCREEN_W;
-        let (top, bottom) = if side_by_side {
-            (fit([0.0, 0.0, w / 2.0, h]), fit([w / 2.0, 0.0, w / 2.0, h]))
-        } else {
-            (fit([0.0, 0.0, w, h / 2.0]), fit([0.0, h / 2.0, w, h / 2.0]))
-        };
-        return Layout {
-            size,
-            top: Some(top),
-            bottom: Some(bottom),
-            stick: [0.0; 4],
-            stick_r: 0.0,
-            turn: [0.0; 4],
-            keys: [none; 5],
-        };
-    }
     let u = w.min(h);
     let (pic, left, right) = if wide {
-        let pic = fit([0.0, 0.0, w, h]);
-        let side = pic[0];
+        let fitted = fit([0.0, 0.0, w, h]);
+        let side = fitted[0];
         if side >= 0.2 * u {
-            (pic, [0.0, 0.0, side, h], [pic[0] + pic[2], 0.0, side, h])
+            (
+                fitted,
+                [0.0, 0.0, side, h],
+                [fitted[0] + fitted[2], 0.0, side, h],
+            )
         } else {
+            let pic = [0.0, 0.0, w, h];
             let (zw, zh) = (pic[2] * 0.3, pic[3] * 0.6);
             (
                 pic,
@@ -307,8 +294,7 @@ impl Touchpad {
                     }
                 }
                 Claim::Screen(true) if pad.touch.is_none() => {
-                    let [x, y, w, h] = l.bottom.or(l.top).unwrap_or([0.0, 0.0, 1.0, 1.0]);
-                    pad.touch = Some([(f.at[0] - x) / w * SCREEN_W, (f.at[1] - y) / h * SCREEN_H]);
+                    pad.touch = Some(on_screen(l, f.at));
                     pad.touch_started = f.new;
                 }
                 _ => {}
@@ -418,8 +404,17 @@ pub(crate) fn screen_point(l: &Layout, p: [f32; 2]) -> Option<[f32; 2]> {
     if claim(l, p) != Claim::Screen(true) {
         return None;
     }
+    Some(on_screen(l, p))
+}
+
+/// Screen pixels for a window point, over a picture whose drawing is widened or heightened about its middle.
+fn on_screen(l: &Layout, [px, py]: [f32; 2]) -> [f32; 2] {
     let [x, y, w, h] = l.bottom.or(l.top).unwrap_or([0.0, 0.0, 1.0, 1.0]);
-    Some([(p[0] - x) / w * SCREEN_W, (p[1] - y) / h * SCREEN_H])
+    let [cw, ch] = crate::fit([w, h]);
+    [
+        (px - x) / w * cw - (cw - SCREEN_W) / 2.0,
+        (py - y) / h * ch - (ch - SCREEN_H) / 2.0,
+    ]
 }
 
 fn claim(l: &Layout, p: [f32; 2]) -> Claim {
@@ -468,14 +463,6 @@ mod tests {
     }
 
     #[test]
-    fn menus_show_both_screens_and_no_controls() {
-        let l = layout([2400.0, 1080.0], false, true, false);
-        let (t, b) = (l.top.unwrap(), l.bottom.unwrap());
-        assert!(t[0] + t[2] <= b[0] + 0.5);
-        assert_eq!(Touchpad::default().draw(&l).shapes.len(), 0);
-    }
-
-    #[test]
     fn a_thumb_on_the_left_drags_the_stick_and_keys_press_once() {
         let l = layout([2400.0, 1080.0], true, true, false);
         let mut pad = Touchpad::default();
@@ -520,6 +507,24 @@ mod tests {
     }
 
     #[test]
+    fn a_tap_on_a_widened_picture_lands_on_the_drawing_centred_in_it() {
+        let l = layout([1280.0, 800.0], true, true, false);
+        assert_eq!(l.top, Some([0.0, 0.0, 1280.0, 800.0]), "no room beside it");
+        let mut pad = Touchpad::default();
+        let t = pad
+            .update(&fingers(&[[640.0, 400.0]]), &l, false)
+            .touch
+            .unwrap();
+        assert!((t[0] - SCREEN_W / 2.0).abs() < 1.0 && (t[1] - SCREEN_H / 2.0).abs() < 1.0);
+        pad.update(&fingers(&[]), &l, false);
+        let t = pad
+            .update(&fingers(&[[1.0, 100.0]]), &l, false)
+            .touch
+            .unwrap();
+        assert!(t[0] < 0.0, "left of the 4:3 drawing: {t:?}");
+    }
+
+    #[test]
     fn a_tap_on_the_picture_is_a_touch_in_screen_pixels() {
         let l = layout([2400.0, 1080.0], true, true, false);
         let pic = l.top.unwrap();
@@ -538,24 +543,6 @@ mod tests {
         assert!(
             !pad.update(&fingers(&[[pic[0] + 1.0, pic[1] + 1.0]]), &l, false)
                 .touch_started
-        );
-    }
-
-    #[test]
-    fn on_menus_only_the_bottom_screen_takes_touches() {
-        let l = layout([2400.0, 1080.0], false, true, false);
-        let (t, b) = (l.top.unwrap(), l.bottom.unwrap());
-        let mut pad = Touchpad::default();
-        assert!(
-            pad.update(&fingers(&[[t[0] + 10.0, t[1] + 10.0]]), &l, false)
-                .touch
-                .is_none()
-        );
-        pad.update(&fingers(&[]), &l, false);
-        assert!(
-            pad.update(&fingers(&[[b[0] + 10.0, b[1] + 10.0]]), &l, false)
-                .touch
-                .is_some()
         );
     }
 
@@ -585,7 +572,7 @@ mod tests {
         let run = layout([720.0, 480.0], true, false, false);
         assert_eq!(
             (run.top, run.bottom),
-            (Some([40.0, 0.0, 640.0, 480.0]), None)
+            (Some([0.0, 0.0, 720.0, 480.0]), None)
         );
         let menus = layout([720.0, 480.0], false, false, false);
         assert!(menus.top.is_none() && menus.bottom.is_some());
@@ -593,30 +580,37 @@ mod tests {
     }
 
     #[test]
-    fn at_every_shape_the_menus_take_the_bigger_of_side_by_side_and_stacked() {
+    fn at_every_shape_menus_show_the_bottom_screen_alone_as_large_as_fits_and_take_touches() {
         for size in (4..=25)
             .map(|tenths| [1000.0 * tenths as f32 / 10.0, 1000.0])
-            .chain([[640.0, 480.0], [720.0, 720.0], [720.0, 480.0]])
+            .chain([
+                [640.0, 480.0],
+                [720.0, 720.0],
+                [720.0, 480.0],
+                [1280.0, 800.0],
+            ])
         {
             let [w, h] = size;
-            let l = layout(size, false, true, false);
-            let (t, b) = (l.top.unwrap(), l.bottom.unwrap());
-            let best = (w / 2.0 / SCREEN_W)
-                .min(h / SCREEN_H)
-                .max((w / SCREEN_W).min(h / 2.0 / SCREEN_H));
-            assert!(
-                (t[2] - best * SCREEN_W).abs() < 0.01 && t[2] == b[2],
-                "{size:?}: {t:?} {b:?} could be {}",
-                best * SCREEN_W
-            );
-            for [x, y, rw, rh] in [t, b] {
+            for touch in [false, true] {
+                let l = layout(size, false, touch, false);
+                assert!(l.top.is_none(), "{size:?}: one screen");
+                let [x, y, bw, bh] = l.bottom.unwrap();
                 assert!(
-                    x >= 0.0 && y >= 0.0 && x + rw <= w + 0.01 && y + rh <= h + 0.01,
-                    "{size:?}: clipped"
+                    (bw / bh - SCREEN_W / SCREEN_H).abs() < 1e-3
+                        && ((bw - w).abs() < 0.01 || (bh - h).abs() < 0.01),
+                    "{size:?}: {bw}x{bh} is the largest 4:3 that fits"
+                );
+                assert_eq!(Touchpad::default().draw(&l).shapes.len(), 0);
+                let mut pad = Touchpad::default();
+                let t = pad
+                    .update(&fingers(&[[x + bw / 2.0, y + bh / 4.0]]), &l, false)
+                    .touch
+                    .unwrap();
+                assert!(
+                    (t[0] - SCREEN_W / 2.0).abs() < 1.0 && (t[1] - SCREEN_H / 4.0).abs() < 1.0,
+                    "{size:?}: {t:?}"
                 );
             }
-            let apart = t[0] + t[2] <= b[0] + 0.01 || t[1] + t[3] <= b[1] + 0.01;
-            assert!(apart, "{size:?}: the screens overlap");
         }
     }
 

@@ -231,7 +231,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_DEBUG` | Turns on the debug command pipe. |
 | `LAST_HARVEST_PIPE` | The debug command pipe. Default: `/tmp/last-harvest.ctl`. |
 | `LAST_HARVEST_LOG_INPUT` | Logs every gamepad event. |
-| `LAST_HARVEST_WINDOW` | The desktop window's size, such as `720x720`, to try a handheld's screen. |
+| `LAST_HARVEST_WINDOW` | The desktop window's size, such as `720x720`, to try a handheld's screen. Unset under gamescope (Steam Deck Gaming Mode), the window fills the screen. |
 | `LAST_HARVEST_WINDOWS` | `2`: one window per screen, top above bottom. |
 | `LAST_HARVEST_SPLIT` | `2` to `4`: every run shows at least that many split-screen views, `LAST_HARVEST_BOTS` players in those past the seated ones. See [Split-screen co-op](#split-screen-co-op). |
 | `LAST_HARVEST_TOUCH` | `off`: the desktop window plays without touch, as on muOS. |

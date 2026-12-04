@@ -812,12 +812,9 @@ impl Game {
         matches!(self.state, State::Harvest(_))
     }
 
-    /// The title's main page on one screen without touch: the top screen with the menu over it, smaller.
+    /// The title's main page in one window: the top screen with the menu over it, smaller.
     pub(crate) fn title_on_one(&self) -> bool {
-        self.phone.is_some()
-            && !self.has_touch()
-            && matches!(self.state, State::Title)
-            && self.page == Page::Main
+        self.phone.is_some() && matches!(self.state, State::Title) && self.page == Page::Main
     }
 
     /// Plays as on a phone without touch: no on-screen controls, grenades aimed with L2, whatever Settings says.
@@ -851,10 +848,11 @@ impl Game {
             let photo = self.in_photo() && self.has_touch();
             return touch::layout(size, true, photo, photo);
         }
+        let title = self.title_on_one();
         touch::layout(
             size,
-            matches!(self.state, State::Harvest(_)) || self.title_on_one(),
-            self.has_touch(),
+            matches!(self.state, State::Harvest(_)) || title,
+            self.has_touch() && !title,
             self.in_photo(),
         )
     }
@@ -1329,7 +1327,24 @@ impl Game {
         {
             h.set_canvas(fitted(0));
         }
+        let one = self
+            .phone
+            .filter(|_| self.views() == 1)
+            .and_then(|size| self.phone_layout(size).top)
+            .map(|[.., w, h]| fit([w, h]))
+            .filter(|&s| s != [SCREEN_W, SCREEN_H]);
+        if let (State::Harvest(h), Some(_)) = (&mut self.state, one) {
+            h.set_canvas(one);
+        }
         let mut frame = self.draw();
+        if let Some(size) = one {
+            if let State::Harvest(h) = &mut self.state {
+                h.set_canvas(None);
+            }
+            if frame.top.size.is_none() {
+                frame.top.refit(size);
+            }
+        }
         let clean = self.clean();
         if let State::Harvest(h) = &mut self.state
             && h.views() > 1
@@ -1380,11 +1395,13 @@ impl Game {
             State::Harvest(h) => {
                 h.draw(&mut f, self.clean());
                 if self.page == Page::Settings && h.views() == 1 {
-                    self.draw_settings(if h.one_screen() {
+                    let c = if h.one_screen() {
                         &mut f.top
                     } else {
                         &mut f.bottom
-                    });
+                    };
+                    c.anchor([0.5, 0.5]);
+                    self.draw_settings(c);
                 }
             }
             State::Gallery(g) => g.draw(&mut f),
@@ -3000,7 +3017,7 @@ mod tests {
     }
 
     #[test]
-    fn at_every_handheld_shape_one_screen_fills_the_window_at_4_3() {
+    fn at_every_handheld_shape_one_screen_fills_the_window_or_is_the_largest_4_3() {
         let handhelds = [
             [640.0, 480.0],
             [720.0, 720.0],
@@ -3013,7 +3030,7 @@ mod tests {
             let mut game = Game::new(1);
             game.set_phone(Some(size));
             game.set_touch(false);
-            let check = |game: &mut Game, held: Buttons, what: &str| {
+            let check = |game: &mut Game, held: Buttons, what: &str, fills: bool| {
                 game.update(
                     &Input {
                         held,
@@ -3025,6 +3042,10 @@ mod tests {
                 let shown: Vec<_> = [phone.top, phone.bottom].into_iter().flatten().collect();
                 assert_eq!(shown.len(), 1, "{size:?} {what}: one screen");
                 let [x, y, w, h] = shown[0];
+                if fills {
+                    assert_eq!(shown[0], [0.0, 0.0, size[0], size[1]], "{size:?} {what}");
+                    return;
+                }
                 assert!(
                     (w / h - SCREEN_W / SCREEN_H).abs() < 1e-3,
                     "{size:?} {what}: {w}x{h} is stretched"
@@ -3038,9 +3059,9 @@ mod tests {
                     "{size:?} {what}: smaller than the window allows"
                 );
             };
-            check(&mut game, Buttons::NONE, "title");
+            check(&mut game, Buttons::NONE, "title", true);
             settings_row(&mut game, 0);
-            check(&mut game, Buttons::NONE, "settings");
+            check(&mut game, Buttons::NONE, "settings", false);
             press(&mut game, Buttons::B);
             for _ in 0..2 {
                 press(&mut game, Buttons::UP);
@@ -3048,17 +3069,17 @@ mod tests {
             press(&mut game, Buttons::A);
             press(&mut game, Buttons::A);
             assert!(matches!(game.state, State::Harvest(_)), "{size:?}: a run");
-            check(&mut game, Buttons::NONE, "run");
+            check(&mut game, Buttons::NONE, "run", true);
             for (held, what) in [
                 (Buttons::L1, "map"),
                 (Buttons::L2, "grenade aim"),
                 (Buttons::R1, "quick throw"),
             ] {
-                check(&mut game, held, what);
-                check(&mut game, Buttons::NONE, what);
+                check(&mut game, held, what, true);
+                check(&mut game, Buttons::NONE, what, true);
             }
             press(&mut game, Buttons::START);
-            check(&mut game, Buttons::NONE, "pause");
+            check(&mut game, Buttons::NONE, "pause", true);
         }
     }
 
@@ -4997,7 +5018,7 @@ mod tests {
     fn plays_page_keeps_its_rows_on_the_screen_that_shows_on_every_layout() {
         let layouts: [(&str, Option<[f32; 2]>, bool, bool); 4] = [
             ("two screens", None, true, true),
-            ("phone, touch", Some([2400.0, 1080.0]), true, true),
+            ("phone, touch", Some([2400.0, 1080.0]), true, false),
             ("muOS", Some([640.0, 480.0]), false, false),
             ("square", Some([720.0, 720.0]), false, false),
         ];

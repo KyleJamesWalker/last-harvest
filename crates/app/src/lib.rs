@@ -148,7 +148,7 @@ pub fn draw_phone(
                 rw.round() as i32,
                 rh.round() as i32,
             ];
-            renderer.draw(gl, canvas, [x, h - y - rh, rw, rh]);
+            renderer.draw_view(gl, canvas, [x, h - y - rh, rw, rh]);
         }
     }
     renderer.draw(gl, &phone.pad, [0, 0, w, h]);
