@@ -126,20 +126,20 @@ When you fall or get home, the top screen sums up the run. It shows on one scree
 
 - **Damage:** each weapon you held, most damage first, with its damage and its damage a second over the time you held it. Grenades and barrels share a row. The last row is the whole run.
 - **Build:** the weapons you ended with over your passives, each with its level. A powerup at its top level shows in gold.
-- **Night in photos:** after a win, Y or the bottom screen's button opens photos of the night's busiest moments, up to five, spread across the night. See [Night in photos](#night-in-photos).
+- **Night in photos:** after a win, photos of the night's busiest moments cycle behind the summary. See [Night in photos](#night-in-photos).
 
 ### Night in photos
 
-The game scores the night as you play it: kills and damage over a couple of seconds, many kills from one blast, a scarecrow bursting, big zombies, bosses and horde leaders going down, and dropping to a fifth of your HP or less. A won night keeps its busiest moments, at least 45 seconds apart, and pictures each as photo mode first frames it, with no HUD. A lost night keeps none.
+The game scores the night as you play it: kills and damage over a couple of seconds, many kills from one blast, a scarecrow bursting, big zombies, bosses and horde leaders going down, and dropping to a fifth of your HP or less. A won night keeps its busiest moments, up to five, at least 45 seconds apart, and pictures each as photo mode first frames it, with no HUD. A lost night keeps none.
+
+On the end screen after a win, the photos fill the top screen behind the summary, each for 7 seconds with a slow push-in and a dip through dark to the next. The summary stays readable over a dark backing. A small caption along the top names the photo, such as "31 down in one blast", with its time in the night.
 
 | Action | Pad | Keyboard | Touch |
 |---|---|---|---|
-| Open the photos, on the end screen | Y | Q | Night in photos, on the bottom screen |
-| Previous or next photo | Left or Right | Left or Right arrow | Previous or Next, or tap a caption |
-| Save the photo | X or R1 | F or Space | Save |
-| Back to the end screen | B or Y | R or Q | Back |
+| Previous or next photo | Left or Right | Left or Right arrow | Previous photo or Next photo on the bottom screen; on one screen, tap the picture's left or right third |
+| Save the photo | X or R1 | F or Space | Save photo on the bottom screen; on one screen, tap the picture's middle |
 
-Each photo has a caption, such as "31 down in one blast", and the time it was taken. A saved photo goes to `screenshots/` as photo mode's do, without its caption. In a browser and on muOS, Save hides the caption for your device's own screenshot instead. The night's replay keeps its highlights, so watching it can jump between them.
+Turning or saving holds the photo for 10 seconds before the cycle goes on. A and B still start the next night or go to the menu. A saved photo goes to `screenshots/` as photo mode's do, without the summary or caption. In a browser and on muOS, saving hides the summary and caption for your device's own screenshot instead, and saving again brings them back. The night's replay keeps its highlights, so watching it can jump between them.
 
 The number of photos, their spacing and how each kind of moment scores are in `tuning.txt`'s `[photo]`, on the Data pages of both editors.
 
