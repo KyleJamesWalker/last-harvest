@@ -1405,7 +1405,7 @@ mod tests {
     fn a_merge_keeps_the_progress_of_the_copy_reset_more_often() {
         let played = with_kills(Save::default(), Difficulty::NORMAL, 100);
         let reset = Save {
-            volume: 9,
+            music: 9,
             ..played.without_progress()
         };
 
@@ -1418,7 +1418,7 @@ mod tests {
         assert_eq!(
             taken,
             Save {
-                volume: played.volume,
+                music: played.music,
                 ..reset
             },
             "the other device reset since: its progress comes over, this device's settings stay"
