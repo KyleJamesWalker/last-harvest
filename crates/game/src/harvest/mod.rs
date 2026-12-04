@@ -1085,7 +1085,7 @@ pub struct Harvest {
     /// What moves each player but the local one, by place in `players`.
     inputs: Vec<Input>,
     /// Scripted players and the place in `players` each drives.
-    bots: Vec<(PlayerId, sandbox::Bot)>,
+    bots: Vec<(PlayerId, player::Brain)>,
     /// Which living player the next zombie rises around.
     ring_turn: usize,
     zombies: Vec<Zombie>,
@@ -2027,7 +2027,7 @@ impl Harvest {
                 }
             }
             Phase::Playing => {
-                self.drive_bots(sounds);
+                self.drive_bots(dt, sounds);
                 self.play(input, dt, sounds, &mut flow);
             }
             Phase::LevelUp { .. } => self.choose(input, dt, sounds),
@@ -2778,7 +2778,7 @@ impl Harvest {
             .with_players(count)
             .seated_as(&seats)
             .with_views(views);
-        self.bots = bots.into_iter().map(|(p, b)| (p, b.again())).collect();
+        self.bots = bots.into_iter().map(|(p, b)| (p, b.again(p))).collect();
         (self.tape, self.setup) = (tape, setup.map(Box::new));
         sounds.push(Sfx::Start);
     }

@@ -348,7 +348,7 @@ impl Harvest {
         self.glory = (self.glory - dt).max(0.0);
         match self.phase {
             Phase::Playing => {
-                self.drive_bots(sounds);
+                self.drive_bots(dt, sounds);
                 for v in 0..views {
                     if self.single {
                         let own = self.inputs[v];

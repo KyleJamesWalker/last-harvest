@@ -250,7 +250,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_KIT` | Starts every run with these powerups, as comma-separated `id` or `id:level`, such as `scythe:3,crows,dog`. |
 | `LAST_HARVEST_CLOCK` | Starts every night this many seconds in, such as `590` to try dawn. |
 | `LAST_HARVEST_GRENADES` | `endless`: grenades are never spent. |
-| `LAST_HARVEST_BOTS` | 1 to 3: scripted players start every run beside you, each in another player card's look when there is one. They walk the sandbox's `avoid` script, fight with their own kit, throw a grenade every 12 s and fall on their own. Turned, they steer their leader at the nearest living player and rise again as soon as they may. |
+| `LAST_HARVEST_BOTS` | 1 to 3: scripted co-op teammates start every run beside you, each in another player card's look when there is one. They play by the online bots' teammate rules ([Online](online.md)): keep with the group, fight what's on a teammate, leave a health drop to whoever needs it more, lob grenades into crowds, take their own level-up cards and wait for you at dawn. Turned, they steer their leader at the nearest living player and rise again as soon as they may. |
 
 ### Build, editor and scripts
 
