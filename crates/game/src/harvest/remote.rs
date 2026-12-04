@@ -71,13 +71,28 @@ impl Harvest {
         else {
             return *input;
         };
-        let Some(p) = input.touch.filter(|_| input.touch_started) else {
-            return *input;
-        };
+        let released = self.card_released(input, true);
         let mut out = *input;
         let fillers = choices
             .iter()
             .all(|c| book().defs[c.up].kind == Card::Filler);
+        if let Some(i) = released.filter(|&i| i < choices.len()) {
+            let step = [Buttons::NONE, Buttons::DOWN, Buttons::UP]
+                [(i + choices.len() - selected) % choices.len()];
+            let act = if self.banishing {
+                Buttons::L1
+            } else if self.favoring {
+                Buttons::Y
+            } else {
+                Buttons::X
+            };
+            out.pressed |= step | act;
+            (self.banishing, self.favoring) = (false, false);
+            return out;
+        }
+        let Some(p) = input.touch.filter(|_| input.touch_started) else {
+            return out;
+        };
         match level_key(p, self.level) {
             Some(LevelKey::Reroll) => {
                 (self.banishing, self.favoring) = (false, false);
@@ -91,21 +106,7 @@ impl Harvest {
                 (self.favoring, self.banishing) =
                     (!self.favoring && self.can_favor() && !fillers, false)
             }
-            None => {
-                if let Some(i) = choice_row(p[1]).filter(|&i| i < choices.len()) {
-                    let step = [Buttons::NONE, Buttons::DOWN, Buttons::UP]
-                        [(i + choices.len() - selected) % choices.len()];
-                    let act = if self.banishing {
-                        Buttons::L1
-                    } else if self.favoring {
-                        Buttons::Y
-                    } else {
-                        Buttons::X
-                    };
-                    out.pressed |= step | act;
-                    (self.banishing, self.favoring) = (false, false);
-                }
-            }
+            None => {}
         }
         out
     }

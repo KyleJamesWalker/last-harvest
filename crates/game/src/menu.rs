@@ -48,7 +48,8 @@ const QUIT_ROW: usize = 6;
 pub(crate) enum Setting {
     TopBrightness,
     BottomBrightness,
-    Volume,
+    Music,
+    Effects,
     Mouse,
     Rumble,
     Fps,
@@ -70,10 +71,11 @@ pub(crate) enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 21] = [
+    const ALL: [Setting; 22] = [
         Setting::TopBrightness,
         Setting::BottomBrightness,
-        Setting::Volume,
+        Setting::Music,
+        Setting::Effects,
         Setting::Mouse,
         Setting::Rumble,
         Setting::Fps,
@@ -98,7 +100,8 @@ impl Setting {
         match self {
             Setting::TopBrightness => "Top brightness",
             Setting::BottomBrightness => "Bottom brightness",
-            Setting::Volume => "Volume",
+            Setting::Music => "Music",
+            Setting::Effects => "Effects",
             Setting::Mouse => "Mouse speed",
             Setting::Rumble => "Rumble",
             Setting::Fps => "Show FPS",
@@ -142,8 +145,8 @@ const CONTROL_ROWS: usize = 9;
 const REBIND_WAIT: f32 = 5.0;
 const NOTE_SHOWN: f32 = 3.0;
 /// The arrows either side of a level bar, as x centres.
-const LESS_X: f32 = 600.0;
-const MORE_X: f32 = 940.0;
+pub(crate) const LESS_X: f32 = 600.0;
+pub(crate) const MORE_X: f32 = 940.0;
 pub(crate) const BACK: [f32; 4] = [362.0, 660.0, 300.0, 76.0];
 /// Stats' button to the run history, right of Back; on History, the button to its next page.
 const HISTORY: [f32; 4] = [702.0, 660.0, 300.0, 76.0];
@@ -574,9 +577,14 @@ impl Game {
             Setting::BottomBrightness if by != 0 => {
                 self.save.brightness[1] = level(self.save.brightness[1], 1)
             }
-            Setting::Volume if by != 0 => {
-                self.save.volume = level(self.save.volume, 0);
-                self.sounds.push(Sfx::Tick(self.save.volume));
+            Setting::Music if by != 0 => {
+                self.save.music = level(self.save.music, 0);
+                self.sounds.push(Sfx::Tick(self.save.music));
+                return false;
+            }
+            Setting::Effects if by != 0 => {
+                self.save.effects = level(self.save.effects, 0);
+                self.sounds.push(Sfx::Tick(self.save.effects));
                 return false;
             }
             Setting::Mouse if by != 0 => self.save.mouse = level(self.save.mouse, 1),
@@ -916,7 +924,7 @@ impl Game {
             wrap_label(c, how, mid, y + 62.0, 28.0, 800.0, 2, WHITE, Align::Center);
             return;
         }
-        if self.title_on_one() {
+        if self.title_on_one() && !self.has_touch() {
             c.hint(
                 "D-pad: walk.   {Y} / {A}: turn.   {B}: turn around.",
                 SCREEN_W / 2.0,
@@ -1001,7 +1009,8 @@ impl Game {
             let (value, lo) = match s {
                 Setting::TopBrightness => (self.save.brightness[0], 1),
                 Setting::BottomBrightness => (self.save.brightness[1], 1),
-                Setting::Volume => (self.save.volume, 0),
+                Setting::Music => (self.save.music, 0),
+                Setting::Effects => (self.save.effects, 0),
                 Setting::Mouse => (self.save.mouse, 1),
                 Setting::Rumble
                 | Setting::Fps

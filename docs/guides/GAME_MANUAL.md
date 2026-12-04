@@ -26,7 +26,7 @@ Your weapons fire on their own. You move, turn, throw grenades and pick upgrades
 | Back to the title | Back, or B after a run | Home, or R after a run |
 | Screenshot | R2 | F12 |
 | Frame-rate overlay | Select | F3 |
-| Volume | V+ and V- | `=` and `-` |
+| Music and effects volume, together | V+ and V- | `=` and `-` |
 | Quit | Hold Home for one second | Cmd+Q, or close the window |
 
 Keys in brackets are the right-hand set: IJKL walks as WASD does, and each key beside WASD has a twin beside IJKL, so you can hold the mouse in either hand. During a run the window keeps the mouse: moving it turns you, and Esc pauses and lets it go. In a browser, click the game once to hand it the mouse. Settings > Mouse speed sets how far a movement turns. In menus, on the level-up cards and in the pause menu, pointing at a row picks it, a click takes it, and the wheel steps through the rows. Once you click, the hints name the mouse buttons.
@@ -287,14 +287,15 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 - **How to play** sums up the controls, hearts and level-ups, grenades, the map and the run home at dawn, in the buttons or touch controls you play with. A new save shows it at the first Start: A or a tap then starts the run, and B goes back to Play's page. Elsewhere A, B, Start or a tap closes it.
 - **Stats** lists the chosen difficulty's records, including the best damage a second over a whole run. It also counts the cards and mod packs that loaded.
 - **History**, from Stats with A or its button, shows the last 10 runs, newest first, five to a page. Each run lists its difficulty, Turned or Home at dawn, its time, level and damage a second, and the powerups it ended with. Left and Right turn the page.
-- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back; on the strip, Slower and Faster become Back and Step. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. A won night's replay marks its [highlights](#night-in-photos) on the strip's bar: Up or Next photo jumps to the next one and Down or Previous photo to the one before, paused on its moment. In photo mode over a replay, L1 with Right or Left, or the bottom screen's buttons, does the same and keeps photo mode open. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
+- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back. Held, Left and Right scrub back and forward, from a tick a frame to 8x speed after a second. On the strip, Slower and Faster become Back and Step, and holding one down scrubs the same way. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. A won night's replay marks its [highlights](#night-in-photos) on the strip's bar: Up or Next photo jumps to the next one and Down or Previous photo to the one before, paused on its moment. In photo mode over a replay, L1 with Right or Left, or the bottom screen's buttons, does the same and keeps photo mode open. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
 - **Credits** names who made the game, its art, its template and its font, then the source and license of the art, font and sounds, then every open-source crate built into the game under its license. Left and Right, L1 and R1, Up and Down, A, or the buttons beside Back turn the page.
 - **Online** hosts or joins a night with players on other devices. See [Online](#online).
 
 | Setting | What it does |
 |---|---|
 | Top brightness, Bottom brightness | Each screen's backlight. RG DS only. |
-| Volume, Rumble | Sound level, and the motor on and off |
+| Music, Effects | Each sound's level, 0 to 10. Music covers the soundtrack, the ambience and the drone; Effects covers everything else. The volume keys step both. |
+| Rumble | The motor on and off |
 | Mouse speed | How far a mouse movement turns you in a run. Shown on a computer, and in a browser with a mouse. |
 | Show FPS | The frame-rate overlay |
 | Frame rate | 60 or 30 frames a second. 30 saves battery; the game runs at the same speed either way. Android only. |
@@ -310,7 +311,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 | Game folder | Android only. See [Where files go](#where-files-go). |
 | Online relay | The relay online play connects through. See [Online](#online). |
 | Share play stats | Only in builds that can send play stats. Sends play time, how runs end, the builds taken and crash reports, with nothing that names you or the device. The game asks once, at first launch; off deletes anything not yet sent. |
-| Reset progress | Clears kills, records and found powerups after a second press. Settings stay. |
+| Reset progress | Clears kills, records and found powerups after a second press. Settings stay. With cloud saves, the reset reaches your other devices on their next launch. |
 
 Settings from the pause menu leave out Enemies, Mod packs, Game folder, Online relay and Reset progress. A list longer than the screen scrolls with Up and Down; the Up and Down buttons beside Back page it by touch.
 
@@ -451,7 +452,7 @@ A photo leaves out the HUD and the guides. It saves the top screen as `screensho
 - **Browser:** pick One screen or Two screens at the start. The top-left button fills the screen, where the browser allows it. Sound starts with your first click or key. The save stays in the browser. Screenshots, brightness and rumble do nothing, and neither do Esc and Home.
 - **Android:** one screen, locked to landscape, with the system bars hidden. A swipe from the edge shows them for a moment. On a dual-screen handheld, the second screen shows the bottom screen and plays as on the RG DS.
 - **muOS:** one screen, no touch. L2 aims grenades. Main menu > Quit, or holding Menu for a second, returns to muOS.
-- **Desktop:** one window that plays as on a phone. Menus show both screens side by side, or stacked in a narrow window. The mouse works the touch controls.
+- **Desktop:** one window that plays as on a phone. The night fills the window, and menus show one screen. The mouse works the touch controls. In Steam's Gaming Mode, as on the Steam Deck, the window fills the screen.
 
 ## Make your own
 

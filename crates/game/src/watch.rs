@@ -2,7 +2,7 @@
 //! pause, speed and whose view to follow. Nothing here touches the save.
 
 use crate::draw::{Align, Canvas, Color};
-use crate::harvest::replay::{Device, Kind, Replay, Viewer};
+use crate::harvest::replay::{Device, Kind, Replay, SCRUB_WORK, Viewer};
 use crate::input::{Buttons, Input};
 use crate::{DIM, HOT, SCREEN_W, Sfx, WHITE, pad};
 
@@ -24,6 +24,11 @@ const LIGHT_H: f32 = 36.0;
 const PHOTO_LIGHT_Y: f32 = 660.0;
 const PHOTO_LIGHT_W: f32 = 300.0;
 const PHOTO_LIGHT_H: f32 = 72.0;
+/// Holding Left or Right while paused: seconds before it scrubs, then ticks a frame from 1 rising to `SCRUB_TOP` over
+/// `SCRUB_RAMP` seconds.
+const SCRUB_DELAY: f32 = 0.3;
+const SCRUB_RAMP: f32 = 1.0;
+const SCRUB_TOP: f32 = 8.0;
 
 /// A replay the platform kept, as read for the list: its file name, its bytes, and a line saying what night it was or
 /// why it can't be watched.
@@ -174,6 +179,14 @@ pub(crate) struct Watching {
     jump: Option<(u64, bool)>,
     /// Photo mode's highlight buttons take taps: there's a bottom screen, apart from the picture.
     photo_taps: bool,
+    scrub: Option<Scrub>,
+}
+
+/// Left (-1) or Right (1) held while paused: how long, and the ticks owed.
+struct Scrub {
+    by: i32,
+    held: f32,
+    owed: f32,
 }
 
 impl Watching {
@@ -191,6 +204,7 @@ impl Watching {
             capture: false,
             jump: None,
             photo_taps: false,
+            scrub: None,
         }
     }
 
@@ -218,7 +232,7 @@ impl Watching {
         };
         let photo = self.viewer.in_photo() || self.jump.is_some_and(|j| j.1);
         self.viewer.close_photo();
-        (self.jump, self.paused, self.owed) = (Some((to, photo)), true, 0.0);
+        (self.jump, self.paused, self.owed, self.scrub) = (Some((to, photo)), true, 0.0, None);
         sounds.push(Sfx::Tick(9));
     }
 
@@ -322,7 +336,7 @@ impl Watching {
             return true;
         }
         if pressed(Buttons::X) || tapped == Some(Control::Photo) {
-            (self.paused, self.owed) = (true, 0.0);
+            (self.paused, self.owed, self.scrub) = (true, 0.0, None);
             self.viewer.open_photo(self.follow, self.device);
             self.viewer.hold();
             sounds.push(Sfx::Tick(6));
@@ -357,6 +371,17 @@ impl Watching {
             self.follow = (self.follow as i32 + turn).rem_euclid(n as i32) as usize;
             sounds.push(Sfx::Tick(self.follow as u8 * 3));
         }
+        if stepping && (slower || faster) {
+            self.scrub = (slower != faster).then(|| Scrub {
+                by: faster as i32 - slower as i32,
+                held: 0.0,
+                owed: 0.0,
+            });
+        } else if !stepping || self.scrubbing(input, top, dt, sounds) {
+            self.scrub = None;
+        } else if self.scrub.is_some() {
+            return true;
+        }
         if stepping && slower {
             if self.viewer.step_back() {
                 self.paused = true;
@@ -368,6 +393,7 @@ impl Watching {
         }
         let once = stepping && (faster || pressed(Buttons::Y));
         if (self.paused && !once) || self.viewer.ended() {
+            self.viewer.fill_behind(SCRUB_WORK);
             self.owed = 0.0;
             self.viewer.hold();
             return true;
@@ -428,6 +454,56 @@ impl Watching {
     #[cfg(test)]
     pub fn drift(&self) -> Option<&crate::harvest::replay::Drift> {
         self.viewer.drift()
+    }
+
+    /// A frame of a held Left or Right, or its Back or Step held down; true once it's let go.
+    fn scrubbing(&mut self, input: &Input, top: f32, dt: f32, sounds: &mut Vec<Sfx>) -> bool {
+        let Some(s) = &mut self.scrub else {
+            return false;
+        };
+        let (key, control) = if s.by < 0 {
+            (Buttons::LEFT, Control::Slower)
+        } else {
+            (Buttons::RIGHT, Control::Faster)
+        };
+        let i = CONTROLS
+            .iter()
+            .position(|&c| c == control)
+            .expect("a control");
+        let held = input.held.contains(key) && !input.held.contains(Buttons::LEFT | Buttons::RIGHT)
+            || input.touch.is_some_and(|p| inside(p, button(i, top)));
+        if !held {
+            return true;
+        }
+        s.held += dt;
+        let ramp = ((s.held - SCRUB_DELAY) / SCRUB_RAMP).clamp(0.0, 1.0);
+        if s.held > SCRUB_DELAY {
+            s.owed += (1.0 + (SCRUB_TOP - 1.0) * ramp) * dt * 60.0;
+        }
+        let n = s.owed as u64;
+        s.owed -= n as f32;
+        if s.by < 0 {
+            if self.viewer.scrub_back(n) < n {
+                s.owed = 0.0;
+            }
+        } else {
+            let mut quiet = Vec::new();
+            for _ in 0..n {
+                if !self.viewer.step(&mut quiet) {
+                    break;
+                }
+                quiet.clear();
+                if self.viewer.drift().is_some() && !self.stopped_at_drift {
+                    self.stopped_at_drift = true;
+                    sounds.push(Sfx::Miss);
+                    self.viewer.hold();
+                    return true;
+                }
+            }
+        }
+        self.owed = 0.0;
+        self.viewer.hold();
+        false
     }
 
     /// Left and Right step a tick instead of setting the speed.

@@ -235,7 +235,10 @@ impl Job {
         let mut sound = o
             .audio
             .then(|| -> std::io::Result<_> {
-                let synth = audio::Offline::new(&self.sounds, RATE as f32, volume());
+                let synth = {
+                    let [music, effects] = volumes();
+                    audio::Offline::new(&self.sounds, RATE as f32, music, effects)
+                };
                 Ok((synth, BufWriter::new(File::create(&pcm_path)?)))
             })
             .transpose()?;
@@ -300,9 +303,10 @@ impl Job {
     }
 }
 
-/// The volume the game starts at.
-fn volume() -> f32 {
-    f32::from(last_harvest_game::Save::default().volume) / f32::from(last_harvest_game::LEVELS)
+/// The music and effects levels the game starts at.
+fn volumes() -> [f32; 2] {
+    let save = last_harvest_game::Save::default();
+    [save.music, save.effects].map(|v| f32::from(v) / f32::from(last_harvest_game::LEVELS))
 }
 
 /// A scratch file beside `out`, named after it.

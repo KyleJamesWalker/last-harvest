@@ -4,11 +4,13 @@ use crate::fmath as fm;
 use std::f32::consts::PI;
 
 use super::players::{self, PlayerLook};
-use super::sandbox::{Bot, Walk};
+use super::replay::Op;
+use super::sandbox::Bot;
+use super::teammate::Teammate;
 use super::weapons::{Dog, Drone, Kit, Swing};
 use super::{Facing, Harvest, sight};
-use crate::Input;
 use crate::sfx::Sfx;
+use crate::{Buttons, Input};
 
 /// A player's place in `Harvest::players`, which owns what they fire, throw and call up.
 pub(super) type PlayerId = usize;
@@ -214,13 +216,12 @@ impl Harvest {
         )
     }
 
-    /// Adds `n` scripted players after the players already in the run, each walking and steering by what its own map
-    /// shows, for trying out several players.
+    /// Adds `n` scripted co-op teammates after the players already in the run, each playing by what its own map shows.
     pub fn with_bots(self, n: usize) -> Self {
         let first = self.players.len();
         let mut h = self.with_players(first + n);
         h.bots = (first..h.players.len())
-            .map(|p| (p, Bot::new(Walk::Avoid, 0.25, 0.0, 12.0)))
+            .map(|p| (p, Brain::mate(p)))
             .collect();
         h
     }
@@ -233,15 +234,38 @@ impl Harvest {
     }
 
     /// The scripted players choose their input for this step.
-    pub(super) fn drive_bots(&mut self, sounds: &mut Vec<Sfx>) {
+    pub(super) fn drive_bots(&mut self, dt: f32, sounds: &mut Vec<Sfx>) {
         let mut bots = std::mem::take(&mut self.bots);
         for (p, bot) in &mut bots {
             if self.players[*p].alive() || self.players[*p].lead.is_some() {
-                let input = bot.step(self, *p, sounds);
+                let input = match bot {
+                    Brain::Walker(b) => b.step(self, *p, sounds),
+                    Brain::Mate(t) => self.mate_input(t, *p, dt, sounds),
+                };
                 self.steer(*p, input);
             }
         }
         self.bots = bots;
+    }
+
+    /// The teammate's buttons for seat `p`; a seat without a view has no quick throw to line up, so its R1 throws.
+    fn mate_input(
+        &mut self,
+        t: &mut Teammate,
+        p: PlayerId,
+        dt: f32,
+        sounds: &mut Vec<Sfx>,
+    ) -> Input {
+        let (mut input, _) = t.step(self, p, dt);
+        if p >= self.views && input.pressed.contains(Buttons::R1) {
+            input.pressed.set(Buttons::R1, false);
+            input.held.set(Buttons::R1, false);
+            let reach = crate::tuning::tuning().quick_near;
+            let pl = &self.players[p];
+            let to = [pl.pos[0] + pl.aim[0] * reach, pl.pos[1] + pl.aim[1] * reach];
+            self.op(Op::Throw { p, to }, sounds);
+        }
+        input
     }
 
     /// An open spot a step from the spawn for player `p`, each player on their own side.
@@ -288,5 +312,26 @@ impl Harvest {
                 super::len(super::sub(a.1.pos, at)).total_cmp(&super::len(super::sub(b.1.pos, at)))
             })
             .map_or(ME, |(i, _)| i)
+    }
+}
+
+/// What steers a scripted seat: a co-op teammate, or the sandbox's solo walker that balance runs and older replays use.
+#[derive(Clone)]
+pub(super) enum Brain {
+    Mate(Box<Teammate>),
+    Walker(Bot),
+}
+
+impl Brain {
+    pub(super) fn mate(p: PlayerId) -> Self {
+        Brain::Mate(Box::new(Teammate::new(p as u64)))
+    }
+
+    /// The same brain from the start of a night.
+    pub(super) fn again(self, p: PlayerId) -> Self {
+        match self {
+            Brain::Mate(_) => Brain::mate(p),
+            Brain::Walker(b) => Brain::Walker(b.again()),
+        }
     }
 }

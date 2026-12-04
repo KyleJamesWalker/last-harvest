@@ -11,9 +11,10 @@ use super::powerups::{Kind, Zone, book};
 use super::sight::Mark;
 use super::weapons::{BOLT_LIFE, Hazard};
 use super::{
-    CHOICE_ROW, CHOICE_TOP, Choice, DropKind, Facing, GOLD, Harvest, LEVEL_KEYS, LevelKey,
-    PAUSE_CHOICES, PAUSE_ROW, PICK_TIME, PROP_FLASH, Phase, RED, TELL_TIME, TURNED, Thrown, WHITE,
-    clock, level_key_shows, map_scale, player_pose, player_worn, view3d, worn_corner,
+    CARD_H, CARD_W, CARD_X, CHOICE_ROW, CHOICE_TOP, Choice, DropKind, Facing, GOLD, Harvest,
+    LEVEL_KEYS, LevelKey, PAUSE_CHOICES, PAUSE_ROW, PICK_TIME, PROP_FLASH, Phase, RED, TELL_TIME,
+    TURNED, Thrown, WHITE, clock, level_key_shows, map_scale, player_pose, player_worn, view3d,
+    worn_corner,
 };
 use crate::art::Stand;
 use crate::art::{self, Art};
@@ -1594,10 +1595,10 @@ impl Harvest {
                 0.0
             };
             let (x, y) = (
-                112.0 + (1.0 - k) * 1000.0 - grow,
+                CARD_X + (1.0 - k) * 1000.0 - grow,
                 top + i as f32 * CHOICE_ROW - grow / 2.0,
             );
-            let (w, h) = (800.0 + grow * 2.0, CHOICE_ROW - 20.0 + grow);
+            let (w, h) = (CARD_W + grow * 2.0, CARD_H + grow);
             let alpha = if on { 1.0 } else { fade };
             let doomed = self.banishing && book().defs[ch.up].kind != Kind::Filler;
             let blessed = self.favoring && book().defs[ch.up].kind != Kind::Filler;

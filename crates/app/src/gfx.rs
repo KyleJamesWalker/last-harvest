@@ -286,6 +286,10 @@ fn window_attrs(el: &ActiveEventLoop, two: bool) -> (WindowAttributes, Option<Wi
             .with_window_icon(icon());
         let attrs = match window_size() {
             Some([w, h]) => attrs.with_inner_size(PhysicalSize::new(w, h)),
+            // Steam's Gaming Mode on the Steam Deck and other SteamOS handhelds; it won't stretch a window to fit.
+            None if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d == "gamescope") => {
+                attrs.with_fullscreen(Some(Fullscreen::Borderless(None)))
+            }
             None => attrs.with_inner_size(LogicalSize::new(1200.0, 600.0)),
         };
         return (attrs, None);

@@ -31,6 +31,7 @@ pub(super) struct Local {
     since_throw: f32,
     touch_map: bool,
     queued_touch: Option<[f32; 2]>,
+    card_press: Option<usize>,
     hp_shown: f32,
     dealt: [f32; 3],
     card_levels: [(u32, u32); 3],
@@ -132,6 +133,7 @@ impl Harvest {
         std::mem::swap(&mut self.since_throw, &mut l.since_throw);
         std::mem::swap(&mut self.touch_map, &mut l.touch_map);
         std::mem::swap(&mut self.queued_touch, &mut l.queued_touch);
+        std::mem::swap(&mut self.card_press, &mut l.card_press);
         std::mem::swap(&mut self.hp_shown, &mut l.hp_shown);
         std::mem::swap(&mut self.dealt, &mut l.dealt);
         std::mem::swap(&mut self.card_levels, &mut l.card_levels);
@@ -346,7 +348,7 @@ impl Harvest {
         self.glory = (self.glory - dt).max(0.0);
         match self.phase {
             Phase::Playing => {
-                self.drive_bots(sounds);
+                self.drive_bots(dt, sounds);
                 for v in 0..views {
                     if self.single {
                         let own = self.inputs[v];
