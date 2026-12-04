@@ -60,6 +60,7 @@ pub(crate) enum Setting {
     Grenades,
     Shake,
     Flashes,
+    Shapes,
     TextSize,
     Controls,
     Enemies,
@@ -71,7 +72,7 @@ pub(crate) enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 22] = [
+    const ALL: [Setting; 23] = [
         Setting::TopBrightness,
         Setting::BottomBrightness,
         Setting::Music,
@@ -86,6 +87,7 @@ impl Setting {
         Setting::Grenades,
         Setting::Shake,
         Setting::Flashes,
+        Setting::Shapes,
         Setting::TextSize,
         Setting::Controls,
         Setting::Enemies,
@@ -112,6 +114,7 @@ impl Setting {
             Setting::Grenades => "Grenades",
             Setting::Shake => "Screen shake",
             Setting::Flashes => "Flashes",
+            Setting::Shapes => "Shapes for colors",
             Setting::TextSize => "Text size",
             Setting::Controls => "Controls",
             Setting::Enemies => "Enemies",
@@ -615,6 +618,7 @@ impl Game {
             }
             Setting::Shake if by != 0 || press => self.save.shake = !self.save.shake,
             Setting::Flashes if by != 0 || press => self.save.flashes = !self.save.flashes,
+            Setting::Shapes if by != 0 || press => self.save.shapes = !self.save.shapes,
             Setting::TextSize if by != 0 || press => {
                 self.save.text = self.save.text.step(if by == 0 { 1 } else { by })
             }
@@ -1017,13 +1021,15 @@ impl Game {
                 | Setting::CornerMap
                 | Setting::Share
                 | Setting::Shake
-                | Setting::Flashes => {
+                | Setting::Flashes
+                | Setting::Shapes => {
                     let v = match s {
                         Setting::Rumble => self.save.rumble,
                         Setting::Fps => self.save.fps,
                         Setting::Share => self.save.metrics == Consent::Yes,
                         Setting::Shake => self.save.shake,
                         Setting::Flashes => self.save.flashes,
+                        Setting::Shapes => self.save.shapes,
                         _ => self.save.corner_map,
                     };
                     c.label(
