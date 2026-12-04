@@ -15,6 +15,15 @@ const RED: Color = [1.0, 0.45, 0.4, 1.0];
 pub(crate) const STRIP_H: f32 = 128.0;
 const BUTTON_W: f32 = 152.0;
 const GAP: f32 = 12.0;
+/// Ticks a highlight jump plays a frame on its way, so a long one doesn't stall the screen.
+const SEEK_BUDGET: u64 = 240;
+/// The strip's previous and next highlight buttons, between its clock and its speed.
+const LIGHT_W: f32 = 150.0;
+const LIGHT_H: f32 = 36.0;
+/// Photo mode's previous and next highlight buttons on the bottom screen, clear of its help.
+const PHOTO_LIGHT_Y: f32 = 660.0;
+const PHOTO_LIGHT_W: f32 = 300.0;
+const PHOTO_LIGHT_H: f32 = 72.0;
 /// Holding Left or Right while paused: seconds before it scrubs, then ticks a frame from 1 rising to `SCRUB_TOP` over
 /// `SCRUB_RAMP` seconds.
 const SCRUB_DELAY: f32 = 0.3;
@@ -129,6 +138,26 @@ fn inside([x, y]: [f32; 2], [rx, ry, w, h]: [f32; 4]) -> bool {
     (rx..rx + w).contains(&x) && (ry..ry + h).contains(&y)
 }
 
+/// The strip's previous (0) or next (1) highlight button.
+fn light_button(i: usize, top: f32) -> [f32; 4] {
+    [
+        SCREEN_W / 2.0 - LIGHT_W - GAP / 2.0 + i as f32 * (LIGHT_W + GAP),
+        top + 22.0,
+        LIGHT_W,
+        LIGHT_H,
+    ]
+}
+
+/// Photo mode's previous (0) or next (1) highlight button, on the bottom screen.
+fn photo_light_button(i: usize) -> [f32; 4] {
+    [
+        SCREEN_W / 2.0 - PHOTO_LIGHT_W - GAP + i as f32 * (PHOTO_LIGHT_W + 2.0 * GAP),
+        PHOTO_LIGHT_Y,
+        PHOTO_LIGHT_W,
+        PHOTO_LIGHT_H,
+    ]
+}
+
 /// A replay on show: how fast it plays, whether it's paused and whose view it follows.
 pub(crate) struct Watching {
     viewer: Viewer,
@@ -146,6 +175,10 @@ pub(crate) struct Watching {
     device: Device,
     /// Photo mode asked for a capture this frame.
     capture: bool,
+    /// A highlight being jumped to, by the ticks played there, and whether photo mode opens on arriving.
+    jump: Option<(u64, bool)>,
+    /// Photo mode's highlight buttons take taps: there's a bottom screen, apart from the picture.
+    photo_taps: bool,
     scrub: Option<Scrub>,
 }
 
@@ -169,8 +202,53 @@ impl Watching {
             warn,
             device: Device::default(),
             capture: false,
+            jump: None,
+            photo_taps: false,
             scrub: None,
         }
+    }
+
+    /// Whether photo mode's highlight buttons on the bottom screen take taps.
+    pub fn set_photo_taps(&mut self, on: bool) {
+        self.photo_taps = on;
+    }
+
+    /// The tick a jump `by` highlights from where the replay stands lands on: the next (1) or the previous (-1).
+    fn highlight_from(&self, by: i32) -> Option<u64> {
+        let now = self.jump.map_or(self.viewer.played().0, |j| j.0);
+        let at = self.viewer.highlights().iter().map(|h| h.tick + 1);
+        if by > 0 {
+            at.filter(|&t| t > now).min()
+        } else {
+            at.filter(|&t| t < now).max()
+        }
+    }
+
+    /// Starts toward the next (1) or previous (-1) highlight, paused, reopening photo mode there if it's open now.
+    fn jump_by(&mut self, by: i32, sounds: &mut Vec<Sfx>) {
+        let Some(to) = self.highlight_from(by) else {
+            sounds.push(Sfx::Miss);
+            return;
+        };
+        let photo = self.viewer.in_photo() || self.jump.is_some_and(|j| j.1);
+        self.viewer.close_photo();
+        (self.jump, self.paused, self.owed, self.scrub) = (Some((to, photo)), true, 0.0, None);
+        sounds.push(Sfx::Tick(9));
+    }
+
+    /// Plays on toward the highlight being jumped to; true while still on the way.
+    fn seeking(&mut self) -> bool {
+        let Some((to, photo)) = self.jump else {
+            return false;
+        };
+        if self.viewer.seek_toward(to, SEEK_BUDGET) {
+            self.jump = None;
+            if photo {
+                self.viewer.open_photo(self.follow, self.device);
+            }
+        }
+        self.viewer.hold();
+        true
     }
 
     /// Lays photo mode's guides out for `device`.
@@ -203,18 +281,59 @@ impl Watching {
         sounds: &mut Vec<Sfx>,
     ) -> bool {
         self.stepped = false;
+        let pressed = |b: Buttons| input.pressed.contains(b);
+        let lights = !self.viewer.highlights().is_empty();
         if self.viewer.in_photo() {
-            self.capture = self.viewer.photo(input, dt, self.device, sounds).capture;
+            let tapped = tap
+                .filter(|_| lights && self.photo_taps)
+                .and_then(|p| (0..2).find(|&i| inside(p, photo_light_button(i))));
+            let lifting = input.held.contains(Buttons::L1);
+            let by = match tapped {
+                Some(i) => 2 * i as i32 - 1,
+                None if lights && lifting => {
+                    pressed(Buttons::RIGHT) as i32 - pressed(Buttons::LEFT) as i32
+                }
+                None => 0,
+            };
+            if by != 0 {
+                self.jump_by(by, sounds);
+                self.seeking();
+                return true;
+            }
+            let input = if tapped.is_some()
+                || (lights && self.photo_taps && tap.is_some_and(|p| p[1] >= PHOTO_LIGHT_Y))
+            {
+                Input {
+                    touch_started: false,
+                    ..*input
+                }
+            } else {
+                *input
+            };
+            self.capture = self.viewer.photo(&input, dt, self.device, sounds).capture;
             self.viewer.hold();
             return true;
         }
         let tapped = tap
             .and_then(|p| (0..CONTROLS.len()).find(|&i| inside(p, button(i, top))))
             .map(|i| CONTROLS[i]);
-        let pressed = |b: Buttons| input.pressed.contains(b);
         if pressed(Buttons::B) || tapped == Some(Control::Leave) {
             sounds.push(Sfx::Tick(0));
             return false;
+        }
+        let light = tap
+            .filter(|_| lights)
+            .and_then(|p| (0..2).find(|&i| inside(p, light_button(i, top))));
+        let by = match light {
+            Some(i) => 2 * i as i32 - 1,
+            None if lights => pressed(Buttons::UP) as i32 - pressed(Buttons::DOWN) as i32,
+            None => 0,
+        };
+        if by != 0 {
+            self.jump_by(by, sounds);
+        }
+        if self.seeking() {
+            return true;
         }
         if pressed(Buttons::X) || tapped == Some(Control::Photo) {
             (self.paused, self.owed, self.scrub) = (true, 0.0, None);
@@ -459,6 +578,10 @@ impl Watching {
         let [bx, bw] = [24.0, SCREEN_W - 48.0];
         c.rect(bx, top + 10.0, bw, 8.0, [1.0, 1.0, 1.0, 0.2]);
         c.rect(bx, top + 10.0, bw * ticks as f32 / total as f32, 8.0, HOT);
+        for h in self.viewer.highlights() {
+            let x = bx + bw * (h.tick + 1) as f32 / total as f32;
+            c.rect(x - 3.0, top + 2.0, 6.0, 6.0, WHITE);
+        }
         if let Some(d) = self.viewer.drift() {
             c.rect(
                 bx + bw * d.tick as f32 / total as f32 - 2.0,
@@ -468,7 +591,9 @@ impl Watching {
                 RED,
             );
         }
-        let state = if self.viewer.ended() {
+        let state = if self.jump.is_some() {
+            "Seeking"
+        } else if self.viewer.ended() {
             "Ended"
         } else if self.paused {
             "Paused"
@@ -545,6 +670,31 @@ impl Watching {
                 Align::Center,
             );
         }
+        if !self.viewer.highlights().is_empty() {
+            for (i, (key, name)) in [("Down", "Previous"), ("Up", "Next")]
+                .into_iter()
+                .enumerate()
+            {
+                let [x, y, w, h] = light_button(i, top);
+                let off = self.highlight_from(2 * i as i32 - 1).is_none();
+                c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.12 }]);
+                let label = if hints {
+                    format!("{key}: {name} photo")
+                } else {
+                    format!("{name} photo")
+                };
+                crate::menu::fit_label(
+                    c,
+                    &label,
+                    x + w / 2.0,
+                    y + 6.0,
+                    22.0,
+                    w - 10.0,
+                    if off { DIM } else { WHITE },
+                    Align::Center,
+                );
+            }
+        }
         if hints && self.paused && !self.viewer.ended() {
             c.label(
                 pad::hint("{Y}: step a tick"),
@@ -553,6 +703,47 @@ impl Watching {
                 20.0,
                 DIM,
                 Align::Right,
+            );
+        }
+    }
+}
+
+impl Watching {
+    /// Photo mode's highlight keys over a replay, on the bottom screen or, with one screen, along the picture's top.
+    pub fn draw_photo_lights(&self, f: &mut crate::Frame, one_screen: bool, hints: bool) {
+        if self.viewer.highlights().is_empty() || !self.viewer.in_photo() {
+            return;
+        }
+        let names = ["Previous photo", "Next photo"];
+        if one_screen {
+            let c = &mut f.top;
+            c.anchor([0.5, 0.0]);
+            c.rect(0.0, 0.0, SCREEN_W, 48.0, [0.0, 0.0, 0.0, 0.55]);
+            let text = pad::hint("{L1} + Left / Right: previous / next highlight");
+            c.label(text, SCREEN_W / 2.0, 10.0, 26.0, WHITE, Align::Center);
+            return;
+        }
+        let c = &mut f.bottom;
+        c.anchor([0.5, 1.0]);
+        for (i, name) in names.into_iter().enumerate() {
+            let [x, y, w, h] = photo_light_button(i);
+            let off = self.highlight_from(2 * i as i32 - 1).is_none();
+            c.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.6]);
+            c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.14 }]);
+            let label = if hints {
+                pad::hint(&format!("{{L1}} + {}: {name}", ["Left", "Right"][i]))
+            } else {
+                name.to_string()
+            };
+            crate::menu::fit_label(
+                c,
+                &label,
+                x + w / 2.0,
+                y + h / 2.0 - 14.0,
+                28.0,
+                w - 16.0,
+                if off { DIM } else { WHITE },
+                Align::Center,
             );
         }
     }
@@ -567,6 +758,95 @@ fn clock(secs: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harvest::Highlight;
+    use crate::harvest::replay::write_highlights;
+    use crate::harvest::sandbox::{Plan, night, parse_build};
+
+    /// A short recorded night with highlights at `ticks`.
+    fn with_highlights(ticks: &[u64]) -> Replay {
+        let n = night(&Plan {
+            record: Some(vec![("game".into(), "test".into())]),
+            until: Some(50.0),
+            ..Plan::new(parse_build("pistol:2").unwrap())
+        });
+        let mut raw = n.replay.unwrap();
+        let lights: Vec<Highlight> = ticks
+            .iter()
+            .map(|&tick| Highlight {
+                tick,
+                ..Highlight::default()
+            })
+            .collect();
+        write_highlights(&mut raw, &lights);
+        Replay::read(&raw).unwrap()
+    }
+
+    /// The checksum of the night after `ticks` ticks of a straight replay.
+    fn straight(r: &Replay, ticks: u64) -> u64 {
+        let mut v = Viewer::new(r.clone());
+        let mut quiet = Vec::new();
+        while v.played().0 < ticks && v.step(&mut quiet) {
+            quiet.clear();
+        }
+        v.checksum()
+    }
+
+    /// Presses `held` and `pressed` for a frame, then waits out any jump.
+    fn press(w: &mut Watching, held: Buttons, pressed: Buttons) {
+        let input = Input {
+            held: held | pressed,
+            pressed,
+            ..Input::default()
+        };
+        let mut sounds = Vec::new();
+        w.update(&input, None, 0.0, 1.0 / 60.0, &mut sounds);
+        let idle = Input {
+            held,
+            ..Input::default()
+        };
+        for _ in 0..1000 {
+            if w.jump.is_none() {
+                return;
+            }
+            w.update(&idle, None, 0.0, 1.0 / 60.0, &mut sounds);
+        }
+        panic!("the jump never landed");
+    }
+
+    #[test]
+    fn up_and_down_jump_between_highlights_and_photo_mode_goes_along() {
+        let r = with_highlights(&[100, 1300, 2500]);
+        let want = |t| straight(&r, t);
+        let mut w = Watching::new(r.clone(), None);
+        press(&mut w, Buttons::NONE, Buttons::UP);
+        assert_eq!(
+            w.at().0,
+            101,
+            "the first highlight shows once its tick has played"
+        );
+        assert_eq!(w.at().1, want(101));
+        assert!(w.paused(), "a jump pauses there");
+        press(&mut w, Buttons::NONE, Buttons::UP);
+        assert_eq!((w.at().0, w.at().1), (1301, want(1301)));
+        press(&mut w, Buttons::NONE, Buttons::DOWN);
+        assert_eq!(
+            (w.at().0, w.at().1),
+            (101, want(101)),
+            "back from a saved point"
+        );
+        press(&mut w, Buttons::NONE, Buttons::DOWN);
+        assert_eq!(w.at().0, 101, "nothing before the first");
+
+        press(&mut w, Buttons::NONE, Buttons::X);
+        assert!(w.in_photo());
+        press(&mut w, Buttons::L1, Buttons::RIGHT);
+        assert!(w.in_photo(), "photo mode opens again where it lands");
+        press(&mut w, Buttons::L1, Buttons::RIGHT);
+        assert_eq!(w.at().0, 2501);
+        press(&mut w, Buttons::NONE, Buttons::B);
+        assert!(!w.in_photo());
+        assert_eq!(w.at().1, want(2501), "photo mode left the night as it was");
+    }
 
     #[test]
     fn a_replay_name_reads_as_its_time() {

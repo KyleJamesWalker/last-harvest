@@ -242,3 +242,15 @@ mini_reach 96   # how far it shows from the player to its left and right edges
 
 [photo]
 walk 64         # how fast photo mode's camera walks, in pixels a second
+highlights 5    # a won night's busiest moments the dawn screen shows as photos; 0 for none
+spacing 45      # seconds at least between two of them, so they spread across the night
+moment 2        # seconds a moment's kills and damage add up over
+kill 1          # a moment's points for each kill
+damage 0.02     # and for each point of damage dealt
+blast 2         # and for each kill of one blast that kills at least blast_min
+blast_min 5     # the kills one blast needs to earn blast's points
+burst 10        # a moment's points for a scarecrow bursting
+heavy 8         # and for each big zombie, boss or horde leader killed
+close 15        # and for a player dropping to close_hp of their most HP or less
+close_hp 0.2    # what counts as a close call, as a share of a player's most HP
+least 12        # the fewest points a moment needs to be a photo

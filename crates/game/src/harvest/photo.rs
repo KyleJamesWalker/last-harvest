@@ -501,6 +501,7 @@ impl Harvest {
         if let Some(p) = &mut self.photo {
             p.guides = !p.guides;
         }
+        self.toggle_reel_caption();
     }
 
     /// Whether R1 or a tap takes a capture the app saves; else it hides the guides.

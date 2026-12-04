@@ -8201,6 +8201,52 @@ mod tests {
     }
 
     #[test]
+    fn the_photo_data_page_sets_the_night_in_photos_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding {
+                "highlights-mod"
+            } else {
+                "highlights"
+            });
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            e.switch_to("DATA_TUNING_PHOTO".into());
+            let entries = e
+                .data
+                .as_ref()
+                .map(|d| d.table.entries(&d.section))
+                .unwrap_or_default();
+            let keys: Vec<&str> = entries.iter().map(|x| x.key.as_str()).collect();
+            assert_eq!(
+                keys,
+                [
+                    "walk",
+                    "highlights",
+                    "spacing",
+                    "moment",
+                    "kill",
+                    "damage",
+                    "blast",
+                    "blast_min",
+                    "burst",
+                    "heavy",
+                    "close",
+                    "close_hp",
+                    "least"
+                ],
+                "modding {modding}"
+            );
+            assert!(
+                entries.iter().all(|x| !x.comment.is_empty()),
+                "each has help, modding {modding}"
+            );
+        }
+    }
+
+    #[test]
     fn the_camp_data_page_lists_the_camping_numbers_in_both_editors() {
         for modding in [false, true] {
             let dir = tmp().join(if modding { "camp-mod" } else { "camp" });

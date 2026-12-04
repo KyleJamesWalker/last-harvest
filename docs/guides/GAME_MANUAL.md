@@ -126,6 +126,22 @@ When you fall or get home, the top screen sums up the run. It shows on one scree
 
 - **Damage:** each weapon you held, most damage first, with its damage and its damage a second over the time you held it. Grenades and barrels share a row. The last row is the whole run.
 - **Build:** the weapons you ended with over your passives, each with its level. A powerup at its top level shows in gold.
+- **Night in photos:** after a win, photos of the night's busiest moments cycle behind the summary. See [Night in photos](#night-in-photos).
+
+### Night in photos
+
+The game scores the night as you play it: kills and damage over a couple of seconds, many kills from one blast, a scarecrow bursting, big zombies, bosses and horde leaders going down, and dropping to a fifth of your HP or less. A won night keeps its busiest moments, up to five, at least 45 seconds apart, and pictures each as photo mode first frames it, with no HUD. A lost night keeps none.
+
+On the end screen after a win, the photos fill the top screen behind the summary, each for 7 seconds with a slow push-in and a dip through dark to the next. The summary stays readable over a dark backing. A small caption along the top names the photo, such as "31 down in one blast", with its time in the night.
+
+| Action | Pad | Keyboard | Touch |
+|---|---|---|---|
+| Previous or next photo | Left or Right | Left or Right arrow | Previous photo or Next photo on the bottom screen; on one screen, tap the picture's left or right third |
+| Save the photo | X or R1 | F or Space | Save photo on the bottom screen; on one screen, tap the picture's middle |
+
+Turning or saving holds the photo for 10 seconds before the cycle goes on. A and B still start the next night or go to the menu. A saved photo goes to `screenshots/` as photo mode's do, without the summary or caption. In a browser and on muOS, saving hides the summary and caption for your device's own screenshot instead, and saving again brings them back. The night's replay keeps its highlights, so watching it can jump between them.
+
+The number of photos, their spacing and how each kind of moment scores are in `tuning.txt`'s `[photo]`, on the Data pages of both editors.
 
 ### Difficulties
 
@@ -271,7 +287,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 - **How to play** sums up the controls, hearts and level-ups, grenades, the map and the run home at dawn, in the buttons or touch controls you play with. A new save shows it at the first Start: A or a tap then starts the run, and B goes back to Play's page. Elsewhere A, B, Start or a tap closes it.
 - **Stats** lists the chosen difficulty's records, including the best damage a second over a whole run. It also counts the cards and mod packs that loaded.
 - **History**, from Stats with A or its button, shows the last 10 runs, newest first, five to a page. Each run lists its difficulty, Turned or Home at dawn, its time, level and damage a second, and the powerups it ended with. Left and Right turn the page.
-- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back. Held, Left and Right scrub back and forward, from a tick a frame to 8x speed after a second. On the strip, Slower and Faster become Back and Step, and holding one down scrubs the same way. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
+- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back. Held, Left and Right scrub back and forward, from a tick a frame to 8x speed after a second. On the strip, Slower and Faster become Back and Step, and holding one down scrubs the same way. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. A won night's replay marks its [highlights](#night-in-photos) on the strip's bar: Up or Next photo jumps to the next one and Down or Previous photo to the one before, paused on its moment. In photo mode over a replay, L1 with Right or Left, or the bottom screen's buttons, does the same and keeps photo mode open. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
 - **Credits** names who made the game, its art, its template and its font, then the source and license of the art, font and sounds, then every open-source crate built into the game under its license. Left and Right, L1 and R1, Up and Down, A, or the buttons beside Back turn the page.
 - **Online** hosts or joins a night with players on other devices. See [Online](#online).
 

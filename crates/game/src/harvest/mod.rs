@@ -8,6 +8,7 @@ mod draw;
 mod effects;
 pub use effects::{SPRITES as SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
 mod enemies;
+mod highlights;
 mod juice;
 mod leader;
 mod local;
@@ -30,6 +31,10 @@ mod sight;
 mod tally;
 pub mod teammate;
 pub(crate) use draw::powerup_icons;
+pub use highlights::Highlight;
+use highlights::Reel;
+#[cfg(test)]
+pub(crate) use highlights::last_stand;
 #[cfg(test)]
 pub use powerups::powerup_icon;
 pub use weapons::{SwingShow, swing_shown};
@@ -1267,6 +1272,9 @@ pub struct Harvest {
     /// Inside `update`, where a scripted player's throw is the tick's own and not recorded apart.
     updating: bool,
     picking: ([Choice; 3], f32),
+    lights: highlights::Lights,
+    /// The dawn screen's photos of the night's highlights are open, on this one.
+    reel: Option<Reel>,
 }
 
 /// Weapons and passives unlocked so far, out of all of them, and how many are waiting to be found.
@@ -1569,6 +1577,8 @@ impl Harvest {
             setup: None,
             tape: None,
             updating: false,
+            lights: Default::default(),
+            reel: None,
             picking: (
                 [Choice {
                     up: 0,
@@ -1972,9 +1982,14 @@ impl Harvest {
     pub fn update(&mut self, input: &Input, dt: f32, sounds: &mut Vec<Sfx>) -> Flow {
         self.difficulty.play();
         self.tape_before(input, dt);
+        let tick = self.lights.begin();
         self.updating = true;
         let flow = self.update_tick(input, dt, sounds);
         self.updating = false;
+        // A restart mid-tick leaves a new night whose first tick is the next.
+        if self.lights.begun() == tick + 1 {
+            self.score_tick(tick, flow.ended.as_ref().map(|r| r.won));
+        }
         self.tape_after(flow.ended.is_some());
         flow
     }
@@ -2057,9 +2072,11 @@ impl Harvest {
                 }
                 self.fx.retain(|f| !f.done());
                 let ready = if won { 1.0 } else { TURNED + 0.6 };
-                if t > ready && input.pressed.any(Buttons::A | Buttons::START) {
+                let reeling = self.reel_input(input, dt, sounds, &mut flow);
+                let ready = t > ready && !reeling;
+                if ready && input.pressed.any(Buttons::A | Buttons::START) {
                     self.restart(sounds);
-                } else if t > ready && input.pressed.contains(Buttons::B) {
+                } else if ready && input.pressed.contains(Buttons::B) {
                     flow.quit = true;
                 }
             }
@@ -4304,10 +4321,11 @@ impl Harvest {
             damage * m.blast * m.damage,
             t.crit + m.crit,
         );
-        let mut hits = (0, false);
+        let (mut hits, mut downed) = ((0, false), 0);
         for z in &mut self.zombies {
             let d = sub(z.pos, c);
             if len(d) < radius {
+                let standing = z.hp > 0.0 && !z.barren;
                 hits.1 |= strike(
                     z,
                     &mut self.juice,
@@ -4317,6 +4335,7 @@ impl Harvest {
                     crit,
                 );
                 hits.0 += 1;
+                downed += (standing && z.hp <= 0.0) as u32;
                 if z.soak > 0.0 && t.soak_blast > 0.0 {
                     weapons::ignite(
                         z,
@@ -4329,6 +4348,7 @@ impl Harvest {
                 z.fling = 60.0 + 150.0 * (1.0 - len(d) / radius);
             }
         }
+        self.lights.blast(downed);
         for r in &mut self.barrels {
             if len(sub(r.center(), c)) < radius {
                 if r.hp > 0.0 {
@@ -4609,6 +4629,9 @@ impl Harvest {
                 self.waves = Some((crate::tuning::tuning().harvester_again, 2));
             }
             self.kills += 1;
+            if z.boss || z.leader || z.kind.stats().heavy {
+                self.lights.heavy();
+            }
             self.kill_bump = 0.0;
             flow.buzz(self.nearest_player(z.pos), Rumble::Tick);
             died = Some(match died {

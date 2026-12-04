@@ -438,7 +438,7 @@ impl Game {
             return None;
         }
         self.shot_flash = SHOT_FLASH;
-        Some(if self.in_photo() {
+        Some(if self.picturing() {
             Capture::Photo
         } else {
             Capture::Screens
@@ -468,9 +468,14 @@ impl Game {
         }
     }
 
+    /// Photo mode or the dawn screen's photos are on show, where a capture is the picture alone.
+    fn picturing(&self) -> bool {
+        self.in_photo() || matches!(&self.state, State::Harvest(h) if h.in_reel())
+    }
+
     /// This frame is a photo mode capture, drawn with no guides or overlays.
     fn clean(&self) -> bool {
-        self.shot && self.captures && self.in_photo()
+        self.shot && self.captures && self.picturing()
     }
 
     pub fn load(&mut self, save: Save) {
@@ -1123,7 +1128,7 @@ impl Game {
         if input.pressed.contains(shot_key)
             && self.captures
             && !matches!(self.state, State::Hardware(_))
-            && !self.in_photo()
+            && !self.picturing()
             && !rebinding
         {
             self.shot = true;
@@ -1183,6 +1188,7 @@ impl Game {
                 h.set_touch_keys(self.phone.is_some() && self.has_touch() && !self.touchpad.hidden);
                 h.set_saves_photos(self.captures);
                 h.set_taps(self.phone.is_none() || self.touch_screen());
+                h.set_takes_highlights(true);
                 let controls = self.save.controls;
                 let others: Vec<Input> = self
                     .others
@@ -1265,6 +1271,9 @@ impl Game {
                     saves_photos: self.captures,
                     taps: self.phone.is_none() || self.touch_screen(),
                 });
+                w.set_photo_taps(
+                    !self.one_screen() && (self.phone.is_none() || self.touch_screen()),
+                );
                 let going = w.update(
                     input,
                     input.touch.filter(|_| input.touch_started),
@@ -1406,7 +1415,12 @@ impl Game {
             }
             State::Gallery(g) => g.draw(&mut f),
             State::Icon(i) => i.draw(&mut f),
-            State::Watch(w) if w.in_photo() => {}
+            State::Watch(w) if w.in_photo() => {
+                if !self.clean() {
+                    let hints = !self.is_phone() || !self.has_touch() || self.touchpad.hidden;
+                    w.draw_photo_lights(&mut f, self.one_screen(), hints);
+                }
+            }
             State::Watch(w) => {
                 let hints = !self.is_phone() || !self.has_touch() || self.touchpad.hidden;
                 w.draw_banner(&mut f.top);
@@ -5008,6 +5022,48 @@ mod tests {
         );
         tap(&mut game, middle(photo.key(Buttons::B).unwrap()));
         assert!(!game.in_photo(), "Back leaves");
+    }
+
+    /// A game on a night just won, its photos behind the dawn screen.
+    fn on_the_night_in_photos(captures: bool) -> Game {
+        let mut game = Game::new(1);
+        game.set_captures(captures);
+        let (h, ..) = harvest::last_stand(true);
+        game.state = State::Harvest(Box::new(h));
+        press(&mut game, Buttons::NONE);
+        assert!(matches!(&game.state, State::Harvest(h) if h.in_reel()));
+        game
+    }
+
+    #[test]
+    fn a_dawn_photo_saves_as_a_photo_without_its_caption() {
+        let mut game = on_the_night_in_photos(true);
+        assert!(!game.draw().top.shapes.is_empty(), "the caption shows");
+        press(&mut game, Buttons::X);
+        let frame = game.draw();
+        assert!(
+            frame.top.cards.is_some() && frame.top.shapes.is_empty(),
+            "the capture is the photo alone"
+        );
+        assert_eq!(game.take_screenshot(), Some(Capture::Photo));
+        for _ in 0..90 {
+            press(&mut game, Buttons::NONE);
+        }
+        press(&mut game, Buttons::START);
+        assert!(
+            matches!(&game.state, State::Harvest(h) if !h.in_reel() && h.night_t() < 1.0),
+            "Start still starts the next night"
+        );
+    }
+
+    #[test]
+    fn without_saving_a_dawn_photo_x_hides_its_caption() {
+        let mut game = on_the_night_in_photos(false);
+        press(&mut game, Buttons::X);
+        assert_eq!(game.take_screenshot(), None);
+        assert!(game.draw().top.shapes.is_empty());
+        press(&mut game, Buttons::X);
+        assert!(!game.draw().top.shapes.is_empty());
     }
 
     #[test]

@@ -23,11 +23,17 @@ use crate::{Align, Buttons, Canvas, Color, Frame, SCREEN_H, SCREEN_W, pad};
 impl Harvest {
     /// The run's screens; in photo mode, a `clean` frame is the capture, with no guides.
     pub fn draw(&self, f: &mut Frame, clean: bool) {
+        if let Some(photo) = self.dawn_photo(true).filter(|_| clean || self.reel_bare()) {
+            f.top = photo;
+            f.bottom.clear = [0.0, 0.0, 0.0, 1.0];
+            return;
+        }
         if self.photo.is_some() && !self.photo_by_other() {
             self.photo_frame(f, clean);
         } else {
             self.draw_screens(f);
             self.draw_range(&mut f.top, &mut f.bottom);
+            self.reel_keys(f);
         }
         if self.single {
             self.single_frame(f);
@@ -39,9 +45,22 @@ impl Harvest {
         let scene = view3d::scene(self);
         let view_proj = scene.view_proj;
         f.top.clear = [scene.fog[0], scene.fog[1], scene.fog[2], 1.0];
-        self.popups(&mut f.top, &scene);
-        self.motes(&mut f.top, &scene);
-        f.top.cards = Some(scene);
+        if let Some(mut photo) = self.dawn_photo(false) {
+            f.top.clear = photo.clear;
+            f.top.cards = photo.cards.take();
+            f.top.anchor([-1.0, -1.0]);
+            f.top.rect(
+                0.0,
+                0.0,
+                SCREEN_W,
+                SCREEN_H,
+                [0.0, 0.0, 0.0, self.dawn_dip()],
+            );
+        } else {
+            self.popups(&mut f.top, &scene);
+            self.motes(&mut f.top, &scene);
+            f.top.cards = Some(scene);
+        }
         f.top.anchor([-1.0, -1.0]);
         self.vignette(&mut f.top);
         self.hud(&mut f.top);
@@ -960,6 +979,8 @@ impl Harvest {
                 }
                 let k = (t / 0.6).min(1.0);
                 c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.0, 0.0, 0.0, 0.6 * k]);
+                self.reel_caption(c, k);
+                c.anchor([0.5, 0.5]);
                 let (title, color) = if *won {
                     ("SAFE AT HOME", GOLD)
                 } else {
@@ -1001,11 +1022,14 @@ impl Harvest {
                 } else {
                     (line_y + 80.0, 32.0)
                 };
-                c.label(
-                    pad::hint("{A}: try another farm      {B}: menu"),
+                let keys = "{A}: try another farm      {B}: menu";
+                crate::menu::fit_label(
+                    c,
+                    &pad::hint(keys),
                     SCREEN_W / 2.0,
                     keys_y,
                     keys_size,
+                    SCREEN_W - 48.0,
                     [1.0, 1.0, 1.0, 0.7 * a],
                     Align::Center,
                 );
