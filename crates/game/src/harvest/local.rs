@@ -379,7 +379,8 @@ impl Harvest {
                     pressed,
                     ..self.inputs[ME]
                 };
-                let ready = t > ready && !self.reel_input(&all, sounds, &mut flow);
+                let reeling = self.reel_input(&all, dt, sounds, &mut flow);
+                let ready = t > ready && !reeling;
                 if ready
                     && self.net.role != super::online::Role::Off
                     && pressed.any(crate::Buttons::A | crate::Buttons::START | crate::Buttons::B)

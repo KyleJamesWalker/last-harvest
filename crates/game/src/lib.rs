@@ -4654,16 +4654,13 @@ mod tests {
         assert!(!game.in_photo(), "Back leaves");
     }
 
-    /// A game on a night just won, its dawn screen's photos open.
+    /// A game on a night just won, its photos behind the dawn screen.
     fn on_the_night_in_photos(captures: bool) -> Game {
         let mut game = Game::new(1);
         game.set_captures(captures);
         let (h, ..) = harvest::last_stand(true);
         game.state = State::Harvest(Box::new(h));
-        for _ in 0..90 {
-            press(&mut game, Buttons::NONE);
-        }
-        press(&mut game, Buttons::Y);
+        press(&mut game, Buttons::NONE);
         assert!(matches!(&game.state, State::Harvest(h) if h.in_reel()));
         game
     }
@@ -4679,11 +4676,13 @@ mod tests {
             "the capture is the photo alone"
         );
         assert_eq!(game.take_screenshot(), Some(Capture::Photo));
-        press(&mut game, Buttons::B);
+        for _ in 0..90 {
+            press(&mut game, Buttons::NONE);
+        }
         press(&mut game, Buttons::START);
         assert!(
             matches!(&game.state, State::Harvest(h) if !h.in_reel() && h.night_t() < 1.0),
-            "Start still starts the next night once the photos are closed"
+            "Start still starts the next night"
         );
     }
 

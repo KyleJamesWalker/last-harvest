@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use super::{Flow, GOLD, Harvest, Phase, WHITE, clock, online};
-use crate::{Align, Buttons, Canvas, Frame, Input, SCREEN_H, SCREEN_W, Sfx, pad};
+use crate::{Align, Buttons, Canvas, Frame, Input, SCREEN_W, Sfx, pad};
 
 /// Ticks a second, as replays count them.
 const HZ: f32 = 60.0;
@@ -381,28 +381,37 @@ impl Harvest {
     }
 }
 
-/// The dawn screen's photos: the one on show, and whether its caption is hidden for the device's own screenshot.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Seconds each dawn photo shows, the dip through dark between two, and how long working them holds one.
+const SHOW: f32 = 7.0;
+const DIP: f32 = 0.8;
+const HOLD: f32 = 10.0;
+/// How far a photo's slow push-in zooms over its time, and how far it drifts, in half screens.
+const ZOOM: f32 = 0.08;
+const DRIFT: f32 = 0.05;
+
+/// The won night's photos cycling behind the dawn screen: the one up, how long it has been, how long the player
+/// holds it, and whether the words over it are hidden for the device's own screenshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Reel {
     at: usize,
+    t: f32,
+    held: f32,
     bare: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Key {
-    Back,
     Prev,
     Save,
     Next,
 }
 
-const KEYS: [Key; 4] = [Key::Back, Key::Prev, Key::Save, Key::Next];
-/// The bottom screen's buttons, and the dawn screen's one that opens the photos.
-const KEY_W: f32 = 220.0;
+const KEYS: [Key; 3] = [Key::Prev, Key::Save, Key::Next];
+/// The bottom screen's buttons.
+const KEY_W: f32 = 260.0;
 const KEY_GAP: f32 = 16.0;
-const KEY_Y: f32 = 650.0;
-const KEY_H: f32 = 80.0;
-const OPEN: [f32; 4] = [SCREEN_W / 2.0 - 200.0, 640.0, 400.0, 88.0];
+const KEY_Y: f32 = 672.0;
+const KEY_H: f32 = 72.0;
 
 fn key_rect(i: usize) -> [f32; 4] {
     let x0 = (SCREEN_W - (KEYS.len() as f32 * (KEY_W + KEY_GAP) - KEY_GAP)) / 2.0;
@@ -411,11 +420,6 @@ fn key_rect(i: usize) -> [f32; 4] {
 
 fn inside([x, y]: [f32; 2], [rx, ry, w, h]: [f32; 4]) -> bool {
     (rx..rx + w).contains(&x) && (ry..ry + h).contains(&y)
-}
-
-/// Where the list of captions starts on the bottom screen, and each row's height for `n` of them.
-fn rows(n: usize) -> (f32, f32) {
-    (110.0, (500.0 / n.max(1) as f32).min(56.0))
 }
 
 impl Harvest {
@@ -428,243 +432,194 @@ impl Harvest {
             .collect()
     }
 
-    /// The night was won, its summary is up and there are photos to show.
-    pub(super) fn reel_ready(&self) -> bool {
-        matches!(self.phase, Phase::Over { t, won: true } if t > 1.0)
+    /// The night was won and there are photos to show behind its summary.
+    fn reel_ready(&self) -> bool {
+        matches!(self.phase, Phase::Over { won: true, .. })
             && self.net.role == online::Role::Off
             && self.lights.picks().iter().any(|p| p.photo.is_some())
     }
 
+    /// The dawn screen's photos are up behind it.
     pub fn in_reel(&self) -> bool {
         self.reel.is_some()
     }
 
-    /// The dawn screen's photos: Y or the bottom screen's button opens them; Left and Right go through them, X or R1
-    /// saves the one on show, and B or Y goes back. True when the input went to them.
+    /// The dawn screen's photos cycle on their own; Left and Right turn them and X or R1 saves the one up, each
+    /// holding it a while. On one screen a tap's side turns them and its middle saves; on two, the bottom screen's
+    /// buttons do. True when the input went to them.
     pub(super) fn reel_input(
         &mut self,
         input: &Input,
+        dt: f32,
         sounds: &mut Vec<Sfx>,
         flow: &mut Flow,
     ) -> bool {
-        let pressed = |b: Buttons| input.pressed.contains(b);
-        let any = input.touch.filter(|_| input.touch_started && self.taps);
-        // On one screen a tap lands on the picture: anywhere opens the photos, then its sides turn them.
-        let (tap, side) = if self.single {
-            (None, any.map(|t| (t[0] * 3.0 / SCREEN_W) as i32 - 1))
-        } else {
-            (any, None)
-        };
-        let Some(mut reel) = self.reel else {
-            if self.reel_ready()
-                && (pressed(Buttons::Y) || side.is_some() || tap.is_some_and(|t| inside(t, OPEN)))
-            {
-                self.reel = Some(Reel::default());
-                sounds.push(Sfx::Tick(6));
-                return true;
-            }
+        if !self.reel_ready() {
+            self.reel = None;
             return false;
-        };
+        }
         let n = self.reel_photos().len();
-        if n == 0 {
-            self.reel = None;
-            return false;
-        }
-        let (top, row) = rows(n);
-        let tapped = tap.and_then(|t| {
-            (0..KEYS.len())
-                .find(|&i| inside(t, key_rect(i)))
-                .map(|i| KEYS[i])
-        });
-        let row_tapped = tap
-            .filter(|t| t[1] >= top && t[1] < top + row * n as f32)
-            .map(|t| ((t[1] - top) / row) as usize);
-        if pressed(Buttons::B) || pressed(Buttons::Y) || tapped == Some(Key::Back) {
-            self.reel = None;
-            sounds.push(Sfx::Tick(0));
-            return true;
-        }
-        let step = (pressed(Buttons::RIGHT)
-            || pressed(Buttons::DOWN)
-            || tapped == Some(Key::Next)
-            || side.is_some_and(|s| s > 0)) as i32
-            - (pressed(Buttons::LEFT)
-                || pressed(Buttons::UP)
-                || tapped == Some(Key::Prev)
-                || side.is_some_and(|s| s < 0)) as i32;
-        let at = match row_tapped {
-            Some(r) => r.min(n - 1),
-            None => (reel.at as i32 + step).rem_euclid(n as i32) as usize,
+        let mut r = self.reel.unwrap_or_default();
+        let pressed = |b: Buttons| input.pressed.contains(b);
+        let tap = input.touch.filter(|_| input.touch_started && self.taps);
+        // On one screen a tap lands on the picture, in a screen's own units: its thirds turn and save.
+        let (key, side) = if self.single {
+            (None, tap.map(|t| (t[0] * 3.0 / SCREEN_W) as i32 - 1))
+        } else {
+            let key = tap.and_then(|t| (0..KEYS.len()).find(|&i| inside(t, key_rect(i))));
+            (key.map(|i| KEYS[i]), None)
         };
-        if at != reel.at {
-            reel.at = at;
-            sounds.push(Sfx::Tick(at as u8 * 2));
-        }
-        flow.capture = pressed(Buttons::X)
+        let step = (pressed(Buttons::RIGHT)
+            || key == Some(Key::Next)
+            || side.is_some_and(|s| s > 0)) as i32
+            - (pressed(Buttons::LEFT) || key == Some(Key::Prev) || side.is_some_and(|s| s < 0))
+                as i32;
+        let save = pressed(Buttons::X)
             || pressed(Buttons::R1)
-            || tapped == Some(Key::Save)
+            || key == Some(Key::Save)
             || side == Some(0);
-        self.reel = Some(reel);
-        true
+        if step != 0 {
+            (r.at, r.t, r.held) = (
+                (r.at as i32 + step).rem_euclid(n as i32) as usize,
+                DIP,
+                HOLD,
+            );
+            sounds.push(Sfx::Tick(r.at as u8 * 2));
+        } else if save {
+            r.held = HOLD;
+            flow.capture = true;
+        } else if r.held > 0.0 {
+            r.held = (r.held - dt).max(0.0);
+        } else {
+            r.t += dt;
+            if r.t >= SHOW {
+                (r.at, r.t) = ((r.at + 1) % n, 0.0);
+            }
+        }
+        r.at = r.at.min(n - 1);
+        self.reel = Some(r);
+        step != 0 || save || key.is_some() || side.is_some()
     }
 
-    /// Hides or shows the caption, where the platform can't save a photo and the player takes their own.
+    /// Hides or shows the words over the photos, where the platform can't save one and the player takes their own.
     pub(super) fn toggle_reel_caption(&mut self) {
         if let Some(r) = &mut self.reel {
             r.bare = !r.bare;
         }
     }
 
-    /// The photo on show above, and the list of them and their buttons below; a `clean` frame is the photo alone.
-    pub(super) fn draw_reel(&self, f: &mut Frame, clean: bool) {
+    /// The photo up behind the dawn screen; unless `still`, slowly pushed in and drifting over its time.
+    pub(super) fn dawn_photo(&self, still: bool) -> Option<Canvas> {
+        let r = self.reel?;
         let photos = self.reel_photos();
-        let Some(reel) = self.reel.filter(|r| r.at < photos.len()) else {
+        let (_, photo) = photos.get(r.at)?;
+        let mut c = Canvas::clone(photo);
+        if let Some(scene) = c.cards.as_mut().filter(|_| !still) {
+            let k = (r.t / SHOW).clamp(0.0, 1.0);
+            let way = if r.at % 2 == 0 { 1.0 } else { -1.0 };
+            let push =
+                glam::Mat4::from_translation(glam::Vec3::new(
+                    way * DRIFT * k,
+                    0.5 * DRIFT * k,
+                    0.0,
+                )) * glam::Mat4::from_scale(glam::Vec3::new(1.0 + ZOOM * k, 1.0 + ZOOM * k, 1.0));
+            scene.view_proj = push * scene.view_proj;
+        }
+        Some(c)
+    }
+
+    /// How dark the dip between two photos is now, 0 to 1.
+    pub(super) fn dawn_dip(&self) -> f32 {
+        self.reel.filter(|r| r.held <= 0.0).map_or(0.0, |r| {
+            ((DIP - r.t) / DIP)
+                .max((r.t - (SHOW - DIP)) / DIP)
+                .clamp(0.0, 1.0)
+        })
+    }
+
+    /// Whether the words over the photos are hidden.
+    pub(super) fn reel_bare(&self) -> bool {
+        self.reel.is_some_and(|r| r.bare)
+    }
+
+    /// The photo's caption, small along the top, and how to turn and save them, faded in by `a`.
+    pub(super) fn reel_caption(&self, c: &mut Canvas, a: f32) {
+        let Some(r) = self.reel.filter(|r| !r.bare) else {
             return;
         };
-        let (light, photo) = photos[reel.at];
-        let at = |h: &Highlight| clock(h.secs as f32);
-        f.top = Canvas::clone(photo);
-        f.bottom.clear = [0.0, 0.0, 0.0, 1.0];
-        if clean {
+        let photos = self.reel_photos();
+        let Some((light, _)) = photos.get(r.at) else {
+            return;
+        };
+        let save = if self.saves_photos {
+            "save photo"
+        } else {
+            "hide text"
+        };
+        let keys = if self.single && self.touch_keys {
+            format!("Tap a side: photo   Tap the middle: {save}")
+        } else {
+            pad::hint(&format!("Left / Right: photo   {{X}}: {save}"))
+        };
+        c.anchor([0.5, 0.0]);
+        c.rect(0.0, 0.0, SCREEN_W, 44.0, [0.0, 0.0, 0.0, 0.45 * a]);
+        let line = format!(
+            "{}  {}   {} / {}",
+            clock(light.secs as f32),
+            light.caption(),
+            r.at + 1,
+            photos.len()
+        );
+        crate::menu::fit_label(
+            c,
+            &line,
+            16.0,
+            10.0,
+            24.0,
+            SCREEN_W / 2.0 - 24.0,
+            [1.0, 1.0, 1.0, a],
+            Align::Left,
+        );
+        crate::menu::fit_label(
+            c,
+            &keys,
+            SCREEN_W - 16.0,
+            10.0,
+            24.0,
+            SCREEN_W / 2.0 - 24.0,
+            [GOLD[0], GOLD[1], GOLD[2], a],
+            Align::Right,
+        );
+    }
+
+    /// The bottom screen's buttons that turn and save the dawn screen's photos.
+    pub(super) fn reel_keys(&self, f: &mut Frame) {
+        if self.single || !self.taps || self.reel.is_none_or(|r| r.bare) {
             return;
         }
-        let n = photos.len();
         let save = if self.saves_photos {
-            "Save"
+            "Save photo"
         } else {
             "Hide text"
         };
-        if !reel.bare {
-            let c = &mut f.top;
-            c.anchor([0.5, 1.0]);
-            c.rect(0.0, SCREEN_H - 96.0, SCREEN_W, 96.0, [0.0, 0.0, 0.0, 0.6]);
-            crate::menu::fit_label(
-                c,
-                &light.caption(),
-                32.0,
-                SCREEN_H - 78.0,
-                40.0,
-                SCREEN_W - 260.0,
-                WHITE,
-                Align::Left,
-            );
-            c.label(
-                format!("{}   {} / {n}", at(&light), reel.at + 1),
-                SCREEN_W - 32.0,
-                SCREEN_H - 72.0,
-                30.0,
-                GOLD,
-                Align::Right,
-            );
-            if self.single {
-                c.anchor([0.5, 0.0]);
-                c.rect(0.0, 0.0, SCREEN_W, 56.0, [0.0, 0.0, 0.0, 0.6]);
-                let keys = if self.touch_keys {
-                    format!(
-                        "Tap a side: photo   Tap the middle: {}   Back: back",
-                        save.to_lowercase()
-                    )
-                } else {
-                    format!(
-                        "Left / Right: photo   {{X}}: {}   {{B}}: back",
-                        save.to_lowercase()
-                    )
-                };
-                c.label(
-                    pad::hint(&keys),
-                    SCREEN_W / 2.0,
-                    12.0,
-                    28.0,
-                    WHITE,
-                    Align::Center,
-                );
-            }
-        }
-        if self.single {
-            return;
-        }
         let c = &mut f.bottom;
-        c.anchor([0.5, 0.5]);
-        c.label(
-            "THE NIGHT IN PHOTOS",
-            SCREEN_W / 2.0,
-            36.0,
-            44.0,
-            GOLD,
-            Align::Center,
-        );
-        let (top, row) = rows(n);
-        for (i, (h, _)) in photos.iter().enumerate() {
-            let y = top + i as f32 * row;
-            if i == reel.at {
-                c.rect(40.0, y, SCREEN_W - 80.0, row - 6.0, [1.0, 1.0, 1.0, 0.16]);
-            }
-            let size = (row * 0.55).min(30.0);
-            let text_y = y + (row - 6.0 - size) / 2.0;
-            let color = if i == reel.at { GOLD } else { WHITE };
-            c.label(at(h), 64.0, text_y, size, color, Align::Left);
-            crate::menu::fit_label(
-                c,
-                &h.caption(),
-                190.0,
-                text_y,
-                size,
-                SCREEN_W - 260.0,
-                color,
-                Align::Left,
-            );
-        }
-        let hints = !self.touch_keys;
+        c.anchor([0.5, 1.0]);
         for (i, key) in KEYS.into_iter().enumerate() {
             let [x, y, w, h] = key_rect(i);
+            c.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.7]);
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.12]);
-            let text = match (key, hints) {
-                (Key::Back, true) => pad::hint("{B}: Back"),
-                (Key::Prev, true) => "Left: Previous".into(),
-                (Key::Save, true) => pad::hint(&format!("{{X}}: {save}")),
-                (Key::Next, true) => "Right: Next".into(),
-                (Key::Back, false) => "Back".into(),
-                (Key::Prev, false) => "Previous".into(),
-                (Key::Save, false) => save.into(),
-                (Key::Next, false) => "Next".into(),
+            let text = match key {
+                Key::Prev => "Previous photo",
+                Key::Save => save,
+                Key::Next => "Next photo",
             };
             crate::menu::fit_label(
                 c,
-                &text,
+                text,
                 x + w / 2.0,
                 y + h / 2.0 - 15.0,
                 30.0,
                 w - 16.0,
-                WHITE,
-                Align::Center,
-            );
-        }
-    }
-
-    /// The dawn screen's word that the night's photos are there, and on the bottom screen a button to open them.
-    pub(super) fn reel_offer(&self, f: &mut Frame) {
-        if !self.reel_ready() {
-            return;
-        }
-        let n = self.reel_photos().len();
-        if !self.single {
-            let c = &mut f.bottom;
-            c.anchor([0.5, 0.5]);
-            let [x, y, w, h] = OPEN;
-            c.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.7]);
-            c.rect(x + 3.0, y + 3.0, w - 6.0, h - 6.0, [1.0, 0.85, 0.3, 0.25]);
-            let text = if self.taps {
-                format!("Night in photos ({n})")
-            } else {
-                pad::hint(&format!("{{Y}}: night in photos ({n})"))
-            };
-            crate::menu::fit_label(
-                c,
-                &text,
-                x + w / 2.0,
-                y + h / 2.0 - 17.0,
-                34.0,
-                w - 20.0,
                 WHITE,
                 Align::Center,
             );
@@ -867,63 +822,74 @@ mod tests {
             };
             h.update(&input, 0.5, &mut Vec::new())
         };
-        assert!(!h.in_reel());
         press(&mut h, Buttons::NONE);
-        press(&mut h, Buttons::NONE);
-        press(&mut h, Buttons::NONE);
-        press(&mut h, Buttons::Y);
-        assert!(h.in_reel(), "Y opens the photos once the summary is up");
+        assert!(
+            h.in_reel(),
+            "the photos come up behind the summary on their own"
+        );
         let mut f = Frame::default();
         h.draw(&mut f, true);
         assert!(
             f.top.cards.is_some() && f.top.shapes.is_empty(),
-            "a clean photo has no HUD or caption"
+            "a clean photo has no summary, HUD or caption"
         );
         let mut f = Frame::default();
         h.draw(&mut f, false);
-        assert!(!f.top.shapes.is_empty(), "the caption shows over it");
-        assert!(press(&mut h, Buttons::X).capture, "X saves it");
         assert!(
-            press(&mut h, Buttons::A).ended.is_none() && h.in_reel(),
-            "A doesn't start the next night under the photos"
+            !f.top.shapes.is_empty(),
+            "the summary and caption show over it"
         );
-        press(&mut h, Buttons::B);
+        assert!(press(&mut h, Buttons::X).capture, "X saves it");
+
+        // A second photo, to watch them cycle.
+        let mut second = h.lights.picks[0].clone();
+        second.light.tick += 1;
+        h.lights.picks.push(second);
+        let at = |h: &Harvest| h.reel.unwrap().at;
+        let wait = |h: &mut Harvest, secs: u32| {
+            for _ in 0..secs * 2 {
+                press(h, Buttons::NONE);
+            }
+        };
+        wait(&mut h, HOLD as u32 + 1);
+        let first = at(&h);
+        wait(&mut h, SHOW as u32 + 1);
+        assert_ne!(at(&h), first, "they cycle once nobody touches them");
+        press(&mut h, Buttons::RIGHT);
+        let turned = at(&h);
+        wait(&mut h, SHOW as u32 + 1);
+        assert_eq!(at(&h), turned, "turning one holds it");
         assert!(
-            !h.in_reel() && matches!(h.phase, Phase::Over { won: true, .. }),
-            "B goes back to the summary"
+            press(&mut h, Buttons::START).ended.is_none() && !h.in_reel(),
+            "Start goes on to the next night"
         );
     }
 
     #[test]
-    fn on_one_screen_taps_open_the_photos_then_turn_and_save_them() {
+    fn on_one_screen_tapping_the_photos_turns_and_saves_them() {
         let (mut h, ..) = last_stand(true);
         (h.single, h.taps) = (true, true);
+        let mut second = h.lights.picks[0].clone();
+        second.light.tick += 1;
+        h.lights.picks.push(second);
         let tap = |h: &mut Harvest, x: f32| {
             let input = Input {
-                touch: Some([x, SCREEN_H / 2.0]),
+                touch: Some([x, 300.0]),
                 touch_started: true,
                 ..Input::default()
             };
             h.update(&input, 0.5, &mut Vec::new())
         };
-        for _ in 0..3 {
-            h.update(&Input::default(), 0.5, &mut Vec::new());
-        }
+        h.update(&Input::default(), 0.5, &mut Vec::new());
+        assert_eq!(h.reel.unwrap().at, 0);
+        assert!(!tap(&mut h, SCREEN_W * 0.9).capture, "the right side turns");
+        assert_eq!(h.reel.unwrap().at, 1);
         assert!(
-            !tap(&mut h, SCREEN_W * 0.9).capture && h.in_reel(),
-            "a tap opens them"
+            !tap(&mut h, SCREEN_W * 0.1).capture,
+            "the left side turns back"
         );
-        assert!(!tap(&mut h, SCREEN_W * 0.1).capture, "a side turns them");
+        assert_eq!(h.reel.unwrap().at, 0);
         assert!(tap(&mut h, SCREEN_W / 2.0).capture, "the middle saves");
-        let start = Input {
-            pressed: Buttons::START,
-            ..Input::default()
-        };
-        h.update(&start, 0.5, &mut Vec::new());
-        assert!(
-            h.in_reel(),
-            "Start doesn't leave the photos for the next night"
-        );
     }
 
     #[test]

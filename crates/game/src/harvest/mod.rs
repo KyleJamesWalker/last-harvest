@@ -2044,7 +2044,8 @@ impl Harvest {
                 }
                 self.fx.retain(|f| !f.done());
                 let ready = if won { 1.0 } else { TURNED + 0.6 };
-                let ready = t > ready && !self.reel_input(input, sounds, &mut flow);
+                let reeling = self.reel_input(input, dt, sounds, &mut flow);
+                let ready = t > ready && !reeling;
                 if ready && input.pressed.any(Buttons::A | Buttons::START) {
                     self.restart(sounds);
                 } else if ready && input.pressed.contains(Buttons::B) {
