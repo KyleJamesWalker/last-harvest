@@ -200,12 +200,12 @@ Each step a bot follows the first rule that applies:
 | lead | Once turned, steers its leader at the nearest living player, and takes its rise where it is allowed. |
 | home, wait | From dawn, heads for the farmhouse; waits while a teammate is over 8 tiles behind it and further from home, for 20 s at most over the morning. |
 | defend | Turns on the zombie nearest it of those within 3.5 tiles of a teammate within 10 tiles of it. |
-| yield | Keeps out of a health drop's reach when a more hurt teammate is within 6 tiles of it, or when it is at full health and a teammate is hurt. |
+| yield | Keeps out of a health drop's reach when a more hurt teammate is within 6 tiles of it, or when it is at full health and a teammate is hurt; not while it regroups. |
 | heal | Below three quarters of its health, walks to the nearest health drop within 10 tiles that is not a teammate's. |
 | regroup | Walks back to the nearest teammate once over 6 tiles away, until within 3. |
-| roam | Walks on, turning away from the zombies its map shows, as the sandbox's `--walk avoid` does. |
+| roam | Walks on, turning away from the zombies its map shows, as the sandbox's `--walk avoid` does; over 3 tiles from the nearest teammate, it leans back toward them as it turns. |
 
-It also lobs a quick grenade every 8 to 14 s when three zombies stand 2 to 8 tiles ahead of it. Its choices come only from its seed and its picture of the night, so the same picture gives the same buttons; over a real network the picture differs a little each run, and so does the night.
+Walking to a teammate, a zombie, a drop or home, it goes straight when nothing is in the way and round fences and walls cell by cell when something is. It also lobs a quick grenade every 8 to 14 s when three zombies stand 2 to 8 tiles ahead of it. Its choices come only from its seed and its picture of the night, so the same picture gives the same buttons; over a real network the picture differs a little each run, and so does the night.
 
 Every 30 s of night and once it ends, a bot prints its seat's kills, falls, cards taken and grenades, the share of the night each rule steered, its traffic, and how far its prediction of its own player strayed from where the host put it for the same input (`--json` writes the same). A client sees only its own prediction against the host; for zombie and other-player drift, use the sandbox's `--net-sim`. Hearts, time leading and bites come with the host's end screen, so a client that leaves before it (`--secs`) reports them as 0.
 

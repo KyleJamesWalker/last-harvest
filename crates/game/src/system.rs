@@ -24,7 +24,9 @@ pub struct System {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outputs {
     pub rumble: bool,
-    pub volume: f32,
+    /// Music and effects levels, 0..=1.
+    pub music: f32,
+    pub effects: f32,
     /// How tense the music should be, 0 (silent) to 1.
     pub dread: f32,
     pub brightness: [f32; 2],

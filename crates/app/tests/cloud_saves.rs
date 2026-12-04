@@ -25,7 +25,8 @@ fn with_records(mut save: Save, d: Difficulty, r: Records) -> Save {
 /// This device's save: its own settings, and some progress on normal and hard.
 fn local() -> Save {
     let mut save = Save {
-        volume: 2,
+        music: 2,
+        effects: 3,
         how_to_seen: true,
         mods_off: last_harvest_game::ModsOff::parse("this_device"),
         ..Save::default()
@@ -99,7 +100,8 @@ fn with_no_cloud_copy_the_local_save_stays_and_is_stored() {
 fn a_newer_cloud_copy_brings_its_progress_and_leaves_this_devices_settings() {
     let mut newer = with_records(
         Save {
-            volume: 9,
+            music: 9,
+            effects: 9,
             mods_off: last_harvest_game::ModsOff::parse("other_device"),
             how_to_seen: true,
             ..Save::default()
@@ -118,7 +120,8 @@ fn a_newer_cloud_copy_brings_its_progress_and_leaves_this_devices_settings() {
     seen.put_cloud(NAME, newer.to_text().as_bytes());
     let mut cloud = seen.clone();
     let fresh = Save {
-        volume: 4,
+        music: 4,
+        effects: 5,
         ..Save::default()
     };
     let (game, _, arrived) = launch(fresh, &mut cloud);
@@ -130,7 +133,11 @@ fn a_newer_cloud_copy_brings_its_progress_and_leaves_this_devices_settings() {
     );
     assert_eq!(got.history, newer.history);
     assert!(got.how_to_seen);
-    assert_eq!(got.volume, 4, "settings stay this device's");
+    assert_eq!(
+        (got.music, got.effects),
+        (4, 5),
+        "settings stay this device's"
+    );
     assert_eq!(
         got.mods_off, fresh.mods_off,
         "and so does the mods-off list"
@@ -202,7 +209,7 @@ fn when_each_copy_holds_progress_the_other_lacks_nothing_is_lost() {
             .collect::<Vec<_>>(),
         [120, 480]
     );
-    assert_eq!(got.volume, local().volume);
+    assert_eq!((got.music, got.effects), (local().music, local().effects));
     assert_eq!(stored(&seen), [got.to_text().into_bytes()]);
     assert!(!sync.poll(&mut game, &mut cloud), "it merges once");
 }

@@ -104,13 +104,14 @@ Options make the player closer to a real one. The defaults replay older CSVs exa
 | `--pick held` | Takes a card for a powerup it holds, rare first. With none on offer it rerolls, then banishes, while the run allows, then takes a new one. It favors a held weapon from `favor_level`. |
 | `--pick first:a+b+c` | Takes the first powerup on the list that's on offer, rerolling once for one, else picks as `held`. |
 | `--locked` | With a pick, offers only what a new player has unlocked; otherwise every powerup can come up. |
+| `--unlocked N` | With a pick, plays a save with N powerups unlocked: the start ones, then the locked ones in book order, weapons and passives opened in step. The least N is `--locked` and the most every powerup. |
 | `--no-throw` | Lobs no grenades, the same as `--throw-every 0`. The 12 s default flatters blast passives. |
 | `--secs S` | Past 600 the night goes on after dawn, the Harvester awake and the dead growing stronger. A walker that happens home ends its night there. |
 | `--net-sim SPEC` | Plays each seed online instead: a second, scripted player is a client behind a simulated link (`loss=0.1,lat=80,jitter=20`, in ms, any left out), its input crossing to the host and snapshots crossing back. Prints bytes a second each way and how far the client's picture strays from the host's, in pixels. With `--players 3` or `4`, the extra players are bots on the host. |
 | `--replay FILE` | Plays a recorded night again instead. See [Replays](#replays). |
 | `--players N` | 1 to 4 players, each walking the same script from its own spot by the spawn and carrying the build. A mortal night ends once all have fallen; a fallen player leads the dead at the nearest living one until then. The table adds a line per player (kills, useful damage, hearts, falls) and the first fall of any; the weapon lines are the first player's. |
 
-With a pick, the forced build is the starting kit and cards add to it; `--json` records each night's final build and the cards taken, with the time of each. It also records the zombie cap and when the field first reached it, each player's falls, kills and time leading the dead, and per minute the zombies on the field (mean and most at once), the most shots in flight and effects at once, and the players still standing: the counts that weigh on the frame rate. The CSV's first line is a `#` comment with the settings it ran under; `--diff` and `report.py` skip it.
+With a pick, the forced build is the starting kit and cards add to it; `--json` records each night's final build and the cards taken, with the time of each, the held and new cards each level-up showed, and the rerolls and banishes spent. It also records the zombie cap and when the field first reached it, each player's falls, kills and time leading the dead, and per minute the zombies on the field (mean and most at once), the most shots in flight and effects at once, and the players still standing: the counts that weigh on the frame rate. The CSV's first line is a `#` comment with the settings it ran under; `--diff` and `report.py` skip it.
 
 ```sh
 cargo build --release -p last-harvest --bin last-harvest-sandbox
@@ -230,7 +231,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_DEBUG` | Turns on the debug command pipe. |
 | `LAST_HARVEST_PIPE` | The debug command pipe. Default: `/tmp/last-harvest.ctl`. |
 | `LAST_HARVEST_LOG_INPUT` | Logs every gamepad event. |
-| `LAST_HARVEST_WINDOW` | The desktop window's size, such as `720x720`, to try a handheld's screen. |
+| `LAST_HARVEST_WINDOW` | The desktop window's size, such as `720x720`, to try a handheld's screen. Unset under gamescope (Steam Deck Gaming Mode), the window fills the screen. |
 | `LAST_HARVEST_WINDOWS` | `2`: one window per screen, top above bottom. |
 | `LAST_HARVEST_SPLIT` | `2` to `4`: every run shows at least that many split-screen views, `LAST_HARVEST_BOTS` players in those past the seated ones. See [Split-screen co-op](#split-screen-co-op). |
 | `LAST_HARVEST_TOUCH` | `off`: the desktop window plays without touch, as on muOS. |
@@ -249,7 +250,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_KIT` | Starts every run with these powerups, as comma-separated `id` or `id:level`, such as `scythe:3,crows,dog`. |
 | `LAST_HARVEST_CLOCK` | Starts every night this many seconds in, such as `590` to try dawn. |
 | `LAST_HARVEST_GRENADES` | `endless`: grenades are never spent. |
-| `LAST_HARVEST_BOTS` | 1 to 3: scripted players start every run beside you, each in another player card's look when there is one. They walk the sandbox's `avoid` script, fight with their own kit, throw a grenade every 12 s and fall on their own. Turned, they steer their leader at the nearest living player and rise again as soon as they may. |
+| `LAST_HARVEST_BOTS` | 1 to 3: scripted co-op teammates start every run beside you, each in another player card's look when there is one. They play by the online bots' teammate rules ([Online](online.md)): keep with the group, fight what's on a teammate, leave a health drop to whoever needs it more, lob grenades into crowds, take their own level-up cards and wait for you at dawn. Turned, they steer their leader at the nearest living player and rise again as soon as they may. |
 
 ### Build, editor and scripts
 

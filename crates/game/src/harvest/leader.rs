@@ -697,10 +697,7 @@ mod tests {
     #[test]
     fn a_scripted_player_leads_at_the_nearest_living_player() {
         let mut h = pair().with_bots(0);
-        h.bots = vec![(
-            1,
-            super::super::sandbox::Bot::new(super::super::sandbox::Walk::Avoid, 0.25, 0.0, 0.0),
-        )];
+        h.bots = vec![(1, super::super::player::Brain::mate(1))];
         h.players[1].pos = [30.5 * TILE + 200.0, 30.5 * TILE];
         h.players[1].hp = 0.0;
         step(&mut h, Input::default(), TURNED + 0.1);
