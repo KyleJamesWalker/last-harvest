@@ -20,6 +20,8 @@ const JITTER: f32 = 0.05;
 const DRONE_GAIN: f32 = 0.5;
 /// Music at full dread; it eases between a third of this and all of it as the danger grows.
 const MUSIC_GAIN: f32 = 0.6;
+/// Music with no danger, such as in the menus, while the beds are on.
+const CALM_MUSIC: f32 = MUSIC_GAIN * 0.33;
 /// The ambience beds that play under everything, by file name, and how loud each sits.
 const BEDS: [(&str, f32); 3] = [
     ("ambience", 0.15),
@@ -363,7 +365,9 @@ struct Synth {
     voices: Vec<Voice>,
     bank: Bank,
     plays: Vec<Play>,
-    volume: Arc<AtomicU32>,
+    /// Levels from 0 to 1: the music side takes the music, the drone and the beds.
+    music_volume: Arc<AtomicU32>,
+    effects_volume: Arc<AtomicU32>,
     dread: Arc<AtomicU32>,
     drone: Drone,
     /// Recorded music, which takes the drone's place, and how loud it is now.
@@ -386,7 +390,8 @@ impl Synth {
             voices: Vec::with_capacity(MAX_VOICES + MAX_NOTES),
             bank,
             plays: Vec::with_capacity(MAX_VOICES + 1),
-            volume: Arc::new(AtomicU32::new(0f32.to_bits())),
+            music_volume: Arc::new(AtomicU32::new(0f32.to_bits())),
+            effects_volume: Arc::new(AtomicU32::new(0f32.to_bits())),
             dread: Arc::new(AtomicU32::new(0f32.to_bits())),
             drone: Drone {
                 level: 0.0,
@@ -494,20 +499,22 @@ impl Synth {
         self.plays
             .retain(|p| (p.pos as usize) < p.clip.frames.len());
         let under = self.under();
-        let gain = MIX * f32::from_bits(self.volume.load(Ordering::Relaxed));
-        [0, 1].map(|i| ((sum[i] + under[i]) * gain).clamp(-1.0, 1.0))
+        let effects = f32::from_bits(self.effects_volume.load(Ordering::Relaxed));
+        let music = f32::from_bits(self.music_volume.load(Ordering::Relaxed));
+        [0, 1].map(|i| ((sum[i] * effects + under[i] * music) * MIX).clamp(-1.0, 1.0))
     }
 
     /// Everything under the effects: the music (or the synth drone without it) and the ambience beds.
     fn under(&mut self) -> [f32; 2] {
         let ease = (self.dt * 0.5).min(1.0);
         let dread = f32::from_bits(self.dread.load(Ordering::Relaxed));
+        let on = f32::from_bits(self.beds_on.load(Ordering::Relaxed));
         let mut out = match &mut self.music {
             Some(music) => {
                 let target = if dread > 0.0 {
                     MUSIC_GAIN * (0.33 + 0.67 * dread)
                 } else {
-                    0.0
+                    CALM_MUSIC * on
                 };
                 self.music_level += (target - self.music_level) * ease;
                 if self.music_level < SILENT {
@@ -519,7 +526,6 @@ impl Synth {
             }
             None => [self.drone_sample(); 2],
         };
-        let on = f32::from_bits(self.beds_on.load(Ordering::Relaxed));
         self.beds_level += (on - self.beds_level) * ease;
         if self.beds_level < SILENT {
             return out;
@@ -619,7 +625,8 @@ enum KillVoice {
 pub struct Audio {
     _stream: cpal::Stream,
     tx: SyncSender<Sfx>,
-    volume: Arc<AtomicU32>,
+    music_volume: Arc<AtomicU32>,
+    effects_volume: Arc<AtomicU32>,
     dread: Arc<AtomicU32>,
     beds_on: Arc<AtomicU32>,
     failed: Arc<AtomicBool>,
@@ -641,8 +648,9 @@ impl Audio {
         let (tx, rx) = sync_channel(QUEUED_CUES);
         let rate = config.sample_rate as f32;
         let mut synth = Synth::with_tracks(rx, sounds, rate, false);
-        let (volume, dread, beds_on) = (
-            synth.volume.clone(),
+        let (music_volume, effects_volume, dread, beds_on) = (
+            synth.music_volume.clone(),
+            synth.effects_volume.clone(),
             synth.dread.clone(),
             synth.beds_on.clone(),
         );
@@ -675,7 +683,8 @@ impl Audio {
         Ok(Self {
             _stream: stream,
             tx,
-            volume,
+            music_volume,
+            effects_volume,
             dread,
             beds_on,
             failed,
@@ -692,11 +701,14 @@ impl Audio {
         self.tx.try_send(sfx).ok();
     }
 
-    pub fn set_volume(&self, v: f32) {
-        self.volume.store(v.to_bits(), Ordering::Relaxed);
+    /// Music and effects levels, 0 to 1.
+    pub fn set_volumes(&self, music: f32, effects: f32) {
+        self.music_volume.store(music.to_bits(), Ordering::Relaxed);
+        self.effects_volume
+            .store(effects.to_bits(), Ordering::Relaxed);
     }
 
-    /// Whether the ambience beds play; they fade out while the game is paused.
+    /// Whether the ambience beds and the calm music play; they fade out while the game is paused.
     pub fn set_beds(&self, on: bool) {
         self.beds_on
             .store(if on { 1f32 } else { 0f32 }.to_bits(), Ordering::Relaxed);
@@ -715,10 +727,13 @@ pub struct Offline {
 }
 
 impl Offline {
-    pub fn new(sounds: &Files, rate: f32, volume: f32) -> Self {
+    pub fn new(sounds: &Files, rate: f32, music: f32, effects: f32) -> Self {
         let (tx, rx) = sync_channel(QUEUED_CUES);
         let synth = Synth::with_tracks(rx, sounds, rate, true);
-        synth.volume.store(volume.to_bits(), Ordering::Relaxed);
+        synth.music_volume.store(music.to_bits(), Ordering::Relaxed);
+        synth
+            .effects_volume
+            .store(effects.to_bits(), Ordering::Relaxed);
         Self { synth, tx }
     }
 
@@ -746,7 +761,8 @@ mod tests {
             noise: 1,
             ..Synth::new(rx, Bank::default(), RATE)
         };
-        s.volume.store(1f32.to_bits(), Ordering::Relaxed);
+        s.music_volume.store(1f32.to_bits(), Ordering::Relaxed);
+        s.effects_volume.store(1f32.to_bits(), Ordering::Relaxed);
         s.beds_on.store(0f32.to_bits(), Ordering::Relaxed);
         (s, tx)
     }
@@ -827,6 +843,66 @@ mod tests {
     }
 
     #[test]
+    fn the_music_and_effects_volumes_each_scale_only_their_own_side() {
+        let level = |music: f32, effects: f32, cue: bool| {
+            let (mut s, tx) = synth();
+            s.music_volume.store(music.to_bits(), Ordering::Relaxed);
+            s.effects_volume.store(effects.to_bits(), Ordering::Relaxed);
+            s.dread.store(1f32.to_bits(), Ordering::Relaxed);
+            render(&mut s, 4.0);
+            if cue {
+                tx.send(Sfx::Bell).unwrap();
+            }
+            render(&mut s, 0.5)
+        };
+        let (drone, both) = (level(1.0, 1.0, false), level(1.0, 1.0, true));
+        assert!(drone > 0.02 && both > drone, "{drone} {both}");
+        assert_eq!(level(0.0, 1.0, false), 0.0, "no music, no drone");
+        assert!(level(0.0, 1.0, true) > 0.02, "the effects still play");
+        assert_eq!(
+            level(1.0, 0.0, true),
+            drone,
+            "no effects leaves the drone alone"
+        );
+        assert!(level(0.5, 0.5, false) < drone);
+    }
+
+    #[test]
+    fn recorded_music_plays_quietly_with_no_danger_until_the_beds_stop() {
+        let dir = std::env::temp_dir().join(format!("lh-music-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = std::process::Command::new("sox")
+            .args(["-n", "-r", "48000", "-c", "2"])
+            .arg(dir.join("music.ogg"))
+            .args(["synth", "1", "sine", "220"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            std::fs::remove_dir_all(&dir).ok();
+            eprintln!("sox isn't installed; skipping");
+            return;
+        }
+        let files = samples::read_files(&dir, &["ogg"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (tx, rx) = sync_channel(QUEUED_CUES);
+        let mut s = Synth::with_tracks(rx, &files, RATE, true);
+        drop(tx);
+        assert!(s.music.is_some());
+        s.music_volume.store(1f32.to_bits(), Ordering::Relaxed);
+        let calm = render(&mut s, 4.0);
+        assert!(calm > 0.01, "the menus have music: {calm}");
+        s.dread.store(1f32.to_bits(), Ordering::Relaxed);
+        assert!(render(&mut s, 4.0) > calm * 2.0, "and it swells in a night");
+        s.dread.store(0f32.to_bits(), Ordering::Relaxed);
+        s.beds_on.store(0f32.to_bits(), Ordering::Relaxed);
+        render(&mut s, 8.0);
+        assert!(render(&mut s, 0.5) < calm * 0.1, "a pause quiets it");
+        s.beds_on.store(1f32.to_bits(), Ordering::Relaxed);
+        s.music_volume.store(0f32.to_bits(), Ordering::Relaxed);
+        assert_eq!(render(&mut s, 1.0), 0.0, "and the music volume silences it");
+    }
+
+    #[test]
     fn a_recorded_clip_replaces_its_synth_cue() {
         let dir = std::env::temp_dir().join(format!("lh-cue-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -871,7 +947,7 @@ mod tests {
     #[test]
     fn offline_sound_is_the_same_every_run() {
         let run = || {
-            let mut a = Offline::new(&Vec::new(), RATE, 1.0);
+            let mut a = Offline::new(&Vec::new(), RATE, 1.0, 1.0);
             let mut out = Vec::new();
             for tick in 0..60 {
                 let cues = if tick % 20 == 0 {

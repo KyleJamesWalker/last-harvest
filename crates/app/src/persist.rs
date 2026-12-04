@@ -232,8 +232,8 @@ mod tests {
         let (mut saver, save) = Saver::at(path.clone());
         game.load(save);
         saver.fetch(&mut cloud);
-        let louder = |volume| Save {
-            volume,
+        let louder = |music| Save {
+            music,
             ..Save::default()
         };
 

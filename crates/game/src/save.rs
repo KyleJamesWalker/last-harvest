@@ -16,7 +16,9 @@ const KIT_TEXT_MAX: usize = 240;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Save {
-    pub volume: u8,
+    /// The music, the ambience and the drone under it, in 0..=LEVELS.
+    pub music: u8,
+    pub effects: u8,
     /// Per-screen brightness in 1..=LEVELS, top first.
     pub brightness: [u8; 2],
     pub rumble: bool,
@@ -454,7 +456,8 @@ impl Records {
 impl Default for Save {
     fn default() -> Self {
         Self {
-            volume: 6,
+            music: 6,
+            effects: 6,
             brightness: [4, 4],
             rumble: true,
             fps: false,
@@ -514,8 +517,9 @@ impl Save {
             Consent::No => controls += "metrics=off\n",
         }
         format!(
-            "volume={}\nbrightness_top={}\nbrightness_bottom={}\nrumble={}\nfps={}\nlayout={}\ncorner_map={}\ngrenades={}\ntouch={}\nshake={}\nflashes={}\ntext={}\ndifficulty={}\nenemies_off={}\nplayer={}\nmap={}\nhow_to={}\n{controls}{}{}",
-            self.volume,
+            "music={}\neffects={}\nbrightness_top={}\nbrightness_bottom={}\nrumble={}\nfps={}\nlayout={}\ncorner_map={}\ngrenades={}\ntouch={}\nshake={}\nflashes={}\ntext={}\ndifficulty={}\nenemies_off={}\nplayer={}\nmap={}\nhow_to={}\n{controls}{}{}",
+            self.music,
+            self.effects,
             self.brightness[0],
             self.brightness[1],
             on_off(self.rumble),
@@ -624,11 +628,15 @@ impl Save {
         let mut save = Self::default();
         let mut runs = 0;
         let mut how_to = None;
+        let (mut volume, mut music, mut effects) = (None, None, None);
+        let level = |v: &str| v.parse::<u8>().ok().map(|v| v.min(LEVELS));
         let (mut legacy, mut any_record) = (Records::default(), false);
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             let value = value.trim();
             match key.trim() {
-                "volume" => save.volume = value.parse().unwrap_or(save.volume).min(LEVELS),
+                "volume" => volume = level(value),
+                "music" => music = level(value),
+                "effects" => effects = level(value),
                 "brightness_top" => {
                     save.brightness[0] =
                         value.parse().unwrap_or(save.brightness[0]).clamp(1, LEVELS)
@@ -704,6 +712,8 @@ impl Save {
                 }
             }
         }
+        save.music = music.or(volume).unwrap_or(save.music);
+        save.effects = effects.or(volume).unwrap_or(save.effects);
         save.how_to_seen = how_to.unwrap_or(save.records.iter().any(|(_, r)| r.nights > 0));
         save
     }
@@ -788,7 +798,8 @@ mod tests {
     fn round_trips() {
         let mut save = Save {
             mouse: 8,
-            volume: 3,
+            music: 3,
+            effects: 9,
             brightness: [7, 2],
             rumble: false,
             fps: true,
@@ -838,7 +849,7 @@ mod tests {
         let old = Save::parse("volume=3\nrumble=off\nlayout=one\ncorner_map=off\n");
         assert!(old.shake && old.flashes, "on in a save from before them");
         assert_eq!(old.text, TextSize::Normal);
-        assert_eq!(old.volume, 3, "and the rest still loads");
+        assert_eq!(old.music, 3, "and the rest still loads");
         let odd = Save::parse("shake=\nflashes=dim\ntext=huge\n");
         assert!(odd.shake && odd.flashes && odd.text == TextSize::Normal);
         for (shake, flashes, text) in [
@@ -1038,7 +1049,7 @@ mod tests {
     #[test]
     fn merging_takes_the_higher_record_and_every_unlock_and_keeps_this_saves_settings() {
         let mut mine = Save {
-            volume: 2,
+            music: 2,
             difficulty: Difficulty::HARD,
             mods_off: ModsOff::parse("old_pack"),
             ..Save::default()
@@ -1055,7 +1066,7 @@ mod tests {
             ..run(300, 40)
         });
         let mut theirs = Save {
-            volume: 9,
+            music: 9,
             mods_off: ModsOff::parse("new_pack"),
             how_to_seen: true,
             ..Save::default()
@@ -1196,7 +1207,7 @@ mod tests {
         let old = "volume=3\nbest=320\ndifficulty=hard\nkills=40\nbest_level=6\nnights=4\ndawns=0\nfound=\nplayer=\nmap=\n";
         let save = Save::parse(old);
         let hard = save.records(Difficulty::HARD);
-        assert_eq!((save.volume, hard.best, hard.best_level), (3, 320, 6));
+        assert_eq!((save.music, hard.best, hard.best_level), (3, 320, 6));
         assert_eq!((hard.best_dps, save.history), (0, [None; HISTORY]));
     }
 
@@ -1339,12 +1350,28 @@ mod tests {
     }
 
     #[test]
+    fn an_old_volume_sets_both_music_and_effects_unless_a_new_key_says_otherwise() {
+        let old = Save::parse("volume=3\nrumble=off\n");
+        assert_eq!((old.music, old.effects), (3, 3));
+        let saved = Save::parse(&old.to_text());
+        assert_eq!(saved, old, "an old save keeps its level once written again");
+        assert!(!old.to_text().contains("volume="));
+        for text in ["volume=3\nmusic=8\n", "music=8\nvolume=3\n"] {
+            let s = Save::parse(text);
+            assert_eq!((s.music, s.effects), (8, 3), "{text:?}");
+        }
+        let s = Save::parse("volume=oops\neffects=99\n");
+        assert_eq!((s.music, s.effects), (Save::default().music, LEVELS));
+    }
+
+    #[test]
     fn damaged_files_fall_back_per_field() {
         let save = Save::parse("volume=99\nbrightness_top=0\nbest=oops\njunk\nbrightness_bottom=8");
         assert_eq!(
             save,
             Save {
-                volume: LEVELS,
+                music: LEVELS,
+                effects: LEVELS,
                 brightness: [1, 8],
                 ..Save::default()
             }
