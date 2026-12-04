@@ -7,6 +7,7 @@ pub mod art;
 mod comfort;
 mod controls;
 mod credits;
+mod daily;
 pub mod data;
 mod difficulty;
 mod draw;
@@ -42,6 +43,7 @@ pub mod worn;
 
 pub use art::Stand;
 pub use controls::Controls;
+pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
 pub use harvest::SPRITE_MAX_FRAME;
@@ -137,6 +139,8 @@ pub enum Scene {
     Icon,
     /// The weapon range: one weapon, as `Game::set_range` gives it, against a ring of zombies.
     Range,
+    /// Today's daily night, by the clock `Game::set_clock` gives.
+    Daily,
 }
 
 impl Scene {
@@ -160,6 +164,7 @@ impl Scene {
             "hardware" => Scene::Hardware,
             "icon" => Scene::Icon,
             "range" => Scene::Range,
+            "daily" => Scene::Daily,
             _ => return None,
         })
     }
@@ -295,6 +300,10 @@ pub struct Game {
     metrics_offered: bool,
     /// The platform's overlay covers the game.
     overlay: bool,
+    /// The UTC day by the platform's clock; none until a shell sets it.
+    today: Option<Day>,
+    /// The day's board by its date, as the platform last fetched it.
+    daily_board: Option<(String, Vec<(String, DailyScore)>)>,
     /// Start went in for the overlay and the run has yet to show its pause, which an online client waits on the host for.
     overlay_paused: bool,
 }
@@ -386,6 +395,8 @@ impl Game {
             metrics_offered: false,
             overlay: false,
             overlay_paused: false,
+            today: None,
+            daily_board: None,
         }
     }
 
@@ -660,6 +671,20 @@ impl Game {
                 }
                 State::Harvest(Box::new(h))
             }
+            Scene::Daily => match self.today {
+                Some(today) => {
+                    self.sounds.push(Sfx::Start);
+                    let mut h = daily::setup(today, self.one_screen()).build();
+                    if let Some(info) = &self.replay_info {
+                        h.record(info.clone());
+                    }
+                    State::Harvest(Box::new(h))
+                }
+                None => {
+                    self.page = Page::Daily;
+                    State::Title
+                }
+            },
             Scene::Farm => State::Harvest(Box::new(harvest::Harvest::calm(seed))),
             Scene::Bench(size) => State::Harvest(Box::new(harvest::Harvest::bench(size))),
             Scene::BenchCorn(size) => State::Harvest(Box::new(harvest::Harvest::bench_corn(size))),
@@ -1245,6 +1270,9 @@ impl Game {
                     }
                     self.save.record(run);
                     self.asks.push(Ask::RunEnded(run));
+                    if let Some(day) = h.daily_day() {
+                        self.daily_ended(day, &run);
+                    }
                     self.ask_achievements();
                 }
                 if flow.quit {
@@ -2989,12 +3017,12 @@ mod tests {
     #[test]
     fn quit_shows_last_in_the_main_menu_only_where_the_game_can_quit() {
         let mut game = Game::new(1);
-        for _ in 0..6 {
+        for _ in 0..7 {
             press(&mut game, Buttons::DOWN);
         }
-        assert_eq!(game.row, 0, "six rows wrap back to Play");
+        assert_eq!(game.row, 0, "seven rows wrap back to Play");
         game.set_quit(true);
-        for _ in 0..6 {
+        for _ in 0..7 {
             press(&mut game, Buttons::DOWN);
         }
         press(&mut game, Buttons::A);

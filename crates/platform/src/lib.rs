@@ -83,6 +83,25 @@ pub trait StoreOverlay {
     }
 }
 
+/// The daily night's board, one per UTC day, keyed by the date as `YYYY-MM-DD`.
+pub trait Leaderboards {
+    /// Posts a finished daily run's score to `day`'s board; higher is better, and the board keeps a player's best.
+    fn submit_daily(&mut self, _day: &str, _score: u64) {}
+    /// Starts fetching `day`'s board; the answer comes from `poll_board`.
+    fn fetch_daily(&mut self, _day: &str) {}
+    /// The next board fetched, if any.
+    fn poll_board(&mut self) -> Option<Board> {
+        None
+    }
+}
+
+/// A day's board: its date and the top scores, best first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Board {
+    pub day: String,
+    pub entries: Vec<(String, u64)>,
+}
+
 /// The game's buttons, as `Glyphs` names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Button {
@@ -108,7 +127,9 @@ pub trait InputGlyphs {
 }
 
 /// Every hook, behind the one handle the app holds.
-pub trait Platform: Achievements + CloudSaves + Metrics + StoreOverlay + InputGlyphs {
+pub trait Platform:
+    Achievements + CloudSaves + Metrics + StoreOverlay + InputGlyphs + Leaderboards
+{
     /// Called once a frame, for platforms that pump callbacks.
     fn tick(&mut self) {}
 }
@@ -122,6 +143,7 @@ impl CloudSaves for NoOp {}
 impl Metrics for NoOp {}
 impl StoreOverlay for NoOp {}
 impl InputGlyphs for NoOp {}
+impl Leaderboards for NoOp {}
 impl Platform for NoOp {}
 
 /// One call a `Recorder` saw.
@@ -133,6 +155,8 @@ pub enum Call {
     Send(u64, Vec<Event>),
     SendCrash(u64, String),
     OpenStore,
+    SubmitDaily(String, u64),
+    FetchDaily(String),
 }
 
 #[derive(Default)]
@@ -147,6 +171,8 @@ struct Log {
     fetched: VecDeque<CloudFile>,
     glyphs: BTreeMap<Button, String>,
     overlay: bool,
+    boards: BTreeMap<String, Vec<(String, u64)>>,
+    fetched_boards: VecDeque<Board>,
 }
 
 /// A backend for tests: it keeps every call, and answers from what the test set up. Clones share one log, so a test
@@ -220,6 +246,14 @@ impl Recorder {
     /// Every crash report delivered, in order.
     pub fn crashes(&self) -> Vec<String> {
         self.log.borrow().crashes.clone()
+    }
+
+    /// What a fetch of `day`'s board answers, before the scores submitted since.
+    pub fn set_board(&self, day: &str, entries: &[(&str, u64)]) {
+        self.log.borrow_mut().boards.insert(
+            day.into(),
+            entries.iter().map(|&(n, s)| (n.into(), s)).collect(),
+        );
     }
 
     fn push(&self, call: Call) {
@@ -298,6 +332,33 @@ impl InputGlyphs for Recorder {
     }
 }
 
+impl Leaderboards for Recorder {
+    fn submit_daily(&mut self, day: &str, score: u64) {
+        self.push(Call::SubmitDaily(day.into(), score));
+        let mut log = self.log.borrow_mut();
+        let board = log.boards.entry(day.into()).or_default();
+        match board.iter_mut().find(|(n, _)| n == "you") {
+            Some((_, best)) => *best = (*best).max(score),
+            None => board.push(("you".into(), score)),
+        }
+        board.sort_by_key(|e| std::cmp::Reverse(e.1));
+    }
+
+    fn fetch_daily(&mut self, day: &str) {
+        self.push(Call::FetchDaily(day.into()));
+        let mut log = self.log.borrow_mut();
+        let entries = log.boards.get(day).cloned().unwrap_or_default();
+        log.fetched_boards.push_back(Board {
+            day: day.into(),
+            entries,
+        });
+    }
+
+    fn poll_board(&mut self) -> Option<Board> {
+        self.log.borrow_mut().fetched_boards.pop_front()
+    }
+}
+
 impl Platform for Recorder {
     fn tick(&mut self) {
         self.log.borrow_mut().ticks += 1;
@@ -332,6 +393,40 @@ mod tests {
         assert_eq!(p.poll_cloud(), None);
         assert!(!p.open_store() && !p.overlay_open());
         assert_eq!(p.glyph(Button::A), None);
+        p.submit_daily("2026-12-02", 9);
+        p.fetch_daily("2026-12-02");
+        assert_eq!(p.poll_board(), None);
+    }
+
+    #[test]
+    fn the_recorder_keeps_the_best_daily_score_on_each_days_board() {
+        let seen = Recorder::new();
+        seen.set_board("2026-12-02", &[("ana", 50)]);
+        let mut p: Box<dyn Platform> = Box::new(seen.clone());
+        p.submit_daily("2026-12-02", 70);
+        p.submit_daily("2026-12-02", 20);
+        p.fetch_daily("2026-12-02");
+        p.fetch_daily("2026-12-03");
+        assert_eq!(
+            p.poll_board(),
+            Some(Board {
+                day: "2026-12-02".into(),
+                entries: vec![("you".into(), 70), ("ana".into(), 50)],
+            })
+        );
+        assert_eq!(
+            p.poll_board().unwrap().entries,
+            [],
+            "a new day starts empty"
+        );
+        assert_eq!(
+            seen.calls()[..2],
+            [
+                Call::SubmitDaily("2026-12-02".into(), 70),
+                Call::SubmitDaily("2026-12-02".into(), 20)
+            ]
+        );
+        assert_eq!(seen.calls()[3], Call::FetchDaily("2026-12-03".into()));
     }
 
     #[test]

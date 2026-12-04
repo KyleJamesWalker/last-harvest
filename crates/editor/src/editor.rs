@@ -7610,6 +7610,35 @@ mod tests {
     }
 
     #[test]
+    fn the_daily_data_page_lists_its_pool_and_unlock_with_help_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding { "daily-mod" } else { "daily" });
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            e.switch_to("DATA_TUNING_DAILY".into());
+            let lines: Vec<(String, bool)> = e
+                .data
+                .as_ref()
+                .map(|d| {
+                    d.table
+                        .entries(&d.section)
+                        .into_iter()
+                        .map(|x| (x.key, !x.comment.is_empty()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(
+                lines,
+                [("pool".into(), true), ("unlock".into(), true)],
+                "modding {modding}"
+            );
+        }
+    }
+
+    #[test]
     fn the_weapon_page_steps_a_dogs_kill_resets_in_both_editors() {
         for modding in [false, true] {
             let dir = tmp().join(if modding { "resets-mod" } else { "resets" });

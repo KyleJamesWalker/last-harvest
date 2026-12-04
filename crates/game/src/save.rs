@@ -2,6 +2,7 @@
 
 use crate::Difficulty;
 use crate::controls::Controls;
+use crate::daily::{Day, Score};
 use crate::harvest::{
     RUN_KIT, Run, found_from_ids, found_ids, off_from_ids, off_ids, powerup_id, powerup_index,
 };
@@ -71,6 +72,8 @@ pub struct Save {
     pub text: TextSize,
     /// The most frames a second the platform draws, where it offers a cap; the game's step rate stays the same.
     pub frame_cap: FrameCap,
+    /// The best daily run, and its day.
+    pub daily: Option<(Day, Score)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -491,6 +494,7 @@ impl Default for Save {
             shapes: false,
             text: TextSize::Normal,
             frame_cap: FrameCap::Sixty,
+            daily: None,
         }
     }
 }
@@ -518,6 +522,9 @@ impl Save {
             if let Some(code) = code {
                 controls += &format!("{key}={code}\n");
             }
+        }
+        if let Some((day, score)) = self.daily {
+            controls += &format!("daily={} {}\n", day.0, score.to_text());
         }
         if self.reset > 0 {
             controls += &format!("reset={}\n", self.reset);
@@ -586,6 +593,7 @@ impl Save {
     pub fn with_progress_of(self, other: &Save) -> Self {
         let mut out = self;
         out.how_to_seen |= other.how_to_seen;
+        out.daily = self.daily.max(other.daily);
         match other.reset.cmp(&self.reset) {
             std::cmp::Ordering::Less => return out,
             std::cmp::Ordering::Greater => {
@@ -728,6 +736,11 @@ impl Save {
                         "off" => Consent::No,
                         _ => Consent::Unasked,
                     }
+                }
+                "daily" => {
+                    save.daily = value.split_once(' ').and_then(|(day, score)| {
+                        Some((Day(day.parse().ok()?), Score::from_text(score)?))
+                    })
                 }
                 "hosted" => save.hosted = last_harvest_lobby::RoomCode::parse(value).ok(),
                 "joined" => save.joined = last_harvest_lobby::RoomCode::parse(value).ok(),
@@ -916,6 +929,33 @@ mod tests {
         );
         assert_eq!(TextSize::Normal.step(1), TextSize::Large);
         assert_eq!(TextSize::Normal.step(-1), TextSize::Large, "wraps");
+    }
+
+    #[test]
+    fn the_daily_best_round_trips_and_a_merge_keeps_the_newer_day_then_the_better_score() {
+        assert!(!Save::default().to_text().contains("daily="));
+        let best = |day, kills| Save {
+            daily: Some((
+                Day(day),
+                Score {
+                    won: false,
+                    kills,
+                    secs: 300,
+                },
+            )),
+            ..Save::default()
+        };
+        let save = best(20_424, 80);
+        assert_eq!(Save::parse(&save.to_text()).daily, save.daily);
+        assert_eq!(Save::parse("daily=20424 1 x 600\n").daily, None);
+        assert_eq!(
+            best(20_424, 80).with_progress_of(&best(20_424, 90)).daily,
+            best(20_424, 90).daily
+        );
+        assert_eq!(
+            best(20_425, 10).with_progress_of(&best(20_424, 90)).daily,
+            best(20_425, 10).daily
+        );
     }
 
     #[test]

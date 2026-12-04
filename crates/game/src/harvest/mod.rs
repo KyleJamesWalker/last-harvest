@@ -236,6 +236,25 @@ impl Kind {
 }
 
 /// The death sound of the zombie kind a `Sfx::Kill` names.
+/// The daily night's extra starting weapon, drawn by `seed` from every weapon the farmer may carry past the game's
+/// own start kit, ignoring unlocks: its id and name.
+pub fn daily_weapon(seed: u64, tier: crate::Tier) -> Option<(&'static str, &'static str)> {
+    let b = book();
+    let hidden = hidden_powerups("");
+    let picks: Vec<usize> = (0..b.defs.len())
+        .filter(|&i| {
+            let d = &b.defs[i];
+            d.kind == Card::Weapon
+                && d.for_player("")
+                && !d.chest
+                && hidden & 1 << i == 0
+                && !b.start[tier as usize].contains(&i)
+        })
+        .collect();
+    let i = *picks.get(Rng::new(seed ^ 0x5EED_DA11).below(picks.len().max(1)))?;
+    Some((b.defs[i].id.as_str(), b.defs[i].name.as_str()))
+}
+
 pub fn kill_sound(kind: u8) -> &'static str {
     roster()
         .enemies
@@ -1136,6 +1155,8 @@ pub struct Harvest {
     pool_seed: u64,
     /// The night's powerups by place in the book, drawn at the first deal.
     pool: Option<u64>,
+    /// The UTC day, in days from the Unix epoch, of a daily night.
+    daily: Option<u32>,
     /// Powerups banished from this run's cards, by place in the book.
     banished: u64,
     /// Banishes and rerolls the run has left.
@@ -1475,6 +1496,7 @@ impl Harvest {
             night_pool: crate::tuning::tuning().night_pool as usize,
             pool_seed: seed,
             pool: None,
+            daily: None,
             banished: 0,
             banishes: crate::tuning::tuning().banish as u32,
             rerolls: crate::tuning::tuning().reroll as u32,
@@ -1804,6 +1826,28 @@ impl Harvest {
     }
 
     /// Offers only what earlier runs have unlocked.
+    /// Makes this the daily night of `day`, dealt from `[daily] pool` powerups; none keeps it an ordinary night.
+    /// Comes after `at`, which sets the ordinary pool.
+    pub fn daily(mut self, day: Option<u32>) -> Self {
+        if day.is_some() {
+            self.night_pool = crate::tuning::tuning().daily_pool as usize;
+            self.pool = None;
+        }
+        self.daily = day;
+        self
+    }
+
+    /// The UTC day, in days from the Unix epoch, of a daily night.
+    pub fn daily_day(&self) -> Option<u32> {
+        self.daily
+    }
+
+    /// What the night was built from, as its replay keeps it.
+    #[cfg(test)]
+    pub(crate) fn built_from(&self) -> Option<&replay::Setup> {
+        self.setup.as_deref()
+    }
+
     pub fn with_progress(self, progress: Progress) -> Self {
         Self { progress, ..self }
     }
@@ -2760,7 +2804,10 @@ impl Harvest {
 
     /// A fresh farm with the same difficulty, progress, enemies, look and trial powerups.
     fn restart(&mut self, sounds: &mut Vec<Sfx>) {
-        let seed = self.rng.next_u32() as u64 + 1;
+        let seed = match self.daily {
+            Some(_) => self.pool_seed,
+            None => self.rng.next_u32() as u64 + 1,
+        };
         if self.range.is_some() {
             self.restart_range(seed);
             return;
@@ -2805,7 +2852,8 @@ impl Harvest {
             .endless_grenades(self.endless)
             .with_players(count)
             .seated_as(&seats)
-            .with_views(views);
+            .with_views(views)
+            .daily(self.daily);
         self.bots = bots.into_iter().map(|(p, b)| (p, b.again(p))).collect();
         (self.tape, self.setup) = (tape, setup.map(Box::new));
         sounds.push(Sfx::Start);
@@ -6111,6 +6159,109 @@ mod tests {
         );
         h.update(&Input::default(), PICK_TIME, &mut Vec::new());
         assert!(matches!(h.phase, Phase::Playing));
+    }
+
+    fn daily(day: u32) -> Harvest {
+        crate::daily::setup(crate::Day(day), false).build()
+    }
+
+    /// The farm, the night's pool and where the dead stand after 40 seconds of the same walk.
+    fn daily_print(day: u32) -> String {
+        let mut h = daily(day);
+        let pool = h.night_pool();
+        let mut sounds = Vec::new();
+        for t in 0..2400 {
+            let held = if t % 120 < 60 {
+                Buttons::UP
+            } else {
+                Buttons::LEFT
+            };
+            h.update(
+                &Input {
+                    held,
+                    ..Input::default()
+                },
+                1.0 / 60.0,
+                &mut sounds,
+            );
+            sounds.clear();
+        }
+        let dead: Vec<[f32; 2]> = h.zombies.iter().map(|z| z.pos).collect();
+        format!(
+            "{}x{} spawn {:?} props {} pool {pool:x} dead {dead:?}",
+            h.map.w,
+            h.map.h,
+            h.map.spawn,
+            h.map.props.len()
+        )
+    }
+
+    #[test]
+    fn a_daily_night_is_the_same_farm_waves_and_pool_for_its_day_alone() {
+        let today = daily_print(20_424);
+        assert!(today.contains("dead [["), "{today}");
+        assert_eq!(today, daily_print(20_424));
+        assert_ne!(today, daily_print(20_425));
+    }
+
+    #[test]
+    fn a_daily_pool_ignores_unlocks_and_deals_only_from_itself() {
+        let b = book();
+        let size = crate::tuning::tuning().daily_pool as usize;
+        let mut locked = 0;
+        for day in 20_400..20_420 {
+            let mut h = daily(day);
+            let pool = h.night_pool();
+            assert_eq!(pool.count_ones() as usize, size, "day {day}");
+            let kit = (0..b.defs.len()).filter(|&i| h.me().kit.level(i) > 0);
+            let start = &b.start[Difficulty::NORMAL.tier() as usize];
+            assert_eq!(kit.clone().count(), start.len() + 1, "day {day}");
+            for i in kit {
+                assert!(pool & 1 << i != 0, "the kit is in the pool");
+            }
+            locked += (0..b.defs.len())
+                .filter(|&i| pool & 1 << i != 0 && b.defs[i].unlock != Unlock::Start)
+                .count();
+            for _ in 0..300 {
+                let up = h.deal(&[], &[]).up;
+                assert!(pool & 1 << up != 0, "{}", b.defs[up].id);
+            }
+            assert!(!(0..b.defs.len()).any(|i| h.progress.findable(i)));
+            assert_eq!(h.find(true), None, "nothing is found");
+        }
+        assert!(locked > 20, "{locked} locked powerups over 20 days");
+    }
+
+    #[test]
+    fn a_daily_night_replays_and_restarts_as_the_same_day() {
+        let setup = crate::daily::setup(crate::Day(20_424), true);
+        let mut h = setup.build();
+        h.record(vec![("game".into(), "test".into())]);
+        let pool = h.night_pool();
+        let mut sounds = Vec::new();
+        for t in 0..1200 {
+            let held = if t % 100 < 50 {
+                Buttons::DOWN
+            } else {
+                Buttons::RIGHT
+            };
+            h.update(
+                &Input {
+                    held,
+                    ..Input::default()
+                },
+                1.0 / 60.0,
+                &mut sounds,
+            );
+        }
+        let r = replay::Replay::read(&h.stop_recording()[0]).unwrap();
+        assert_eq!(r.setup, setup);
+        assert_eq!(replay::play(&r, &mut replay::Nothing).drift, None);
+        h.restart(&mut sounds);
+        assert_eq!(
+            (h.daily_day(), h.pool_seed, h.night_pool()),
+            (Some(20_424), setup.seed, pool)
+        );
     }
 
     fn veteran(seed: u64, pool: usize) -> Harvest {

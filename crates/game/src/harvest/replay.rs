@@ -65,6 +65,8 @@ pub struct Setup {
     pub turn_every: f32,
     pub throw_every: f32,
     pub kind: Kind,
+    /// The UTC day, in days since 1970, of a daily night.
+    pub daily: Option<u32>,
 }
 
 impl Setup {
@@ -92,6 +94,7 @@ impl Setup {
             turn_every: 0.0,
             throw_every: 12.0,
             kind: Kind::Night,
+            daily: None,
         }
     }
 
@@ -121,7 +124,8 @@ impl Setup {
                     .with_players(self.players)
                     .seated_as(&self.seats)
                     .with_bots(self.bots)
-                    .with_views(self.views);
+                    .with_views(self.views)
+                    .daily(self.daily);
                 if !self.mates {
                     let first = self.players.min(h.players.len());
                     h.bots = (first..h.players.len()).map(|p| (p, self.bot())).collect();
@@ -204,6 +208,9 @@ look {}
         );
         if !self.seats.is_empty() {
             out += &format!("seats {}\n", self.seats.join(","));
+        }
+        if let Some(day) = self.daily {
+            out += &format!("daily {day}\n");
         }
         if let Some(farm) = &self.farm {
             out += &format!(
@@ -310,6 +317,7 @@ views {}
                 "look" => s.look = rest.to_string(),
                 "seats" => s.seats = rest.split(',').map(str::to_string).collect(),
                 "farm" => s.farm = Some(rest.to_string()),
+                "daily" => s.daily = Some(num(rest, line)? as u32),
                 "kit" => s.kit = rest.to_string(),
                 "start_t" => s.start_t = f(rest, line)?,
                 "one_screen" => s.one_screen = rest == "1",
@@ -2097,6 +2105,7 @@ mod tests {
             seats: vec!["crow".into(), String::new()],
             farm: Some("scarecrow".into()),
             kit: "dog:2,crows".into(),
+            daily: Some(20_424),
             start_t: 12.5,
             one_screen: true,
             players: 2,

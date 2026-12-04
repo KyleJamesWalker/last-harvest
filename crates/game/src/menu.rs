@@ -30,19 +30,22 @@ pub(crate) enum Page {
     Setup,
     /// The first launch's question: share play stats and crash reports or not.
     Share,
+    /// The daily night: its lock or its start, today's best and the day's board.
+    Daily,
 }
 
-const MAIN: [(Page, &str); 7] = [
+const MAIN: [(Page, &str); 8] = [
     (Page::Setup, "Play"),
     (Page::HowTo, "How to play"),
     (Page::Settings, "Settings"),
     (Page::Stats, "Stats"),
     (Page::Credits, "Credits"),
     (Page::Online, "Online"),
+    (Page::Daily, "Daily"),
     (Page::Main, "Quit"),
 ];
 /// The last row, shown only where the game can quit.
-const QUIT_ROW: usize = 6;
+const QUIT_ROW: usize = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Setting {
@@ -133,7 +136,7 @@ const PLAY: [f32; 4] = [212.0, 30.0, 600.0, 100.0];
 pub(crate) const ROWS_TOP: f32 = 170.0;
 pub(crate) const ROW_H: f32 = 60.0;
 /// Where the main page says the game data is missing, under its rows.
-const MISSING_Y: f32 = 560.0;
+const MISSING_Y: f32 = 590.0;
 /// The settings rows; a run's settings leave out Enemies and Reset.
 const SET_TOP: f32 = 96.0;
 const SET_H: f32 = 62.0;
@@ -411,6 +414,7 @@ impl Game {
             Page::HowTo => {}
             Page::Setup => self.setup_page(input, tapped),
             Page::Share => self.share_page(input, tapped),
+            Page::Daily => self.daily_page(input, tapped),
         }
     }
 
@@ -478,6 +482,10 @@ impl Game {
             Some(QUIT_ROW) => {
                 self.quit_asked = true;
                 self.sounds.push(Sfx::Tick(0));
+            }
+            Some(i) if MAIN[i].0 == Page::Daily => {
+                self.row = i;
+                self.open_daily_page();
             }
             Some(i) => {
                 self.row = i;
@@ -877,6 +885,7 @@ impl Game {
             Page::Replays => self.draw_replays(c),
             Page::Setup => self.draw_setup(c),
             Page::Share => draw_share(c),
+            Page::Daily => self.draw_daily(c),
         }
     }
 

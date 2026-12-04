@@ -281,7 +281,7 @@ The mix of zombies shifts minute by minute, and some kinds arrive only after a s
 
 ## Menus and settings
 
-The title's bottom screen lists Play, How to play, Settings, Stats, Credits and Online, and Quit where the game can quit. Up and Down choose a row, A or a tap opens it, and B goes back. The top screen shows the game's version.
+The title's bottom screen lists Play, How to play, Settings, Stats, Credits, Online and Daily, and Quit where the game can quit. Up and Down choose a row, A or a tap opens it, and B goes back. The top screen shows the game's version.
 
 - **Play** opens Play's page, which sets up the night. See [Play](#play).
 - **How to play** sums up the controls, hearts and level-ups, grenades, the map and the run home at dawn, in the buttons or touch controls you play with. A new save shows it at the first Start: A or a tap then starts the run, and B goes back to Play's page. Elsewhere A, B, Start or a tap closes it.
@@ -290,6 +290,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits and 
 - **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back. Held, Left and Right scrub back and forward, from a tick a frame to 8x speed after a second. On the strip, Slower and Faster become Back and Step, and holding one down scrubs the same way. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. A won night's replay marks its [highlights](#night-in-photos) on the strip's bar: Up or Next photo jumps to the next one and Down or Previous photo to the one before, paused on its moment. In photo mode over a replay, L1 with Right or Left, or the bottom screen's buttons, does the same and keeps photo mode open. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
 - **Credits** names who made the game, its art, its template and its font, then the source and license of the art, font and sounds, then every open-source crate built into the game under its license. Left and Right, L1 and R1, Up and Down, A, or the buttons beside Back turn the page.
 - **Online** hosts or joins a night with players on other devices. See [Online](#online).
+- **Daily** opens the day's daily night. See [Daily night](#daily-night).
 
 | Setting | What it does |
 |---|---|
@@ -327,6 +328,17 @@ Play opens a page with a row each for the player, the map and the difficulty, th
 - **Start**, A on it or Start anywhere on the page plays. B or Back goes back to the menu.
 
 In split-screen there is a player row for each seated player, and each player's own Left and Right change their card. Pads can join and leave here as on the title.
+
+### Daily night
+
+The daily night is the same night for every player on a given UTC day: the same random farm, the same waves, the same starting weapons and the same powerups on the level-up cards. A new one starts at midnight UTC. The Daily page shows the date, the weapons the night starts with, your best run today and the day's board.
+
+- **Opening it:** Daily opens once you have reached dawn on 2 nights, counting every difficulty. Until then its page says how many dawns you have.
+- **The night:** Normal difficulty, as the farmer, alone. You start with the pistol and knife plus one weapon the day picks. The cards deal from 11 powerups: your three starting weapons and 8 the day draws from every powerup in the game, whether or not you have unlocked it. Nothing is found during a daily night.
+- **Score:** reaching dawn ranks first, then kills, then how long you lasted. Play as often as you like; your best run of the day counts, and the page forgets it the next day. A daily night also counts in your records like any other night.
+- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline".
+
+The night follows the device's clock, so a device set to the wrong date plays another day's night. Mod packs that change the rules also change the night.
 
 ### Controls
 

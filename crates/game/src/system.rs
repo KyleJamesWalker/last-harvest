@@ -43,6 +43,10 @@ pub enum Ask {
     Unlock(&'static str),
     /// A run ended: how it went, for the play stats the app sends only if the player shares them.
     RunEnded(crate::Run),
+    /// A daily run ended: post its score to its day's board.
+    DailyScore(crate::Day, crate::DailyScore),
+    /// Fetch the day's board, for `Game::set_daily_board`.
+    DailyBoard(crate::Day),
 }
 
 const PANEL: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
