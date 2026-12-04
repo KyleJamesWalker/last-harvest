@@ -231,7 +231,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_DEBUG` | Turns on the debug command pipe. |
 | `LAST_HARVEST_PIPE` | The debug command pipe. Default: `/tmp/last-harvest.ctl`. |
 | `LAST_HARVEST_LOG_INPUT` | Logs every gamepad event. |
-| `LAST_HARVEST_WINDOW` | The desktop window's size, such as `720x720`, to try a handheld's screen. |
+| `LAST_HARVEST_WINDOW` | The desktop window's size, such as `720x720`, to try a handheld's screen. Unset under gamescope (Steam Deck Gaming Mode), the window fills the screen. |
 | `LAST_HARVEST_WINDOWS` | `2`: one window per screen, top above bottom. |
 | `LAST_HARVEST_SPLIT` | `2` to `4`: every run shows at least that many split-screen views, `LAST_HARVEST_BOTS` players in those past the seated ones. See [Split-screen co-op](#split-screen-co-op). |
 | `LAST_HARVEST_TOUCH` | `off`: the desktop window plays without touch, as on muOS. |
@@ -250,7 +250,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_KIT` | Starts every run with these powerups, as comma-separated `id` or `id:level`, such as `scythe:3,crows,dog`. |
 | `LAST_HARVEST_CLOCK` | Starts every night this many seconds in, such as `590` to try dawn. |
 | `LAST_HARVEST_GRENADES` | `endless`: grenades are never spent. |
-| `LAST_HARVEST_BOTS` | 1 to 3: scripted players start every run beside you, each in another player card's look when there is one. They walk the sandbox's `avoid` script, fight with their own kit, throw a grenade every 12 s and fall on their own. Turned, they steer their leader at the nearest living player and rise again as soon as they may. |
+| `LAST_HARVEST_BOTS` | 1 to 3: scripted co-op teammates start every run beside you, each in another player card's look when there is one. They play by the online bots' teammate rules ([Online](online.md)): keep with the group, fight what's on a teammate, leave a health drop to whoever needs it more, lob grenades into crowds, take their own level-up cards and wait for you at dawn. Turned, they steer their leader at the nearest living player and rise again as soon as they may. |
 
 ### Build, editor and scripts
 

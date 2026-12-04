@@ -1086,7 +1086,7 @@ pub struct Harvest {
     /// What moves each player but the local one, by place in `players`.
     inputs: Vec<Input>,
     /// Scripted players and the place in `players` each drives.
-    bots: Vec<(PlayerId, sandbox::Bot)>,
+    bots: Vec<(PlayerId, player::Brain)>,
     /// Which living player the next zombie rises around.
     ring_turn: usize,
     zombies: Vec<Zombie>,
@@ -1236,6 +1236,8 @@ pub struct Harvest {
     touch_aim: bool,
     /// Touch grenades have the map up.
     touch_map: bool,
+    /// The level-up card a pointer went down on, taken if it comes up there.
+    card_press: Option<usize>,
     photo: Option<photo::Photo>,
     saves_photos: bool,
     taps: bool,
@@ -1543,6 +1545,7 @@ impl Harvest {
             since_throw: 0.0,
             touch_aim: false,
             touch_map: false,
+            card_press: None,
             photo: None,
             saves_photos: false,
             taps: true,
@@ -2025,7 +2028,7 @@ impl Harvest {
                 }
             }
             Phase::Playing => {
-                self.drive_bots(sounds);
+                self.drive_bots(dt, sounds);
                 self.play(input, dt, sounds, &mut flow);
             }
             Phase::LevelUp { .. } => self.choose(input, dt, sounds),
@@ -2090,7 +2093,9 @@ impl Harvest {
             return;
         }
         let mut picked = None;
-        if t > CARDS_IN + self.dealt.iter().copied().fold(0.0, f32::max) {
+        let live = t > CARDS_IN + self.dealt.iter().copied().fold(0.0, f32::max);
+        let released = self.card_released(input, live);
+        if live {
             let n = choices.len();
             if input.pressed.any(Buttons::DOWN | Buttons::RIGHT) {
                 selected = (selected + 1) % n;
@@ -2102,7 +2107,7 @@ impl Harvest {
             }
             if let Some(i) = input
                 .hover
-                .and_then(|[_, y]| choice_row(y))
+                .and_then(card_at)
                 .filter(|&i| i < n && i != selected)
             {
                 selected = i;
@@ -2110,7 +2115,6 @@ impl Harvest {
             }
             let tap = input.touch.filter(|_| input.touch_started);
             let key = tap.and_then(|p| level_key(p, self.level));
-            let tapped = tap.and_then(|[_, y]| choice_row(y)).filter(|&i| i < 3);
             // X picks, not A: A turns, and a player still holding it as the cards appear shouldn't pick by accident.
             if input.pressed.contains(Buttons::R1) || key == Some(LevelKey::Reroll) {
                 self.reroll(&mut choices, t, sounds);
@@ -2138,13 +2142,13 @@ impl Harvest {
                     Sfx::Miss
                 });
                 (self.favoring, self.banishing) = (armed, false);
-            } else if let Some(i) = tapped
+            } else if let Some(i) = released
                 .filter(|_| self.banishing)
                 .or(input.pressed.contains(Buttons::L1).then_some(selected))
             {
                 self.banish(&mut choices, i, t, sounds);
                 selected = i;
-            } else if let Some(i) = tapped
+            } else if let Some(i) = released
                 .filter(|_| self.favoring)
                 .or(input.pressed.contains(Buttons::Y).then_some(selected))
             {
@@ -2156,7 +2160,7 @@ impl Harvest {
                     sounds.push(Sfx::Miss);
                 }
             } else if let Some(i) =
-                tapped.or(input.pressed.contains(Buttons::X).then_some(selected))
+                released.or(input.pressed.contains(Buttons::X).then_some(selected))
             {
                 self.take(choices[i], sounds);
                 (selected, picked) = (i, Some(0.0));
@@ -2169,6 +2173,21 @@ impl Harvest {
             picked,
         };
         self.hold_card_levels();
+    }
+
+    /// The card a pointer comes up from this step, having gone down on it while the cards were `live`; sliding off the
+    /// card lets it go.
+    fn card_released(&mut self, input: &Input, live: bool) -> Option<usize> {
+        let Some(p) = input.touch else {
+            return self.card_press.take();
+        };
+        let on = card_at(p);
+        if input.touch_started {
+            self.card_press = on.filter(|_| live);
+        } else if on != self.card_press {
+            self.card_press = None;
+        }
+        None
     }
 
     /// Keeps each card's levels while none is picked, so the picked card goes on showing what it gave.
@@ -2191,6 +2210,7 @@ impl Harvest {
 
     /// Takes a card as the run's pick.
     fn take(&mut self, c: Choice, sounds: &mut Vec<Sfx>) {
+        self.card_press = None;
         self.pick(c);
         self.chest = false;
         (self.banishing, self.favoring) = (false, false);
@@ -2224,6 +2244,7 @@ impl Harvest {
             return;
         }
         self.banishes -= 1;
+        self.card_press = None;
         self.banished |= 1 << up;
         let others: Vec<Choice> = (0..3).filter(|&j| j != i).map(|j| choices[j]).collect();
         choices[i] = self.deal(&others, &[]);
@@ -2240,6 +2261,7 @@ impl Harvest {
             return;
         }
         self.rerolls -= 1;
+        self.card_press = None;
         let shown = *choices;
         *choices = self.roll_choices(&shown);
         self.dealt = [t; 3];
@@ -2252,6 +2274,7 @@ impl Harvest {
             if self.leveling <= 0.0 {
                 self.dealt = [0.0; 3];
                 (self.banishing, self.favoring) = (false, false);
+                self.card_press = None;
                 self.phase = Phase::LevelUp {
                     choices: self.roll_choices(&[]),
                     selected: 0,
@@ -2756,7 +2779,7 @@ impl Harvest {
             .with_players(count)
             .seated_as(&seats)
             .with_views(views);
-        self.bots = bots.into_iter().map(|(p, b)| (p, b.again())).collect();
+        self.bots = bots.into_iter().map(|(p, b)| (p, b.again(p))).collect();
         (self.tape, self.setup) = (tape, setup.map(Box::new));
         sounds.push(Sfx::Start);
     }
@@ -5058,10 +5081,16 @@ fn pause_row(y: f32) -> Option<usize> {
         .then_some(row as usize)
 }
 
-/// Which level-up card a bottom-screen touch at `y` lands on.
-fn choice_row(y: f32) -> Option<usize> {
+/// A level-up card's left edge, width and height, as drawn.
+const CARD_X: f32 = 112.0;
+const CARD_W: f32 = 800.0;
+const CARD_H: f32 = CHOICE_ROW - 20.0;
+
+/// Which level-up card a bottom-screen point lands on: the gaps around the cards take none.
+fn card_at([x, y]: [f32; 2]) -> Option<usize> {
     let row = ((y - CHOICE_TOP) / CHOICE_ROW).floor();
-    (0.0..4.0).contains(&row).then_some(row as usize)
+    let on = y - CHOICE_TOP - row * CHOICE_ROW < CARD_H && (CARD_X..CARD_X + CARD_W).contains(&x);
+    ((0.0..3.0).contains(&row) && on).then_some(row as usize)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -6006,6 +6035,11 @@ mod tests {
         };
         let before = h.me().kit.level(book().index("pistol").unwrap());
         h.update(&tap, 0.016, &mut Vec::new());
+        assert!(
+            matches!(h.phase, Phase::LevelUp { picked: None, .. }),
+            "a card is taken as the touch comes up"
+        );
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert_eq!(
             h.me().kit.level(book().index("pistol").unwrap()),
             before + 1
@@ -6122,6 +6156,94 @@ mod tests {
             panic!("no level-up")
         };
         choices.map(|c| c.up)
+    }
+
+    /// The level-up's state as (selected card, whether one is picked).
+    fn card_state(h: &Harvest) -> (usize, bool) {
+        let Phase::LevelUp {
+            selected, picked, ..
+        } = h.phase
+        else {
+            panic!("no level-up")
+        };
+        (selected, picked.is_some())
+    }
+
+    fn pointer(at: Option<[f32; 2]>, started: bool) -> Input {
+        Input {
+            touch: at,
+            touch_started: started,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_card_is_taken_only_by_a_touch_that_goes_down_and_comes_up_on_it() {
+        let mut h = Harvest::new(2);
+        h.rerolls = 1;
+        level_up_on(&mut h, ["shotgun", "pistol", "running_shoes"]);
+        let card = |i: f32| [500.0, CHOICE_TOP + CHOICE_ROW * (i + 0.5)];
+        let step = |h: &mut Harvest, input: Input| h.update(&input, 0.016, &mut Vec::new());
+        for y in (0..=80).map(|i| CHOICE_TOP + i as f32 * 8.0) {
+            step(
+                &mut h,
+                Input {
+                    hover: Some([500.0, y]),
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(card_state(&h), (2, false), "hover selects, never picks");
+        let gap = [500.0, CHOICE_TOP + 3.0 * CHOICE_ROW - 10.0];
+        assert_eq!(card_at(gap), None, "the gap over the keys is no card");
+        step(&mut h, pointer(Some(gap), true));
+        step(&mut h, pointer(None, false));
+        assert_eq!(
+            card_state(&h),
+            (2, false),
+            "a click in the gap takes nothing"
+        );
+        step(&mut h, pointer(Some(card(2.0)), true));
+        step(&mut h, pointer(Some(gap), false));
+        step(&mut h, pointer(Some(card(2.0)), false));
+        step(&mut h, pointer(None, false));
+        assert_eq!(card_state(&h), (2, false), "sliding off a card lets it go");
+        step(&mut h, pointer(Some(card(1.0)), true));
+        assert!(!card_state(&h).1, "a card waits for the touch to come up");
+        step(&mut h, pointer(None, false));
+        assert_eq!(card_state(&h), (1, true));
+    }
+
+    #[test]
+    fn a_touch_that_goes_down_while_the_cards_deal_takes_nothing() {
+        let mut h = Harvest::new(2);
+        h.rerolls = 2;
+        level_up_on(&mut h, ["shotgun", "pistol", "running_shoes"]);
+        let reroll = LEVEL_KEYS
+            .iter()
+            .find(|k| k.0 == LevelKey::Reroll)
+            .map(|(_, [x, y, w, h])| [x + w / 2.0, y + h / 2.0])
+            .unwrap();
+        let bottom = [500.0, CHOICE_TOP + CHOICE_ROW * 2.5];
+        let step = |h: &mut Harvest, input: Input| h.update(&input, 0.016, &mut Vec::new());
+        step(&mut h, pointer(Some(reroll), true));
+        step(&mut h, pointer(None, false));
+        step(&mut h, pointer(Some(bottom), true));
+        step(&mut h, pointer(None, false));
+        h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+        assert_eq!(
+            (card_state(&h).1, h.rerolls),
+            (false, 1),
+            "a second click just after Reroll takes no new card"
+        );
+        step(&mut h, pointer(Some(reroll), true));
+        step(&mut h, pointer(Some(bottom), true));
+        h.update(&pointer(Some(bottom), false), CARDS_IN, &mut Vec::new());
+        step(&mut h, pointer(None, false));
+        assert!(
+            !card_state(&h).1,
+            "a press as the new cards came in takes nothing"
+        );
     }
 
     #[test]
@@ -6279,6 +6401,7 @@ mod tests {
         h.update(&tap(mid(LevelKey::Banish)), 0.016, &mut Vec::new());
         let shotgun = book().index("shotgun").unwrap();
         h.update(&tap(card(0.0)), 0.016, &mut Vec::new());
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert!(!h.banishing && h.banished == 1 << shotgun && shown(&h)[0] != shotgun);
         assert!(
             matches!(h.phase, Phase::LevelUp { picked: None, .. }),
@@ -6290,6 +6413,7 @@ mod tests {
         assert!(h.rerolls == 0 && shown(&h) != before);
         h.update(&Input::default(), CARDS_IN, &mut Vec::new());
         h.update(&tap(card(2.0)), 0.016, &mut Vec::new());
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert!(
             matches!(
                 h.phase,
@@ -6439,6 +6563,7 @@ mod tests {
             0.016,
             &mut Vec::new(),
         );
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert_eq!(h.favored, book().index("running_shoes"));
         assert!(
             !h.favoring

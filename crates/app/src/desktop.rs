@@ -466,8 +466,8 @@ impl App {
         self.keep_audio();
         let sounds = self.game.take_sounds();
         if let Some(audio) = &self.audio {
-            audio.set_volume(self.game.volume());
             let outputs = self.game.outputs();
+            audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));
@@ -791,7 +791,7 @@ Environment:
   LAST_HARVEST_UNLOCK_ALL  offer every powerup
   LAST_HARVEST_KIT         powerups every run starts with, such as scythe:3,crows
   LAST_HARVEST_CLOCK       seconds into the night every run starts
-  LAST_HARVEST_BOTS        scripted players every run starts with beside you, 1 to 3
+  LAST_HARVEST_BOTS        scripted co-op teammates every run starts with beside you, 1 to 3
   LAST_HARVEST_SPLIT       2 to 4: at least that many split-screen views, LAST_HARVEST_BOTS's players in the unseated ones
 ";
 

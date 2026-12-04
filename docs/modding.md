@@ -174,7 +174,7 @@ The game synthesizes every sound at runtime. A recorded Ogg Vorbis or WAV file r
 - Ogg Vorbis is about a tenth the size of WAV and decodes once at start.
 - Every file plays a few percent sharp or flat at random. Explosions, rising, groans, crows and spit pan and fade with distance.
 - A weapon's `sound` line can name a group of its own, such as `sound rattle` for `rattle.ogg` and `rattle-2.ogg`. See [powerups.txt](#powerupstxt), which also covers `sound_every`, `sound_after` and `sound_hit`.
-- `music.ogg` replaces the synth drone and swells with the danger. `ambience.ogg`, `ambience-2.ogg` and `ambience-3.ogg` play quietly underneath and fade out during a pause. These stream and loop.
+- `music.ogg` replaces the synth drone. It plays quietly in the menus and swells with the danger in a night. `ambience.ogg`, `ambience-2.ogg` and `ambience-3.ogg` play quietly underneath and fade out during a pause. These stream and loop.
 
 | Cue | Plays when |
 |---|---|

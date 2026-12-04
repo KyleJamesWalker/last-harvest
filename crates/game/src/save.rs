@@ -13,10 +13,14 @@ pub const MOUSE_DEFAULT: u8 = 5;
 pub const HISTORY: usize = 10;
 /// Most characters a run's powerups take in its `run=` line.
 const KIT_TEXT_MAX: usize = 240;
+/// Record slots: room for every difficulty this build loads and as many from a newer build or a mod pack.
+pub const RECORD_SLOTS: usize = 2 * PRESETS_MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Save {
-    pub volume: u8,
+    /// The music, the ambience and the drone under it, in 0..=LEVELS.
+    pub music: u8,
+    pub effects: u8,
     /// Per-screen brightness in 1..=LEVELS, top first.
     pub brightness: [u8; 2],
     pub rumble: bool,
@@ -32,7 +36,9 @@ pub struct Save {
     pub touch: TouchControls,
     pub difficulty: Difficulty,
     /// Each difficulty's records and unlocks, by its id; an empty id is a free slot.
-    pub records: [(PresetId, Records); PRESETS_MAX],
+    pub records: [(PresetId, Records); RECORD_SLOTS],
+    /// How many times progress has been reset; a merge keeps only the progress of the copy reset more often.
+    pub reset: u32,
     /// Zombie kinds turned off, kept by id.
     pub enemies_off: u64,
     /// The player's look, by id; the farmer's is empty.
@@ -456,7 +462,8 @@ impl Records {
 impl Default for Save {
     fn default() -> Self {
         Self {
-            volume: 6,
+            music: 6,
+            effects: 6,
             brightness: [4, 4],
             rumble: true,
             fps: false,
@@ -465,7 +472,8 @@ impl Default for Save {
             touch_grenades: true,
             touch: TouchControls::Auto,
             difficulty: Difficulty::default(),
-            records: [(PresetId::default(), Records::default()); PRESETS_MAX],
+            records: [(PresetId::default(), Records::default()); RECORD_SLOTS],
+            reset: 0,
             enemies_off: 0,
             player: LookId::default(),
             map: LookId::default(),
@@ -511,14 +519,18 @@ impl Save {
                 controls += &format!("{key}={code}\n");
             }
         }
+        if self.reset > 0 {
+            controls += &format!("reset={}\n", self.reset);
+        }
         match self.metrics {
             Consent::Unasked => {}
             Consent::Yes => controls += "metrics=share\n",
             Consent::No => controls += "metrics=off\n",
         }
         format!(
-            "volume={}\nbrightness_top={}\nbrightness_bottom={}\nrumble={}\nfps={}\nlayout={}\ncorner_map={}\ngrenades={}\ntouch={}\nshake={}\nflashes={}\nshapes={}\ntext={}\ndifficulty={}\nenemies_off={}\nplayer={}\nmap={}\nhow_to={}\n{controls}{}{}",
-            self.volume,
+            "music={}\neffects={}\nbrightness_top={}\nbrightness_bottom={}\nrumble={}\nfps={}\nlayout={}\ncorner_map={}\ngrenades={}\ntouch={}\nshake={}\nflashes={}\nshapes={}\ntext={}\ndifficulty={}\nenemies_off={}\nplayer={}\nmap={}\nhow_to={}\n{controls}{}{}",
+            self.music,
+            self.effects,
             self.brightness[0],
             self.brightness[1],
             on_off(self.rumble),
@@ -558,25 +570,37 @@ impl Save {
         self.history[0] = Some(run);
     }
 
-    /// The run records and found powerups wiped, keeping the settings.
+    /// The run records and found powerups wiped, keeping the settings, and marked so a merge doesn't bring them back.
     pub fn without_progress(self) -> Self {
         Self {
             records: Save::default().records,
             history: [None; HISTORY],
+            reset: self.reset.saturating_add(1),
             ..self
         }
     }
 
     /// This save with `other`'s progress folded in, keeping this save's settings: each record the higher of the two,
-    /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own.
+    /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
+    /// reset more often than the other wins outright: its progress replaces the other's.
     pub fn with_progress_of(self, other: &Save) -> Self {
         let mut out = self;
+        out.how_to_seen |= other.how_to_seen;
+        match other.reset.cmp(&self.reset) {
+            std::cmp::Ordering::Less => return out,
+            std::cmp::Ordering::Greater => {
+                out.records = other.records;
+                out.history = other.history;
+                out.reset = other.reset;
+                return out;
+            }
+            std::cmp::Ordering::Equal => {}
+        }
         for (id, theirs) in other.records.iter().filter(|(id, _)| id.len > 0) {
-            if let Some(r) = out.records_for(id.as_str(), |_| true) {
+            if let Some(r) = out.records_kept(id.as_str()) {
                 *r = r.max(*theirs);
             }
         }
-        out.how_to_seen |= other.how_to_seen;
         let mut runs: Vec<Run> = self.history.iter().flatten().copied().collect();
         let mut unmatched: Vec<String> = runs.iter().map(run_text).collect();
         for run in other.history.iter().flatten() {
@@ -609,6 +633,17 @@ impl Save {
         self.records_for(d.key(), |id| Difficulty::from_key(id).is_some())
     }
 
+    /// `key`'s records to keep from another copy: a difficulty this build loads may take the slot of one it doesn't,
+    /// but one it doesn't load only gets its own slot or a free one.
+    fn records_kept(&mut self, key: &str) -> Option<&mut Records> {
+        let loaded = |id: &str| Difficulty::from_key(id).is_some();
+        if loaded(key) {
+            self.records_for(key, loaded)
+        } else {
+            self.records_for(key, |_| true)
+        }
+    }
+
     fn records_for(&mut self, key: &str, loaded: impl Fn(&str) -> bool) -> Option<&mut Records> {
         let at = self
             .records
@@ -628,11 +663,15 @@ impl Save {
         let mut save = Self::default();
         let mut runs = 0;
         let mut how_to = None;
+        let (mut volume, mut music, mut effects) = (None, None, None);
+        let level = |v: &str| v.parse::<u8>().ok().map(|v| v.min(LEVELS));
         let (mut legacy, mut any_record) = (Records::default(), false);
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             let value = value.trim();
             match key.trim() {
-                "volume" => save.volume = value.parse().unwrap_or(save.volume).min(LEVELS),
+                "volume" => volume = level(value),
+                "music" => music = level(value),
+                "effects" => effects = level(value),
                 "brightness_top" => {
                     save.brightness[0] =
                         value.parse().unwrap_or(save.brightness[0]).clamp(1, LEVELS)
@@ -673,7 +712,7 @@ impl Save {
                 key if key.starts_with("record.") => {
                     let id = &key["record.".len()..];
                     if crate::tuning::valid_preset_id(id)
-                        && let Some(r) = save.records_for(id, |_| true)
+                        && let Some(r) = save.records_kept(id)
                     {
                         *r = Records::from_text(value);
                         any_record = true;
@@ -692,6 +731,7 @@ impl Save {
                 }
                 "hosted" => save.hosted = last_harvest_lobby::RoomCode::parse(value).ok(),
                 "joined" => save.joined = last_harvest_lobby::RoomCode::parse(value).ok(),
+                "reset" => save.reset = value.parse().unwrap_or(0),
                 "run" if runs < HISTORY => {
                     if let Some(run) = run_from_text(value) {
                         save.history[runs] = Some(run);
@@ -709,6 +749,8 @@ impl Save {
                 }
             }
         }
+        save.music = music.or(volume).unwrap_or(save.music);
+        save.effects = effects.or(volume).unwrap_or(save.effects);
         save.how_to_seen = how_to.unwrap_or(save.records.iter().any(|(_, r)| r.nights > 0));
         save
     }
@@ -793,7 +835,8 @@ mod tests {
     fn round_trips() {
         let mut save = Save {
             mouse: 8,
-            volume: 3,
+            music: 3,
+            effects: 9,
             brightness: [7, 2],
             rumble: false,
             fps: true,
@@ -844,7 +887,7 @@ mod tests {
         let old = Save::parse("volume=3\nrumble=off\nlayout=one\ncorner_map=off\n");
         assert!(old.shake && old.flashes, "on in a save from before them");
         assert_eq!(old.text, TextSize::Normal);
-        assert_eq!(old.volume, 3, "and the rest still loads");
+        assert_eq!(old.music, 3, "and the rest still loads");
         let odd = Save::parse("shake=\nflashes=dim\ntext=huge\n");
         assert!(odd.shake && odd.flashes && odd.text == TextSize::Normal);
         for (shake, flashes, text) in [
@@ -1061,7 +1104,7 @@ mod tests {
     #[test]
     fn merging_takes_the_higher_record_and_every_unlock_and_keeps_this_saves_settings() {
         let mut mine = Save {
-            volume: 2,
+            music: 2,
             difficulty: Difficulty::HARD,
             mods_off: ModsOff::parse("old_pack"),
             ..Save::default()
@@ -1078,7 +1121,7 @@ mod tests {
             ..run(300, 40)
         });
         let mut theirs = Save {
-            volume: 9,
+            music: 9,
             mods_off: ModsOff::parse("new_pack"),
             how_to_seen: true,
             ..Save::default()
@@ -1219,7 +1262,7 @@ mod tests {
         let old = "volume=3\nbest=320\ndifficulty=hard\nkills=40\nbest_level=6\nnights=4\ndawns=0\nfound=\nplayer=\nmap=\n";
         let save = Save::parse(old);
         let hard = save.records(Difficulty::HARD);
-        assert_eq!((save.volume, hard.best, hard.best_level), (3, 320, 6));
+        assert_eq!((save.music, hard.best, hard.best_level), (3, 320, 6));
         assert_eq!((hard.best_dps, save.history), (0, [None; HISTORY]));
     }
 
@@ -1339,15 +1382,19 @@ mod tests {
             assert_eq!(Save::parse(&save.to_text()).metrics, metrics);
             assert_eq!(save.without_progress().metrics, metrics, "a reset keeps it");
             for cloud in [Consent::Unasked, Consent::Yes, Consent::No] {
-                let other = Save {
-                    metrics: cloud,
-                    ..Save::default()
-                };
-                assert_eq!(
-                    save.with_progress_of(&other).metrics,
-                    metrics,
-                    "consent is per device: a cloud copy never changes it"
-                );
+                for reset in [0, 1, 2] {
+                    let other = Save {
+                        metrics: cloud,
+                        reset,
+                        ..Save::default()
+                    };
+                    let mine = Save { reset: 1, ..save };
+                    assert_eq!(
+                        mine.with_progress_of(&other).metrics,
+                        metrics,
+                        "consent is per device: a cloud copy never changes it, reset more, less or as often"
+                    );
+                }
             }
         }
         for text in [
@@ -1361,13 +1408,167 @@ mod tests {
         }
     }
 
+    fn with_kills(mut save: Save, d: Difficulty, kills: u32) -> Save {
+        save.records_mut(d).unwrap().kills += kills;
+        save.record(run(kills, 1));
+        save
+    }
+
+    #[test]
+    fn the_reset_count_round_trips_and_a_save_from_before_it_reads_as_never_reset() {
+        assert_eq!(Save::parse("volume=3\n").reset, 0);
+        assert!(!Save::default().to_text().contains("reset="));
+        let reset = Save::default().without_progress().without_progress();
+        assert_eq!(reset.reset, 2);
+        assert_eq!(Save::parse(&reset.to_text()), reset);
+        assert_eq!(Save::parse("reset=oops\n").reset, 0);
+    }
+
+    #[test]
+    fn a_merge_keeps_the_progress_of_the_copy_reset_more_often() {
+        let played = with_kills(Save::default(), Difficulty::NORMAL, 100);
+        let reset = Save {
+            music: 9,
+            ..played.without_progress()
+        };
+
+        let kept = reset.with_progress_of(&played);
+        assert_eq!(
+            kept, reset,
+            "an older cloud copy doesn't bring the progress back"
+        );
+        let taken = played.with_progress_of(&reset);
+        assert_eq!(
+            taken,
+            Save {
+                music: played.music,
+                ..reset
+            },
+            "the other device reset since: its progress comes over, this device's settings stay"
+        );
+
+        let a = with_kills(reset, Difficulty::NORMAL, 5);
+        let b = with_kills(taken, Difficulty::HARD, 7);
+        let merged = a.with_progress_of(&b);
+        assert_eq!(merged.reset, 1);
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 5);
+        assert_eq!(merged.records(Difficulty::HARD).kills, 7);
+        assert_eq!(merged.history.iter().flatten().count(), 2);
+        let other_way = b.with_progress_of(&a);
+        for d in [Difficulty::NORMAL, Difficulty::HARD] {
+            assert_eq!(
+                other_way.records(d),
+                merged.records(d),
+                "progress after the reset merges either way"
+            );
+        }
+
+        for (mine, theirs) in [(reset, played), (played, reset), (a, b)] {
+            let once = mine.with_progress_of(&theirs);
+            assert_eq!(
+                once.with_progress_of(&theirs),
+                once,
+                "merging twice adds nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reset_drops_the_older_copys_records_even_for_difficulties_this_build_doesnt_know() {
+        let mut played = Save::parse("record.from_a_newer_build=kills:9\n");
+        played = with_kills(played, Difficulty::NORMAL, 3);
+        let reset = played.without_progress();
+        assert_eq!(
+            reset.with_progress_of(&played).records,
+            Save::default().records
+        );
+        assert_eq!(
+            played.with_progress_of(&reset).records,
+            Save::default().records
+        );
+    }
+
+    fn ids(save: &Save) -> Vec<&str> {
+        save.records
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn records_this_build_doesnt_know_survive_a_round_trip_and_a_merge() {
+        let line = "record.from_a_newer_build=best:5 kills:9 level:2 nights:3 dawns:1 breakers:0 breaker_dawns:0 dps:4 found:\n";
+        let theirs = Save::parse(line);
+        assert!(theirs.to_text().contains(line), "{}", theirs.to_text());
+        let mine = with_kills(Save::default(), Difficulty::NORMAL, 4);
+        let merged = mine.with_progress_of(&theirs);
+        assert!(merged.to_text().contains(line), "{}", merged.to_text());
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 4);
+        let mut played = merged;
+        played.records_mut(Difficulty::HARD).unwrap().kills = 1;
+        assert!(played.to_text().contains(line), "playing keeps it");
+    }
+
+    #[test]
+    fn more_unknown_difficulties_than_a_build_loads_are_kept_and_known_ones_win_a_full_table() {
+        let many = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("record.mod_{i}=kills:{}\n", i + 1))
+                .collect()
+        };
+        let cloud = Save::parse(&many(PRESETS_MAX + 4));
+        let mine = with_kills(
+            with_kills(Save::default(), Difficulty::EASY, 1),
+            Difficulty::NORMAL,
+            2,
+        );
+        let merged = mine.with_progress_of(&cloud);
+        assert_eq!(
+            ids(&merged).len(),
+            ids(&mine).len() + PRESETS_MAX + 4,
+            "nothing dropped past 16"
+        );
+        assert_eq!(Save::parse(&merged.to_text()), merged);
+
+        let full = Save::parse(&many(RECORD_SLOTS + 1));
+        assert_eq!(ids(&full).len(), RECORD_SLOTS);
+        let merged = mine.with_progress_of(&full);
+        assert_eq!(merged.records(Difficulty::EASY).kills, 1);
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 2);
+        let merged = full.with_progress_of(&mine);
+        assert_eq!(
+            merged.records(Difficulty::EASY).kills,
+            1,
+            "a known difficulty takes an unknown one's slot"
+        );
+        assert_eq!(merged.records(Difficulty::NORMAL).kills, 2);
+        assert_eq!(ids(&merged).len(), RECORD_SLOTS);
+    }
+
+    #[test]
+    fn an_old_volume_sets_both_music_and_effects_unless_a_new_key_says_otherwise() {
+        let old = Save::parse("volume=3\nrumble=off\n");
+        assert_eq!((old.music, old.effects), (3, 3));
+        let saved = Save::parse(&old.to_text());
+        assert_eq!(saved, old, "an old save keeps its level once written again");
+        assert!(!old.to_text().contains("volume="));
+        for text in ["volume=3\nmusic=8\n", "music=8\nvolume=3\n"] {
+            let s = Save::parse(text);
+            assert_eq!((s.music, s.effects), (8, 3), "{text:?}");
+        }
+        let s = Save::parse("volume=oops\neffects=99\n");
+        assert_eq!((s.music, s.effects), (Save::default().music, LEVELS));
+    }
+
     #[test]
     fn damaged_files_fall_back_per_field() {
         let save = Save::parse("volume=99\nbrightness_top=0\nbest=oops\njunk\nbrightness_bottom=8");
         assert_eq!(
             save,
             Save {
-                volume: LEVELS,
+                music: LEVELS,
+                effects: LEVELS,
                 brightness: [1, 8],
                 ..Save::default()
             }

@@ -232,8 +232,8 @@ mod tests {
         let (mut saver, save) = Saver::at(path.clone());
         game.load(save);
         saver.fetch(&mut cloud);
-        let louder = |volume| Save {
-            volume,
+        let louder = |music| Save {
+            music,
             ..Save::default()
         };
 
@@ -259,6 +259,112 @@ mod tests {
         assert_eq!(stored.len(), 2, "the merged save, then the write after it");
         assert_eq!(stored[1], louder(3).to_text());
         assert_eq!(fs::read_to_string(&path).unwrap(), louder(3).to_text());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    use last_harvest::platform::Recorder;
+    use last_harvest_game::Difficulty;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lh-{name}-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// One launch on the device whose save is at `path`: fetch, and sync if `online`.
+    fn launch(path: &Path, cloud: &mut Recorder, online: bool) -> (Saver, Game) {
+        let mut game = Game::new(1);
+        let (mut saver, save) = Saver::at(path.to_path_buf());
+        game.load(save);
+        saver.fetch(cloud);
+        if online {
+            saver.sync(&mut game, cloud);
+        }
+        (saver, game)
+    }
+
+    fn play(saver: &mut Saver, game: &mut Game, kills: u32, cloud: &mut Recorder) {
+        let mut save = game.save();
+        save.records_mut(Difficulty::NORMAL).unwrap().kills += kills;
+        game.load(save);
+        saver.update(save, true, cloud);
+    }
+
+    fn reset(saver: &mut Saver, game: &mut Game, cloud: &mut Recorder) {
+        game.load(game.save().without_progress());
+        saver.update(game.save(), true, cloud);
+    }
+
+    fn kills(game: &Game) -> u32 {
+        game.save().records(Difficulty::NORMAL).kills
+    }
+
+    fn cloud_kills(seen: &Recorder) -> u32 {
+        let text = String::from_utf8(seen.cloud(crate::cloud::NAME).unwrap()).unwrap();
+        Save::parse(&text).records(Difficulty::NORMAL).kills
+    }
+
+    #[test]
+    fn a_reset_made_offline_reaches_the_cloud_on_the_next_launch_and_the_old_copy_doesnt_undo_it() {
+        let dir = folder("cloud-reset-offline");
+        let path = dir.join("save.txt");
+        let seen = Recorder::new();
+        let mut cloud = seen.clone();
+        let (mut saver, mut game) = launch(&path, &mut cloud, true);
+        play(&mut saver, &mut game, 50, &mut cloud);
+        assert_eq!(cloud_kills(&seen), 50);
+
+        let (mut saver, mut game) = launch(&path, &mut cloud, false);
+        let stores = seen.calls().len();
+        reset(&mut saver, &mut game, &mut cloud);
+        assert_eq!(seen.calls().len(), stores, "held until the cloud answers");
+        assert_eq!(cloud_kills(&seen), 50);
+
+        let (_, game) = launch(&path, &mut cloud, true);
+        assert_eq!(
+            kills(&game),
+            0,
+            "the older cloud copy doesn't bring the kills back"
+        );
+        assert_eq!(game.save().reset, 1);
+        assert_eq!(cloud_kills(&seen), 0, "the reset is stored");
+        assert_eq!(fs::read_to_string(&path).unwrap(), game.save().to_text());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_reset_on_one_device_reaches_the_other_and_progress_after_it_merges_both_ways() {
+        let dir = folder("cloud-reset-two");
+        let (a_path, b_path) = (dir.join("a.txt"), dir.join("b.txt"));
+        let seen = Recorder::new();
+        let mut cloud = seen.clone();
+        let (mut a, mut a_game) = launch(&a_path, &mut cloud, true);
+        play(&mut a, &mut a_game, 50, &mut cloud);
+        let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
+        assert_eq!(kills(&b_game), 50);
+        let mut louder = b_game.save();
+        louder.music = 9;
+        b_game.load(louder);
+        b.update(louder, true, &mut cloud);
+
+        reset(&mut a, &mut a_game, &mut cloud);
+        assert_eq!(cloud_kills(&seen), 0);
+
+        let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
+        assert_eq!(kills(&b_game), 0, "the other device's reset comes over");
+        assert_eq!(b_game.save().music, 9, "this device's settings stay");
+        assert_eq!(
+            Save::parse(&fs::read_to_string(&b_path).unwrap()),
+            b_game.save()
+        );
+        play(&mut b, &mut b_game, 7, &mut cloud);
+
+        let (mut a, mut a_game) = launch(&a_path, &mut cloud, true);
+        assert_eq!(kills(&a_game), 7, "progress made after the reset merges");
+        play(&mut a, &mut a_game, 3, &mut cloud);
+        let (_, b_game) = launch(&b_path, &mut cloud, true);
+        assert_eq!(kills(&b_game), 10);
         fs::remove_dir_all(&dir).unwrap();
     }
 
