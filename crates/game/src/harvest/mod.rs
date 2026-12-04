@@ -24,6 +24,7 @@ mod range;
 mod remote;
 pub mod replay;
 pub mod sandbox;
+mod shapes;
 pub mod showcase;
 mod sight;
 mod tally;
