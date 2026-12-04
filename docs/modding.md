@@ -228,7 +228,7 @@ The game reads its rules from seven text files in `crates/game/`. The packer put
 | `[weapons]` | The view ahead and behind, the pistol's point-blank reach, crow and dog reach, how long fire burns, the ring at the end of a maul's crack past its top (`maul_shatter`, 0 turns it off), how far off a crowd a drone hovers, its gun's reach and its rounds' speed (`drone_hold`, `drone_reach`, `drone_bullet`), how near a burning soaked zombie sets soaked ones alight (`soak_spread`), and the burn a blast lights soaked zombies with (`soak_blast`); 0 turns either off |
 | `[blast]` | How much any blast hurts the player, how near counts, and how far past that a weapon's lobbed blast lands from its thrower (`clear`) |
 | `[map]` | The map's scale, how far the view sees zombies for the map, how long one out of sight takes to fade, the shade outside the view, and one-screen mode's corner map: `mini` its width in screen pixels (0 for none) and `mini_reach` how far it shows from the player |
-| `[photo]` | `walk`: how fast photo mode's camera walks, in pixels a second |
+| `[photo]` | `walk`: how fast photo mode's camera walks, in pixels a second. A won night's highlights: `highlights` how many (0 for none), `spacing` the seconds between them, `moment` the seconds a moment adds up over, its points for each kill, point of damage, kill of a blast that kills at least `blast_min`, scarecrow burst, big zombie down and close call (`kill`, `damage`, `blast`, `burst`, `heavy`, `close`), `close_hp` the share of a player's most HP a close call is, and `least` the fewest points a photo needs |
 
 #### Difficulties
 

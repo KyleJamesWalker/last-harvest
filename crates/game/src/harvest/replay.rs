@@ -1,6 +1,7 @@
 //! Run replays: how a night was set up, each tick's input that changed, and checksums of where everything stood, so
 //! the night plays again exactly and says the first tick it stopped matching.
 
+use super::Highlight;
 pub use super::photo::Device;
 use super::player::{Brain, ME, PlayerId};
 use super::powerups::Progress;
@@ -532,13 +533,14 @@ impl Harvest {
         }
         let Some(r) = t.rec.as_ref() else { return };
         let tick = r.tick;
+        let lights = if ended { self.highlights() } else { Vec::new() };
         let sum = checksum(self);
         let check = ((tick + 1).is_multiple_of(CHECK_EVERY) || ended).then(|| Check::of(self, sum));
         let t = self.tape.as_mut().unwrap();
         let r = t.rec.as_mut().unwrap();
         r.after(sum, check);
         if ended {
-            t.finish();
+            t.finish_with(&lights);
         }
     }
 
@@ -563,10 +565,79 @@ pub(super) struct Tape {
 
 impl Tape {
     fn finish(&mut self) {
+        self.finish_with(&[]);
+    }
+
+    fn finish_with(&mut self, lights: &[Highlight]) {
         if let Some(r) = self.rec.take() {
-            self.done.push(r.finish());
+            let mut bytes = r.finish();
+            write_highlights(&mut bytes, lights);
+            self.done.push(bytes);
         }
     }
+}
+
+/// After the checksums, a won night's highlights: their byte length, how many, and the fields each has, so a later
+/// build can add fields or sections that this one skips.
+const HIGHLIGHTS: u8 = 1;
+
+fn highlight_fields(h: &Highlight) -> [u64; 8] {
+    [
+        h.tick,
+        h.secs.into(),
+        h.score.into(),
+        h.kills.into(),
+        h.blast.into(),
+        h.bursts.into(),
+        h.heavy.into(),
+        h.close.into(),
+    ]
+}
+
+pub(crate) fn write_highlights(out: &mut Vec<u8>, lights: &[Highlight]) {
+    if lights.is_empty() {
+        return;
+    }
+    let mut body = Vec::new();
+    varint(&mut body, lights.len() as u64);
+    varint(&mut body, highlight_fields(&lights[0]).len() as u64);
+    for h in lights {
+        for v in highlight_fields(h) {
+            varint(&mut body, v);
+        }
+    }
+    out.push(HIGHLIGHTS);
+    varint(out, body.len() as u64);
+    out.extend(body);
+}
+
+/// The highlights section, from its count on; fields past those this build knows are skipped, missing ones are 0.
+fn read_highlights(body: &[u8]) -> Result<Vec<Highlight>, String> {
+    let mut r = Reader { bytes: body, at: 0 };
+    let n = r.varint()?;
+    let fields = r.varint()? as usize;
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let mut v = [0u64; 8];
+        for i in 0..fields {
+            let x = r.varint()?;
+            if let Some(slot) = v.get_mut(i) {
+                *slot = x;
+            }
+        }
+        let small = |x: u64| x.min(u32::MAX.into()) as u32;
+        out.push(Highlight {
+            tick: v[0],
+            secs: small(v[1]),
+            score: small(v[2]),
+            kills: small(v[3]),
+            blast: small(v[4]),
+            bursts: small(v[5]),
+            heavy: small(v[6]),
+            close: small(v[7]),
+        });
+    }
+    Ok(out)
 }
 
 const END: u8 = 0;
@@ -921,6 +992,8 @@ pub struct Replay {
     /// Ticks recorded.
     pub ticks: u64,
     sums: Vec<u8>,
+    /// A won night's busiest moments, in its order; none for a loss or an older recording.
+    pub highlights: Vec<Highlight>,
 }
 
 struct Reader<'a> {
@@ -1133,12 +1206,22 @@ impl Replay {
         }
         let ticks = r.varint()?;
         let sums = r.take(ticks as usize)?.to_vec();
+        let mut highlights = Vec::new();
+        while r.at < bytes.len() {
+            let tag = r.u8()?;
+            let len = r.varint()? as usize;
+            let body = r.take(len)?;
+            if tag == HIGHLIGHTS {
+                highlights = read_highlights(body)?;
+            }
+        }
         Ok(Self {
             info,
             setup,
             events,
             ticks,
             sums,
+            highlights,
         })
     }
 
@@ -1455,16 +1538,43 @@ impl Viewer {
 
     /// The night after `to` ticks, played on from the nearest saved point at or before it.
     fn seek(&mut self, to: u64) {
-        let sparse = &self.sparse[(to / SPARSE) as usize];
-        let from = match self.near.range(..=to).next_back() {
+        self.seek_toward(to, u64::MAX);
+    }
+
+    /// Toward the night after `to` ticks, from where it stands or the nearest saved point at or before `to`, playing
+    /// at most `budget` ticks; true once there or at the end.
+    pub fn seek_toward(&mut self, to: u64, budget: u64) -> bool {
+        let to = to.min(self.r.ticks);
+        let sparse = &self.sparse[((to / SPARSE) as usize).min(self.sparse.len() - 1)];
+        let saved = match self.near.range(..=to).next_back() {
             Some((&t, c)) if t > sparse.tick => c,
             _ => sparse,
         };
-        self.c = from.clone();
-        let mut quiet = Vec::new();
-        while self.c.tick < to && self.step(&mut quiet) {
-            quiet.clear();
+        if to < self.c.tick || saved.tick > self.c.tick {
+            self.c = saved.clone();
         }
+        let (mut quiet, mut played) = (Vec::new(), 0);
+        while self.c.tick < to && played < budget && self.step(&mut quiet) {
+            quiet.clear();
+            played += 1;
+        }
+        self.c.tick >= to
+    }
+
+    /// The won night's highlights the replay keeps, in its order.
+    pub fn highlights(&self) -> &[Highlight] {
+        &self.r.highlights
+    }
+
+    /// Leaves photo mode, putting the night back as it was.
+    pub fn close_photo(&mut self) {
+        let Some(over) = self.over.take() else { return };
+        let leave = Input {
+            pressed: crate::Buttons::B,
+            ..Input::default()
+        };
+        let (_, over) = self.c.h.photo_over(over, &leave, 0.0, &mut Vec::new());
+        debug_assert!(over.is_none());
     }
 
     /// Back to the start of the night.
@@ -2100,6 +2210,120 @@ mod tests {
             out.checks,
             r.ticks
         );
+    }
+
+    #[test]
+    fn scoring_highlights_and_their_pictures_leave_a_night_as_it_was() {
+        let plan = Plan {
+            record: Some(info()),
+            throw_every: 3.0,
+            until: Some(120.0),
+            players: 1,
+            ..Plan::new(parse_build("scarecrow:5,stump_charge:5,bigger_blast:3").unwrap())
+        };
+        let plain = night(&plan);
+        assert!(plain.kills > 100, "busy enough to picture a few moments");
+        let pictured = night(&Plan {
+            photos: true,
+            ..plan.clone()
+        });
+        assert_eq!(
+            plain.replay, pictured.replay,
+            "the same recording, byte for byte"
+        );
+        assert_eq!(
+            play(
+                &Replay::read(pictured.replay.as_ref().unwrap()).unwrap(),
+                &mut Nothing
+            )
+            .drift,
+            None
+        );
+    }
+
+    #[test]
+    fn highlights_after_the_checksums_read_back_and_play_the_same_night() {
+        let n = night(&Plan {
+            record: Some(info()),
+            ..short()
+        });
+        let mut raw = n.replay.unwrap();
+        let before = Replay::read(&raw).unwrap();
+        assert!(
+            before.highlights.is_empty(),
+            "a night that wasn't won has none"
+        );
+        let lights = [
+            Highlight {
+                tick: 400,
+                secs: 6,
+                score: 40,
+                kills: 31,
+                blast: 31,
+                bursts: 1,
+                ..Highlight::default()
+            },
+            Highlight {
+                tick: 2000,
+                secs: 33,
+                score: 20,
+                close: 3,
+                ..Highlight::default()
+            },
+        ];
+        let plain = raw.clone();
+        write_highlights(&mut raw, &lights);
+        let r = Replay::read(&raw).unwrap();
+        assert_eq!(r.highlights, lights);
+        assert_eq!(play(&r, &mut Nothing), play(&before, &mut Nothing));
+
+        // A later build's extra field on each, and a section after them, read as far as this build knows.
+        let mut later = plain;
+        let mut body = Vec::new();
+        varint(&mut body, 1);
+        varint(&mut body, 9);
+        for v in highlight_fields(&lights[0]).into_iter().chain([77]) {
+            varint(&mut body, v);
+        }
+        later.push(HIGHLIGHTS);
+        varint(&mut later, body.len() as u64);
+        later.extend(body);
+        later.extend([9, 3, 1, 2, 3]);
+        assert_eq!(Replay::read(&later).unwrap().highlights, lights[..1]);
+    }
+
+    #[test]
+    fn the_scorer_counts_ticks_as_the_recording_does_through_a_restart() {
+        let mut h = Setup::night(5).build();
+        h.record(info());
+        let rec_tick = |h: &Harvest| h.tape.as_ref().unwrap().rec.as_ref().unwrap().tick;
+        let mut sounds = Vec::new();
+        for _ in 0..30 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut sounds);
+            assert_eq!(h.lights.begun(), rec_tick(&h));
+        }
+        h.end_for_test(false, 30.0);
+        h.update(
+            &Input {
+                pressed: Buttons::A,
+                ..Input::default()
+            },
+            1.0 / 60.0,
+            &mut sounds,
+        );
+        assert_eq!(
+            h.take_replays().len(),
+            1,
+            "the restart ended the first night's recording"
+        );
+        for _ in 0..30 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut sounds);
+            assert_eq!(
+                h.lights.begun(),
+                rec_tick(&h),
+                "the next night counts from its own start"
+            );
+        }
     }
 
     /// `r` as format 3 wrote it, where each player's level-up ops sat between two toggling relabels.

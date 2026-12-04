@@ -147,6 +147,8 @@ pub struct Plan {
     pub step: f32,
     /// Records the night as a replay headed by these lines.
     pub record: Option<Vec<(String, String)>>,
+    /// Takes the pictures of its highlights a night on show takes.
+    pub photos: bool,
 }
 
 impl Plan {
@@ -168,6 +170,7 @@ impl Plan {
             until: None,
             step: 1.0 / 60.0,
             record: None,
+            photos: false,
         }
     }
 
@@ -337,6 +340,7 @@ pub fn night(plan: &Plan) -> Night {
     if let Some(info) = &plan.record {
         h.record(info.clone());
     }
+    h.set_takes_highlights(plan.photos);
     let mut rng = Rng::new(plan.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
     let mut took = Vec::new();
     let end = plan.until.unwrap_or(dawn());
