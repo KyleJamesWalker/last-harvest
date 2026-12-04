@@ -271,8 +271,8 @@ pub struct Game {
     players: usize,
     /// The fewest views a run shows, for trying split-screen with scripted players in the views past the seated ones.
     split: usize,
-    /// Each view's size in pixels while a run is split, player 1's first.
-    view_sizes: Vec<[f32; 2]>,
+    /// Where each view sits in the window while a run is split, as x, y, width and height, player 1's first.
+    view_rects: Vec<[f32; 4]>,
     /// What players 2 onward press this frame, by seat.
     others: Vec<Input>,
     net: Option<Box<netplay::Net>>,
@@ -371,7 +371,7 @@ impl Game {
             wheel: 0.0,
             players: 1,
             split: 1,
-            view_sizes: Vec::new(),
+            view_rects: Vec::new(),
             others: Vec::new(),
             net: None,
             online: online_menu::Online::default(),
@@ -716,9 +716,10 @@ impl Game {
         }
     }
 
-    /// The size in pixels of each view the window splits into, player 1's first, so each lays its HUD out to fit.
-    pub fn set_view_sizes(&mut self, sizes: Vec<[f32; 2]>) {
-        self.view_sizes = sizes;
+    /// Where each view the window splits into sits, in window pixels and player 1's first, so each lays its HUD out to
+    /// fit and the pointer lands where player 1's view is drawn.
+    pub fn set_view_rects(&mut self, rects: Vec<[f32; 4]>) {
+        self.view_rects = rects;
     }
 
     /// The view whose player works the pause menu, its Settings and photo mode: 0 outside a co-op run.
@@ -871,6 +872,19 @@ impl Game {
         {
             self.save.touch = TouchControls::Auto;
         }
+        if let Some(view) = self.split_view() {
+            let at = |p| view_point(view, p);
+            let touch = input.touch.and_then(at);
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = touch;
+            return Input {
+                touch,
+                touches,
+                touch_started: input.touch_started && touch.is_some(),
+                hover: input.hover.and_then(at),
+                ..*input
+            };
+        }
         let layout = self.phone_layout(size);
         let hides = self.save.touch.hide_at_other_input();
         let other =
@@ -912,6 +926,15 @@ impl Game {
             hover,
             ..*input
         }
+    }
+
+    /// Player 1's view while the window splits a run: the pointer works their cards and menus there, and the on-screen
+    /// controls aren't drawn.
+    fn split_view(&self) -> Option<[f32; 4]> {
+        self.view_rects
+            .first()
+            .copied()
+            .filter(|_| self.views() > 1 && self.view_rects.len() > 1)
     }
 
     /// Keeps the pointer's spot only on frames it moved, and turns wheel steps into Up and Down while a menu, the
@@ -1300,7 +1323,7 @@ impl Game {
             State::Harvest(h) => h.blend(alpha),
             _ => None,
         };
-        let fitted = |v: usize| self.view_sizes.get(v).map(|&size| fit(size));
+        let fitted = |v: usize| self.view_rects.get(v).map(|&[.., w, h]| fit([w, h]));
         if let State::Harvest(h) = &mut self.state
             && h.views() > 1
         {
@@ -1335,11 +1358,11 @@ impl Game {
                 c.anchor([0.5, 0.5]);
                 self.draw_settings(c);
             }
-            for (canvas, &size) in std::iter::once(&mut frame.top)
+            for (canvas, &[.., w, h]) in std::iter::once(&mut frame.top)
                 .chain(&mut frame.views)
-                .zip(&self.view_sizes)
+                .zip(&self.view_rects)
             {
-                canvas.refit(fit(size));
+                canvas.refit(fit([w, h]));
             }
         }
         if let (State::Harvest(h), Some(undo)) = (&mut self.state, undo) {
@@ -1687,6 +1710,18 @@ impl Game {
     }
 }
 
+/// Screen pixels for a window point inside `view`, whose canvas `fit`s it with the screen's drawing in its middle.
+fn view_point([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> Option<[f32; 2]> {
+    if !((x..x + w).contains(&px) && (y..y + h).contains(&py)) {
+        return None;
+    }
+    let [cw, ch] = fit([w, h]);
+    Some([
+        (px - x) / w * cw - (cw - SCREEN_W) / 2.0,
+        (py - y) / h * ch - (ch - SCREEN_H) / 2.0,
+    ])
+}
+
 /// The size a 1024x768 drawing is laid out to for a view `[w, h]` pixels across and down: as wide or as tall as needed.
 fn fit([w, h]: [f32; 2]) -> [f32; 2] {
     let aspect = w / h.max(1.0);
@@ -1724,7 +1759,7 @@ mod tests {
         game.set_players(2);
         game.open(Scene::Harvest);
         assert_eq!(game.views(), 2);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         let f = game.draw_at(0.0);
         assert_eq!(f.views.len(), 1, "player 2's view");
         assert_eq!(
@@ -1747,7 +1782,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         let both = |game: &mut Game, one: Buttons, two: Buttons| {
             game.update_all(
                 &[
@@ -1812,7 +1847,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         for _ in 0..2 {
             game.update(
                 &Input {
@@ -2010,6 +2045,155 @@ mod tests {
             long > short + 30.0,
             "holding longer throws further: short={short}, long={long}"
         );
+    }
+
+    /// A desktop run at the level-up, in one 1280x720 window or two 1024x768 ones, solo or split with a scripted
+    /// player 2, as `desktop.rs` sets it up.
+    fn mouse_run(one_window: bool, split: bool) -> Game {
+        let mut game = Game::new(4);
+        game.set_touch(true);
+        if one_window {
+            game.set_phone(Some([1280.0, 720.0]));
+        }
+        if split {
+            game.add_bots(1);
+            game.set_split(2);
+        }
+        game.open(Scene::Harvest);
+        assert_eq!(game.views(), if split { 2 } else { 1 });
+        game.set_view_rects(match (one_window, split) {
+            (true, true) => vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]],
+            (true, false) => vec![[0.0, 0.0, 1280.0, 720.0]],
+            (false, _) => vec![[0.0, 0.0, SCREEN_W, SCREEN_H]],
+        });
+        let State::Harvest(h) = &mut game.state else {
+            panic!("not in a run")
+        };
+        h.deal_cards_with_rerolls(2);
+        game
+    }
+
+    /// Where the middle of the level-up key whose label starts `name` is drawn, in the pixels of the window that takes
+    /// the mouse, and how many of them a screen pixel spans there.
+    fn drawn_key(game: &mut Game, name: &str) -> ([f32; 2], f32) {
+        let f = game.draw_at(0.0);
+        let label = |c: &Canvas| {
+            c.shapes.iter().find_map(|s| match s {
+                Shape::Text { text, x, y, .. } if text.starts_with(name) => Some([*x, *y + 20.0]),
+                _ => None,
+            })
+        };
+        let (canvas, rect) = match &f.phone {
+            Some(_) if game.views() > 1 => (&f.top, game.view_rects[0]),
+            Some(phone) => (&f.top, phone.top.expect("a picture")),
+            None => (&f.bottom, [0.0, 0.0, SCREEN_W, SCREEN_H]),
+        };
+        let at =
+            label(canvas).unwrap_or_else(|| panic!("{name} isn't drawn where the mouse works"));
+        let [cw, ch] = canvas.size.unwrap_or([SCREEN_W, SCREEN_H]);
+        let k = rect[2] / cw;
+        assert!((k - rect[3] / ch).abs() < 1e-3, "the canvas fills its rect");
+        ([rect[0] + at[0] * k, rect[1] + at[1] * k], k)
+    }
+
+    /// The mouse moves from `from` to `to` with no button down, then clicks there: hover goes while the button is
+    /// down, and the button is a touch.
+    fn move_and_click(game: &mut Game, from: [f32; 2], to: [f32; 2]) {
+        for i in 0..=8 {
+            let k = i as f32 / 8.0;
+            let at = [
+                from[0] + (to[0] - from[0]) * k,
+                from[1] + (to[1] - from[1]) * k,
+            ];
+            game.update(
+                &Input {
+                    hover: Some(at),
+                    ..Default::default()
+                },
+                0.016,
+            );
+        }
+        mouse_down_up(game, to, to);
+    }
+
+    /// The left button goes down at `down`, the mouse drags to `up`, and the button comes up there.
+    fn mouse_down_up(game: &mut Game, down: [f32; 2], up: [f32; 2]) {
+        let held = |at: [f32; 2], started: bool| {
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = Some(at);
+            Input {
+                touch: Some(at),
+                touches,
+                touch_started: started,
+                ..Default::default()
+            }
+        };
+        game.update(&held(down, true), 0.016);
+        game.update(
+            &held([(down[0] + up[0]) / 2.0, (down[1] + up[1]) / 2.0], false),
+            0.016,
+        );
+        game.update(&held(up, false), 0.016);
+        game.update(
+            &Input {
+                hover: Some(up),
+                ..Default::default()
+            },
+            0.016,
+        );
+    }
+
+    fn harvest(game: &Game) -> &harvest::Harvest {
+        let State::Harvest(h) = &game.state else {
+            panic!("not in a run")
+        };
+        h
+    }
+
+    const MOUSE_LAYOUTS: [(bool, bool); 4] =
+        [(true, false), (true, true), (false, false), (false, true)];
+
+    #[test]
+    fn a_mouse_moving_down_off_the_cards_onto_reroll_or_banish_clicks_the_key_not_the_bottom_card()
+    {
+        for (one_window, split) in MOUSE_LAYOUTS {
+            let case = format!("one window {one_window}, split {split}");
+            for key in ["Reroll", "Banish"] {
+                let mut game = mouse_run(one_window, split);
+                let (at, k) = drawn_key(&mut game, key);
+                move_and_click(&mut game, [at[0], at[1] - 140.0 * k], at);
+                game.update(&Input::default(), 0.5);
+                let h = harvest(&game);
+                assert!(h.choosing(), "{case}: clicking {key} took a card");
+                if key == "Reroll" {
+                    assert_eq!(h.rerolls_left(), 1, "{case}: the click rerolled");
+                }
+            }
+            let mut game = mouse_run(one_window, split);
+            let (at, k) = drawn_key(&mut game, "Reroll");
+            for _ in 0..2 {
+                mouse_down_up(&mut game, at, at);
+            }
+            game.update(&Input::default(), 0.5);
+            let h = harvest(&game);
+            assert!(
+                h.choosing() && h.rerolls_left() == 1,
+                "{case}: a double-click on Reroll rerolls once and takes nothing"
+            );
+            let card = [at[0], at[1] - 140.0 * k];
+            mouse_down_up(&mut game, card, at);
+            game.update(&Input::default(), 0.5);
+            assert!(
+                harvest(&game).choosing(),
+                "{case}: a press on the bottom card let go on Reroll takes nothing"
+            );
+            mouse_down_up(&mut game, card, card);
+            game.update(&Input::default(), 0.5);
+            assert!(
+                !harvest(&game).choosing(),
+                "{case}: a click on the bottom card takes it"
+            );
+        }
     }
 
     #[test]
@@ -3829,7 +4013,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         game.set_overlay(true);
         for _ in 0..5 {
             game.update_all(&[Input::default(), Input::default()], 0.016);
