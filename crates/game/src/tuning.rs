@@ -63,6 +63,7 @@ tuning! {
     spawn_per_player = "spawn" "per_player",
     held_weight = "levelup" "held_weight",
     new_share = "levelup" "new_share",
+    night_pool = "levelup" "night_pool",
     banish = "levelup" "banish",
     reroll = "levelup" "reroll",
     favor = "levelup" "favor",
@@ -241,12 +242,18 @@ fn number(n: usize, section: &str, key: &str, value: &str) -> Result<f32, String
             | ("driver", "every")
             | ("levelup", "held_weight" | "favor_weight")
     );
+    let whole = (section, key) == ("levelup", "night_pool");
     let share = (section, key) == ("levelup", "new_share");
-    let ok =
-        |v: &f32| v.is_finite() && if above { *v > 0.0 } else { *v >= 0.0 } && (!share || *v < 1.0);
+    let ok = |v: &f32| {
+        v.is_finite()
+            && if above { *v > 0.0 } else { *v >= 0.0 }
+            && (!whole || v.fract() == 0.0)
+            && (!share || *v < 1.0)
+    };
     value.parse::<f32>().ok().filter(ok).ok_or_else(|| {
         format!(
-            "{n}: {key} is a number from {}",
+            "{n}: {key} is a {}number from {}",
+            if whole { "whole " } else { "" },
             if share {
                 "0 up to below 1"
             } else if above {
@@ -552,6 +559,12 @@ mod tests {
             parse("[levelup]\nnew_share 1", Some(&base))
                 .unwrap_err()
                 .contains("below 1")
+        );
+        assert!(parse("[levelup]\nnight_pool 11", Some(&base)).is_ok());
+        assert!(
+            parse("[levelup]\nnight_pool 10.5", Some(&base))
+                .unwrap_err()
+                .contains("whole number")
         );
         assert!(
             parse("[levelup]\nfavor_weight 0", Some(&base))

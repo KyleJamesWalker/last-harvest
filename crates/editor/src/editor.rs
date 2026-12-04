@@ -7596,6 +7596,7 @@ mod tests {
                 [
                     "held_weight",
                     "new_share",
+                    "night_pool",
                     "banish",
                     "reroll",
                     "favor",

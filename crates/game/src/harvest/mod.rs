@@ -1130,6 +1130,11 @@ pub struct Harvest {
     held_weight: f32,
     /// The share of cards dealt for new powerups that the held weight rises to keep, whatever the pool; 0 is off.
     new_share: f32,
+    /// How many powerups the night's cards come from, 0 for every one unlocked; the run's seed picks them.
+    night_pool: usize,
+    pool_seed: u64,
+    /// The night's powerups by place in the book, drawn at the first deal.
+    pool: Option<u64>,
     /// Powerups banished from this run's cards, by place in the book.
     banished: u64,
     /// Banishes and rerolls the run has left.
@@ -1466,6 +1471,9 @@ impl Harvest {
             chests: 0,
             held_weight: crate::tuning::tuning().held_weight,
             new_share: crate::tuning::tuning().new_share,
+            night_pool: crate::tuning::tuning().night_pool as usize,
+            pool_seed: seed,
+            pool: None,
             banished: 0,
             banishes: crate::tuning::tuning().banish as u32,
             rerolls: crate::tuning::tuning().reroll as u32,
@@ -1777,6 +1785,7 @@ impl Harvest {
         (
             self.held_weight,
             self.new_share,
+            self.night_pool,
             self.banishes,
             self.rerolls,
             self.favors,
@@ -1784,6 +1793,7 @@ impl Harvest {
         ) = (
             t.held_weight,
             t.new_share,
+            t.night_pool as usize,
             t.banish as u32,
             t.reroll as u32,
             t.favor as u32,
@@ -2922,9 +2932,13 @@ impl Harvest {
     fn deal(&mut self, shown: &[Choice], avoid: &[Choice]) -> Choice {
         let b = book();
         let free = |i: &usize| !shown.iter().any(|c| c.up == *i);
+        let tonight = self.night_pool();
         let pool: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
-                self.progress.owns(i) && self.eye().kit.offerable(i) && self.banished & 1 << i == 0
+                self.progress.owns(i)
+                    && self.eye().kit.offerable(i)
+                    && self.banished & 1 << i == 0
+                    && (tonight & 1 << i != 0 || self.eye().kit.level(i) > 0)
             })
             .filter(free)
             .collect();
@@ -2969,6 +2983,34 @@ impl Harvest {
             rare: b.defs[up].kind != Card::Filler && roll < rare,
             found: false,
         }
+    }
+
+    /// The powerups tonight's cards may offer besides those held: every player's starting kit, then the rest of
+    /// `night_pool` drawn from what is unlocked by the run's seed alone, so the main draw and replays are untouched.
+    fn night_pool(&mut self) -> u64 {
+        if self.night_pool == 0 {
+            return u64::MAX;
+        }
+        if let Some(pool) = self.pool {
+            return pool;
+        }
+        let b = book();
+        let kit = (0..b.defs.len())
+            .filter(|&i| self.players.iter().any(|p| p.kit.level(i) > 0))
+            .fold(0u64, |m, i| m | 1 << i);
+        let mut rest: Vec<usize> = (0..b.defs.len())
+            .filter(|&i| {
+                kit & 1 << i == 0 && b.defs[i].kind != Card::Filler && self.progress.owns(i)
+            })
+            .collect();
+        let mut rng = Rng::new(self.pool_seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let want = self.night_pool.saturating_sub(kit.count_ones() as usize);
+        let mut pool = kit;
+        for _ in 0..want.min(rest.len()) {
+            pool |= 1 << rest.swap_remove(rng.below(rest.len()));
+        }
+        self.pool = Some(pool);
+        pool
     }
 
     /// A powerup to offer as a find, if one turns up: only one whose unlock is met, whose minute has come and
@@ -6068,6 +6110,84 @@ mod tests {
         );
         h.update(&Input::default(), PICK_TIME, &mut Vec::new());
         assert!(matches!(h.phase, Phase::Playing));
+    }
+
+    fn veteran(seed: u64, pool: usize) -> Harvest {
+        let mut h = Harvest::new(seed).with_progress(Progress {
+            everything: true,
+            ..Default::default()
+        });
+        h.night_pool = pool;
+        h
+    }
+
+    #[test]
+    fn the_night_pool_comes_from_the_seed_alone_and_holds_the_starting_kit() {
+        let kit = |h: &Harvest| {
+            (0..book().defs.len())
+                .filter(|&i| h.me().kit.level(i) > 0)
+                .fold(0u64, |m, i| m | 1 << i)
+        };
+        let mut pools = std::collections::HashSet::new();
+        for seed in 1..40 {
+            let (mut a, mut b) = (veteran(seed, 11), veteran(seed, 11));
+            let rng = a.rng.state();
+            let pool = a.night_pool();
+            assert_eq!(
+                a.rng.state(),
+                rng,
+                "the draw leaves the night's own rng alone"
+            );
+            assert_eq!(pool, b.night_pool(), "seed {seed}");
+            assert_eq!(pool.count_ones(), 11);
+            assert_eq!(pool & kit(&a), kit(&a), "seed {seed}");
+            pools.insert(pool);
+        }
+        assert!(pools.len() > 30, "{} pools over 39 seeds", pools.len());
+        let mut h = veteran(1, 1);
+        assert_eq!(
+            h.night_pool(),
+            kit(&h),
+            "a pool smaller than the kit is the kit"
+        );
+    }
+
+    #[test]
+    fn a_night_pool_deals_only_its_powerups_and_those_held() {
+        let mut h = veteran(4, 11);
+        let pool = h.night_pool();
+        for _ in 0..2000 {
+            let up = h.deal(&[], &[]).up;
+            assert!(
+                pool & 1 << up != 0 || h.me().kit.level(up) > 0,
+                "{}",
+                book().defs[up].id
+            );
+        }
+        let outside = (0..book().defs.len())
+            .find(|&i| pool & 1 << i == 0 && book().defs[i].kind == Card::Weapon)
+            .unwrap();
+        h.me_mut().kit.raise(outside, 1);
+        assert!(
+            (0..2000).any(|_| h.deal(&[], &[]).up == outside),
+            "a find stays dealt"
+        );
+    }
+
+    #[test]
+    fn no_night_pool_deals_as_before() {
+        let (mut off, mut all) = (veteran(6, 0), veteran(6, 64));
+        assert_eq!(off.night_pool(), u64::MAX);
+        let mut seen = 0u64;
+        for _ in 0..3000 {
+            let up = off.deal(&[], &[]).up;
+            assert_eq!(up, all.deal(&[], &[]).up);
+            seen |= 1 << up;
+        }
+        let offered = (0..book().defs.len())
+            .filter(|&i| off.progress.owns(i) && off.me().kit.offerable(i))
+            .fold(0u64, |m, i| m | 1 << i);
+        assert_eq!(seen & offered, offered, "every unlocked powerup comes up");
     }
 
     #[test]
