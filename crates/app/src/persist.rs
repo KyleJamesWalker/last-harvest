@@ -344,7 +344,7 @@ mod tests {
         let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
         assert_eq!(kills(&b_game), 50);
         let mut louder = b_game.save();
-        louder.volume = 9;
+        louder.music = 9;
         b_game.load(louder);
         b.update(louder, true, &mut cloud);
 
@@ -353,7 +353,7 @@ mod tests {
 
         let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
         assert_eq!(kills(&b_game), 0, "the other device's reset comes over");
-        assert_eq!(b_game.save().volume, 9, "this device's settings stay");
+        assert_eq!(b_game.save().music, 9, "this device's settings stay");
         assert_eq!(
             Save::parse(&fs::read_to_string(&b_path).unwrap()),
             b_game.save()
