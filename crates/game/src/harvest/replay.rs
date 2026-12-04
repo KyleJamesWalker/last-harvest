@@ -2,7 +2,7 @@
 //! the night plays again exactly and says the first tick it stopped matching.
 
 pub use super::photo::Device;
-use super::player::{ME, PlayerId};
+use super::player::{Brain, ME, PlayerId};
 use super::powerups::Progress;
 use super::sandbox::{Bot, Walk, build_text, parse_build};
 use super::weapons::Kit;
@@ -56,6 +56,8 @@ pub struct Setup {
     pub players: usize,
     pub bots: usize,
     pub views: usize,
+    /// A night's scripted players play as co-op teammates; false, they walk as the sandbox's do.
+    pub mates: bool,
     /// How the scripted players walk, turn round and throw.
     pub walk: Walk,
     pub turn: f32,
@@ -83,6 +85,7 @@ impl Setup {
             players: 1,
             bots: 0,
             views: 1,
+            mates: true,
             walk: Walk::Avoid,
             turn: 0.25,
             turn_every: 0.0,
@@ -118,8 +121,10 @@ impl Setup {
                     .seated_as(&self.seats)
                     .with_bots(self.bots)
                     .with_views(self.views);
-                let first = self.players.min(h.players.len());
-                h.bots = (first..h.players.len()).map(|p| (p, self.bot())).collect();
+                if !self.mates {
+                    let first = self.players.min(h.players.len());
+                    h.bots = (first..h.players.len()).map(|p| (p, self.bot())).collect();
+                }
                 h
             }
             Kind::Host { looks, local } => Harvest::on(self.seed, &self.map)
@@ -146,6 +151,7 @@ impl Setup {
                 }
                 h.undying = !mortal;
                 h.progress.everything = self.progress.everything;
+                h.progress.found = self.progress.found;
                 h
             }
         };
@@ -153,8 +159,13 @@ impl Setup {
         h
     }
 
-    fn bot(&self) -> Bot {
-        Bot::new(self.walk, self.turn, self.turn_every, self.throw_every)
+    fn bot(&self) -> Brain {
+        Brain::Walker(Bot::new(
+            self.walk,
+            self.turn,
+            self.turn_every,
+            self.throw_every,
+        ))
     }
 
     /// One line each, as `from_text` reads them.
@@ -217,6 +228,9 @@ views {}
 ",
             self.players, self.bots, self.views
         );
+        if self.mates {
+            out += "mates 1\n";
+        }
         out += &format!(
             "bot {} {} {} {}
 ",
@@ -255,7 +269,10 @@ views {}
     }
 
     pub fn from_text(text: &str) -> Result<Self, String> {
-        let mut s = Self::night(1);
+        let mut s = Self {
+            mates: false,
+            ..Self::night(1)
+        };
         let bad = |line: &str| format!("replay setup: can't read {line:?}");
         let num = |v: &str, line: &str| v.parse::<u64>().map_err(|_| bad(line));
         let hex = |v: &str, line: &str| u64::from_str_radix(v, 16).map_err(|_| bad(line));
@@ -299,6 +316,7 @@ views {}
                 "players" => s.players = num(rest, line)? as usize,
                 "bots" => s.bots = num(rest, line)? as usize,
                 "views" => s.views = num(rest, line)? as usize,
+                "mates" => s.mates = rest == "1",
                 "bot" if w.len() == 4 => {
                     s.walk = Walk::from_name(w[0]).ok_or_else(|| bad(line))?;
                     (s.turn, s.turn_every, s.throw_every) =
@@ -1284,7 +1302,11 @@ impl Cursor {
 /// Ticks between the saved points a step back starts from, and between the denser ones kept around where it is.
 const SPARSE: u64 = 600;
 const NEAR: u64 = 20;
-const NEAR_KEPT: usize = 32;
+const NEAR_KEPT: usize = 64;
+/// Ticks a frame scrubbing back may play, and how far behind where it stands the near points are kept saved, so it
+/// never waits on a long replay from a sparse point.
+pub const SCRUB_WORK: u64 = 24;
+const LEAD: u64 = 400;
 
 /// A replay played to watch, a tick at a time, drawn as any player in it saw the night.
 pub struct Viewer {
@@ -1296,6 +1318,10 @@ pub struct Viewer {
     near: std::collections::BTreeMap<u64, Cursor>,
     /// Photo mode open on the night where it stands.
     over: Option<super::photo::Over>,
+    /// Playing on from a sparse point to save the near ones behind where it stands.
+    fill: Option<Cursor>,
+    #[cfg(test)]
+    work: u64,
 }
 
 impl Viewer {
@@ -1307,6 +1333,9 @@ impl Viewer {
             c,
             near: Default::default(),
             over: None,
+            fill: None,
+            #[cfg(test)]
+            work: 0,
         }
     }
 
@@ -1320,19 +1349,86 @@ impl Viewer {
             self.sparse.push(self.c.clone());
         }
         if tick.is_multiple_of(NEAR) && !self.near.contains_key(&tick) {
-            self.near.insert(tick, self.c.clone());
-            if self.near.len() > NEAR_KEPT {
-                let first = *self.near.keys().next().expect("kept");
-                let last = *self.near.keys().next_back().expect("kept");
-                self.near
-                    .remove(if tick.abs_diff(first) >= tick.abs_diff(last) {
-                        &first
-                    } else {
-                        &last
-                    });
-            }
+            self.keep(self.c.clone());
+        }
+        #[cfg(test)]
+        {
+            self.work += 1;
         }
         true
+    }
+
+    /// Saves `c` as a near point, letting go of the furthest ahead of where it stands, else the earliest.
+    fn keep(&mut self, c: Cursor) {
+        self.near.insert(c.tick, c);
+        if self.near.len() > NEAR_KEPT {
+            let last = *self.near.keys().next_back().expect("kept");
+            let drop = if last > self.c.tick {
+                last
+            } else {
+                *self.near.keys().next().expect("kept")
+            };
+            self.near.remove(&drop);
+        }
+    }
+
+    /// Back up to `n` ticks, no further than the saved points close behind reach, then on with saving them, playing
+    /// at most `SCRUB_WORK` ticks; the ticks it moved.
+    pub fn scrub_back(&mut self, n: u64) -> u64 {
+        let now = self.c.tick;
+        let to = now.saturating_sub(n).max(self.filled_from());
+        let played = if to < now {
+            self.seek(to);
+            to % NEAR
+        } else {
+            0
+        };
+        self.fill_behind(SCRUB_WORK - played);
+        now - to
+    }
+
+    /// The earliest tick from which every near point up to where it stands is saved.
+    fn filled_from(&self) -> u64 {
+        let saved = |t: u64| {
+            self.near.contains_key(&t)
+                || (t.is_multiple_of(SPARSE) && ((t / SPARSE) as usize) < self.sparse.len())
+        };
+        let mut at = self.c.tick / NEAR * NEAR;
+        if !saved(at) {
+            return self.c.tick;
+        }
+        while at > 0 && saved(at - NEAR) {
+            at -= NEAR;
+        }
+        at
+    }
+
+    /// Plays up to `budget` ticks on from a sparse point, saving the near points behind where it stands, until they
+    /// reach `LEAD` ticks back.
+    pub fn fill_behind(&mut self, budget: u64) {
+        let from = self.filled_from();
+        let mut f = match self.fill.take() {
+            Some(f) if f.tick < from => f,
+            _ if from == 0 || self.c.tick - from >= LEAD => return,
+            _ => self.sparse[((from - 1) / SPARSE) as usize].clone(),
+        };
+        let mut quiet = Vec::new();
+        for _ in 0..budget {
+            if f.tick >= from || !f.step(&self.r, &mut quiet) {
+                break;
+            }
+            quiet.clear();
+            #[cfg(test)]
+            {
+                self.work += 1;
+            }
+            if f.tick.is_multiple_of(NEAR) && !self.near.contains_key(&f.tick) {
+                self.keep(f.clone());
+            }
+        }
+        if f.tick < from {
+            self.fill = Some(f);
+        }
     }
 
     /// No tick plays this frame, so the night draws where it stands.
@@ -1366,6 +1462,7 @@ impl Viewer {
     /// Back to the start of the night.
     pub fn rewind(&mut self) {
         self.c = self.sparse[0].clone();
+        self.fill = None;
     }
 
     pub fn replay(&self) -> &Replay {
@@ -1832,6 +1929,37 @@ mod tests {
         assert!(!v.step_back(), "nothing before the start");
     }
 
+    #[test]
+    fn scrubbing_back_plays_a_bounded_few_ticks_a_frame_and_lands_on_the_straight_night() {
+        let r = recorded(short());
+        let want = straight(&r);
+        let mut v = Viewer::new(r.clone());
+        let mut quiet = Vec::new();
+        while v.step(&mut quiet) {
+            quiet.clear();
+        }
+        for cold in [false, true] {
+            if cold {
+                v.seek(r.ticks - 1);
+                v.near.clear();
+            }
+            let (mut frames, mut stalls) = (0, 0);
+            while v.c.tick > 0 {
+                v.work = 0;
+                let moved = v.scrub_back(8);
+                assert!(v.work <= SCRUB_WORK, "{} ticks at {}", v.work, v.c.tick);
+                assert_eq!(at(&v), want[v.c.tick as usize], "scrubbed to {}", v.c.tick);
+                assert!(v.near.len() <= NEAR_KEPT);
+                stalls += (moved < 8 && v.c.tick > 0) as usize;
+                frames += 1;
+                assert!(frames < 1000, "it gets there");
+            }
+            if !cold {
+                assert_eq!(stalls, 0, "from a night played through, it never waits");
+            }
+        }
+    }
+
     fn short() -> Plan {
         Plan {
             seed: 3,
@@ -2099,6 +2227,31 @@ mod tests {
             script.len() as u64,
             "the tick that restarts belongs to neither"
         );
+    }
+
+    #[test]
+    fn a_night_whose_setup_names_no_mates_walks_its_bots_as_the_sandbox_does_and_replays() {
+        let mates = Setup {
+            bots: 1,
+            players: 1,
+            ..Setup::night(8)
+        };
+        let text = mates.to_text();
+        assert!(text.contains("\nmates 1\n"), "{text}");
+        assert!(matches!(mates.build().bots[0].1, Brain::Mate(_)));
+        let older = Setup::from_text(&text.replace("mates 1\n", "")).unwrap();
+        assert!(!older.mates);
+        let mut h = older.build();
+        assert!(matches!(h.bots[0].1, Brain::Walker(_)));
+        h.record(info());
+        let mut sounds = Vec::new();
+        for _ in 0..900 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut sounds);
+            sounds.clear();
+        }
+        let r = Replay::read(&h.stop_recording()[0]).unwrap();
+        assert_eq!(r.setup, older);
+        assert_eq!(play(&r, &mut Nothing).drift, None);
     }
 
     #[test]

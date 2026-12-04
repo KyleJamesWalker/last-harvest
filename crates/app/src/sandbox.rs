@@ -35,6 +35,8 @@ hearts and level for each. With no BUILD, measures each weapon alone at each lev
                       rerolls and banishes spent to find it; or first:a+b+c, the first named on offer, else as held
                       (none)
   --locked            with a pick, only the powerups a new player has unlocked come up; else every one
+  --unlocked N        with a pick, a save with N powerups unlocked: the start ones, then the locked ones in book
+                      order, weapons and passives opened in step (--locked is the least N, the default the most)
   --mortal            the player can die, which ends the night; else they stand back up and play on
   --players N         players in the night, 1 to 4, each scripted the same way and carrying the build; the
                       night ends once all have fallen (1)
@@ -71,6 +73,7 @@ struct Args {
     pick: String,
     difficulty: String,
     locked: bool,
+    unlocked: Option<usize>,
     net: Option<NetSim>,
     record: Option<String>,
     replay: Option<String>,
@@ -107,6 +110,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         pick: "none".into(),
         difficulty: "normal".into(),
         locked: false,
+        unlocked: None,
         net: None,
         record: None,
         replay: None,
@@ -143,6 +147,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--pick" => a.pick = value()?,
             "--locked" => a.locked = true,
+            "--unlocked" => a.unlocked = Some(num(arg, value()?)?),
             "--no-throw" => a.plan.throw_every = 0.0,
             "--turn" => a.plan.turn = num::<f32>(arg, value()?)?.clamp(0.0, 1.0),
             "--turn-every" => a.plan.turn_every = num(arg, value()?)?,
@@ -188,7 +193,10 @@ fn run(mut a: Args) -> Result<(), String> {
         )
     })?;
     a.plan.pick = Pick::from_name(&a.pick).map_err(|e| format!("--pick: {e}"))?;
-    a.plan.unlocked = a.plan.pick != Pick::None && !a.locked;
+    a.plan.unlocked = a.plan.pick != Pick::None && !a.locked && a.unlocked.is_none();
+    if let Some(n) = a.unlocked {
+        a.plan.found = sandbox::unlocks(n).map_err(|e| format!("--unlocked: {e}"))?;
+    }
     if let Some(path) = &a.replay {
         return play_replay(path, a.watch.as_deref());
     }
@@ -845,6 +853,10 @@ fn settings(p: &Plan) -> String {
         format!(" players={}", p.players)
     } else {
         String::new()
+    } + &if p.found != 0 {
+        format!(" found={:x}", p.found)
+    } else {
+        String::new()
     }
 }
 
@@ -903,7 +915,7 @@ fn csv(cells: &[Cell], plan: &Plan) -> String {
 fn json(cells: &[Cell], a: &Args) -> String {
     let p = &a.plan;
     let mut s = format!(
-        "{{\"version\":\"{VERSION}\",\"difficulty\":\"{}\",\"size\":[{},{}],\"walk\":\"{}\",\"turn\":{},\"turn_every\":{},\"throw_every\":{},\"pick\":\"{}\",\"unlocked\":{},\"mortal\":{},\"secs\":{},\"step\":{},\"players\":{},\"builds\":[",
+        "{{\"version\":\"{VERSION}\",\"difficulty\":\"{}\",\"size\":[{},{}],\"walk\":\"{}\",\"turn\":{},\"turn_every\":{},\"throw_every\":{},\"pick\":\"{}\",\"unlocked\":{},\"mortal\":{},\"secs\":{},\"step\":{},\"players\":{},\"found\":\"{:x}\",\"builds\":[",
         p.difficulty.key(),
         p.size[0],
         p.size[1],
@@ -916,7 +928,8 @@ fn json(cells: &[Cell], a: &Args) -> String {
         p.mortal,
         p.until.unwrap_or(600.0),
         p.step,
-        p.players
+        p.players,
+        p.found
     );
     for (i, c) in cells.iter().enumerate() {
         let _ = write!(
@@ -946,10 +959,14 @@ fn json(cells: &[Cell], a: &Args) -> String {
                 .iter()
                 .map(|t| {
                     format!(
-                        "{{\"secs\":{:.2},\"id\":\"{}\",\"rare\":{}}}",
+                        "{{\"secs\":{:.2},\"id\":\"{}\",\"rare\":{},\"shown_held\":{},\"shown_new\":{},\"rerolls\":{},\"banishes\":{}}}",
                         t.secs,
                         sandbox::powerup_id(t.up),
-                        t.rare
+                        t.rare,
+                        t.shown[0],
+                        t.shown[1],
+                        t.rerolls,
+                        t.banishes
                     )
                 })
                 .collect();

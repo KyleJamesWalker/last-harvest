@@ -657,6 +657,7 @@ fn scripted_teammates_on_both_ends_keep_together_and_pick_their_cards_over_the_w
     let mut bots = [Teammate::new(1), Teammate::new(2)];
     let mut client_rules = std::collections::BTreeSet::new();
     let mut apart_most: f32 = 0.0;
+    let (mut shown, mut went_on) = (false, false);
     for t in 0..(40.0 / DT) as u32 {
         if t == (5.0 / DT) as u32 {
             host_harvest(&mut pair).level_up_for_test();
@@ -665,6 +666,9 @@ fn scripted_teammates_on_both_ends_keep_together_and_pick_their_cards_over_the_w
         let (client, rule) = pair.games[1].teammate_input(&mut bots[1], DT).unwrap();
         client_rules.insert(rule);
         pair.step(host, client);
+        let phase = host_harvest(&mut pair).phase_for_test();
+        shown |= phase == 1;
+        went_on |= shown && phase == 0;
         let spots = pair.games[0].player_spots();
         if t > (10.0 / DT) as u32 {
             apart_most = apart_most.max(
@@ -675,11 +679,7 @@ fn scripted_teammates_on_both_ends_keep_together_and_pick_their_cards_over_the_w
     }
     assert!(client_rules.contains(&Rule::Cards), "{client_rules:?}");
     assert!(bots[1].tally.cards >= 1, "the client's bot took its cards");
-    assert_eq!(
-        host_harvest(&mut pair).phase_for_test(),
-        0,
-        "both picked, so the night went on"
-    );
+    assert!(shown && went_on, "both picked, so the night went on");
     assert!(
         apart_most < 10.0 * 16.0,
         "they never wandered far apart: {apart_most} px at most"

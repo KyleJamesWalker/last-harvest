@@ -271,8 +271,8 @@ pub struct Game {
     players: usize,
     /// The fewest views a run shows, for trying split-screen with scripted players in the views past the seated ones.
     split: usize,
-    /// Each view's size in pixels while a run is split, player 1's first.
-    view_sizes: Vec<[f32; 2]>,
+    /// Where each view sits in the window while a run is split, as x, y, width and height, player 1's first.
+    view_rects: Vec<[f32; 4]>,
     /// What players 2 onward press this frame, by seat.
     others: Vec<Input>,
     net: Option<Box<netplay::Net>>,
@@ -371,7 +371,7 @@ impl Game {
             wheel: 0.0,
             players: 1,
             split: 1,
-            view_sizes: Vec::new(),
+            view_rects: Vec::new(),
             others: Vec::new(),
             net: None,
             online: online_menu::Online::default(),
@@ -716,9 +716,10 @@ impl Game {
         }
     }
 
-    /// The size in pixels of each view the window splits into, player 1's first, so each lays its HUD out to fit.
-    pub fn set_view_sizes(&mut self, sizes: Vec<[f32; 2]>) {
-        self.view_sizes = sizes;
+    /// Where each view the window splits into sits, in window pixels and player 1's first, so each lays its HUD out to
+    /// fit and the pointer lands where player 1's view is drawn.
+    pub fn set_view_rects(&mut self, rects: Vec<[f32; 4]>) {
+        self.view_rects = rects;
     }
 
     /// The view whose player works the pause menu, its Settings and photo mode: 0 outside a co-op run.
@@ -811,12 +812,9 @@ impl Game {
         matches!(self.state, State::Harvest(_))
     }
 
-    /// The title's main page on one screen without touch: the top screen with the menu over it, smaller.
+    /// The title's main page in one window: the top screen with the menu over it, smaller.
     pub(crate) fn title_on_one(&self) -> bool {
-        self.phone.is_some()
-            && !self.has_touch()
-            && matches!(self.state, State::Title)
-            && self.page == Page::Main
+        self.phone.is_some() && matches!(self.state, State::Title) && self.page == Page::Main
     }
 
     /// Plays as on a phone without touch: no on-screen controls, grenades aimed with L2, whatever Settings says.
@@ -850,10 +848,11 @@ impl Game {
             let photo = self.in_photo() && self.has_touch();
             return touch::layout(size, true, photo, photo);
         }
+        let title = self.title_on_one();
         touch::layout(
             size,
-            matches!(self.state, State::Harvest(_)) || self.title_on_one(),
-            self.has_touch(),
+            matches!(self.state, State::Harvest(_)) || title,
+            self.has_touch() && !title,
             self.in_photo(),
         )
     }
@@ -870,6 +869,19 @@ impl Game {
             && input.touches.iter().any(Option::is_some)
         {
             self.save.touch = TouchControls::Auto;
+        }
+        if let Some(view) = self.split_view() {
+            let at = |p| view_point(view, p);
+            let touch = input.touch.and_then(at);
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = touch;
+            return Input {
+                touch,
+                touches,
+                touch_started: input.touch_started && touch.is_some(),
+                hover: input.hover.and_then(at),
+                ..*input
+            };
         }
         let layout = self.phone_layout(size);
         let hides = self.save.touch.hide_at_other_input();
@@ -912,6 +924,15 @@ impl Game {
             hover,
             ..*input
         }
+    }
+
+    /// Player 1's view while the window splits a run: the pointer works their cards and menus there, and the on-screen
+    /// controls aren't drawn.
+    fn split_view(&self) -> Option<[f32; 4]> {
+        self.view_rects
+            .first()
+            .copied()
+            .filter(|_| self.views() > 1 && self.view_rects.len() > 1)
     }
 
     /// Keeps the pointer's spot only on frames it moved, and turns wheel steps into Up and Down while a menu, the
@@ -993,7 +1014,8 @@ impl Game {
         let level = |l: u8| l as f32 / LEVELS as f32;
         Outputs {
             rumble: self.rumble_for(0),
-            volume: self.volume(),
+            music: level(self.save.music),
+            effects: level(self.save.effects),
             dread: match &self.state {
                 State::Harvest(h) if !self.paused => h.dread(),
                 State::Watch(w) if !self.paused => w.dread(),
@@ -1034,11 +1056,6 @@ impl Game {
                 steps.unsigned_abs() as usize,
             )
             .product::<f32>()
-    }
-
-    /// Master volume in 0..=1, set with the volume keys.
-    pub fn volume(&self) -> f32 {
-        self.save.volume as f32 / LEVELS as f32
     }
 
     pub fn update(&mut self, input: &Input, dt: f32) {
@@ -1090,9 +1107,11 @@ impl Game {
         let step = input.pressed.contains(Buttons::VOL_UP) as i8
             - input.pressed.contains(Buttons::VOL_DOWN) as i8;
         if step != 0 {
-            self.save.volume = self.save.volume.saturating_add_signed(step).min(LEVELS);
+            for v in [&mut self.save.music, &mut self.save.effects] {
+                *v = v.saturating_add_signed(step).min(LEVELS);
+            }
             self.volume_shown = VOLUME_SHOWN;
-            self.sounds.push(Sfx::Tick(self.save.volume));
+            self.sounds.push(Sfx::Tick(self.save.effects));
         }
         self.shot_flash = (self.shot_flash - dt).max(0.0);
         // The icon scene keeps R2 for its barricade, so its screenshot stays on R1.
@@ -1302,13 +1321,30 @@ impl Game {
             State::Harvest(h) => h.blend(alpha),
             _ => None,
         };
-        let fitted = |v: usize| self.view_sizes.get(v).map(|&size| fit(size));
+        let fitted = |v: usize| self.view_rects.get(v).map(|&[.., w, h]| fit([w, h]));
         if let State::Harvest(h) = &mut self.state
             && h.views() > 1
         {
             h.set_canvas(fitted(0));
         }
+        let one = self
+            .phone
+            .filter(|_| self.views() == 1)
+            .and_then(|size| self.phone_layout(size).top)
+            .map(|[.., w, h]| fit([w, h]))
+            .filter(|&s| s != [SCREEN_W, SCREEN_H]);
+        if let (State::Harvest(h), Some(_)) = (&mut self.state, one) {
+            h.set_canvas(one);
+        }
         let mut frame = self.draw();
+        if let Some(size) = one {
+            if let State::Harvest(h) = &mut self.state {
+                h.set_canvas(None);
+            }
+            if frame.top.size.is_none() {
+                frame.top.refit(size);
+            }
+        }
         let clean = self.clean();
         if let State::Harvest(h) = &mut self.state
             && h.views() > 1
@@ -1337,11 +1373,11 @@ impl Game {
                 c.anchor([0.5, 0.5]);
                 self.draw_settings(c);
             }
-            for (canvas, &size) in std::iter::once(&mut frame.top)
+            for (canvas, &[.., w, h]) in std::iter::once(&mut frame.top)
                 .chain(&mut frame.views)
-                .zip(&self.view_sizes)
+                .zip(&self.view_rects)
             {
-                canvas.refit(fit(size));
+                canvas.refit(fit([w, h]));
             }
         }
         if let (State::Harvest(h), Some(undo)) = (&mut self.state, undo) {
@@ -1359,11 +1395,13 @@ impl Game {
             State::Harvest(h) => {
                 h.draw(&mut f, self.clean());
                 if self.page == Page::Settings && h.views() == 1 {
-                    self.draw_settings(if h.one_screen() {
+                    let c = if h.one_screen() {
                         &mut f.top
                     } else {
                         &mut f.bottom
-                    });
+                    };
+                    c.anchor([0.5, 0.5]);
+                    self.draw_settings(c);
                 }
             }
             State::Gallery(g) => g.draw(&mut f),
@@ -1393,8 +1431,12 @@ impl Game {
         }
         let clean = self.clean();
         if self.volume_shown > 0.0 && !clean {
-            f.top
-                .text_centered(40.0, 8.0, WHITE, &format!("VOL {}", self.save.volume));
+            f.top.text_centered(
+                40.0,
+                8.0,
+                WHITE,
+                &format!("MUSIC {}  EFFECTS {}", self.save.music, self.save.effects),
+            );
         }
         if self.shot_flash > 0.0 && !clean && self.save.flashes {
             let a = self.shot_flash / SHOT_FLASH * 0.7;
@@ -1685,6 +1727,18 @@ impl Game {
     }
 }
 
+/// Screen pixels for a window point inside `view`, whose canvas `fit`s it with the screen's drawing in its middle.
+fn view_point([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> Option<[f32; 2]> {
+    if !((x..x + w).contains(&px) && (y..y + h).contains(&py)) {
+        return None;
+    }
+    let [cw, ch] = fit([w, h]);
+    Some([
+        (px - x) / w * cw - (cw - SCREEN_W) / 2.0,
+        (py - y) / h * ch - (ch - SCREEN_H) / 2.0,
+    ])
+}
+
 /// The size a 1024x768 drawing is laid out to for a view `[w, h]` pixels across and down: as wide or as tall as needed.
 fn fit([w, h]: [f32; 2]) -> [f32; 2] {
     let aspect = w / h.max(1.0);
@@ -1722,7 +1776,7 @@ mod tests {
         game.set_players(2);
         game.open(Scene::Harvest);
         assert_eq!(game.views(), 2);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         let f = game.draw_at(0.0);
         assert_eq!(f.views.len(), 1, "player 2's view");
         assert_eq!(
@@ -1745,7 +1799,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         let both = |game: &mut Game, one: Buttons, two: Buttons| {
             game.update_all(
                 &[
@@ -1810,7 +1864,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         for _ in 0..2 {
             game.update(
                 &Input {
@@ -2008,6 +2062,155 @@ mod tests {
             long > short + 30.0,
             "holding longer throws further: short={short}, long={long}"
         );
+    }
+
+    /// A desktop run at the level-up, in one 1280x720 window or two 1024x768 ones, solo or split with a scripted
+    /// player 2, as `desktop.rs` sets it up.
+    fn mouse_run(one_window: bool, split: bool) -> Game {
+        let mut game = Game::new(4);
+        game.set_touch(true);
+        if one_window {
+            game.set_phone(Some([1280.0, 720.0]));
+        }
+        if split {
+            game.add_bots(1);
+            game.set_split(2);
+        }
+        game.open(Scene::Harvest);
+        assert_eq!(game.views(), if split { 2 } else { 1 });
+        game.set_view_rects(match (one_window, split) {
+            (true, true) => vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]],
+            (true, false) => vec![[0.0, 0.0, 1280.0, 720.0]],
+            (false, _) => vec![[0.0, 0.0, SCREEN_W, SCREEN_H]],
+        });
+        let State::Harvest(h) = &mut game.state else {
+            panic!("not in a run")
+        };
+        h.deal_cards_with_rerolls(2);
+        game
+    }
+
+    /// Where the middle of the level-up key whose label starts `name` is drawn, in the pixels of the window that takes
+    /// the mouse, and how many of them a screen pixel spans there.
+    fn drawn_key(game: &mut Game, name: &str) -> ([f32; 2], f32) {
+        let f = game.draw_at(0.0);
+        let label = |c: &Canvas| {
+            c.shapes.iter().find_map(|s| match s {
+                Shape::Text { text, x, y, .. } if text.starts_with(name) => Some([*x, *y + 20.0]),
+                _ => None,
+            })
+        };
+        let (canvas, rect) = match &f.phone {
+            Some(_) if game.views() > 1 => (&f.top, game.view_rects[0]),
+            Some(phone) => (&f.top, phone.top.expect("a picture")),
+            None => (&f.bottom, [0.0, 0.0, SCREEN_W, SCREEN_H]),
+        };
+        let at =
+            label(canvas).unwrap_or_else(|| panic!("{name} isn't drawn where the mouse works"));
+        let [cw, ch] = canvas.size.unwrap_or([SCREEN_W, SCREEN_H]);
+        let k = rect[2] / cw;
+        assert!((k - rect[3] / ch).abs() < 1e-3, "the canvas fills its rect");
+        ([rect[0] + at[0] * k, rect[1] + at[1] * k], k)
+    }
+
+    /// The mouse moves from `from` to `to` with no button down, then clicks there: hover goes while the button is
+    /// down, and the button is a touch.
+    fn move_and_click(game: &mut Game, from: [f32; 2], to: [f32; 2]) {
+        for i in 0..=8 {
+            let k = i as f32 / 8.0;
+            let at = [
+                from[0] + (to[0] - from[0]) * k,
+                from[1] + (to[1] - from[1]) * k,
+            ];
+            game.update(
+                &Input {
+                    hover: Some(at),
+                    ..Default::default()
+                },
+                0.016,
+            );
+        }
+        mouse_down_up(game, to, to);
+    }
+
+    /// The left button goes down at `down`, the mouse drags to `up`, and the button comes up there.
+    fn mouse_down_up(game: &mut Game, down: [f32; 2], up: [f32; 2]) {
+        let held = |at: [f32; 2], started: bool| {
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = Some(at);
+            Input {
+                touch: Some(at),
+                touches,
+                touch_started: started,
+                ..Default::default()
+            }
+        };
+        game.update(&held(down, true), 0.016);
+        game.update(
+            &held([(down[0] + up[0]) / 2.0, (down[1] + up[1]) / 2.0], false),
+            0.016,
+        );
+        game.update(&held(up, false), 0.016);
+        game.update(
+            &Input {
+                hover: Some(up),
+                ..Default::default()
+            },
+            0.016,
+        );
+    }
+
+    fn harvest(game: &Game) -> &harvest::Harvest {
+        let State::Harvest(h) = &game.state else {
+            panic!("not in a run")
+        };
+        h
+    }
+
+    const MOUSE_LAYOUTS: [(bool, bool); 4] =
+        [(true, false), (true, true), (false, false), (false, true)];
+
+    #[test]
+    fn a_mouse_moving_down_off_the_cards_onto_reroll_or_banish_clicks_the_key_not_the_bottom_card()
+    {
+        for (one_window, split) in MOUSE_LAYOUTS {
+            let case = format!("one window {one_window}, split {split}");
+            for key in ["Reroll", "Banish"] {
+                let mut game = mouse_run(one_window, split);
+                let (at, k) = drawn_key(&mut game, key);
+                move_and_click(&mut game, [at[0], at[1] - 140.0 * k], at);
+                game.update(&Input::default(), 0.5);
+                let h = harvest(&game);
+                assert!(h.choosing(), "{case}: clicking {key} took a card");
+                if key == "Reroll" {
+                    assert_eq!(h.rerolls_left(), 1, "{case}: the click rerolled");
+                }
+            }
+            let mut game = mouse_run(one_window, split);
+            let (at, k) = drawn_key(&mut game, "Reroll");
+            for _ in 0..2 {
+                mouse_down_up(&mut game, at, at);
+            }
+            game.update(&Input::default(), 0.5);
+            let h = harvest(&game);
+            assert!(
+                h.choosing() && h.rerolls_left() == 1,
+                "{case}: a double-click on Reroll rerolls once and takes nothing"
+            );
+            let card = [at[0], at[1] - 140.0 * k];
+            mouse_down_up(&mut game, card, at);
+            game.update(&Input::default(), 0.5);
+            assert!(
+                harvest(&game).choosing(),
+                "{case}: a press on the bottom card let go on Reroll takes nothing"
+            );
+            mouse_down_up(&mut game, card, card);
+            game.update(&Input::default(), 0.5);
+            assert!(
+                !harvest(&game).choosing(),
+                "{case}: a click on the bottom card takes it"
+            );
+        }
     }
 
     #[test]
@@ -2660,6 +2863,96 @@ mod tests {
         );
     }
 
+    /// Holds `b`, or a touch at `touch`, for `frames`, pressed on the first; where the replay stood after each.
+    fn hold_down(
+        game: &mut Game,
+        b: Buttons,
+        touch: Option<[f32; 2]>,
+        frames: usize,
+    ) -> Vec<(u64, u64, Option<usize>)> {
+        (0..frames)
+            .map(|i| {
+                game.update(
+                    &Input {
+                        held: b,
+                        pressed: if i == 0 { b } else { Buttons::NONE },
+                        touch,
+                        touch_started: i == 0 && touch.is_some(),
+                        ..Default::default()
+                    },
+                    1.0 / 60.0,
+                );
+                game.draw_at(1.0);
+                watched(game).at()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn paused_held_left_and_right_scrub_a_replay_faster_the_longer_they_are_held_and_a_tap_steps_one()
+     {
+        let mut game = watching(recorded_night(900));
+        let mut straight = vec![watched(&game).at()];
+        while !watched(&game).ended() {
+            game.update(&Input::default(), 1.0 / 60.0);
+            straight.push(watched(&game).at());
+        }
+        let end = straight.len() as u64 - 1;
+        assert!(straight.iter().enumerate().all(|(i, a)| a.0 == i as u64));
+        let exact = |seen: &[(u64, u64, Option<usize>)]| {
+            for a in seen {
+                assert_eq!(*a, straight[a.0 as usize], "scrubbed to tick {}", a.0);
+            }
+        };
+        let moves = |from: u64, seen: &[(u64, u64, Option<usize>)]| -> Vec<u64> {
+            let mut at = from;
+            seen.iter()
+                .map(|a| {
+                    let d = at.abs_diff(a.0);
+                    at = a.0;
+                    d
+                })
+                .collect()
+        };
+        let back = hold_down(&mut game, Buttons::LEFT, None, 8);
+        assert_eq!(back.last().unwrap().0, end - 1, "a tap steps one tick");
+        hold_down(&mut game, Buttons::NONE, None, 2);
+
+        let back = hold_down(&mut game, Buttons::LEFT, None, 120);
+        exact(&back);
+        let d = moves(end - 1, &back);
+        assert_eq!(d[..15].iter().sum::<u64>(), 1, "a moment before it scrubs");
+        assert_eq!(d[20], 1, "then a tick a frame");
+        assert_eq!(d[100..].iter().sum::<u64>(), 8 * 20, "rising to 8 a frame");
+        assert!(d.windows(2).all(|w| w[1] + 1 >= w[0]), "never slowing");
+        let at = watched(&game).at();
+        hold_down(&mut game, Buttons::NONE, None, 5);
+        assert_eq!(watched(&game).at(), at, "it stops where it's let go");
+        assert!(watched(&game).paused() || watched(&game).ended());
+
+        let on = hold_down(&mut game, Buttons::RIGHT, None, 90);
+        exact(&on);
+        let d = moves(at.0, &on);
+        assert_eq!(d[..15].iter().sum::<u64>(), 1);
+        assert!(d[80..].iter().all(|&n| n >= 6), "{d:?}");
+        hold_down(&mut game, Buttons::NONE, None, 2);
+
+        let x = |i: f32| (SCREEN_W - 972.0) / 2.0 + i * 164.0 + 76.0;
+        let at = watched(&game).at().0;
+        let back = hold_down(&mut game, Buttons::NONE, Some([x(1.0), 90.0]), 8);
+        assert_eq!(back.last().unwrap().0, at - 1, "a tap on Back steps one");
+        hold_down(&mut game, Buttons::NONE, None, 1);
+        let back = hold_down(&mut game, Buttons::NONE, Some([x(1.0), 90.0]), 60);
+        exact(&back);
+        assert!(back.last().unwrap().0 < at - 30, "holding Back scrubs back");
+        hold_down(&mut game, Buttons::NONE, None, 1);
+        let at = watched(&game).at().0;
+        let on = hold_down(&mut game, Buttons::NONE, Some([x(3.0), 90.0]), 60);
+        exact(&on);
+        assert!(on.last().unwrap().0 > at + 30, "holding Step scrubs on");
+        assert!(watched(&game).drift().is_none());
+    }
+
     #[test]
     fn on_a_phone_photo_mode_on_a_replay_has_the_photo_keys() {
         let size = [2400.0, 1080.0];
@@ -2724,7 +3017,7 @@ mod tests {
     }
 
     #[test]
-    fn at_every_handheld_shape_one_screen_fills_the_window_at_4_3() {
+    fn at_every_handheld_shape_one_screen_fills_the_window_or_is_the_largest_4_3() {
         let handhelds = [
             [640.0, 480.0],
             [720.0, 720.0],
@@ -2737,7 +3030,7 @@ mod tests {
             let mut game = Game::new(1);
             game.set_phone(Some(size));
             game.set_touch(false);
-            let check = |game: &mut Game, held: Buttons, what: &str| {
+            let check = |game: &mut Game, held: Buttons, what: &str, fills: bool| {
                 game.update(
                     &Input {
                         held,
@@ -2749,6 +3042,10 @@ mod tests {
                 let shown: Vec<_> = [phone.top, phone.bottom].into_iter().flatten().collect();
                 assert_eq!(shown.len(), 1, "{size:?} {what}: one screen");
                 let [x, y, w, h] = shown[0];
+                if fills {
+                    assert_eq!(shown[0], [0.0, 0.0, size[0], size[1]], "{size:?} {what}");
+                    return;
+                }
                 assert!(
                     (w / h - SCREEN_W / SCREEN_H).abs() < 1e-3,
                     "{size:?} {what}: {w}x{h} is stretched"
@@ -2762,9 +3059,9 @@ mod tests {
                     "{size:?} {what}: smaller than the window allows"
                 );
             };
-            check(&mut game, Buttons::NONE, "title");
+            check(&mut game, Buttons::NONE, "title", true);
             settings_row(&mut game, 0);
-            check(&mut game, Buttons::NONE, "settings");
+            check(&mut game, Buttons::NONE, "settings", false);
             press(&mut game, Buttons::B);
             for _ in 0..2 {
                 press(&mut game, Buttons::UP);
@@ -2772,17 +3069,17 @@ mod tests {
             press(&mut game, Buttons::A);
             press(&mut game, Buttons::A);
             assert!(matches!(game.state, State::Harvest(_)), "{size:?}: a run");
-            check(&mut game, Buttons::NONE, "run");
+            check(&mut game, Buttons::NONE, "run", true);
             for (held, what) in [
                 (Buttons::L1, "map"),
                 (Buttons::L2, "grenade aim"),
                 (Buttons::R1, "quick throw"),
             ] {
-                check(&mut game, held, what);
-                check(&mut game, Buttons::NONE, what);
+                check(&mut game, held, what, true);
+                check(&mut game, Buttons::NONE, what, true);
             }
             press(&mut game, Buttons::START);
-            check(&mut game, Buttons::NONE, "pause");
+            check(&mut game, Buttons::NONE, "pause", true);
         }
     }
 
@@ -2982,13 +3279,20 @@ mod tests {
     }
 
     #[test]
-    fn volume_keys_clamp_beep_and_persist() {
+    fn volume_keys_step_music_and_effects_together_clamp_beep_and_persist() {
         let mut game = Game::new(1);
+        game.load(Save {
+            music: 2,
+            effects: 8,
+            ..Save::default()
+        });
+        press(&mut game, Buttons::VOL_DOWN);
+        assert_eq!((game.save().music, game.save().effects), (1, 7));
         for _ in 0..20 {
             press(&mut game, Buttons::VOL_UP);
         }
-        assert_eq!(game.volume(), 1.0);
-        assert_eq!(game.save().volume, LEVELS);
+        assert_eq!((game.outputs().music, game.outputs().effects), (1.0, 1.0));
+        assert_eq!((game.save().music, game.save().effects), (LEVELS, LEVELS));
         assert!(game.take_sounds().iter().all(|s| matches!(s, Sfx::Tick(_))));
     }
 
@@ -3189,7 +3493,7 @@ mod tests {
     fn reset_takes_two_presses_and_keeps_the_settings() {
         let mut game = Game::new(1);
         let kept = Save {
-            volume: 2,
+            music: 2,
             difficulty: Difficulty::HARD,
             ..Save::default()
         };
@@ -3204,7 +3508,7 @@ mod tests {
             ..Default::default()
         };
         game.load(played);
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 12);
         press(&mut game, Buttons::A);
         assert_eq!(
             game.save().records(Difficulty::HARD).kills,
@@ -3219,7 +3523,11 @@ mod tests {
             "the question times out"
         );
         press(&mut game, Buttons::A);
-        assert_eq!(game.save(), kept);
+        assert_eq!(
+            game.save(),
+            Save { reset: 1, ..kept },
+            "marked so a cloud copy doesn't undo it"
+        );
         assert!(game.reset_shown > 0.0, "the title says so");
     }
 
@@ -3233,9 +3541,9 @@ mod tests {
             press(&mut game, Buttons::LEFT);
         }
         assert_eq!(game.save().brightness[0], 1, "never dark");
-        press(&mut game, Buttons::DOWN);
-        press(&mut game, Buttons::DOWN);
-        press(&mut game, Buttons::DOWN);
+        for _ in 0..4 {
+            press(&mut game, Buttons::DOWN);
+        }
         press(&mut game, Buttons::A);
         assert!(!game.save().rumble);
         game.rumble = 1.0;
@@ -3285,6 +3593,62 @@ mod tests {
             Save::parse(&game.save().to_text()).frame_cap,
             crate::FrameCap::Thirty
         );
+    }
+
+    #[test]
+    fn music_and_effects_each_change_only_their_own_level_by_pad_and_by_tap() {
+        let mut game = Game::new(1);
+        let (music, effects) = (game.save().music, game.save().effects);
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::Music)
+            .unwrap();
+        assert_eq!(game.settings_list()[at + 1], menu::Setting::Effects);
+        settings_row(&mut game, at);
+        press(&mut game, Buttons::RIGHT);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music + 1, effects)
+        );
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::LEFT);
+        press(&mut game, Buttons::LEFT);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music + 1, effects - 2)
+        );
+
+        game.draw();
+        let tap = |game: &mut Game, row: usize, x: f32| {
+            let n = game.settings_list().len().min(10);
+            let [_, y, _, h] = menu::setting_row(row - game.setting_top, n);
+            game.update(
+                &Input {
+                    touch: Some([x, y + h / 2.0]),
+                    touch_started: true,
+                    ..Default::default()
+                },
+                0.016,
+            );
+            game.update(&Input::default(), 0.016);
+        };
+        tap(&mut game, at, menu::LESS_X);
+        tap(&mut game, at + 1, menu::MORE_X);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music, effects - 1)
+        );
+        let outputs = game.outputs();
+        assert_eq!(
+            (outputs.music, outputs.effects),
+            (
+                f32::from(music) / f32::from(LEVELS),
+                f32::from(effects - 1) / f32::from(LEVELS)
+            )
+        );
+        let back = Save::parse(&game.save().to_text());
+        assert_eq!((back.music, back.effects), (music, effects - 1));
     }
 
     #[test]
@@ -3699,7 +4063,7 @@ mod tests {
         press(&mut game, Buttons::START);
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
-        for _ in 0..5 {
+        for _ in 0..6 {
             press(&mut game, Buttons::DOWN);
         }
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Screens);
@@ -3719,7 +4083,7 @@ mod tests {
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Settings);
-        assert_eq!(game.settings_list().len(), 10);
+        assert_eq!(game.settings_list().len(), 11);
         let t = game.summary();
         game.update(&Input::default(), 1.0);
         assert_eq!(game.summary(), t, "the run stays paused");
@@ -3764,7 +4128,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         game.set_overlay(true);
         for _ in 0..5 {
             game.update_all(&[Input::default(), Input::default()], 0.016);
@@ -3775,7 +4139,7 @@ mod tests {
     #[test]
     fn the_enemies_page_turns_kinds_off_but_never_the_last() {
         let mut game = Game::new(1);
-        settings_row(&mut game, 10);
+        settings_row(&mut game, 11);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Enemies);
         game.draw();
@@ -3873,7 +4237,7 @@ mod tests {
             "no folder to choose by default"
         );
         game.set_folder("");
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 12);
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Folder);
         game.draw();
         press(&mut game, Buttons::A);
@@ -4654,7 +5018,7 @@ mod tests {
     fn plays_page_keeps_its_rows_on_the_screen_that_shows_on_every_layout() {
         let layouts: [(&str, Option<[f32; 2]>, bool, bool); 4] = [
             ("two screens", None, true, true),
-            ("phone, touch", Some([2400.0, 1080.0]), true, true),
+            ("phone, touch", Some([2400.0, 1080.0]), true, false),
             ("muOS", Some([640.0, 480.0]), false, false),
             ("square", Some([720.0, 720.0]), false, false),
         ];

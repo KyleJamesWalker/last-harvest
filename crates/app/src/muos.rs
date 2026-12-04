@@ -311,8 +311,8 @@ fn run() -> Result<(), String> {
         online.send(&mut game);
         let sounds = game.take_sounds();
         if let Some(audio) = &audio {
-            audio.set_volume(game.volume());
             let outputs = game.outputs();
+            audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));
