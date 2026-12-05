@@ -1,7 +1,7 @@
 //! The game in a web page: the keyboard and gamepads for its buttons, the pointer for touch, and the save in the
 //! browser's storage. By default it plays on one screen, as on a phone: the canvas fills the window and the game lays
-//! out the screens and its on-screen controls. With `?screens=2`, or the start overlay's Two screens, both screens
-//! share the canvas, top above bottom as on the device, and the pointer on the bottom half is the touch.
+//! out the screens and its on-screen controls. With `?screens=2`, both screens share the canvas, top above bottom as
+//! on the device, and the pointer on the bottom half is the touch.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -251,23 +251,6 @@ impl Web {
                 y.min(1.0) * SCREEN_H,
             ]
         })
-    }
-
-    /// Plays on one screen, as on a phone, or on two stacked; the address keeps the choice for a reload.
-    fn set_screens(&mut self, one: bool) {
-        if one == self.phone {
-            return;
-        }
-        self.phone = one;
-        self.touches = Default::default();
-        show_screens(&self.document, &self.canvas, &self.overlay, one);
-        if let Some(history) = web_sys::window().and_then(|w| w.history().ok()) {
-            let _ = history.replace_state_with_url(
-                &JsValue::NULL,
-                "",
-                Some(if one { "?screens=1" } else { "?screens=2" }),
-            );
-        }
     }
 
     /// The first click or key: the page may now play sound.
@@ -797,7 +780,7 @@ fn start(
     } else if let Some(code) = param("join=") {
         game.join_online(&code);
     }
-    show_screens(&document, &canvas, &overlay, phone);
+    show_screens(&canvas, &overlay, phone);
     let web = Rc::new(RefCell::new(Web {
         game,
         platform: crate::platform::Hooks::new(crate::platform::backend(), None),
@@ -846,10 +829,6 @@ fn start(
             return;
         }
         e.prevent_default();
-        let picked = target.and_then(|t| t.closest("[data-screens]").ok().flatten());
-        if let Some(choice) = picked.and_then(|b| b.get_attribute("data-screens")) {
-            w.set_screens(choice != "2");
-        }
         w.begin();
         let _ = w.canvas.focus();
     });
@@ -920,8 +899,8 @@ fn start(
 }
 
 /// Sizes the canvas and the start overlay for one screen, filling the window, or two stacked as the page's style
-/// sets them, and marks the overlay's matching button.
-fn show_screens(document: &Document, canvas: &HtmlCanvasElement, overlay: &HtmlElement, one: bool) {
+/// sets them.
+fn show_screens(canvas: &HtmlCanvasElement, overlay: &HtmlElement, one: bool) {
     for el in [canvas.unchecked_ref::<HtmlElement>(), overlay] {
         let style = el.style();
         if one {
@@ -931,15 +910,6 @@ fn show_screens(document: &Document, canvas: &HtmlCanvasElement, overlay: &HtmlE
         } else {
             let _ = style.remove_property("width");
             let _ = style.remove_property("height");
-        }
-    }
-    let Ok(buttons) = document.query_selector_all("[data-screens]") else {
-        return;
-    };
-    for i in 0..buttons.length() {
-        if let Some(b) = buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-            let on = (b.get_attribute("data-screens").as_deref() == Some("2")) != one;
-            let _ = b.set_attribute("aria-pressed", if on { "true" } else { "false" });
         }
     }
 }
