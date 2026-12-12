@@ -5,6 +5,7 @@ use super::single::Aiming;
 use super::{Choice, Harvest, Phase};
 use crate::Input;
 use crate::sfx::Sfx;
+use crate::strings::trf;
 
 /// Seconds a remote player's pause holds the night before it lifts on its own.
 const REMOTE_PAUSE_MOST: f32 = 30.0;
@@ -238,7 +239,7 @@ impl Harvest {
         let seen = self.followed(v);
         self.as_view(seen, |h| h.draw(f, clean));
         if seen != v {
-            let name = format!("YOU TURNED  -  WATCHING P{}", seen + 1);
+            let name = trf("run.watching", &[&(seen + 1)]);
             f.top.anchor([0.5, 0.0]);
             f.top
                 .rect(0.0, 150.0, crate::SCREEN_W, 56.0, [0.0, 0.0, 0.0, 0.5]);

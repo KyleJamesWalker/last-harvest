@@ -3,6 +3,7 @@
 // Drawing only: nothing here may feed Harvest::update, so std's float functions are fine.
 #![allow(clippy::disallowed_methods)]
 
+use crate::strings::{tr, trf};
 use std::f32::consts::{PI, TAU};
 
 use super::juice::{self, Tone};
@@ -118,10 +119,10 @@ impl Harvest {
                 [0.0, 0.0, 0.0, 0.6 * (t / 0.2).min(1.0) * fade],
             );
             let how = match (self.banishing, self.favoring, self.taps) {
-                (true, ..) => "Tap the card to banish, or Banish to keep them all",
-                (_, true, _) => "Tap the card to take and favor, or Favor to cancel",
-                (.., true) => &pad::hint("Offer your hearts: tap a card, or Up / Down and {X}"),
-                (.., false) => &pad::hint("Offer your hearts: Up / Down and {X}"),
+                (true, ..) => tr("cards.banish_one"),
+                (_, true, _) => tr("cards.favor_one"),
+                (.., true) => &pad::hint(tr("cards.offer_tap")),
+                (.., false) => &pad::hint(tr("cards.offer")),
             };
             c.label(
                 how,
@@ -135,7 +136,7 @@ impl Harvest {
             self.level_keys(c, fade);
             if self.views > 1 && picked.is_some_and(|p| p >= PICK_TIME) {
                 c.label(
-                    "Waiting for the others to pick",
+                    tr("cards.waiting"),
                     SCREEN_W / 2.0,
                     SCREEN_H / 2.0 - 20.0,
                     40.0,
@@ -151,9 +152,9 @@ impl Harvest {
     fn level_keys(&self, c: &mut Canvas, fade: f32) {
         for (key, [x, y, w, h]) in LEVEL_KEYS {
             let (name, pad, left) = match key {
-                LevelKey::Banish => ("Banish", pad::label(Buttons::L1), self.banishes),
-                LevelKey::Reroll => ("Reroll", pad::label(Buttons::R1), self.rerolls),
-                LevelKey::Favor => ("Favor", pad::label(Buttons::Y), self.favors),
+                LevelKey::Banish => (tr("cards.banish"), pad::label(Buttons::L1), self.banishes),
+                LevelKey::Reroll => (tr("cards.reroll"), pad::label(Buttons::R1), self.rerolls),
+                LevelKey::Favor => (tr("cards.favor"), pad::label(Buttons::Y), self.favors),
             };
             if !level_key_shows(key, self.level) {
                 continue;
@@ -390,7 +391,14 @@ impl Harvest {
             30.0 + 2.0 * (size + 10.0) + 16.0,
             [0.0, 0.0, 0.0, 0.45 * a],
         );
-        c.label("Build", x, top, 24.0, [1.0, 1.0, 1.0, 0.6 * a], Align::Left);
+        c.label(
+            tr("over.build"),
+            x,
+            top,
+            24.0,
+            [1.0, 1.0, 1.0, 0.6 * a],
+            Align::Left,
+        );
         let rows = [
             self.eye()
                 .kit
@@ -950,17 +958,17 @@ impl Harvest {
                     150.0 - (scale - 12.0) * 2.5,
                     scale,
                     [GOLD[0], GOLD[1], GOLD[2], fade],
-                    "LEVEL UP",
+                    tr("cards.level_up"),
                 );
                 self.choices(c, choices, *selected, *t, *picked, 270.0);
                 let keys: Vec<String> = [
-                    ("{L1}: banish", self.banishes, LevelKey::Banish),
-                    ("{R1}: reroll", self.rerolls, LevelKey::Reroll),
-                    ("{Y}: favor", self.favors, LevelKey::Favor),
+                    (tr("cards.banish_key"), self.banishes, LevelKey::Banish),
+                    (tr("cards.reroll_key"), self.rerolls, LevelKey::Reroll),
+                    (tr("cards.favor_key"), self.favors, LevelKey::Favor),
                 ]
                 .into_iter()
                 .filter(|k| level_key_shows(k.2, self.level))
-                .map(|(name, left, _)| format!("{}, {left} left", pad::hint(name)))
+                .map(|(name, left, _)| trf("cards.left", &[&pad::hint(name), &left]))
                 .collect();
                 c.label(
                     keys.join("      "),
@@ -982,9 +990,9 @@ impl Harvest {
                 self.reel_caption(c, k);
                 c.anchor([0.5, 0.5]);
                 let (title, color) = if *won {
-                    ("SAFE AT HOME", GOLD)
+                    (tr("over.home"), GOLD)
                 } else {
-                    ("YOU TURNED", RED)
+                    (tr("over.turned"), RED)
                 };
                 let scale = 16.0 * back_out(k);
                 // The middle stays clear, where the turned player stands, with the damage table to its left.
@@ -994,20 +1002,15 @@ impl Harvest {
                 self.damage_table(c, a);
                 self.build_panel(c, a);
                 let line = if self.t >= super::dawn() {
-                    let how = if *won { "Home" } else { "Lasted" };
-                    format!(
-                        "{how} {} past dawn   Level {}   Kills {}",
-                        clock(self.t - super::dawn()),
-                        self.level,
-                        self.kills
-                    )
+                    let past = clock(self.t - super::dawn());
+                    let key = if *won {
+                        "over.home_past"
+                    } else {
+                        "over.lasted_past"
+                    };
+                    trf(key, &[&past, &self.level, &self.kills])
                 } else {
-                    format!(
-                        "Survived {}   Level {}   Kills {}",
-                        clock(self.t),
-                        self.level,
-                        self.kills
-                    )
+                    trf("over.survived", &[&clock(self.t), &self.level, &self.kills])
                 };
                 c.label(
                     line,
@@ -1022,7 +1025,7 @@ impl Harvest {
                 } else {
                     (line_y + 80.0, 32.0)
                 };
-                let keys = "{A}: try another farm      {B}: menu";
+                let keys = tr("over.keys");
                 crate::menu::fit_label(
                     c,
                     &pad::hint(keys),
@@ -1040,15 +1043,12 @@ impl Harvest {
                         let (kills, useful) = self.juice.tally.sum(p);
                         let b = self.juice.tally.book(p);
                         let led = if b.led > 0.0 {
-                            format!("  led {}, {} bites", clock(b.led), b.bites)
+                            format!("  {}", trf("over.led", &[&clock(b.led), &b.bites]))
                         } else {
                             String::new()
                         };
-                        format!(
-                            "P{}  {kills} kills  {} damage{led}",
-                            self.number(p),
-                            grouped(useful.round() as u64)
-                        )
+                        let damage = grouped(useful.round() as u64);
+                        trf("over.each", &[&self.number(p), &kills, &damage]) + &led
                     });
                     for (k, line) in each.enumerate() {
                         c.label(
@@ -1064,14 +1064,14 @@ impl Harvest {
                 let names: Vec<&str> = self
                     .newly
                     .iter()
-                    .map(|&i| book().defs[i].name.as_str())
+                    .map(|&i| book().defs[i].name.show())
                     .collect();
                 let news = [
-                    (!names.is_empty()).then(|| format!("Found: {}", names.join(", "))),
+                    (!names.is_empty()).then(|| trf("over.found", &[&names.join(", ")])),
                     match self.ready {
                         0 => None,
-                        1 => Some("Something new can be found".to_string()),
-                        n => Some(format!("{n} new powerups can be found")),
+                        1 => Some(tr("over.ready_one").to_string()),
+                        n => Some(trf("over.ready_many", &[&n])),
                     },
                 ];
                 for (k, line) in news.into_iter().flatten().enumerate() {
@@ -1106,8 +1106,8 @@ impl Harvest {
             [0.0, 0.0, 0.0, 0.45 * a],
         );
         let dim = [1.0, 1.0, 1.0, 0.6 * a];
-        c.label("Damage", damage_x, top, size, dim, Align::Right);
-        c.label("Per sec", dps_x, top, size, dim, Align::Right);
+        c.label(tr("over.damage"), damage_x, top, size, dim, Align::Right);
+        c.label(tr("over.per_second"), dps_x, top, size, dim, Align::Right);
         let line = |c: &mut Canvas, i: usize, name: &str, damage: f32, dps: f32, color: Color| {
             let y = top + (i as f32 + 1.0) * row_h;
             c.label(name, x, y, size, color, Align::Left);
@@ -1124,13 +1124,13 @@ impl Harvest {
         let white = [1.0, 1.0, 1.0, a];
         for (i, r) in rows.iter().enumerate() {
             let name =
-                r.by.map_or("Grenades, barrels", |d| book().defs[d].name.as_str());
+                r.by.map_or(tr("over.thrown"), |d| book().defs[d].name.show());
             line(c, i, name, r.damage, r.dps, white);
         }
         line(
             c,
             rows.len(),
-            "Whole run",
+            tr("over.whole"),
             tally.total(self.viewer),
             tally.dps(self.viewer),
             [GOLD[0], GOLD[1], GOLD[2], a],
@@ -1189,7 +1189,7 @@ impl Harvest {
         });
         if let Some(([x, y], _)) = shown {
             c.label(
-                format!("HOME  {far}"),
+                trf("run.home", &[&far]),
                 x,
                 y - 40.0,
                 34.0,
@@ -1210,10 +1210,7 @@ impl Harvest {
         if ahead < 0.0 && side.abs() < -ahead {
             c.anchor([0.5, 1.0]);
             c.label(
-                format!(
-                    "HOME IS BEHIND YOU  {far}   ({} turns)",
-                    pad::label(Buttons::B)
-                ),
+                trf("run.home_behind", &[&far, &pad::label(Buttons::B)]),
                 SCREEN_W / 2.0,
                 SCREEN_H - 70.0,
                 34.0,
@@ -1223,7 +1220,7 @@ impl Harvest {
         } else if side > 0.0 {
             c.anchor([1.0, 0.0]);
             c.label(
-                format!("HOME  {far}  >"),
+                trf("run.home_right", &[&far]),
                 SCREEN_W - 24.0,
                 140.0,
                 34.0,
@@ -1233,7 +1230,7 @@ impl Harvest {
         } else {
             c.anchor([0.0, 0.0]);
             c.label(
-                format!("<  HOME  {far}"),
+                trf("run.home_left", &[&far]),
                 24.0,
                 140.0,
                 34.0,
@@ -1286,7 +1283,7 @@ impl Harvest {
             if ahead < 0.0 && side.abs() < -ahead {
                 c.anchor([0.5, 0.0]);
                 c.label(
-                    format!("{name} BEHIND  {far}"),
+                    trf("run.mate_behind", &[&name, &far]),
                     SCREEN_W / 2.0,
                     70.0 + p as f32 * 36.0,
                     30.0,
@@ -1321,9 +1318,9 @@ impl Harvest {
     /// A teammate's number, and with shapes for colors on, DOWN beside it while they're down, as red says otherwise.
     fn teammate_name(&self, p: usize) -> String {
         if self.players[p].alive() || !super::shapes::on() {
-            format!("P{}", self.number(p))
+            trf("run.mate", &[&self.number(p)])
         } else {
-            format!("P{} DOWN", self.number(p))
+            trf("run.mate_down", &[&self.number(p)])
         }
     }
 
@@ -1368,7 +1365,7 @@ impl Harvest {
             5.0 * map_scale() / 2.0,
             [GOLD[0], GOLD[1], GOLD[2], 1.0],
         );
-        c.label("HOME", x, y - 52.0, 30.0, GOLD, Align::Center);
+        c.label(tr("run.home_mark"), x, y - 52.0, 30.0, GOLD, Align::Center);
     }
 
     /// While the truck driver holds a collection ticket, a coin bobbing over his head.
@@ -1435,7 +1432,7 @@ impl Harvest {
             return;
         }
         c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.0, 0.0, 0.0, 0.6]);
-        c.text_centered(250.0, 16.0, WHITE, "PAUSED");
+        c.text_centered(250.0, 16.0, WHITE, tr("title.paused"));
         if self.views > 1 {
             c.label(
                 self.paused_line(),
@@ -1446,23 +1443,18 @@ impl Harvest {
                 Align::Center,
             );
         }
-        let line = format!(
-            "{}   Level {}   Kills {}",
-            clock(self.t),
-            self.level,
-            self.kills
-        );
+        let line = trf("run.status", &[&clock(self.t), &self.level, &self.kills]);
         c.label(line, SCREEN_W / 2.0, 420.0, 40.0, WHITE, Align::Center);
     }
 
     /// Who holds the night still in co-op, and what for.
     fn paused_line(&self) -> String {
-        let doing = if self.photo.is_some() {
-            "is taking a photo"
+        let key = if self.photo.is_some() {
+            "run.photo_by"
         } else {
-            "paused"
+            "run.paused_by"
         };
-        format!("P{} {doing}", self.number(self.paused_by))
+        trf(key, &[&self.number(self.paused_by)])
     }
 
     /// Start's pause choices, in the rows the level-up cards use so a tap lands the same way.
@@ -1472,7 +1464,7 @@ impl Harvest {
         };
         c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.0, 0.0, 0.0, 0.6]);
         if self.paused_by != self.viewer {
-            c.text_centered(250.0, 16.0, WHITE, "PAUSED");
+            c.text_centered(250.0, 16.0, WHITE, tr("title.paused"));
             c.label(
                 self.paused_line(),
                 SCREEN_W / 2.0,
@@ -1484,9 +1476,9 @@ impl Harvest {
             return;
         }
         let how = pad::hint(if self.taps {
-            "{Start} or {B}: resume.   Up / Down and {A}, or tap"
+            tr("run.resume_tap")
         } else {
-            "{Start} or {B}: resume.   Up / Down and {A}"
+            tr("run.resume_key")
         });
         c.label(how, SCREEN_W / 2.0, 60.0, 32.0, WHITE, Align::Center);
         for (i, name) in PAUSE_CHOICES.iter().enumerate() {
@@ -1509,7 +1501,7 @@ impl Harvest {
                 },
             );
             c.label(
-                *name,
+                tr(name),
                 SCREEN_W / 2.0,
                 y + h / 2.0 - 26.0,
                 48.0,
@@ -1566,7 +1558,7 @@ impl Harvest {
         );
         if self.range.is_none() {
             c.label(
-                format!("LV {}", self.level),
+                trf("run.level", &[&self.level]),
                 bx,
                 by + 30.0,
                 32.0,
@@ -1581,10 +1573,13 @@ impl Harvest {
                 30.0,
                 6.0,
                 HARVESTER,
-                &format!("DAWN +{}", clock(self.t - super::dawn())),
+                &trf("run.dawn_clock", &[&clock(self.t - super::dawn())]),
             );
             c.label(
-                format!("The dead +{:.0}%", (self.fury - 1.0) * 100.0),
+                trf(
+                    "run.fury",
+                    &[&format_args!("{:.0}", (self.fury - 1.0) * 100.0)],
+                ),
                 SCREEN_W / 2.0,
                 96.0,
                 30.0,
@@ -1597,7 +1592,7 @@ impl Harvest {
         c.anchor([1.0, 0.0]);
         let bump = 1.0 + 0.35 * (1.0 - self.kill_bump / 0.15).max(0.0);
         c.label(
-            format!("{} kills", self.kills),
+            trf("run.kills", &[&self.kills]),
             SCREEN_W - 24.0,
             28.0 - 8.0 * (bump - 1.0),
             32.0 * bump,
@@ -1683,9 +1678,9 @@ impl Harvest {
                 }
                 c.label(
                     if to > def.max {
-                        "LEVEL BREAKER"
+                        tr("cards.breaker")
                     } else {
-                        "RARE  x2"
+                        tr("cards.rare")
                     },
                     x + w - 28.0,
                     y + 16.0,
@@ -1713,7 +1708,7 @@ impl Harvest {
             let left = x + 32.0 + 16.0 * icon;
             let name_color = if on { GOLD } else { WHITE };
             c.label(
-                def.name.clone(),
+                def.name.show(),
                 left,
                 y + 12.0,
                 40.0,
@@ -1722,24 +1717,24 @@ impl Harvest {
             );
             if doomed && super::shapes::on() {
                 let size = crate::comfort::text(40.0);
-                let long = def.name.chars().count() as f32 * crate::menu::EM * size;
+                let long = def.name.show().chars().count() as f32 * crate::menu::EM * size;
                 super::shapes::strike(c, left - 6.0, y + 12.0 + size * 0.62, long + 12.0, alpha);
             }
             let tag = match def.kind {
                 Kind::Filler => String::new(),
-                _ if self.favored == Some(ch.up) => format!("FAVORED  LV {to}"),
-                _ if from == 0 && to > 1 => format!("NEW  LV {to}"),
-                _ if from == 0 => "NEW".into(),
-                _ => format!("LV {to}"),
+                _ if self.favored == Some(ch.up) => trf("cards.favored", &[&to]),
+                _ if from == 0 && to > 1 => trf("cards.new_at", &[&to]),
+                _ if from == 0 => tr("cards.new").into(),
+                _ => trf("cards.level", &[&to]),
             };
             let zone = if def.zone.is_none() && def.kind == Kind::Passive {
-                "PASSIVE".into()
+                tr("cards.passive").into()
             } else {
                 def.zone_tag()
             };
             if ch.found {
                 c.label(
-                    "FOUND",
+                    tr("cards.found"),
                     x + w - 28.0,
                     y + 16.0,
                     30.0,

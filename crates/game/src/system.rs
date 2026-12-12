@@ -1,5 +1,6 @@
 //! What the backend reports about the device each frame, and what the game asks of it.
 
+use crate::strings::trf;
 use crate::{Align, Canvas, SCREEN_W};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -60,9 +61,13 @@ pub fn draw_perf(c: &mut Canvas, s: &System, top: f32, target: u32) {
     let slow = is_slow(s, target);
     let lines = [
         (
-            format!(
-                "{:.0} FPS  {:.1} ms  worst {:.1}",
-                s.fps, s.frame_ms, s.worst_ms
+            trf(
+                "system.fps",
+                &[
+                    &format_args!("{:.0}", s.fps),
+                    &format_args!("{:.1}", s.frame_ms),
+                    &format_args!("{:.1}", s.worst_ms),
+                ],
             ),
             if slow { WARN } else { TEXT },
         ),
@@ -105,7 +110,7 @@ pub fn draw_battery(c: &mut Canvas, s: &System, y: f32) {
         TEXT
     };
     let text = if b.charging {
-        format!("{}% charging", b.percent)
+        trf("system.charging", &[&b.percent])
     } else {
         format!("{}%", b.percent)
     };

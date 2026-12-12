@@ -10,35 +10,36 @@ use super::{Facing, Flow, Harvest, PAUSE_PHOTO, Zombie, len, map_scale, norm, su
 use crate::art::{self, Art, Stand};
 use crate::icon::Orbit;
 use crate::scene3d::CardScene;
+use crate::strings::{tr, trf};
 use crate::{Align, Buttons, Canvas, Color, Frame, Input, SCREEN_H, SCREEN_W, Sfx};
 
 const MIN_ZOOM: f32 = 1.0;
 const GUIDE: Color = [1.0, 1.0, 0.6, 0.6];
 const HELP: Color = [0.85, 0.85, 0.9, 1.0];
-/// How far through the night, 0 to 1, as the sky counts toward dawn.
+/// Named by key in strings.txt, as the lists under it are: how far through the night, 0 to 1, as the sky counts toward dawn.
 const TIMES: [(&str, f32); 5] = [
-    ("Midnight", 0.0),
-    ("Small hours", 0.3),
-    ("First light", 0.55),
-    ("Daybreak", 0.8),
-    ("Dawn", 1.0),
+    ("photo.midnight", 0.0),
+    ("photo.small_hours", 0.3),
+    ("photo.first_light", 0.55),
+    ("photo.daybreak", 0.8),
+    ("photo.dawn", 1.0),
 ];
 /// Where the fog starts and where it is whole, as fractions of the view's reach; None leaves the run's own.
 const FOGS: [(&str, Option<[f32; 2]>); 5] = [
-    ("Clear", Some([0.8, 1.0])),
-    ("Thin", Some([0.55, 1.0])),
-    ("Usual", None),
-    ("Thick", Some([0.2, 0.7])),
-    ("Pea soup", Some([0.03, 0.4])),
+    ("photo.fog_clear", Some([0.8, 1.0])),
+    ("photo.fog_thin", Some([0.55, 1.0])),
+    ("photo.usual", None),
+    ("photo.fog_thick", Some([0.2, 0.7])),
+    ("photo.fog_soup", Some([0.03, 0.4])),
 ];
 const USUAL_FOG: usize = 2;
 /// The lantern's reach, times the run's own.
 const LANTERNS: [(&str, f32); 5] = [
-    ("Out", 0.0),
-    ("Dim", 0.5),
-    ("Usual", 1.0),
-    ("Bright", 1.6),
-    ("Blazing", 2.5),
+    ("photo.out", 0.0),
+    ("photo.dim", 0.5),
+    ("photo.usual", 1.0),
+    ("photo.bright", 1.6),
+    ("photo.blazing", 2.5),
 ];
 const USUAL_LANTERN: usize = 2;
 
@@ -56,27 +57,27 @@ const BACK: f32 = view3d::CAMERA_BACK * TILE;
 /// The game's props R2 drops, by name and sprite; players' props loaded follow them, and then a choice that takes
 /// back the one dropped last.
 const PROPS: [(&str, &str); 21] = [
-    ("Barrier", "BARRIER"),
-    ("Barrel", "BARREL"),
-    ("Tank", "TANK"),
-    ("Hay bale", "HAY"),
-    ("Haystack", "HAY_STACK"),
-    ("Scarecrow", "SCARECROW"),
-    ("Tombstone", "TOMBSTONE"),
-    ("Sign", "SIGN"),
-    ("Mailbox", "MAILBOX"),
-    ("Skull fence", "SKULL_FENCE"),
-    ("Dead tree", "DEAD_TREE"),
-    ("Tall tree", "TALL_TREE"),
-    ("Stump", "STUMP"),
-    ("Log", "LOG"),
-    ("Bush", "BUSH"),
-    ("Corpse", "CORPSE"),
-    ("Gas pump", "GAS_PUMP"),
-    ("Tractor", "TRACTOR"),
-    ("Truck", "TRUCK"),
-    ("Car", "CAR_H"),
-    ("Wreck", "WRECK_H"),
+    ("photo.barrier", "BARRIER"),
+    ("photo.barrel", "BARREL"),
+    ("photo.tank", "TANK"),
+    ("photo.hay", "HAY"),
+    ("photo.haystack", "HAY_STACK"),
+    ("photo.scarecrow", "SCARECROW"),
+    ("photo.tombstone", "TOMBSTONE"),
+    ("photo.sign", "SIGN"),
+    ("photo.mailbox", "MAILBOX"),
+    ("photo.skull_fence", "SKULL_FENCE"),
+    ("photo.dead_tree", "DEAD_TREE"),
+    ("photo.tall_tree", "TALL_TREE"),
+    ("photo.stump", "STUMP"),
+    ("photo.log", "LOG"),
+    ("photo.bush", "BUSH"),
+    ("photo.corpse", "CORPSE"),
+    ("photo.gas_pump", "GAS_PUMP"),
+    ("photo.tractor", "TRACTOR"),
+    ("photo.truck", "TRUCK"),
+    ("photo.car", "CAR_H"),
+    ("photo.wreck", "WRECK_H"),
 ];
 
 /// The photo mode setting R2 changes.
@@ -174,7 +175,9 @@ fn sprite(name: &str) -> Art {
 
 /// What R2 can drop: the game's props, then each player's prop loaded that stands in 3D, by its first frame.
 fn choices() -> Vec<(String, Art)> {
-    let own = PROPS.iter().map(|&(name, s)| (name.to_string(), sprite(s)));
+    let own = PROPS
+        .iter()
+        .map(|&(name, s)| (tr(name).to_string(), sprite(s)));
     let theirs = super::props::props()
         .into_iter()
         .filter_map(|n| Some((prop_title(&n.name), *n.frames.first()?)));
@@ -377,20 +380,24 @@ impl Photo {
     /// Each setting and its value in two lines, the chosen one in brackets; `posing` names the picked zombie, `place`
     /// says where the next prop drops and `walk` where the camera stands.
     fn settings_lines(&self, posing: &str, place: &str, walk: &str) -> [String; 2] {
-        let time = self.time.map_or("Now", |i| TIMES[i].0);
+        let time = self.time.map_or(tr("photo.now"), |i| tr(TIMES[i].0));
         let prop = self
             .choices
             .get(self.prop)
-            .map_or("Take back", |p| p.0.as_str());
-        let props = format!("{prop} ({} in)", self.props.len());
+            .map_or(tr("photo.take_back"), |p| p.0.as_str());
+        let props = trf("photo.props_in", &[&prop, &self.props.len()]);
         let rows = [
-            (Setting::Time, "Time", time),
-            (Setting::Fog, "Fog", FOGS[self.fog].0),
-            (Setting::Lantern, "Lantern", LANTERNS[self.lantern].0),
-            (Setting::Pose, "Pose", posing),
-            (Setting::Props, "Props", props.as_str()),
-            (Setting::Place, "Place", place),
-            (Setting::Walk, "Walk", walk),
+            (Setting::Time, tr("photo.time"), time),
+            (Setting::Fog, tr("photo.fog"), tr(FOGS[self.fog].0)),
+            (
+                Setting::Lantern,
+                tr("photo.lantern"),
+                tr(LANTERNS[self.lantern].0),
+            ),
+            (Setting::Pose, tr("photo.pose"), posing),
+            (Setting::Props, tr("photo.props"), props.as_str()),
+            (Setting::Place, tr("photo.place"), place),
+            (Setting::Walk, tr("photo.walk"), walk),
         ];
         let rows: Vec<String> = rows
             .iter()
@@ -765,8 +772,11 @@ impl Harvest {
     /// Where the next prop drops: ahead where the camera looks, or how far out the cross is.
     fn placing(&self) -> String {
         match self.photo.as_ref().and_then(|p| p.spot) {
-            Some(at) => format!("{:.0} tiles out", len(sub(at, self.anchor())) / TILE),
-            None => "ahead".into(),
+            Some(at) => trf(
+                "photo.tiles_out",
+                &[&format_args!("{:.0}", len(sub(at, self.anchor())) / TILE)],
+            ),
+            None => tr("photo.ahead").into(),
         }
     }
 
@@ -780,8 +790,11 @@ impl Harvest {
     /// Where the camera stands: with the player, or how far from them it walked.
     fn walked(&self) -> String {
         match self.photo_walk() {
-            Some(at) => format!("{:.0} tiles off", len(sub(at, self.eye().pos)) / TILE),
-            None => "with you".into(),
+            Some(at) => trf(
+                "photo.tiles_off",
+                &[&format_args!("{:.0}", len(sub(at, self.eye().pos)) / TILE)],
+            ),
+            None => tr("photo.with_you").into(),
         }
     }
 
@@ -790,7 +803,7 @@ impl Harvest {
         let picked = self.photo.as_ref().and_then(|p| p.picked);
         picked
             .and_then(|i| self.zombies.get(i))
-            .map_or("none", |z| z.kind.stats().name.as_str())
+            .map_or(tr("photo.none"), |z| z.kind.stats().name.show())
     }
 
     /// The frozen 3D view with no HUD on top, and the map below; the guides show unless `clean`.
@@ -874,71 +887,39 @@ impl Harvest {
             );
         }
         let shoot = crate::pad::hint(match (self.saves_photos, self.taps, self.touch_keys) {
-            (true, _, true) => "Tap the picture: take a photo",
-            (false, _, true) => "Tap the picture: hide these guides",
-            (true, true, false) => "{R1} or tap: take a photo",
-            (true, false, false) => "{R1}: take a photo",
-            (false, true, false) => "{R1} or tap: hide these guides",
-            (false, false, false) => "{R1}: hide these guides",
+            (true, _, true) => tr("photo.shoot_tap_picture"),
+            (false, _, true) => tr("photo.hide_tap_picture"),
+            (true, true, false) => tr("photo.shoot_or_tap"),
+            (true, false, false) => tr("photo.shoot"),
+            (false, true, false) => tr("photo.hide_or_tap"),
+            (false, false, false) => tr("photo.hide"),
         });
         let take_back = p.prop == p.choices.len();
         let keys = crate::pad::hint(match (p.setting, picked, self.touch_keys) {
-            (Setting::Pose, Some(_), false) => {
-                "Left / Right: turn it   Up / Down: step its frame   {R2}: next zombie"
-            }
-            (Setting::Pose, None, false) => {
-                "{R2}: pick the zombie nearest the middle   Left / Right: turn   Up / Down: zoom"
-            }
-            (Setting::Props, _, false) if take_back => {
-                "{R2} or {Y}: take back the last prop   Left / Right: choose a prop"
-            }
-            (Setting::Props, _, false) => {
-                "{R2}: drop on the cross   Left / Right: choose   Up / Down: turn   {Y}: take back"
-            }
-            (Setting::Place, _, false) if take_back => {
-                "D-pad / stick: move the cross   {R2} or {Y}: take back the last prop   {X}: reset"
-            }
-            (Setting::Place, _, false) => {
-                "D-pad / stick: move the cross   {R2}: drop it there   {X}: reset   {Y}: take back"
-            }
-            (Setting::Walk, _, false) => {
-                "Up / Down or stick: walk   Left / Right: turn   {L1} + Up / Down: height   {X}: back to you"
-            }
-            (_, _, false) => "Left / Right: turn   Up / Down: zoom   {L1} + Up / Down: height",
-            (Setting::Pose, Some(_), true) => {
-                "Stick left / right: turn it   up / down: step its frame   Change: next zombie"
-            }
-            (Setting::Pose, None, true) => {
-                "Change: pick the zombie nearest the middle   Stick: turn and zoom"
-            }
-            (Setting::Props, _, true) if take_back => {
-                "Change: take back the last prop   Stick left / right: choose a prop"
-            }
-            (Setting::Props, _, true) => {
-                "Change: drop on the cross   Stick left / right: choose   up / down: turn"
-            }
-            (Setting::Place, _, true) if take_back => {
-                "Stick: move the cross   Change: take back the last prop   Reset: ahead"
-            }
-            (Setting::Place, _, true) => {
-                "Stick: move the cross   Change: drop it there   Reset: back ahead"
-            }
-            (Setting::Walk, _, true) => {
-                "Stick: walk   Turn strip: turn   Hold Height: raise or lower   Reset: back to you"
-            }
-            (_, _, true) => "Stick: turn and zoom   Hold Height, stick up / down: raise or lower",
+            (Setting::Pose, Some(_), false) => tr("photo.pose_turn"),
+            (Setting::Pose, None, false) => tr("photo.pose_pick"),
+            (Setting::Props, _, false) if take_back => tr("photo.props_back"),
+            (Setting::Props, _, false) => tr("photo.props_drop"),
+            (Setting::Place, _, false) if take_back => tr("photo.place_back"),
+            (Setting::Place, _, false) => tr("photo.place_drop"),
+            (Setting::Walk, _, false) => tr("photo.walk_keys"),
+            (_, _, false) => tr("photo.turn_keys"),
+            (Setting::Pose, Some(_), true) => tr("photo.touch_pose_turn"),
+            (Setting::Pose, None, true) => tr("photo.touch_pose_pick"),
+            (Setting::Props, _, true) if take_back => tr("photo.touch_props_back"),
+            (Setting::Props, _, true) => tr("photo.touch_props_drop"),
+            (Setting::Place, _, true) if take_back => tr("photo.touch_place_back"),
+            (Setting::Place, _, true) => tr("photo.touch_place_drop"),
+            (Setting::Walk, _, true) => tr("photo.touch_walk_keys"),
+            (_, _, true) => tr("photo.touch_turn_keys"),
         });
         let back = if self.touch_keys {
-            format!("Setting: choose  Change: change   {shoot}   Back: leave")
+            trf("photo.touch_back", &[&shoot])
         } else {
-            format!(
-                "{}{shoot}{}",
-                crate::pad::hint("{L2}: choose  {R2}: change   "),
-                crate::pad::hint("   {B} or {Start}: back")
-            )
+            crate::pad::hint(&trf("photo.back", &[&shoot]))
         };
         let [settings, more] = p.settings_lines(self.posing(), &self.placing(), &self.walked());
-        let lines = ["PHOTO MODE".to_string(), keys, settings, more, back];
+        let lines = [tr("photo.title").to_string(), keys, settings, more, back];
         // On one screen the help goes over the picture, where the guides already are.
         let (c, y) = if self.single {
             (&mut f.top, SCREEN_H - 184.0)
@@ -1156,8 +1137,8 @@ mod tests {
         assert_eq!(view3d::sky(&h).fog, usual.fog);
         let p = h.photo.as_mut().unwrap();
         p.time = Some(TIMES.len() - 1);
-        p.fog = FOGS.iter().position(|f| f.0 == "Pea soup").unwrap();
-        p.lantern = LANTERNS.iter().position(|l| l.0 == "Bright").unwrap();
+        p.fog = FOGS.iter().position(|f| f.0 == "photo.fog_soup").unwrap();
+        p.lantern = LANTERNS.iter().position(|l| l.0 == "photo.bright").unwrap();
         let set = top_scene(&h);
         assert!(
             set.fog[0] > usual.fog[0] && set.ambient[0] > usual.ambient[0],
@@ -1284,7 +1265,10 @@ mod tests {
             Some(first),
             "and then round to the first"
         );
-        assert!(help(&h).contains(&format!("[Pose: {}]", h.zombies[first].kind.stats().name)));
+        assert!(help(&h).contains(&format!(
+            "[Pose: {}]",
+            h.zombies[first].kind.stats().name.show()
+        )));
     }
 
     #[test]
@@ -1875,7 +1859,7 @@ mod tests {
                 .iter()
                 .map(|c| c.0.as_str())
                 .collect::<Vec<_>>(),
-            PROPS.map(|p| p.0),
+            PROPS.map(|p| tr(p.0)),
             "the game's own come first"
         );
         assert_eq!(

@@ -534,7 +534,15 @@ impl Editor {
                 .ok()
                 .map(|f| (f.name, f.about))?
         };
-        Some(if line == Line::Name { name } else { about })
+        let words = if line == Line::Name { name } else { about };
+        Some(
+            match last_harvest_game::languages().get(self.card_language) {
+                Some((code, _)) if self.card_language > 0 => {
+                    words.line(code).unwrap_or_default().to_string()
+                }
+                _ => words.base().to_string(),
+            },
+        )
     }
 
     /// The Rename and About buttons beside a card's name.
@@ -561,10 +569,21 @@ impl Editor {
             "About",
             typing(Line::About),
         );
+        if let Some((code, _)) = last_harvest_game::languages().get(self.card_language) {
+            push(
+                CANVAS.x + 476.0,
+                CANVAS.y + 2.0,
+                64.0,
+                26.0,
+                Action::CardLanguage,
+                &code.to_uppercase(),
+                self.card_language > 0,
+            );
+        }
     }
 
     /// A card's name and its about under it, wrapped to two lines, with a caret on whichever is being typed.
-    fn draw_lines(&self, c: &mut Canvas, name: &str, about: &str) {
+    fn draw_lines(&self, c: &mut Canvas) {
         const ABOUT_ACROSS: usize = 66;
         let x = CANVAS.x + 20.0;
         let caret = if (self.clock * 2.0) as i32 % 2 == 0 {
@@ -572,13 +591,18 @@ impl Editor {
         } else {
             " "
         };
-        let typed = |line: Line, saved: &str| match &self.naming {
+        let typed = |line: Line| match &self.naming {
             Some((l, t)) if *l == line => (format!("{t}{caret}"), HOT),
-            _ => (saved.to_string(), TEXT),
+            _ => (self.card_line(line).unwrap_or_default(), TEXT),
         };
-        let (name, ink) = typed(Line::Name, name);
+        let (name, ink) = typed(Line::Name);
+        let (name, ink) = if name.is_empty() && ink == TEXT {
+            ("Not translated".to_string(), DIM)
+        } else {
+            (name, ink)
+        };
         c.label(name, x, CANVAS.y + 32.0, 26.0, ink, Align::Left);
-        let (about, ink) = typed(Line::About, about);
+        let (about, ink) = typed(Line::About);
         let (about, ink) = if about.trim().is_empty() && ink == TEXT {
             (
                 "No about yet: a sentence on what to expect, for the game's menus".to_string(),
@@ -590,7 +614,9 @@ impl Editor {
         let split = if about.chars().count() <= ABOUT_ACROSS {
             about.len()
         } else {
-            about[..=ABOUT_ACROSS].rfind(' ').unwrap_or(ABOUT_ACROSS)
+            let most = about.char_indices().nth(ABOUT_ACROSS + 1);
+            let most = most.map_or(about.len(), |(end, _)| end);
+            about[..most].rfind(' ').unwrap_or(most)
         };
         for (i, part) in [&about[..split], about[split..].trim_start()]
             .into_iter()
@@ -792,7 +818,7 @@ impl Editor {
             DIM,
             Align::Left,
         );
-        self.draw_lines(c, &fields.name, &fields.about);
+        self.draw_lines(c);
         for (d, difficulty) in last_harvest_game::Tier::ALL.into_iter().enumerate() {
             let top = START_TOP + d as f32 * START_BLOCK;
             let how = if fields.start[d].is_some() {
@@ -888,7 +914,7 @@ impl Editor {
             if replaces.is_some() { HOT } else { DIM },
             Align::Left,
         );
-        self.draw_lines(c, &f.name, &f.about);
+        self.draw_lines(c);
         for (i, ((_, v), (label, _))) in f.numbers.iter().zip(STAT_ROWS).enumerate() {
             let y = STAT_TOP + i as f32 * STAT_ROW;
             c.label(label, x, y + 3.0, 16.0, DIM, Align::Left);

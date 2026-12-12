@@ -288,8 +288,8 @@ impl Canvas {
         self.label_in(text, x, y, size, room, color, align);
     }
 
-    /// A `label` that grows at the player's text size only as far as it fits `room` pixels across; it never draws
-    /// smaller than `size`.
+    /// A `label` that grows at the player's text size only as far as it fits `room` pixels across. English never draws
+    /// smaller than `size`; another language may, to two thirds of it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn label_in(
         &mut self,
@@ -303,7 +303,12 @@ impl Canvas {
     ) {
         let text = text.into();
         let fits = room / (text.chars().count().max(1) as f32 * crate::menu::EM);
-        let shown = crate::comfort::text(size).min(fits).max(size);
+        let least = if crate::strings::may_shrink() {
+            size * 2.0 / 3.0
+        } else {
+            size
+        };
+        let shown = crate::comfort::text(size).min(fits).max(least);
         self.label_exact(text, x, y - (shown - size) / 2.0, shown, color, align);
     }
 
@@ -345,6 +350,17 @@ impl Canvas {
         let mut cx = x;
         for ch in s.chars() {
             let glyph = font::glyph(ch);
+            for col in 0..3 {
+                if font::mark(ch) & (0o4 >> col) != 0 {
+                    self.rect(
+                        cx + col as f32 * scale,
+                        y - 2.0 * scale,
+                        scale,
+                        scale,
+                        color,
+                    );
+                }
+            }
             for row in 0..5 {
                 for col in 0..3 {
                     if font::lit(glyph, row, col) {
@@ -358,6 +374,10 @@ impl Canvas {
     }
 
     pub fn text_centered(&mut self, y: f32, scale: f32, color: Color, s: &str) {
+        let mut scale = scale;
+        if crate::strings::may_shrink() {
+            scale = scale.min((SCREEN_W - 32.0) / font::width(s).max(1.0));
+        }
         let w = font::width(s) * scale;
         self.text((SCREEN_W - w) / 2.0, y, scale, color, s);
     }

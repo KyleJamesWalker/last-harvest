@@ -1,0 +1,1146 @@
+# Every word the game says itself, in each language. Names and blurbs of powerups, enemies and difficulties are in
+# their own files, beside the English, as name.es and blurb.es.
+#
+# First the languages: a code, then the language's own name for itself. Then, under a [section], a line for each key in
+# each language: key.CODE and its words. A line missing from a language is shown in English. A pack's strings.txt
+# needs only the lines it changes or the language it adds.
+#
+# {0}, {1} and so on are filled in by the game, in any order, and {A}, {L1} and {Start} name the pad's buttons; every
+# language uses the same ones as English. A # starts a comment.
+
+language en English
+language es Español
+
+[player]
+farmer.en Farmer
+farmer.es Granjero
+farmer_about.en Up before dawn every day of the year; tonight, dawn is the hard part.
+farmer_about.es Madruga todos los días del año; esta noche, lo difícil es llegar al alba.
+which.en {0} of {1}: Left and Right to change
+which.es {0} de {1}: izquierda y derecha para cambiar
+add_more.en Add a .player.png to data/players for more
+add_more.es Añade un .player.png a data/players para tener más
+no_weapons.en no weapons
+no_weapons.es ningún arma
+starts.en {0} starts with {1}
+starts.es {0}: empieza con {1}
+
+[menu]
+play.en Play
+play.es Jugar
+how_to.en How to play
+how_to.es Cómo jugar
+settings.en Settings
+settings.es Ajustes
+stats.en Stats
+stats.es Datos
+credits.en Credits
+credits.es Créditos
+online.en Online
+online.es En línea
+daily.en Daily
+daily.es Diaria
+quit.en Quit
+quit.es Salir
+page_up.en ^   Up
+page_up.es ^   Subir
+page_down.en Down   v
+page_down.es Bajar   v
+no_pak.en No game_data.pak
+no_pak.es Falta game_data.pak
+hint_walk.en D-pad: walk.   {Y} / {A}: turn.   {B}: turn around.
+hint_walk.es Cruceta: andar.   {Y} / {A}: girar.   {B}: media vuelta.
+hint_map.en {L1}: map.   {L2}: aim a grenade.   {R1}: throw ahead.
+hint_map.es {L1}: mapa.   {L2}: apuntar granada.   {R1}: lanzar.
+hint_strafe.en D-pad: walk and strafe.   {Y} / {A}: turn.   {B}: turn around.   {R2}: screenshot.
+hint_strafe.es Cruceta: andar.   {Y} / {A}: girar.   {B}: media vuelta.   {R2}: captura.
+hint_pick.en Hold {X}: aim at barrels.   Tap the map, or hold {R1}: throw.
+hint_pick.es Mantén {X}: apuntar a barriles.   Toca el mapa o mantén {R1}: lanzar.
+back.en {B}: Back
+back.es {B}: Volver
+
+[settings]
+top_brightness.en Top brightness
+top_brightness.es Brillo superior
+bottom_brightness.en Bottom brightness
+bottom_brightness.es Brillo inferior
+music.en Music
+music.es Música
+effects.en Effects
+effects.es Efectos
+mouse.en Mouse speed
+mouse.es Velocidad del ratón
+rumble.en Rumble
+rumble.es Vibración
+fps.en Show FPS
+fps.es Mostrar FPS
+frame_cap.en Frame rate
+frame_cap.es Fotogramas
+screens.en Screens
+screens.es Pantallas
+corner_map.en Corner map
+corner_map.es Mapa en la esquina
+touch.en Touch controls
+touch.es Controles táctiles
+grenades.en Grenades
+grenades.es Granadas
+shake.en Screen shake
+shake.es Temblor de pantalla
+flashes.en Flashes
+flashes.es Destellos
+shapes.en Shapes for colors
+shapes.es Formas para colores
+text_size.en Text size
+text_size.es Tamaño del texto
+language.en Language
+language.es Idioma
+controls.en Controls
+controls.es Controles
+enemies.en Enemies
+enemies.es Enemigos
+mods.en Mod packs
+mods.es Mods
+folder.en Game folder
+folder.es Carpeta del juego
+relay.en Online relay
+relay.es Servidor en línea
+share.en Share play stats
+share.es Compartir datos
+reset.en Reset progress
+reset.es Borrar progreso
+press_again.en Press {A} again to erase
+press_again.es Pulsa {A} otra vez para borrar
+on.en On
+on.es Sí
+off.en Off
+off.es No
+one.en One
+one.es Una
+two.en Two
+two.es Dos
+by_touch.en Touch
+by_touch.es Táctil
+by_pad.en Pad
+by_pad.es Mando
+changed.en Changed   >
+changed.es Cambiados   >
+default.en Default   >
+default.es Originales   >
+some_on.en {0} of {1} on   >
+some_on.es {0} de {1} activos   >
+restart.en Restart to apply   >
+restart.es Reinicia para aplicar   >
+choose.en Choose
+choose.es Elegir
+this_machine.en This machine
+this_machine.es Este equipo
+reset_armed.en Clears records, kills and found powerups
+reset_armed.es Borra récords, bajas y mejoras halladas
+reset_safe.en Settings stay
+reset_safe.es Los ajustes se quedan
+text_normal.en Normal
+text_normal.es Normal
+text_large.en Large
+text_large.es Grande
+auto.en Auto
+auto.es Auto
+
+[controls]
+swapped.en Swapped with {0}
+swapped.es Cambiado por {0}
+no_change.en {0}: no change
+no_change.es {0}: sin cambios
+all_back.en Every button is back in its place
+all_back.es Cada botón vuelve a su sitio
+keys.en Keys
+keys.es Teclas
+press.en Press the button for {0}   {1}
+press.es Pulsa el botón para {0}   {1}
+hint.en Tap or {A}: change   {B}: back
+hint.es Toca o {A}: cambiar   {B}: volver
+default.en Default
+default.es Originales
+in_use.en In use
+in_use.es En uso
+put_back.en Put every button back
+put_back.es Restaurar los botones
+
+[enemies]
+card.en Card
+card.es Carta
+off.en OFF
+off.es NO SALE
+mix.en Spawn mix through the night
+mix.es Reparto de zombis durante la noche
+dusk.en dusk
+dusk.es ocaso
+dawn.en dawn
+dawn.es alba
+minute.en 1 minute
+minute.es 1 minuto
+minutes.en {0} minutes
+minutes.es {0} minutos
+whenever.en Whenever no other kind does
+whenever.es Cuando no sale ningún otro
+after.en After {0}
+after.es A partir de {0}
+health.en Health
+health.es Salud
+speed.en Speed
+speed.es Velocidad
+bite.en Bite
+bite.es Mordisco
+hearts.en Hearts
+hearts.es Corazones
+weight.en Weight
+weight.es Peso
+staggers.en Staggers on a hard hit
+staggers.es Se tambalea con un golpe fuerte
+leads.en Leads hordes
+leads.es Lidera hordas
+rises.en Rises at dawn as the Harvester
+rises.es Al alba vuelve como el Segador
+from_card.en From an enemy card
+from_card.es De una carta de enemigo
+chance.en Chance {0}%
+chance.es Probabilidad {0}%
+growing.en {0} +{1}%/min
+growing.es {0} +{1}%/min
+after_minute.en {0} after {1} min
+after_minute.es {0} desde el min {1}
+
+[mods]
+id.en {0}   id {1}
+id.es {0}   id {1}
+on_after.en On after restart
+on_after.es Activo al reiniciar
+off_after.en Off after restart
+off_after.es Inactivo al reiniciar
+restart.en Restart the game to apply the changes
+restart.es Reinicia el juego para aplicar los cambios
+applies.en Packs load as the game starts: a change applies after a restart
+applies.es Los mods se cargan al iniciar: los cambios se aplican al reiniciar
+
+[stats]
+longest.en Longest night
+longest.es Noche más larga
+level.en Highest level
+level.es Nivel más alto
+kills.en Zombies killed
+kills.es Zombis abatidos
+nights.en Nights played
+nights.es Noches jugadas
+dawns.en Nights survived
+dawns.es Noches superadas
+breakers.en Level breakers
+breakers.es Rompeniveles
+to_dawn.en {0}, {1} to dawn
+to_dawn.es {0}, {1} hasta el alba
+dps.en Best damage a second
+dps.es Más daño por segundo
+unlocked.en Powerups unlocked
+unlocked.es Mejoras desbloqueadas
+of.en {0} of {1}
+of.es {0} de {1}
+cards.en Cards loaded
+cards.es Cartas cargadas
+title.en Stats: {0}
+title.es Datos: {0}
+version.en Version {0}
+version.es Versión {0}
+replays.en {X}: Replays
+replays.es {X}: Repeticiones
+history.en {A}: History
+history.es {A}: Historial
+
+[how_to]
+touch_walk.en Drag on the left to walk. Slide on the strip under Around to turn; the view turns with you.
+touch_walk.es Arrastra a la izquierda para andar. Desliza en la franja bajo Vuelta para girar; la vista gira contigo.
+touch_cards.en Kills drop zombie hearts. Gather them to level up, then tap a card. Banish, Reroll and Favor help.
+touch_cards.es Los zombis sueltan corazones. Recógelos para subir de nivel y toca una carta. Descartar, Cambiar y Preferir ayudan.
+touch_grenades.en Hold Grenade to throw ahead; longer goes further. Tap Map to throw on the map.
+touch_grenades.es Mantén Granada para lanzar al frente; cuanto más, más lejos. Toca Mapa para lanzar en el mapa.
+pad_grenades.en Hold Grenade to throw ahead; longer goes further. Hold Map to aim in slowed time.
+pad_grenades.es Mantén Granada para lanzar al frente; cuanto más, más lejos. Mantén Mapa para apuntar a cámara lenta.
+touch_map.en The map shows where zombies were last seen. Out of sight, they fade where they stood.
+touch_map.es El mapa muestra dónde se vio a los zombis. Fuera de la vista, se desvanecen donde estaban.
+walk.en D-pad: walk and strafe.   Y / A: turn; the view turns with you.   B: turn around.
+walk.es Cruceta: andar.   Y / A: girar; la vista gira contigo.   B: dar media vuelta.
+cards.en Kills drop zombie hearts. Gather them to level up and pick a card.   L1: banish.   R1: reroll.   Y: favor.
+cards.es Los zombis sueltan corazones. Recógelos para subir de nivel y elegir carta.   L1: descartar.   R1: cambiar.   Y: preferir.
+one_grenades.en Hold L2: aim a grenade, let go to throw.   Hold R1: throw one ahead.
+one_grenades.es Mantén L2: apunta una granada, suelta para lanzar.   Mantén R1: lanza al frente.
+one_map.en Hold L1: the map. It shows where zombies were last seen.
+one_map.es Mantén L1: el mapa. Muestra dónde se vio a los zombis por última vez.
+two_grenades.en Tap the map: throw a grenade there.   Hold R1: throw one ahead.
+two_grenades.es Toca el mapa: lanza ahí una granada.   Mantén R1: lanza al frente.
+two_map.en The map below shows where zombies were last seen.
+two_map.es El mapa de abajo muestra dónde se vio a los zombis por última vez.
+weapons.en Your weapons fire on their own. You choose where to face.
+weapons.es Tus armas disparan solas. Tú eliges hacia dónde mirar.
+dawn.en Survive the night. At dawn the Harvester rises: run home to the farmhouse before it catches you.
+dawn.es Sobrevive a la noche. Al alba se alza el Segador: corre a casa antes de que te atrape.
+play.en A: Play
+play.es A: Jugar
+
+[replays]
+title.en Replays
+title.es Repeticiones
+none.en No replays yet
+none.es Aún no hay repeticiones
+kept.en Every night you play is kept here, the last ten.
+kept.es Aquí se guardan tus diez últimas noches.
+watch.en {A}: Watch
+watch.es {A}: Ver
+not_one.en not a Last Harvest replay
+not_one.es no es una repetición de Last Harvest
+older.en replay format {0}, from an older build whose math differs; this build reads {1}
+older.es formato de repetición {0}, de una versión anterior con otros cálculos; esta lee {1}
+newer.en replay format {0}; this build reads {1}
+newer.es formato de repetición {0}; esta versión lee {1}
+
+[history]
+title.en History
+title.es Historial
+difficulty.en Difficulty
+difficulty.es Dificultad
+result.en Result
+result.es Resultado
+time.en Time
+time.es Tiempo
+level.en Level
+level.es Nivel
+dps.en Damage/s
+dps.es Daño/s
+none.en No runs yet
+none.es Aún no hay partidas
+won.en Home at dawn
+won.es Llegó al alba
+lost.en Turned
+lost.es Infectado
+page.en Page {0} of {1}
+page.es Página {0} de {1}
+turn_page.en Left / Right
+turn_page.es Izquierda / Derecha
+
+[share]
+title.en Share play stats?
+title.es ¿Compartir datos de juego?
+yes.en {A} Share
+yes.es {A} Compartir
+no.en {B} Don't share
+no.es {B} No compartir
+text.en Last Harvest can send play stats to help balance and fix the game: that it was installed, how long you play, how each run ends and the build you took, and a report when it crashes. Nothing names you or this device. You can change this in Settings at any time.
+text.es Last Harvest puede enviar datos de juego para ayudar a equilibrarlo y corregirlo: que se instaló, cuánto juegas, cómo acaba cada partida y la combinación que llevabas, y un informe cuando falla. Nada te identifica a ti ni a este dispositivo. Puedes cambiarlo en Ajustes cuando quieras.
+
+[action]
+turn_left.en Turn left, favor
+turn_left.es Girar a la izquierda, preferir
+turn_right.en Turn right, choose
+turn_right.es Girar a la derecha, elegir
+turn_around.en Turn around, back
+turn_around.es Media vuelta, volver
+pick.en Pick, aim at barrels
+pick.es Elegir, apuntar a barriles
+map.en Map, banish
+map.es Mapa, descartar
+aim.en Aim a grenade
+aim.es Apuntar una granada
+throw.en Throw ahead, reroll
+throw.es Lanzar al frente, cambiar
+screenshot.en Screenshot
+screenshot.es Captura
+pause.en Pause
+pause.es Pausa
+rate.en Frame rate
+rate.es Fotogramas
+
+[online]
+host.en Host a night
+host.es Crear una noche
+host_lan.en Host on this network
+host_lan.es Crear en esta red
+join.en Join with a code
+join.es Unirse con un código
+relay.en Relay
+relay.es Servidor
+back.en Back
+back.es Volver
+delete.en Delete
+delete.es Borrar
+done.en Done
+done.es Listo
+no_lan.en Hosting on this network isn't available here.
+no_lan.es Aquí no se puede crear una partida en esta red.
+closed.en You closed the room.
+closed.es Cerraste la sala.
+left.en You left the night.
+left.es Dejaste la noche.
+no_online.en Online play isn't available on this device yet.
+no_online.es Este dispositivo aún no permite jugar en línea.
+nearby.en Nearby: {0}
+nearby.es Cerca: {0}
+through_host.en Through nearby host {0}
+through_host.es Por el anfitrión cercano {0}
+through_relay.en Through relay {0}
+through_relay.es Por el servidor {0}
+change.en {0}   {Y}: change
+change.es {0}   {Y}: cambiar
+type.en {A}: type.   {B}: delete.   {START}: join.
+type.es {A}: escribir.   {B}: borrar.   {START}: unirse.
+empty.en Empty: {0}
+empty.es Vacío: {0}
+env.en LAST_HARVEST_RELAY is set and wins over this
+env.es LAST_HARVEST_RELAY está definida y manda sobre esto
+room.en Room {0}
+room.es Sala {0}
+share.en Share the code: players join it from Online
+share.es Comparte el código: se unen desde En línea
+address.en this device's address
+address.es la dirección de este dispositivo
+on_network.en On this network: Join lists this host, or set the relay to {0}:{1}
+on_network.es En esta red: Unirse muestra este anfitrión, o pon de servidor {0}:{1}
+is_host.en {0}  (host)
+is_host.es {0}  (anfitrión)
+ready.en Ready
+ready.es Listo
+not_ready.en Not ready
+not_ready.es No listo
+leave.en Leave
+leave.es Salir
+start.en Start
+start.es Empezar
+hint_host.en {A}: ready.   Left / Right: difficulty.   {START}: start once all are ready.   {B}: close.
+hint_host.es {A}: listo.   Izquierda / Derecha: dificultad.   {START}: empezar con todos listos.   {B}: cerrar.
+hint_guest.en {A}: ready.   {B}: leave.
+hint_guest.es {A}: listo.   {B}: salir.
+no_seats.en The host's start named no seats this game can play.
+no_seats.es El anfitrión empezó sin asientos que este juego pueda usar.
+no_seat.en The host started without a seat for this game.
+no_seat.es El anfitrión empezó sin un asiento para este juego.
+insecure.en This page is https, so it can only reach a secure (wss://) relay. For a LAN relay, play the desktop game or the web build served over http.
+insecure.es Esta página es https, así que solo puede usar un servidor seguro (wss://). Para uno de la red local, usa el juego de escritorio o la versión web servida por http.
+no_relay.en Couldn't reach the relay: {0}
+no_relay.es No se pudo conectar con el servidor: {0}
+no_answer.en No host answered in room {0}.
+no_answer.es Ningún anfitrión respondió en la sala {0}.
+reaching.en Reaching the relay...
+reaching.es Conectando con el servidor...
+looking.en Looking for the host...
+looking.es Buscando al anfitrión...
+only_host.en Only the host starts the night.
+only_host.es Solo el anfitrión empieza la noche.
+still_reaching.en Still reaching the relay.
+still_reaching.es Aún conectando con el servidor.
+waiting.en Waiting for everyone to be ready.
+waiting.es Esperando a que todos estén listos.
+already_on.en The night is already on.
+already_on.es La noche ya ha empezado.
+room_closed.en The room is closed.
+room_closed.es La sala está cerrada.
+lost_host.en Lost the connection to the host.
+lost_host.es Se perdió la conexión con el anfitrión.
+host_ended.en The host ended the night.
+host_ended.es El anfitrión terminó la noche.
+code_length.en A room code has {0} characters, not {1}.
+code_length.es Un código de sala tiene {0} caracteres, no {1}.
+code_character.en '{0}' is not in room codes.
+code_character.es '{0}' no aparece en los códigos de sala.
+
+[setup]
+title.en Tonight
+title.es Esta noche
+random_farm.en Random farm
+random_farm.es Granja al azar
+map.en Map: {0}
+map.es Mapa: {0}
+start.en Start
+start.es Empezar
+hint_each.en Up / Down: choose.   Left / Right: change.   Each player's Left / Right: their card.
+hint_each.es Arriba / Abajo: elegir.   Izquierda / Derecha: cambiar.   Cada jugador, su carta.
+hint.en Up / Down: choose.   Left / Right: change.   {A} on Start: play.
+hint.es Arriba / Abajo: elegir.   Izquierda / Derecha: cambiar.   {A} en Empezar: jugar.
+starts.en Starts with {0}
+starts.es Empieza con {0}
+
+[title]
+paused.en PAUSED
+paused.es EN PAUSA
+volume.en MUSIC {0}  EFFECTS {1}
+volume.es MÚSICA {0}  EFECTOS {1}
+joined.en {0} joined. Start again on a joined pad to leave
+joined.es Se unió {0}. Start otra vez en ese mando para salir
+no_data.en No game data: the game can't draw without game_data.pak.
+no_data.es Faltan los datos: el juego no puede dibujar sin game_data.pak.
+bad_files.en {0} files couldn't load:
+bad_files.es No se pudieron cargar {0} archivos:
+bad_file.en A file couldn't load:
+bad_file.es No se pudo cargar un archivo:
+tagline.en Survive the night
+tagline.es Sobrevive a la noche
+longest.en Longest night: {0}:{1}
+longest.es Noche más larga: {0}:{1}
+unlocked.en Powerups unlocked: {0} of {1}
+unlocked.es Mejoras desbloqueadas: {0} de {1}
+unlocked_one.en Powerups unlocked: {0} of {1}.  1 waiting to be found
+unlocked_one.es Mejoras desbloqueadas: {0} de {1}.  1 por encontrar
+unlocked_many.en Powerups unlocked: {0} of {1}.  {2} waiting to be found
+unlocked_many.es Mejoras desbloqueadas: {0} de {1}.  {2} por encontrar
+erased.en Progress erased: records, kills and found powerups
+erased.es Progreso borrado: récords, bajas y mejoras halladas
+next.en Next to find: {0}. {1}
+next.es Próxima: {0}. {1}
+and.en {0} and {1}
+and.es {0} y {1}
+
+[touch]
+setting.en Setting
+setting.es Ajuste
+change.en Change
+change.es Cambiar
+height.en Height
+height.es Altura
+reset.en Reset
+reset.es Reiniciar
+back.en Back
+back.es Volver
+
+[daily]
+dawn.en Dawn
+dawn.es Al alba
+kills.en {0}, {1} kills
+kills.es {0}, {1} bajas
+title.en Daily night
+title.es Noche diaria
+no_clock.en No clock to tell the day
+no_clock.es Sin reloj para saber el día
+same.en Everyone plays the same farm, waves and powerups today. You start with {0}.
+same.es Hoy todos juegan la misma granja, oleadas y mejoras. Empiezas con {0}.
+locked.en Opens once you reach dawn on {0} nights, on any difficulty. Dawns so far: {1}.
+locked.es Se abre al llegar al alba {0} noches, en cualquier dificultad. Llevas {1}.
+best.en Your best today: {0}
+best.es Tu mejor de hoy: {0}
+no_run.en No run yet today
+no_run.es Hoy aún no has jugado
+board.en Today's board
+board.es Clasificación de hoy
+no_scores.en No scores yet
+no_scores.es Aún no hay puntuaciones
+offline.en No board offline
+offline.es Sin clasificación sin conexión
+
+[credits]
+programming.en Programming
+programming.es Programación
+art.en Art, font and sounds
+art.es Arte, fuente y sonidos
+open.en Open-source software
+open.es Software de código abierto
+previous.en < Previous
+previous.es < Anterior
+next.en Next >
+next.es Siguiente >
+tileset.en Zombie Apocalypse Tileset
+tileset.es Zombie Apocalypse Tileset
+template.en Template
+template.es Plantilla
+font.en Atkinson Hyperlegible font
+font.es Fuente Atkinson Hyperlegible
+kind_art.en Art
+kind_art.es Arte
+kind_font.en Font
+kind_font.es Fuente
+kind_sounds.en Sounds
+kind_sounds.es Sonidos
+licenses.en Last Harvest is built with these Rust crates, each under the license named above it. The desktop, RG DS and web downloads carry the full texts in THIRD_PARTY_LICENSES.txt.
+licenses.es Last Harvest está hecho con estos crates de Rust, cada uno bajo la licencia que figura encima. Las descargas de escritorio, RG DS y web llevan los textos completos en THIRD_PARTY_LICENSES.txt.
+
+[watch]
+drift.en Recorded with other game data or mods: it may drift
+drift.es Grabada con otros datos o mods: puede desviarse
+watching.en WATCHING P{0}
+watching.es VIENDO A J{0}
+turned.en P{0} TURNED  -  WATCHING P{1}
+turned.es J{0} YA ES ZOMBI  -  VIENDO A J{1}
+drifted.en Drifted from the recording at {0} (tick {1})
+drifted.es Se desvió de la grabación en {0} (tick {1})
+checkpoint.en Checkpoint at tick {0}: {1} zombies recorded, {2} here; a player {3} px off
+checkpoint.es Control en el tick {0}: {1} zombis grabados, {2} aquí; un jugador a {3} px
+from_here.en From here it no longer shows the night as it was played
+from_here.es Desde aquí ya no muestra la noche como se jugó
+seeking.en Seeking
+seeking.es Salto
+ended.en Ended
+ended.es Fin
+paused.en Paused
+paused.es Pausa
+replay.en Replay
+replay.es Viendo
+again.en Again
+again.es Otra vez
+play.en Play
+play.es Ver
+pause.en Pause
+pause.es Pausa
+leave_key.en {B}: Leave
+leave_key.es {B}: Salir
+leave.en Leave
+leave.es Salir
+back_key.en Left: Back
+back_key.es Izq.: Atrás
+slower_key.en Left: Slower
+slower_key.es Izq.: Lento
+back.en Back
+back.es Atrás
+slower.en Slower
+slower.es Lento
+play_key.en {A}: {0}
+play_key.es {A}: {0}
+step_key.en Right: Step
+step_key.es Der.: Paso
+faster_key.en Right: Faster
+faster_key.es Der.: Rápido
+step.en Step
+step.es Paso
+faster.en Faster
+faster.es Rápido
+player_key.en {L1} {R1}: Player
+player_key.es {L1} {R1}: Jugador
+player.en Player
+player.es Jugador
+photo_key.en {X}: Photo
+photo_key.es {X}: Foto
+photo.en Photo
+photo.es Foto
+step_tick.en {Y}: step a tick
+step_tick.es {Y}: avanzar un tick
+photo_previous.en Previous photo
+photo_previous.es Foto anterior
+photo_next.en Next photo
+photo_next.es Foto siguiente
+highlight.en {L1} + Left / Right: previous / next highlight
+highlight.es {L1} + Izquierda / Derecha: momento anterior / siguiente
+which.en P{0} of {1}
+which.es J{0} de {1}
+online.en online, {0}
+online.es en línea, {0}
+one_player.en {0} player
+one_player.es {0} jugador
+players.en {0} players
+players.es {0} jugadores
+previous_key.en Down: Previous photo
+previous_key.es Abajo: Anterior
+next_key.en Up: Next photo
+next_key.es Arriba: Siguiente
+photo_left.en {L1} + Left: Previous photo
+photo_left.es {L1} + Izq.: Foto anterior
+photo_right.en {L1} + Right: Next photo
+photo_right.es {L1} + Der.: Foto siguiente
+
+[cards]
+banish_one.en Tap the card to banish, or Banish to keep them all
+banish_one.es Toca la carta que descartas, o Descartar para quedártelas
+favor_one.en Tap the card to take and favor, or Favor to cancel
+favor_one.es Toca la carta que tomas y prefieres, o Preferir para cancelar
+offer_tap.en Offer your hearts: tap a card, or Up / Down and {X}
+offer_tap.es Ofrece tus corazones: toca una carta, o Arriba / Abajo y {X}
+offer.en Offer your hearts: Up / Down and {X}
+offer.es Ofrece tus corazones: Arriba / Abajo y {X}
+waiting.en Waiting for the others to pick
+waiting.es Esperando a que elijan los demás
+banish.en Banish
+banish.es Descartar
+reroll.en Reroll
+reroll.es Cambiar
+favor.en Favor
+favor.es Preferir
+level_up.en LEVEL UP
+level_up.es SUBES DE NIVEL
+banish_key.en {L1}: banish
+banish_key.es {L1}: descartar
+reroll_key.en {R1}: reroll
+reroll_key.es {R1}: cambiar
+favor_key.en {Y}: favor
+favor_key.es {Y}: preferir
+left.en {0}, {1} left
+left.es {0}, quedan {1}
+breaker.en LEVEL BREAKER
+breaker.es ROMPENIVELES
+rare.en RARE  x2
+rare.es RARA  x2
+favored.en FAVORED  LV {0}
+favored.es PREFERIDA  NV {0}
+new_at.en NEW  LV {0}
+new_at.es NUEVA  NV {0}
+new.en NEW
+new.es NUEVA
+level.en LV {0}
+level.es NV {0}
+passive.en PASSIVE
+passive.es PASIVA
+found.en FOUND
+found.es HALLADA
+
+[over]
+build.en Build
+build.es Mejoras
+home.en SAFE AT HOME
+home.es A SALVO EN CASA
+turned.en YOU TURNED
+turned.es YA ERES ZOMBI
+survived.en Survived {0}   Level {1}   Kills {2}
+survived.es Aguantaste {0}   Nivel {1}   Bajas {2}
+keys.en {A}: try another farm      {B}: menu
+keys.es {A}: probar otra granja      {B}: menú
+found.en Found: {0}
+found.es Hallado: {0}
+ready_one.en Something new can be found
+ready_one.es Ya puedes encontrar algo nuevo
+ready_many.en {0} new powerups can be found
+ready_many.es Ya puedes encontrar {0} mejoras nuevas
+damage.en Damage
+damage.es Daño
+per_second.en Per sec
+per_second.es Por s
+thrown.en Grenades, barrels
+thrown.es Granadas, barriles
+whole.en Whole run
+whole.es Toda la partida
+home_past.en Home {0} past dawn   Level {1}   Kills {2}
+home_past.es En casa {0} tras el alba   Nivel {1}   Bajas {2}
+lasted_past.en Lasted {0} past dawn   Level {1}   Kills {2}
+lasted_past.es Aguantaste {0} tras el alba   Nivel {1}   Bajas {2}
+led.en led {0}, {1} bites
+led.es guio {0}, {1} mordiscos
+each.en P{0}  {1} kills  {2} damage
+each.es J{0}  {1} bajas  {2} de daño
+
+[run]
+home.en HOME  {0}
+home.es CASA  {0}
+home_behind.en HOME IS BEHIND YOU  {0}   ({1} turns)
+home_behind.es CASA ESTÁ DETRÁS  {0}   ({1}: girar)
+home_right.en HOME  {0}  >
+home_right.es CASA  {0}  >
+home_left.en <  HOME  {0}
+home_left.es <  CASA  {0}
+mate_behind.en {0} BEHIND  {1}
+mate_behind.es {0} DETRÁS  {1}
+mate_down.en P{0} DOWN
+mate_down.es J{0} CAÍDO
+status.en {0}   Level {1}   Kills {2}
+status.es {0}   Nivel {1}   Bajas {2}
+resume_tap.en {Start} or {B}: resume.   Up / Down and {A}, or tap
+resume_tap.es {Start} o {B}: seguir.   Arriba / Abajo y {A}, o toca
+resume_key.en {Start} or {B}: resume.   Up / Down and {A}
+resume_key.es {Start} o {B}: seguir.   Arriba / Abajo y {A}
+level.en LV {0}
+level.es NV {0}
+dawn_clock.en DAWN +{0}
+dawn_clock.es ALBA +{0}
+fury.en The dead +{0}%
+fury.es Los muertos +{0}%
+kills.en {0} kills
+kills.es {0} bajas
+harvester.en DAWN.  THE HARVESTER WAKES.  GET HOME.
+harvester.es EL ALBA.  DESPIERTA EL SEGADOR.  VE A CASA.
+harvesters.en MORE HARVESTERS RISE.
+harvesters.es SE ALZAN MÁS SEGADORES.
+found.en FOUND: {0}
+found.es HALLADO: {0}
+breaker.en LEVEL BREAKER: {0} {1}
+breaker.es ROMPENIVELES: {0} {1}
+vaccine_mate.en P{0}: THE VACCINE HOLDS
+vaccine_mate.es J{0}: LA VACUNA AGUANTA
+vaccine.en THE VACCINE HOLDS
+vaccine.es LA VACUNA AGUANTA
+mate_turned.en PLAYER {0} TURNED
+mate_turned.es EL JUGADOR {0} YA ES ZOMBI
+soul.en SOUL HARVEST
+soul.es COSECHA DE ALMAS
+chest.en A CHEST
+chest.es UN COFRE
+horde.en A HORDE CLAWS UP
+horde.es SURGE UNA HORDA
+resume.en Resume
+resume.es Seguir
+photo_mode.en Photo mode
+photo_mode.es Modo foto
+new_farm.en New farm
+new_farm.es Otra granja
+quit.en Quit to title
+quit.es Salir al título
+minute_1.en They know you're here
+minute_1.es Saben que estás aquí
+minute_2.en The big ones are waking
+minute_2.es Los grandes despiertan
+minute_3.en Keep moving
+minute_3.es No te pares
+minute_4.en The ground won't stay still
+minute_4.es La tierra no se está quieta
+minute_5.en Halfway to dawn
+minute_5.es A medio camino del alba
+minute_6.en They're getting hungry
+minute_6.es Les entra el hambre
+minute_7.en The sky is paling
+minute_7.es El cielo clarea
+minute_8.en Two minutes to dawn
+minute_8.es Dos minutos para el alba
+minute_9.en Hold on. Almost dawn.
+minute_9.es Aguanta. Casi amanece.
+watching.en YOU TURNED  -  WATCHING P{0}
+watching.es YA ERES ZOMBI  -  VIENDO A J{0}
+mate.en P{0}
+mate.es J{0}
+photo_by.en P{0} is taking a photo
+photo_by.es J{0} está haciendo una foto
+paused_by.en P{0} paused
+paused_by.es J{0} ha pausado
+home_mark.en HOME
+home_mark.es CASA
+
+[leader]
+other.en PLAYER {0} LEADS THE DEAD
+other.es EL JUGADOR {0} GUÍA A LOS MUERTOS
+you.en YOU LEAD THE DEAD
+you.es GUÍAS A LOS MUERTOS
+hunt.en Hunt the living.   {X}: call the dead near you
+hunt.es Caza a los vivos.   {X}: llama a los muertos cercanos
+fell.en YOUR LEADER FELL  -  RISE AGAIN  {0}
+fell.es TU LÍDER CAYÓ  -  ÁLZATE DE NUEVO  {0}
+rise.en Move the cross, {A}: rise there, {0} m or more from the living
+rise.es Mueve la cruz, {A}: álzate ahí, a {0} m o más de los vivos
+
+[single]
+back.en One screen: Settings > Screens brings this one back
+back.es Una pantalla: Ajustes > Pantallas recupera esta
+keys.en Hold {L1}: map.   {L2}: aim a grenade, release to throw, {B} cancels.   {R1}: throw ahead
+keys.es Mantén {L1}: mapa.   {L2}: apunta una granada, suelta para lanzar, {B} cancela.   {R1}: lanzar al frente
+
+[reel]
+burst_many.en Scarecrow burst: {0} down in one blast
+burst_many.es Estalla un espantapájaros: {0} bajas de un golpe
+blast.en {0} down in one blast
+blast.es {0} bajas en una explosión
+burst.en A scarecrow bursts
+burst.es Estalla un espantapájaros
+escaped.en Escaped with {0} HP
+escaped.es Escapaste con {0} de salud
+heavies.en {0} big ones down
+heavies.es {0} grandes abatidos
+heavy.en A big one down
+heavy.es Un grande abatido
+moment.en {0} down in {1} seconds
+moment.es {0} bajas en {1} segundos
+thick.en In the thick of it
+thick.es En plena refriega
+save.en save photo
+save.es guardar foto
+hide.en hide text
+hide.es ocultar texto
+tap.en Tap a side: photo   Tap the middle: {0}
+tap.es Toca un lado: foto   Toca el centro: {0}
+keys.en Left / Right: photo   {X}: {0}
+keys.es Izquierda / Derecha: foto   {X}: {0}
+save_button.en Save photo
+save_button.es Guardar foto
+hide_button.en Hide text
+hide_button.es Ocultar texto
+
+[unlock]
+start.en Ready from the start
+start.es Lista desde el principio
+kill.en Kill 1 zombie in all
+kill.es Abate 1 zombi en total
+kills.en Kill {0} zombies in all
+kills.es Abate {0} zombis en total
+night.en Survive {0}:{1} in one night
+night.es Aguanta {0}:{1} en una noche
+level.en Reach level {0} in one night
+level.es Llega al nivel {0} en una noche
+play.en Play 1 night
+play.es Juega 1 noche
+plays.en Play {0} nights
+plays.es Juega {0} noches
+dawn.en Survive until dawn
+dawn.es Sobrevive hasta el alba
+dawns.en Survive until dawn {0} times
+dawns.es Sobrevive hasta el alba {0} veces
+breaker.en Break a weapon past its top
+breaker.es Lleva un arma más allá de su tope
+breakers.en Break a weapon past its top in {0} nights
+breakers.es Lleva un arma más allá de su tope en {0} noches
+breaker_dawn.en Break a weapon past its top, then survive until dawn
+breaker_dawn.es Lleva un arma más allá de su tope y sobrevive hasta el alba
+breaker_dawns.en Break a weapon past its top and survive until dawn {0} times
+breaker_dawns.es Lleva un arma más allá de su tope y sobrevive hasta el alba {0} veces
+
+[stat]
+every.en Every
+every.es Cada
+damage.en Damage
+damage.es Daño
+count.en Count
+count.es Cantidad
+range.en Range
+range.es Alcance
+area.en Size
+area.es Tamaño
+pierce.en Pierce
+pierce.es Perfora
+speed.en Speed
+speed.es Velocidad
+lasts.en Lasts
+lasts.es Dura
+spread.en Spread
+spread.es Dispersión
+knockback.en Knockback
+knockback.es Empuje
+slow.en Slow
+slow.es Frena
+gap.en Burst gap
+gap.es Entre tiros
+max_hp.en Max health
+max_hp.es Salud máx.
+heal.en Heal
+heal.es Cura
+magnet.en Pickup range
+magnet.es Recogida
+armor.en Armor
+armor.es Armadura
+regen.en Heal/sec
+regen.es Cura/s
+crit.en Crit chance
+crit.es Críticos
+reach.en Reach
+reach.es Alcance
+luck.en Rare chance
+luck.es Raras
+greed.en Heart worth
+greed.es Valor corazón
+revive.en Revives
+revive.es Vidas extra
+view.en View
+view.es Visión
+grenades.en Grenades
+grenades.es Granadas
+recharge.en Recharge
+recharge.es Recarga
+cluster.en Bomblets
+cluster.es Minibombas
+drums.en Barrel every
+drums.es Barril cada
+blast.en Blast
+blast.es Explosión
+refill.en Refill
+refill.es Rellena
+hearts.en Hearts
+hearts.es Corazones
+soaks.en Soaks
+soaks.es Empapa
+burns.en Burns x
+burns.es Quema x
+
+[zone]
+ahead.en AHEAD
+ahead.es DELANTE
+around.en AROUND
+around.es ALREDEDOR
+behind.en BEHIND
+behind.es DETRÁS
+far.en FAR
+far.es LEJOS
+then_round.en {0}, THEN ALL ROUND
+then_round.es {0}, LUEGO TODO
+
+[photo]
+midnight.en Midnight
+midnight.es Medianoche
+small_hours.en Small hours
+small_hours.es Madrugada
+first_light.en First light
+first_light.es Primera luz
+daybreak.en Daybreak
+daybreak.es Aurora
+dawn.en Dawn
+dawn.es Alba
+fog_clear.en Clear
+fog_clear.es Sin niebla
+fog_thin.en Thin
+fog_thin.es Ligera
+usual.en Usual
+usual.es Normal
+fog_thick.en Thick
+fog_thick.es Densa
+fog_soup.en Pea soup
+fog_soup.es Muy densa
+out.en Out
+out.es Apagado
+dim.en Dim
+dim.es Tenue
+bright.en Bright
+bright.es Brillante
+blazing.en Blazing
+blazing.es Cegador
+barrier.en Barrier
+barrier.es Barrera
+barrel.en Barrel
+barrel.es Barril
+tank.en Tank
+tank.es Depósito
+hay.en Hay bale
+hay.es Fardo de heno
+haystack.en Haystack
+haystack.es Almiar
+scarecrow.en Scarecrow
+scarecrow.es Espantapájaros
+tombstone.en Tombstone
+tombstone.es Lápida
+sign.en Sign
+sign.es Cartel
+mailbox.en Mailbox
+mailbox.es Buzón
+skull_fence.en Skull fence
+skull_fence.es Valla de calaveras
+dead_tree.en Dead tree
+dead_tree.es Árbol seco
+tall_tree.en Tall tree
+tall_tree.es Árbol alto
+stump.en Stump
+stump.es Tocón
+log.en Log
+log.es Tronco
+bush.en Bush
+bush.es Arbusto
+corpse.en Corpse
+corpse.es Cadáver
+gas_pump.en Gas pump
+gas_pump.es Surtidor
+tractor.en Tractor
+tractor.es Tractor
+truck.en Truck
+truck.es Camión
+car.en Car
+car.es Coche
+wreck.en Wreck
+wreck.es Chatarra
+now.en Now
+now.es Ahora
+take_back.en Take back
+take_back.es Quitar
+props_in.en {0} ({1} in)
+props_in.es {0} ({1} puestos)
+time.en Time
+time.es Hora
+fog.en Fog
+fog.es Niebla
+lantern.en Lantern
+lantern.es Farol
+pose.en Pose
+pose.es Pose
+props.en Props
+props.es Objetos
+place.en Place
+place.es Lugar
+walk.en Walk
+walk.es Andar
+tiles_out.en {0} tiles out
+tiles_out.es a {0} casillas
+ahead.en ahead
+ahead.es delante
+tiles_off.en {0} tiles off
+tiles_off.es a {0} casillas
+with_you.en with you
+with_you.es contigo
+none.en none
+none.es ninguno
+shoot_tap_picture.en Tap the picture: take a photo
+shoot_tap_picture.es Toca la imagen: hacer foto
+hide_tap_picture.en Tap the picture: hide these guides
+hide_tap_picture.es Toca la imagen: ocultar guías
+shoot_or_tap.en {R1} or tap: take a photo
+shoot_or_tap.es {R1} o toca: hacer foto
+shoot.en {R1}: take a photo
+shoot.es {R1}: hacer foto
+hide_or_tap.en {R1} or tap: hide these guides
+hide_or_tap.es {R1} o toca: ocultar guías
+hide.en {R1}: hide these guides
+hide.es {R1}: ocultar guías
+pose_turn.en Left / Right: turn it   Up / Down: step its frame   {R2}: next zombie
+pose_turn.es Izq. / Der.: girarlo   Arriba / Abajo: cambiar pose   {R2}: otro zombi
+pose_pick.en {R2}: pick the zombie nearest the middle   Left / Right: turn   Up / Down: zoom
+pose_pick.es {R2}: elegir el zombi más centrado   Izq. / Der.: girar   Arriba / Abajo: zoom
+props_back.en {R2} or {Y}: take back the last prop   Left / Right: choose a prop
+props_back.es {R2} o {Y}: quitar el último objeto   Izq. / Der.: elegir objeto
+props_drop.en {R2}: drop on the cross   Left / Right: choose   Up / Down: turn   {Y}: take back
+props_drop.es {R2}: poner en la cruz   Izq. / Der.: elegir   Arriba / Abajo: girar   {Y}: quitar
+place_back.en D-pad / stick: move the cross   {R2} or {Y}: take back the last prop   {X}: reset
+place_back.es Cruceta / stick: mover la cruz   {R2} o {Y}: quitar el último objeto   {X}: reiniciar
+place_drop.en D-pad / stick: move the cross   {R2}: drop it there   {X}: reset   {Y}: take back
+place_drop.es Cruceta / stick: mover la cruz   {R2}: poner ahí   {X}: reiniciar   {Y}: quitar
+walk_keys.en Up / Down or stick: walk   Left / Right: turn   {L1} + Up / Down: height   {X}: back to you
+walk_keys.es Arriba / Abajo o stick: andar   Izq. / Der.: girar   {L1} + Arriba / Abajo: altura   {X}: volver a ti
+turn_keys.en Left / Right: turn   Up / Down: zoom   {L1} + Up / Down: height
+turn_keys.es Izq. / Der.: girar   Arriba / Abajo: zoom   {L1} + Arriba / Abajo: altura
+touch_pose_turn.en Stick left / right: turn it   up / down: step its frame   Change: next zombie
+touch_pose_turn.es Stick izq. / der.: girarlo   arriba / abajo: cambiar pose   Cambiar: otro zombi
+touch_pose_pick.en Change: pick the zombie nearest the middle   Stick: turn and zoom
+touch_pose_pick.es Cambiar: elegir el zombi más centrado   Stick: girar y zoom
+touch_props_back.en Change: take back the last prop   Stick left / right: choose a prop
+touch_props_back.es Cambiar: quitar el último objeto   Stick izq. / der.: elegir objeto
+touch_props_drop.en Change: drop on the cross   Stick left / right: choose   up / down: turn
+touch_props_drop.es Cambiar: poner en la cruz   Stick izq. / der.: elegir   arriba / abajo: girar
+touch_place_back.en Stick: move the cross   Change: take back the last prop   Reset: ahead
+touch_place_back.es Stick: mover la cruz   Cambiar: quitar el último objeto   Reiniciar: delante
+touch_place_drop.en Stick: move the cross   Change: drop it there   Reset: back ahead
+touch_place_drop.es Stick: mover la cruz   Cambiar: poner ahí   Reiniciar: delante
+touch_walk_keys.en Stick: walk   Turn strip: turn   Hold Height: raise or lower   Reset: back to you
+touch_walk_keys.es Stick: andar   Franja de giro: girar   Mantén Altura: subir o bajar   Reiniciar: volver a ti
+touch_turn_keys.en Stick: turn and zoom   Hold Height, stick up / down: raise or lower
+touch_turn_keys.es Stick: girar y zoom   Mantén Altura, stick arriba / abajo: subir o bajar
+touch_back.en Setting: choose  Change: change   {0}   Back: leave
+touch_back.es Ajuste: elegir  Cambiar: cambiar   {0}   Volver: salir
+title.en PHOTO MODE
+title.es MODO FOTO
+back.en {L2}: choose  {R2}: change   {0}   {B} or {Start}: back
+back.es {L2}: elegir  {R2}: cambiar   {0}   {B} o {Start}: volver
+
+[refusal]
+protocol.en The host speaks lobby protocol {0}, this game {1}: update both to the same release.
+protocol.es El anfitrión usa el protocolo {0} y este juego el {1}: actualiza ambos a la misma versión.
+version.en The host runs version {0}, this game {1}: update both to the same release.
+version.es El anfitrión tiene la versión {0} y este juego la {1}: actualiza ambos a la misma versión.
+pak.en The host's game data differs from this game's: use the same release's game_data.pak, and the same cards, maps and farms.
+pak.es Los datos del anfitrión no son los de este juego: usa el game_data.pak de la misma versión y las mismas cartas, mapas y granjas.
+missing.en install or turn on {0}
+missing.es instala o activa {0}
+extra.en remove or turn off {0}
+extra.es quita o desactiva {0}
+different.en get the host's copy of {0}
+different.es consigue la copia del anfitrión de {0}
+mods.en The host's mods differ: {0}.
+mods.es Los mods del anfitrión son otros: {0}.
+full.en The room has {0} free seat(s); this game asked for {1}.
+full.es La sala tiene {0} asientos libres; este juego pidió {1}.
+running.en The run has started and the host takes no one mid-run.
+running.es La partida ha empezado y el anfitrión no admite a nadie a medias.
+bad_hello.en The host could not read this game's hello: {0}.
+bad_hello.es El anfitrión no pudo leer el saludo de este juego: {0}.
+
+[pad]
+circle.en Circle
+circle.es Círculo
+cross.en Cross
+cross.es Cruz
+triangle.en Triangle
+triangle.es Triángulo
+square.en Square
+square.es Cuadrado
+space.en Space
+space.es Espacio
+
+[system]
+fps.en {0} FPS  {1} ms  worst {2}
+fps.es {0} FPS  {1} ms  peor {2}
+charging.en {0}% charging
+charging.es {0}% cargando

@@ -2,8 +2,9 @@
 #
 #   [id]        start of a zombie; the id is how the save and the code know it
 #   name        Text      what the Enemies page calls it
-#   about       Text      a sentence on what to expect of it, for the Enemies page: up to 80 letters, digits,
-#                         spaces and plain punctuation (printable ASCII); none when left out
+#   about       Text      a sentence on what to expect of it, for the Enemies page: up to 80 Latin letters, digits,
+#                         spaces and plain punctuation; none when left out
+#   name.es     Text      the name in another language strings.txt has, after the English; about takes one too
 #   look        SPRITE    its sprites from art.txt: SPRITE_FRONT, SPRITE_SIDE and SPRITE_BACK walking, 1 to 8
 #                         frames each, then SPRITE_FLASH and SPRITE_HURT, one frame per facing
 #   walk        N         on a card, its walking frames per facing, 1 to 8; 3 when left out
@@ -36,7 +37,9 @@
 
 [big]
 name        Big
+name.es     Grandote
 about       Slow and huge; it bites hard, shrugs off knockback and leads the hordes.
+about.es    Lento y enorme; muerde fuerte, aguanta los empujones y guía las hordas.
 look        BIG
 hp          90
 speed       12
@@ -53,7 +56,9 @@ harvester
 
 [kid]
 name        Kid
+name.es     Crío
 about       Small and quick; it falls to a slap, but it reaches you first.
+about.es    Pequeño y rápido; cae de un manotazo, pero te alcanza primero.
 look        KID
 hp          10
 speed       32
@@ -66,7 +71,9 @@ chance      0.35
 
 [skinny]
 name        Skinny
+name.es     Flaco
 about       The common dead: slow, frail, and never alone for long.
+about.es    El muerto común: lento, frágil y nunca solo por mucho tiempo.
 look        SKINNY
 hp          20
 speed       20

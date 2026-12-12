@@ -43,6 +43,7 @@ mod view3d;
 mod weapons;
 
 use crate::fmath as fm;
+use crate::strings::{Words, tr, trf};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use crate::art::{self, Art};
@@ -252,7 +253,7 @@ pub fn daily_weapon(seed: u64, tier: crate::Tier) -> Option<(&'static str, &'sta
         })
         .collect();
     let i = *picks.get(Rng::new(seed ^ 0x5EED_DA11).below(picks.len().max(1)))?;
-    Some((b.defs[i].id.as_str(), b.defs[i].name.as_str()))
+    Some((b.defs[i].id.as_str(), b.defs[i].name.show()))
 }
 
 pub fn kill_sound(kind: u8) -> &'static str {
@@ -282,7 +283,7 @@ pub fn check_tables(
 }
 
 /// The data files the game reads its rules from, which the editors change and a mod can replace.
-pub const TABLES: [&str; 7] = [
+pub const TABLES: [&str; 8] = [
     "tuning.txt",
     "props.txt",
     "ground.txt",
@@ -290,6 +291,7 @@ pub const TABLES: [&str; 7] = [
     "effects.txt",
     "powerups.txt",
     "enemies.txt",
+    "strings.txt",
 ];
 
 /// A data file as the game has it built in.
@@ -302,6 +304,7 @@ pub fn built_in_table(file: &str) -> Option<&'static str> {
         "farm.txt" => Some(include_str!("../../farm.txt")),
         "powerups.txt" => Some(include_str!("../../powerups.txt")),
         "enemies.txt" => Some(include_str!("../../enemies.txt")),
+        "strings.txt" => Some(crate::strings::built_in_text()),
         _ => None,
     }
 }
@@ -330,18 +333,28 @@ pub fn check_table(file: &str, text: &str) -> Result<(), String> {
         "farm.txt" => map::parse_farm(text).map(|_| ()).map_err(fail),
         "powerups.txt" => powerups::parse(text).map(|_| ()).map_err(fail),
         "enemies.txt" => enemies::parse(text).map(|_| ()).map_err(fail),
+        "strings.txt" => crate::strings::check(text).map_err(fail),
         _ => Err(format!("{file} isn't one of the game's data files")),
     }
 }
 
-/// Checks a data file's text as the game's own, built in: it must set every number and name only sprites in
-/// art.txt, since nothing lies under it. Errors name the line, or the sprite.
+/// Checks a data file's text as the game's own, built in: it must set every number, say every word in every language
+/// and name only sprites in art.txt, since nothing lies under it. Errors name the line, the words or the sprite.
 pub fn check_own_table(file: &str, text: &str) -> Result<(), String> {
     check_table(file, text)?;
     let fail = |e: String| format!("{file}:{e}");
+    let words = words_in(file, text).map_err(fail)?;
+    if let Some((id, key, code)) = words
+        .iter()
+        .filter(|(.., w)| !w.base().is_empty())
+        .find_map(|(id, key, w)| Some((id, key, w.missing().into_iter().next()?)))
+    {
+        return Err(format!("{file}: [{id}] has no {key}.{code}"));
+    }
     let missing = |name: &str| !art::ALL.iter().any(|(n, _)| *n == name);
     match file {
         "tuning.txt" => crate::tuning::parse(text, None).map(|_| ()).map_err(fail),
+        "strings.txt" => crate::strings::check_whole(text).map_err(fail),
         "effects.txt" => {
             effects::parse_colors(text, None).map_err(fail)?;
             let (own, extra) = effects::parse(text).map_err(fail)?;
@@ -414,6 +427,35 @@ pub fn check_own_table(file: &str, text: &str) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// Every name and sentence a data file gives in more than one language, with its section's id and its key.
+fn words_in(file: &str, text: &str) -> Result<Vec<(String, &'static str, Words)>, String> {
+    let said = match file {
+        "tuning.txt" => {
+            let rules = crate::tuning::parse(text, Some(&crate::tuning::built_in()))?;
+            let presets = rules.presets.into_iter();
+            presets
+                .map(|p| (p.id, [("name", p.name), ("blurb", p.blurb)]))
+                .collect()
+        }
+        "powerups.txt" => {
+            let defs = powerups::parse(text)?.defs.into_iter();
+            defs.map(|d| (d.id, [("name", d.name), ("blurb", d.blurb)]))
+                .collect()
+        }
+        "enemies.txt" => {
+            let enemies = enemies::parse(text)?.enemies.into_iter();
+            enemies
+                .map(|e| (e.id, [("name", e.name), ("about", e.about)]))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    Ok(said
+        .into_iter()
+        .flat_map(|(id, words)| words.map(|(key, w)| (id.clone(), key, w)))
+        .collect())
 }
 
 /// Checks that every effects.txt section powerups.txt's `effect`, `bullet` and `patch` lines name is in `effects`,
@@ -1328,7 +1370,7 @@ pub fn next_unlock(p: &Progress) -> Option<(String, String)> {
         .filter(|&(i, d)| p.hidden & (1 << i) == 0 && !p.owns(i) && !d.unlock.met(p))
         .map(|(_, d)| d)
         .min_by(|a, b| a.unlock.effort(p).total_cmp(&b.unlock.effort(p)))
-        .map(|d| (d.name.clone(), d.unlock.text()))
+        .map(|d| (d.name.show().to_string(), d.unlock.text()))
 }
 
 /// Whether a shot from one spot on the ground to another crosses nothing that stops bullets.
@@ -2655,11 +2697,8 @@ impl Harvest {
         sounds.push(Sfx::Horde);
         flow.buzz_all(Rumble::Blast);
         self.shake_all(0.6);
-        self.juice.banner(
-            "DAWN.  THE HARVESTER WAKES.  GET HOME.",
-            [1.0, 0.45, 0.3, 1.0],
-            4.0,
-        );
+        self.juice
+            .banner(tr("run.harvester"), [1.0, 0.45, 0.3, 1.0], 4.0);
         self.raise_harvester(0.0);
     }
 
@@ -2683,7 +2722,7 @@ impl Harvest {
         flow.buzz_all(Rumble::Blast);
         self.shake_all(0.6);
         self.juice
-            .banner("MORE HARVESTERS RISE.", [1.0, 0.45, 0.3, 1.0], 2.5);
+            .banner(tr("run.harvesters"), [1.0, 0.45, 0.3, 1.0], 2.5);
         for i in 0..n {
             self.raise_harvester((i as f32 - (n - 1) as f32 / 2.0) * 0.45);
         }
@@ -2909,7 +2948,7 @@ impl Harvest {
         self.juice
             .flash(self.me().pos, 20.0, [1.8, 1.4, 0.6], 9.0, 0.8);
         self.shake_each(|_| 0.3, 6.0);
-        self.juice.shout("LEVEL UP", GOLD, 0.9);
+        self.juice.shout(tr("cards.level_up"), GOLD, 0.9);
         for i in 0..40 {
             let a = i as f32 / 40.0 * TAU;
             let r = self.juice.rng.range(3.0, 12.0);
@@ -3096,7 +3135,7 @@ impl Harvest {
             self.found_now |= 1 << c.up;
             self.newly.push(c.up);
             self.juice.banner(
-                format!("FOUND: {}", def.name.to_uppercase()),
+                trf("run.found", &[&def.name.show().to_uppercase()]),
                 [GOLD[0], GOLD[1], GOLD[2], 1.0],
                 2.4,
             );
@@ -3105,7 +3144,7 @@ impl Harvest {
         if to > def.max {
             self.broke = true;
             self.juice.banner(
-                format!("LEVEL BREAKER: {} {to}", def.name.to_uppercase()),
+                trf("run.breaker", &[&def.name.show().to_uppercase(), &to]),
                 [GOLD[0], GOLD[1], GOLD[2], 1.0],
                 2.8,
             );
@@ -3134,9 +3173,9 @@ impl Harvest {
         flow.buzz(p, Rumble::Fanfare);
         if p < self.views {
             let line = if self.views > 1 {
-                format!("P{}: THE VACCINE HOLDS", self.number(p))
+                trf("run.vaccine_mate", &[&self.number(p)])
             } else {
-                "THE VACCINE HOLDS".into()
+                tr("run.vaccine").into()
             };
             self.juice.banner(line, [0.5, 1.0, 0.55, 1.0], 2.4);
             sounds.push(Sfx::Heal);
@@ -3875,7 +3914,7 @@ impl Harvest {
             0.0,
         );
         self.juice
-            .banner(format!("PLAYER {} TURNED", self.number(p)), RED, 2.4);
+            .banner(trf("run.mate_turned", &[&self.number(p)]), RED, 2.4);
         if p < self.views() {
             sounds.push(Sfx::GameOver);
         }
@@ -4772,7 +4811,7 @@ impl Harvest {
     }
 
     fn soul_harvest(&mut self, at: [f32; 2]) {
-        self.juice.banner("SOUL HARVEST", GOLD, 2.4);
+        self.juice.banner(tr("run.soul"), GOLD, 2.4);
         self.juice.flash(at, 24.0, [1.8, 1.4, 0.6], 9.0, 0.8);
     }
 
@@ -4851,7 +4890,7 @@ impl Harvest {
                     DropKind::Chest => {
                         self.chests += 1;
                         sounds.push(Sfx::LevelUp);
-                        self.juice.shout("A CHEST", GOLD, 0.9);
+                        self.juice.shout(tr("run.chest"), GOLD, 0.9);
                         self.juice
                             .flash(self.players[p].pos, 20.0, [1.8, 1.4, 0.6], 9.0, 0.8);
                     }
@@ -4981,13 +5020,13 @@ impl Harvest {
         }
         let minute = (self.t / 60.0) as usize;
         if horde_now(self.t, dt) && !self.calm {
-            self.juice.banner("A HORDE CLAWS UP", RED, 2.6);
+            self.juice.banner(tr("run.horde"), RED, 2.6);
             self.shake_all(0.3);
             flow.buzz_all(Rumble::Hit);
             sounds.push(Sfx::Horde);
         } else if minute > ((self.t - dt) / 60.0) as usize && (1..10).contains(&minute) {
             self.juice.banner(
-                format!("{minute}:00   {}", MINUTE_LINES[minute - 1]),
+                format!("{minute}:00   {}", tr(MINUTE_LINES[minute - 1])),
                 WHITE,
                 3.0,
             );
@@ -5175,12 +5214,13 @@ impl Harvest {
 }
 
 const CHOICE_TOP: f32 = 160.0;
+/// The pause menu by key in strings.txt.
 const PAUSE_CHOICES: [&str; 5] = [
-    "Resume",
-    "Settings",
-    "Photo mode",
-    "New farm",
-    "Quit to title",
+    "run.resume",
+    "menu.settings",
+    "run.photo_mode",
+    "run.new_farm",
+    "run.quit",
 ];
 const PAUSE_PHOTO: usize = 2;
 const CHOICE_ROW: f32 = 150.0;
@@ -5318,16 +5358,17 @@ fn horde_now(t: f32, dt: f32) -> bool {
     (t - dt).rem_euclid(every) > t.rem_euclid(every)
 }
 
+/// What each minute says, by key in strings.txt.
 const MINUTE_LINES: [&str; 9] = [
-    "They know you're here",
-    "The big ones are waking",
-    "Keep moving",
-    "The ground won't stay still",
-    "Halfway to dawn",
-    "They're getting hungry",
-    "The sky is paling",
-    "Two minutes to dawn",
-    "Hold on. Almost dawn.",
+    "run.minute_1",
+    "run.minute_2",
+    "run.minute_3",
+    "run.minute_4",
+    "run.minute_5",
+    "run.minute_6",
+    "run.minute_7",
+    "run.minute_8",
+    "run.minute_9",
 ];
 
 /// Where zombies erupt `t` seconds into the night.
@@ -7481,14 +7522,14 @@ mod tests {
         let names: Vec<&str> = tally
             .rows(ME)
             .iter()
-            .map(|r| book().defs[r.by.unwrap()].name.as_str())
+            .map(|r| book().defs[r.by.unwrap()].name.show())
             .collect();
         let held: Vec<&str> = h
             .me()
             .kit
             .weapons
             .iter()
-            .map(|a| book().defs[a.def].name.as_str())
+            .map(|a| book().defs[a.def].name.show())
             .collect();
         assert_eq!(names.len(), held.len(), "{names:?} {held:?}");
         assert!(held.iter().all(|n| names.contains(n)));

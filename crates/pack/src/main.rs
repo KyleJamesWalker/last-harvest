@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use last_harvest_game::art;
 use last_harvest_pack::{
     ATLAS, EFFECTS, ENEMIES, FARM, FARMS, FONT, GROUND, MANIFEST, POWERUPS, PROPS_TABLE, SOUNDS,
-    TUNING, card, manifest, mod_manifest, write,
+    STRINGS, TUNING, card, manifest, mod_manifest, write,
 };
 
 /// Files by path or name, with their bytes.
@@ -75,6 +75,10 @@ fn files(root: &Path) -> Result<Files, Box<dyn std::error::Error>> {
         (
             FARM.to_string(),
             std::fs::read(root.join("crates/game").join(FARM))?,
+        ),
+        (
+            STRINGS.to_string(),
+            std::fs::read(root.join("crates/game").join(STRINGS))?,
         ),
     ];
     for (name, bytes) in listed(&root.join("assets/private/sounds"), &[".ogg", ".wav"])? {
@@ -390,7 +394,11 @@ fn show(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             let f = last_harvest_game::card_fields(&card.text)?;
             println!(
                 "\nAbout: {}",
-                if f.about.is_empty() { "none" } else { &f.about }
+                if f.about.base().is_empty() {
+                    "none"
+                } else {
+                    f.about.base()
+                }
             );
             show_mix(&card.text)?
         }
@@ -398,7 +406,11 @@ fn show(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
             let f = last_harvest_game::player_fields(&card.text)?;
             println!(
                 "\nAbout: {}",
-                if f.about.is_empty() { "none" } else { &f.about }
+                if f.about.base().is_empty() {
+                    "none"
+                } else {
+                    f.about.base()
+                }
             );
             println!("\nStarts with:");
             for (d, start) in last_harvest_game::Tier::ALL.into_iter().zip(&f.start) {
