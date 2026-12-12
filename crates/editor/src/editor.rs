@@ -7524,6 +7524,16 @@ mod tests {
             e.key(Key::Enter);
             assert_eq!(e.sprite.name, "DATA_TUNING_NIGHTMARE", "{:?}", e.status);
             e.key(Key::Save);
+            let copy = e.data.as_ref().unwrap().table.entries("nightmare");
+            assert!(
+                copy.iter().any(|x| x.key == "name") && !copy.iter().any(|x| x.key == "name.es"),
+                "the original's Spanish name goes, modding {modding}"
+            );
+            assert!(e.unsaved(), "the game's own file needs a Spanish name");
+            e.act(Action::DataAdd, false);
+            e.set_text("name.es Pesadilla");
+            e.key(Key::Enter);
+            e.key(Key::Save);
             assert!(!e.unsaved(), "{:?}", e.status);
             let saved = std::fs::read_to_string(dir.join("tuning.txt")).unwrap();
             let rules = last_harvest_game::tuning::parse(
@@ -7532,6 +7542,7 @@ mod tests {
             )
             .unwrap();
             let nightmare = rules.presets.last().unwrap();
+            let brutal = rules.presets.iter().find(|p| p.id == "brutal").unwrap();
             assert_eq!(
                 (
                     nightmare.id.as_str(),
@@ -7539,6 +7550,11 @@ mod tests {
                     nightmare.tuning.spawn_rate
                 ),
                 ("nightmare", "nightmare", 1.0),
+                "modding {modding}"
+            );
+            assert_eq!(
+                (nightmare.name.line("es"), nightmare.blurb.line("es")),
+                (Some("Pesadilla"), brutal.blurb.line("es")),
                 "modding {modding}"
             );
             assert!(e.names.iter().any(|(n, _)| n == "DATA_TUNING_NIGHTMARE"));
