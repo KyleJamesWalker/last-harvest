@@ -37,7 +37,7 @@ The game draws a fully clear flash or hurt frame from that facing's first walkin
 
 PNG chunks hold the rest:
 
-- `last-harvest-enemy`, a compressed `iTXt` chunk, holds the card's [`enemies.txt`](#enemiestxt) section, without `look`. Its optional `about` line holds one sentence, up to 80 printable ASCII characters.
+- `last-harvest-enemy`, a compressed `iTXt` chunk, holds the card's [`enemies.txt`](#enemiestxt) section, without `look`. Its optional `about` line holds one sentence, up to 80 Latin letters, digits and plain punctuation. `name.es` and `about.es` lines [translate them](#other-languages).
 - `lhSd`, an optional private chunk, holds the card's own death sound: a whole Ogg or WAV file of up to 512 KB. It plays as `kill-<id>` when the `sound` line names that cue. A sound file for the same cue in a pack or the sounds folder wins over it. A card whose sound is too big or damaged loads without it.
 - `last-harvest-detail`, optional and uncompressed. See [Detail](#detail).
 
@@ -48,7 +48,7 @@ Some apps strip a PNG's text chunks when they save it again. Share the file itse
 A player card, `<id>.player.png`, changes the player's look and can change the starting kit. It uses the same five-row sheet, with three walking frames a facing. Its `last-harvest-player` text chunk holds:
 
 - `[id]` and a `name` line.
-- An optional `about` line, up to 80 printable ASCII characters.
+- An optional `about` line, up to 80 Latin letters, digits and plain punctuation, and `name.es` and `about.es` lines that [translate them](#other-languages).
 - A `start DIFFICULTY WEAPON...` line for each difficulty whose starting weapons it sets, such as `start normal crows knife`. A weapon can be one the pack's own `powerups.txt` adds, or [this player's own](#a-players-own-weapons). A difficulty without a line keeps the game's own.
 - Optional `hp`, `speed` and `magnet` lines for the start of a run. The rest come from `tuning.txt`.
 - An optional `farm ID` line: the [farm](#a-players-own-farm) this player's runs lay out and paint with. Without one, or when no pack brings that farm, the player plays on the game's.
@@ -194,7 +194,7 @@ The recorded sounds in the private submodule carry their own licenses. Check eac
 
 ## Data files
 
-The game reads its rules from seven text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file.
+The game reads its rules from eight text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt` and `strings.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file.
 
 | File | Sets |
 |---|---|
@@ -205,6 +205,7 @@ The game reads its rules from seven text files in `crates/game/`. The packer put
 | [`effects.txt`](#effectstxt) | Effects, bullets, shot styles and particle colors |
 | [`powerups.txt`](#powerupstxt) | Every weapon and passive |
 | [`enemies.txt`](#enemiestxt) | Every kind of zombie |
+| [`strings.txt`](#stringstxt) | The game's words in each language |
 
 ### tuning.txt
 
@@ -463,7 +464,7 @@ Each `[id]` section is one kind of zombie:
 | Key | Sets |
 |---|---|
 | `name` | Its name on the Enemies page |
-| `about` | One sentence on what to expect, up to 80 printable ASCII characters |
+| `about` | One sentence on what to expect, up to 80 Latin letters, digits and plain punctuation |
 | `look` | Its sprites from the game's art. A card leaves this out. |
 | `walk` | On a card, walking frames per facing, 1 to 8. Default 3. |
 | `hp` | Health at dusk. It grows through the night. |
@@ -489,3 +490,36 @@ Each arriving zombie rolls a number from 0 to 1 and becomes the first kind, top 
 
 - A `ranged` zombie walks in until it is that near with a clear shot, then stands and spits. Each spit does its `damage`, flies slower than the player walks, and splashes on cover. `effects.txt`'s `[spit]` sets its look.
 - A `burrow` zombie tunnels as a moving dirt mound that nothing can hit. Within `burrow_reach` of the player, it breaks out and climbs out over `rise` seconds, biting as its `rise_bite` allows. `[mound]` and `[mound_breaks]` in `effects.txt` set its look.
+
+### strings.txt
+
+The words the game itself says, in English and Spanish. The languages come first, then each `[section]` holds a line for each key in each language:
+
+```
+language en English
+language es Español
+
+[menu]
+play.en Play
+play.es Jugar
+```
+
+- A pack needs only the lines it changes. To add a language, add its `language CODE NAME` line and its lines for each key; Settings then lists it. A key the language lacks shows in English.
+- The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. Each language needs the same marks as English.
+- The fonts draw Latin letters, accents included; the big pixel titles draw only Spanish's accents. A label too long for its place shrinks.
+- It changes no rules: a replay plays in any language, and players in different languages can play online together. Online players still need the same mod packs, even one that changes only words.
+
+Both editors list it on their Data pages.
+
+### Other languages
+
+Names and sentences in the other files stay in those files. A line after the English one, with the language's code, translates it:
+
+| File | Lines |
+|---|---|
+| `powerups.txt`, and a difficulty in `tuning.txt` | `name.es`, `blurb.es` |
+| `enemies.txt`, enemy cards and player cards | `name.es`, `about.es` |
+
+Without one, the game's own translation still shows where the English is unchanged; otherwise the English shows. On a card's Stats page, the **EN** button switches Rename and About to the next language.
+
+Maps, props and mod packs have one name in every language.

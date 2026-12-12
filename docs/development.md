@@ -202,7 +202,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | Path | Contents |
 |---|---|
 | `crates/game` | Scenes, rules, input model, save format and data tables. No platform code. The loop is `App::tick` (app), then `Game::update`, then `Harvest::update`. |
-| `crates/game/*.txt` | The data files: the game's rules. See [modding](modding.md#data-files). |
+| `crates/game/*.txt` | The data files: the game's rules, and its words in each language in `strings.txt`. Code asks for words by key with `strings::tr` and `trf`; a test fails on a key missing from any language. See [modding](modding.md#data-files). |
 | `crates/game/art.txt` | The sprite catalog. `build.rs` cuts each sprite from the tileset and packs one texture. |
 | `crates/game/placeholder` | Original placeholder art, such as the upgrade icons. A sprite saved in the editor replaces its placeholder. |
 | `crates/render` | The OpenGL renderer: GL 3.3 on macOS, GLES 3.0 on the device. |
