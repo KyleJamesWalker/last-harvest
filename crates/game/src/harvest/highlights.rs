@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use super::{Flow, GOLD, Harvest, Phase, WHITE, clock, online};
+use crate::strings::{tr, trf};
 use crate::{Align, Buttons, Canvas, Frame, Input, SCREEN_W, Sfx, pad};
 
 /// Ticks a second, as replays count them.
@@ -34,20 +35,17 @@ impl Highlight {
         let t = crate::tuning::tuning();
         let big = self.blast >= (t.highlight_blast_min as u32).max(2);
         match () {
-            _ if big && self.bursts > 0 => {
-                format!("Scarecrow burst: {} down in one blast", self.blast)
-            }
-            _ if big => format!("{} down in one blast", self.blast),
-            _ if self.bursts > 0 => "A scarecrow bursts".to_string(),
-            _ if self.close > 0 => format!("Escaped with {} HP", self.close),
-            _ if self.heavy > 1 => format!("{} big ones down", self.heavy),
-            _ if self.heavy == 1 => "A big one down".to_string(),
-            _ if self.kills > 0 => format!(
-                "{} down in {} seconds",
-                self.kills,
-                t.highlight_moment.max(1.0).round()
+            _ if big && self.bursts > 0 => trf("reel.burst_many", &[&self.blast]),
+            _ if big => trf("reel.blast", &[&self.blast]),
+            _ if self.bursts > 0 => tr("reel.burst").to_string(),
+            _ if self.close > 0 => trf("reel.escaped", &[&self.close]),
+            _ if self.heavy > 1 => trf("reel.heavies", &[&self.heavy]),
+            _ if self.heavy == 1 => tr("reel.heavy").to_string(),
+            _ if self.kills > 0 => trf(
+                "reel.moment",
+                &[&self.kills, &t.highlight_moment.max(1.0).round()],
             ),
-            _ => "In the thick of it".to_string(),
+            _ => tr("reel.thick").to_string(),
         }
     }
 }
@@ -552,14 +550,14 @@ impl Harvest {
             return;
         };
         let save = if self.saves_photos {
-            "save photo"
+            tr("reel.save")
         } else {
-            "hide text"
+            tr("reel.hide")
         };
         let keys = if self.single && self.touch_keys {
-            format!("Tap a side: photo   Tap the middle: {save}")
+            trf("reel.tap", &[&save])
         } else {
-            pad::hint(&format!("Left / Right: photo   {{X}}: {save}"))
+            pad::hint(&trf("reel.keys", &[&save]))
         };
         c.anchor([0.5, 0.0]);
         c.rect(0.0, 0.0, SCREEN_W, 44.0, [0.0, 0.0, 0.0, 0.45 * a]);
@@ -598,9 +596,9 @@ impl Harvest {
             return;
         }
         let save = if self.saves_photos {
-            "Save photo"
+            tr("reel.save_button")
         } else {
-            "Hide text"
+            tr("reel.hide_button")
         };
         let c = &mut f.bottom;
         c.anchor([0.5, 1.0]);
@@ -609,9 +607,9 @@ impl Harvest {
             c.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.7]);
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.12]);
             let text = match key {
-                Key::Prev => "Previous photo",
+                Key::Prev => tr("watch.photo_previous"),
                 Key::Save => save,
-                Key::Next => "Next photo",
+                Key::Next => tr("watch.photo_next"),
             };
             crate::menu::fit_label(
                 c,

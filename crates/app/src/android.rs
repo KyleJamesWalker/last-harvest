@@ -1337,6 +1337,21 @@ fn load_data(android: &AndroidApp) -> Result<Option<&'static samples::Files>, St
     Ok(Some(SOUNDS.get_or_init(|| sounds)))
 }
 
+/// The device's language. `ndk`'s own `language()` panics on a three-letter one.
+fn language(android: &AndroidApp) -> Option<String> {
+    unsafe extern "C" {
+        fn AConfiguration_getLanguage(
+            config: *mut std::ffi::c_void,
+            language: *mut std::ffi::c_char,
+        );
+    }
+    let config = android.config().copy();
+    let mut bytes = [0u8; 2];
+    // SAFETY: `config` is a live configuration of our own, and the call writes two bytes.
+    unsafe { AConfiguration_getLanguage(config.ptr().as_ptr().cast(), bytes.as_mut_ptr().cast()) };
+    crate::android_language(bytes)
+}
+
 fn run(android: AndroidApp) -> Result<(), String> {
     let Some(sounds) = load_data(&android)? else {
         return Ok(());
@@ -1352,6 +1367,9 @@ fn run(android: AndroidApp) -> Result<(), String> {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|t| Save::parse(&t))
         .unwrap_or_default();
+    if let Some(language) = language(&android) {
+        last_harvest_game::set_device_language(&language);
+    }
     let mut game = Game::new(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

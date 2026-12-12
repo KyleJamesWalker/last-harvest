@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use crate::Buttons;
 use crate::controls::Controls;
+use crate::strings::tr;
 
 /// The labels printed on the pad that last sent input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,10 +76,10 @@ impl PadFamily {
     /// What the Controls page calls the family.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Nintendo => "Pad",
+            Self::Nintendo => tr("settings.by_pad"),
             Self::Xbox => "Xbox",
             Self::PlayStation => "PlayStation",
-            Self::Keyboard => "Keys",
+            Self::Keyboard => tr("controls.keys"),
         }
     }
 
@@ -87,7 +88,7 @@ impl PadFamily {
         use PadFamily::*;
         let i = NAMES.iter().position(|&(_, n)| n == b);
         let Some(i) = i else { return "" };
-        match self {
+        let label = match self {
             Nintendo => NAMES[i].0,
             Xbox => ["B", "A", "Y", "X", "LB", "RB", "LT", "RT", "View", "Menu"][i],
             PlayStation => [
@@ -96,6 +97,14 @@ impl PadFamily {
             Keyboard => [
                 "E", "R", "F", "Q", "Tab", "Space", "G", "F12", "F3", "Enter",
             ][i],
+        };
+        match label {
+            "Circle" => tr("pad.circle"),
+            "Cross" => tr("pad.cross"),
+            "Triangle" => tr("pad.triangle"),
+            "Square" => tr("pad.square"),
+            "Space" => tr("pad.space"),
+            _ => label,
         }
     }
 }

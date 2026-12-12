@@ -457,7 +457,7 @@ impl Harvest {
         a.level = level;
         r.dealt.clear();
         sounds.push(Sfx::Tick(level.min(12) as u8));
-        let name = &book().defs[r.def].name;
+        let name = book().defs[r.def].name.show();
         self.juice
             .banner(format!("{name}  level {level}"), WHITE, 1.2);
     }
@@ -478,7 +478,7 @@ impl Harvest {
         }
         self.tells.clear();
         self.juice
-            .banner(roster().enemies[r.kind].name.clone(), WHITE, 1.2);
+            .banner(roster().enemies[r.kind].name.show(), WHITE, 1.2);
     }
 
     /// After the run's update: fills the ring again, keeps the night and the player where they were, and counts
@@ -540,7 +540,7 @@ impl Harvest {
         let def = &book().defs[r.def];
         let level = self.me().kit.weapons.first().map_or(1, |a| a.level);
         let how = if r.by_hand { "by hand" } else { "on cooldown" };
-        let kind = &roster().enemies[r.kind].name;
+        let kind = roster().enemies[r.kind].name.show();
         top.rect(16.0, 64.0, 620.0, 96.0, [0.0, 0.0, 0.0, 0.6]);
         let shown = if level > def.max {
             format!("level breaker {level}")
@@ -548,7 +548,7 @@ impl Harvest {
             format!("level {level}/{}", def.max)
         };
         top.label(
-            format!("{}  {shown}  {how}", def.name),
+            format!("{}  {shown}  {how}", def.name.show()),
             28.0,
             72.0,
             32.0,

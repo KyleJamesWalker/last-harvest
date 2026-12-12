@@ -149,6 +149,7 @@ fn run() -> Result<(), String> {
     let mut platform =
         last_harvest::platform::Hooks::new(last_harvest::platform::backend(), last_harvest::home());
     saver.fetch(platform.backend.as_mut());
+    last_harvest::use_device_language();
     let mut game = Game::new(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

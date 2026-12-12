@@ -6,6 +6,7 @@ use crate::daily::{Day, Score};
 use crate::harvest::{
     RUN_KIT, Run, found_from_ids, found_ids, off_from_ids, off_ids, powerup_id, powerup_index,
 };
+use crate::strings::{Language, tr};
 use crate::tuning::{PRESET_ID_MAX, PRESETS_MAX};
 
 pub const LEVELS: u8 = 10;
@@ -72,6 +73,8 @@ pub struct Save {
     pub text: TextSize,
     /// The most frames a second the platform draws, where it offers a cap; the game's step rate stays the same.
     pub frame_cap: FrameCap,
+    /// The language chosen in Settings; None follows the device's.
+    pub language: Option<Language>,
     /// The best daily run, and its day.
     pub daily: Option<(Day, Score)>,
 }
@@ -130,8 +133,8 @@ impl TextSize {
 
     pub fn name(self) -> &'static str {
         match self {
-            TextSize::Normal => "Normal",
-            TextSize::Large => "Large",
+            TextSize::Normal => tr("settings.text_normal"),
+            TextSize::Large => tr("settings.text_large"),
         }
     }
 
@@ -176,9 +179,9 @@ impl TouchControls {
 
     pub fn name(self) -> &'static str {
         match self {
-            TouchControls::Auto => "Auto",
-            TouchControls::On => "On",
-            TouchControls::Off => "Off",
+            TouchControls::Auto => tr("settings.auto"),
+            TouchControls::On => tr("settings.on"),
+            TouchControls::Off => tr("settings.off"),
         }
     }
 
@@ -494,6 +497,7 @@ impl Default for Save {
             shapes: false,
             text: TextSize::Normal,
             frame_cap: FrameCap::Sixty,
+            language: None,
             daily: None,
         }
     }
@@ -508,6 +512,9 @@ impl Save {
         };
         if self.frame_cap != FrameCap::default() {
             controls += &format!("frame_cap={}\n", self.frame_cap.fps());
+        }
+        if let Some(language) = self.language {
+            controls += &format!("language={}\n", language.as_str());
         }
         if self.mouse != MOUSE_DEFAULT {
             controls += &format!("mouse={}\n", self.mouse);
@@ -700,6 +707,7 @@ impl Save {
                 "shapes" => save.shapes = value == "on",
                 "text" => save.text = TextSize::from_key(value).unwrap_or(save.text),
                 "frame_cap" => save.frame_cap = FrameCap::from_key(value).unwrap_or(save.frame_cap),
+                "language" => save.language = Language::new(value),
                 "best" => legacy.best = value.parse().unwrap_or(legacy.best),
                 "difficulty" => {
                     save.difficulty = Difficulty::from_key(value).unwrap_or(save.difficulty)
@@ -872,6 +880,7 @@ mod tests {
             shapes: true,
             text: TextSize::Large,
             frame_cap: FrameCap::Thirty,
+            language: Language::new("es"),
             ..Save::default()
         };
         assert!(save.hosted.is_some() && save.joined.is_some());

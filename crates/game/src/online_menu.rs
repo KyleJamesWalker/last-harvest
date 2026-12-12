@@ -1,13 +1,16 @@
 //! The title's Online pages: host or join a room, the lobby with its ready marks, and typing a room code or the
 //! relay's address with a pad, a touch screen or a keyboard.
 
-use last_harvest_lobby::{ALPHABET, Identity, ModPack, RoomCode, Settings, Start};
+use last_harvest_lobby::{
+    ALPHABET, CODE_LEN, CodeError, Identity, ModPack, RoomCode, Settings, Start,
+};
 
 use crate::draw::{Align, Canvas};
 use crate::harvest::{self, Harvest, replay};
 use crate::input::{Buttons, Input};
 use crate::menu::{Page, fit_label, wrap_label};
 use crate::netplay::{Happening, Net, Packet, Request, Traffic};
+use crate::strings::{tr, trf};
 use crate::{DIM, Difficulty, Game, HOT, SCREEN_W, Sfx, State, WHITE};
 
 const RED: [f32; 4] = [1.0, 0.55, 0.5, 1.0];
@@ -49,11 +52,11 @@ enum Row {
 impl Row {
     fn name(self) -> &'static str {
         match self {
-            Row::Host => "Host a night",
-            Row::HostLan => "Host on this network",
-            Row::Join => "Join with a code",
-            Row::Relay => "Relay",
-            Row::Back => "Back",
+            Row::Host => tr("online.host"),
+            Row::HostLan => tr("online.host_lan"),
+            Row::Join => tr("online.join"),
+            Row::Relay => tr("online.relay"),
+            Row::Back => tr("online.back"),
         }
     }
 }
@@ -226,9 +229,9 @@ impl Entry {
             );
             let (name, size) = match key {
                 Key::Char(ch) => ((ch as char).to_string(), if cols > 7 { 40.0 } else { 52.0 }),
-                Key::Back => ("Back".to_string(), 40.0),
-                Key::Delete => ("Delete".to_string(), 40.0),
-                Key::Done => ("Done".to_string(), 40.0),
+                Key::Back => (tr("online.back").to_string(), 40.0),
+                Key::Delete => (tr("online.delete").to_string(), 40.0),
+                Key::Done => (tr("online.done").to_string(), 40.0),
             };
             c.label(
                 name,
@@ -418,7 +421,7 @@ impl Game {
     /// Hosts on this device's own relay, for players on its network: no internet and no ICE servers.
     pub fn host_lan(&mut self, code: Option<&str>) {
         let Some(port) = self.online.lan else {
-            self.online.message = "Hosting on this network isn't available here.".into();
+            self.online.message = tr("online.no_lan").into();
             self.sounds.push(Sfx::Miss);
             return;
         };
@@ -472,7 +475,10 @@ impl Game {
                 self.page = Page::Lobby;
             }
             Err(e) => {
-                self.online.message = e.to_string();
+                self.online.message = match e {
+                    CodeError::Length(n) => trf("online.code_length", &[&CODE_LEN, &n]),
+                    CodeError::Character(c) => trf("online.code_character", &[&c]),
+                };
                 self.sounds.push(Sfx::Miss);
                 if self.page == Page::Main {
                     self.page = Page::Online;
@@ -500,6 +506,11 @@ impl Game {
         if let Some(n) = self.net.as_mut() {
             n.failed(why);
         }
+    }
+
+    /// The relay never answered.
+    pub fn net_unanswered(&mut self) {
+        self.net_failed(tr("online.unanswered"));
     }
 
     pub fn net_peer(&mut self, peer: u128, up: bool) {
@@ -639,9 +650,9 @@ impl Game {
         self.online.message = if !in_run {
             String::new()
         } else if net.is_host() {
-            "You closed the room.".into()
+            tr("online.closed").into()
         } else {
-            "You left the night.".into()
+            tr("online.left").into()
         };
         self.page = Page::Online;
     }
@@ -736,9 +747,9 @@ impl Game {
         if flow.quit {
             net.leave();
             self.online.message = if net.is_host() {
-                "You closed the room.".into()
+                tr("online.closed").into()
             } else {
-                "You left the night.".into()
+                tr("online.left").into()
             };
             self.page = Page::Online;
         }
@@ -773,7 +784,7 @@ impl Game {
         };
         match chosen.map(|i| all[i]) {
             Some(Row::Host | Row::HostLan | Row::Join) if !self.online.available => {
-                self.online.message = "Online play isn't available on this device yet.".into();
+                self.online.message = tr("online.no_online").into();
                 self.sounds.push(Sfx::Miss);
             }
             Some(Row::Host) => {
@@ -937,7 +948,14 @@ impl Game {
 
     pub(crate) fn draw_online(&self, c: &mut Canvas) {
         c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
-        c.label("Online", SCREEN_W / 2.0, 24.0, 56.0, WHITE, Align::Center);
+        c.label(
+            tr("menu.online"),
+            SCREEN_W / 2.0,
+            24.0,
+            56.0,
+            WHITE,
+            Align::Center,
+        );
         let all = self.online_rows();
         for (i, row) in all.iter().enumerate() {
             let [x, y, w, h] = online_row(i, all.len());
@@ -973,9 +991,9 @@ impl Game {
                     })
                 }
                 Row::Join => self.online.nearby.first().map(|h| {
-                    format!(
-                        "Nearby: {}",
-                        h.rsplit_once(':').map_or(h.as_str(), |(a, _)| a)
+                    trf(
+                        "online.nearby",
+                        &[&h.rsplit_once(':').map_or(h.as_str(), |(a, _)| a)],
                     )
                 }),
                 _ => None,
@@ -1034,7 +1052,7 @@ impl Game {
     pub(crate) fn draw_join(&self, c: &mut Canvas) {
         c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
         c.label(
-            "Join with a code",
+            tr("online.join"),
             SCREEN_W / 2.0,
             20.0,
             48.0,
@@ -1050,17 +1068,17 @@ impl Game {
             }
         }
         let (through, color) = match &self.online.through {
-            Some(host) => (format!("Through nearby host {host}"), HOT),
+            Some(host) => (trf("online.through_host", &[&host]), HOT),
             None => {
                 let relay = self.relay();
                 (
-                    format!(
-                        "Through relay {}",
-                        if relay.trim().is_empty() {
+                    trf(
+                        "online.through_relay",
+                        &[&(if relay.trim().is_empty() {
                             crate::netplay::DEFAULT_RELAY.trim_start_matches("wss://")
                         } else {
                             relay.as_str()
-                        }
+                        })],
                     ),
                     DIM,
                 )
@@ -1071,7 +1089,7 @@ impl Game {
             fit_label(c, &through, x + w / 2.0, y, 26.0, w, color, Align::Center);
         } else {
             c.hint(
-                &format!("{through}   {{Y}}: change"),
+                &trf("online.change", &[&through]),
                 x + w / 2.0,
                 y,
                 26.0,
@@ -1082,7 +1100,7 @@ impl Game {
         self.online.code.draw(c, ALPHABET, 7);
         if self.online.message.is_empty() {
             c.hint(
-                "{A}: type.   {B}: delete.   {START}: join.",
+                tr("online.type"),
                 SCREEN_W / 2.0,
                 720.0,
                 26.0,
@@ -1096,12 +1114,19 @@ impl Game {
 
     pub(crate) fn draw_relay(&self, c: &mut Canvas) {
         c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
-        c.label("Relay", SCREEN_W / 2.0, 20.0, 48.0, WHITE, Align::Center);
+        c.label(
+            tr("online.relay"),
+            SCREEN_W / 2.0,
+            20.0,
+            48.0,
+            WHITE,
+            Align::Center,
+        );
         let text = &self.online.relay.text;
         c.rect(40.0, 90.0, SCREEN_W - 80.0, 100.0, [1.0, 1.0, 1.0, 0.1]);
-        let default = format!(
-            "Empty: {}",
-            crate::netplay::DEFAULT_RELAY.trim_start_matches("wss://")
+        let default = trf(
+            "online.empty",
+            &[&crate::netplay::DEFAULT_RELAY.trim_start_matches("wss://")],
         );
         let shown = if text.is_empty() {
             default.as_str()
@@ -1120,7 +1145,7 @@ impl Game {
         );
         if self.online.relay_env.is_some() {
             c.label(
-                "LAST_HARVEST_RELAY is set and wins over this",
+                tr("online.env"),
                 SCREEN_W / 2.0,
                 200.0,
                 26.0,
@@ -1136,7 +1161,7 @@ impl Game {
         c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
         let Some(net) = self.net.as_ref() else { return };
         c.label(
-            format!("Room {}", net.code.as_str()),
+            trf("online.room", &[&net.code.as_str()]),
             SCREEN_W / 2.0,
             20.0,
             64.0,
@@ -1159,7 +1184,7 @@ impl Game {
             c.label(status, SCREEN_W / 2.0, 110.0, 34.0, DIM, Align::Center);
         } else if net.is_host() {
             c.label(
-                "Share the code: players join it from Online",
+                tr("online.share"),
                 SCREEN_W / 2.0,
                 110.0,
                 30.0,
@@ -1172,13 +1197,11 @@ impl Game {
                 .online
                 .lan_address
                 .as_deref()
-                .unwrap_or("this device's address");
+                .unwrap_or(tr("online.address"));
             let port = self.online.lan.unwrap_or_default();
             fit_label(
                 c,
-                &format!(
-                    "On this network: Join lists this host, or set the relay to {address}:{port}"
-                ),
+                &trf("online.on_network", &[&address, &port]),
                 SCREEN_W / 2.0,
                 142.0,
                 24.0,
@@ -1194,10 +1217,10 @@ impl Game {
                 let name = looks
                     .iter()
                     .find(|l| l.id == s.card)
-                    .map_or("Farmer", |l| l.name.as_str());
+                    .map_or(tr("player.farmer"), |l| l.name.show());
                 c.rect(40.0, y, SCREEN_W - 80.0, 92.0, [1.0, 1.0, 1.0, 0.07]);
                 c.label(
-                    format!("P{}", s.seat + 1),
+                    trf("run.mate", &[&(s.seat + 1)]),
                     70.0,
                     y + 24.0,
                     44.0,
@@ -1205,22 +1228,30 @@ impl Game {
                     Align::Left,
                 );
                 let who = if m.host {
-                    format!("{name}  (host)")
+                    trf("online.is_host", &[&name])
                 } else {
                     name.to_string()
                 };
                 fit_label(c, &who, 180.0, y + 26.0, 40.0, 520.0, WHITE, Align::Left);
                 let (mark, color) = if m.ready {
-                    ("Ready", HOT)
+                    (tr("online.ready"), HOT)
                 } else {
-                    ("Not ready", DIM)
+                    (tr("online.not_ready"), DIM)
                 };
                 c.label(mark, SCREEN_W - 70.0, y + 26.0, 40.0, color, Align::Right);
                 y += 104.0;
             }
         }
         let all = !members.is_empty() && members.iter().all(|m| m.ready);
-        let labels = ["Leave", if ready { "Not ready" } else { "Ready" }, "Start"];
+        let labels = [
+            tr("online.leave"),
+            if ready {
+                tr("online.not_ready")
+            } else {
+                tr("online.ready")
+            },
+            tr("online.start"),
+        ];
         for (i, r) in BUTTONS.iter().enumerate() {
             if i == 2 && !net.is_host() {
                 continue;
@@ -1248,9 +1279,9 @@ impl Game {
         }
         if self.online.message.is_empty() {
             let hint = if net.is_host() {
-                "{A}: ready.   Left / Right: difficulty.   {START}: start once all are ready.   {B}: close."
+                tr("online.hint_host")
             } else {
-                "{A}: ready.   {B}: leave."
+                tr("online.hint_guest")
             };
             c.hint(hint, SCREEN_W / 2.0, 610.0, 26.0, DIM, Align::Center);
         } else {
@@ -1267,9 +1298,9 @@ fn start_refused(start: &Start, mine: &[usize]) -> Option<&'static str> {
             .iter()
             .any(|p| p.seat >= last_harvest_lobby::MAX_SEATS)
     {
-        Some("The host's start named no seats this game can play.")
+        Some(tr("online.no_seats"))
     } else if mine.is_empty() {
-        Some("The host started without a seat for this game.")
+        Some(tr("online.no_seat"))
     } else {
         None
     }
@@ -1643,7 +1674,7 @@ mod tests {
         ] {
             assert_eq!(
                 relay_urls(r, true),
-                Err(crate::netplay::INSECURE_RELAY.to_string()),
+                Err(tr("online.insecure").to_string()),
                 "{r}"
             );
         }

@@ -19,6 +19,8 @@ mod harvest;
 mod icon;
 mod input;
 mod keys;
+#[cfg(test)]
+mod language_tests;
 mod menu;
 pub mod netplay;
 #[cfg(test)]
@@ -34,6 +36,7 @@ mod save;
 pub mod scene3d;
 mod setup;
 mod sfx;
+mod strings;
 mod system;
 mod teammate_seat;
 pub mod touch;
@@ -46,6 +49,7 @@ pub use controls::Controls;
 pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
+pub use font::drawable;
 pub use harvest::SPRITE_MAX_FRAME;
 pub use harvest::achievements;
 pub use harvest::online;
@@ -87,9 +91,11 @@ pub use save::{
     Consent, FrameCap, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key,
 };
 pub use sfx::Sfx;
+pub use strings::{Language, Words, languages, set_device_language};
 pub use system::{Ask, Battery, Outputs, System};
 
 use crate::fmath as fm;
+use crate::strings::{tr, trf};
 use menu::Page;
 use rng::Rng;
 pub use save::LEVELS;
@@ -321,6 +327,7 @@ fn title_menu_touch([x, y]: [f32; 2]) -> Option<[f32; 2]> {
 impl Game {
     pub fn new(seed: u64) -> Self {
         comfort::set(comfort::Comfort::default());
+        strings::speak(None);
         Self {
             state: State::Title,
             rng: Rng::new(seed),
@@ -494,6 +501,7 @@ impl Game {
         self.save = save;
         pad::set_controls(save.controls);
         comfort::set(comfort::Comfort::of(&save));
+        strings::speak(save.language);
         self.ask_achievements();
     }
 
@@ -1094,6 +1102,7 @@ impl Game {
         }
         pad::set_controls(self.save.controls);
         comfort::set(comfort::Comfort::of(&self.save));
+        strings::speak(self.save.language);
         self.raw_pressed = input.pressed;
         let controls = if matches!(self.state, State::Hardware(_)) {
             Controls::default()
@@ -1469,7 +1478,7 @@ impl Game {
             }
         }
         if self.paused {
-            f.top.text_centered(360.0, 16.0, WHITE, "PAUSED");
+            f.top.text_centered(360.0, 16.0, WHITE, tr("title.paused"));
         }
         let clean = self.clean();
         if self.volume_shown > 0.0 && !clean {
@@ -1477,7 +1486,7 @@ impl Game {
                 40.0,
                 8.0,
                 WHITE,
-                &format!("MUSIC {}  EFFECTS {}", self.save.music, self.save.effects),
+                &trf("title.volume", &[&self.save.music, &self.save.effects]),
             );
         }
         if self.shot_flash > 0.0 && !clean && self.save.flashes {
@@ -1557,7 +1566,7 @@ impl Game {
         let report = data::load_report();
         if !report.version.is_empty() {
             f.top.label(
-                format!("Version {}", report.versions()),
+                trf("stats.version", &[&report.versions()]),
                 16.0,
                 12.0,
                 24.0,
@@ -1567,7 +1576,11 @@ impl Game {
         }
         if let Some(joined) = joined(self.players) {
             f.top.label(
-                format!("{joined} joined. Start again on a joined pad to leave"),
+                if self.players == 2 {
+                    trf("title.joined_one", &[&joined])
+                } else {
+                    trf("title.joined_many", &[&joined])
+                },
                 SCREEN_W / 2.0,
                 736.0,
                 24.0,
@@ -1681,7 +1694,7 @@ impl Game {
         if let Some(missing) = &data::load_report().missing_pack {
             let red = [1.0, 0.55, 0.5, 1.0];
             f.top.label(
-                "No game data: the game can't draw without game_data.pak.",
+                tr("title.no_data"),
                 SCREEN_W / 2.0,
                 warn_y,
                 24.0,
@@ -1700,9 +1713,9 @@ impl Game {
             );
         } else if let Some((count, first)) = data::problems() {
             let more = if count > 1 {
-                format!("{count} files couldn't load:")
+                trf("title.bad_files", &[&count])
             } else {
-                "A file couldn't load:".to_string()
+                tr("title.bad_file").to_string()
             };
             let red = [1.0, 0.55, 0.5, 1.0];
             f.top
@@ -1724,7 +1737,7 @@ impl Game {
     /// The title's tagline and records under the logo.
     fn draw_title_records(&self, f: &mut Frame) {
         f.top.label(
-            "Survive the night",
+            tr("title.tagline"),
             SCREEN_W / 2.0,
             400.0,
             44.0,
@@ -1733,22 +1746,25 @@ impl Game {
         );
         let best = self.save.records(self.save.difficulty).best;
         if best > 0 {
-            let line = format!("Longest night: {}:{:02}", best / 60, best % 60);
+            let line = trf(
+                "title.longest",
+                &[&(best / 60), &format_args!("{:02}", best % 60)],
+            );
             f.top
                 .label(line, SCREEN_W / 2.0, 480.0, 34.0, HOT, Align::Center);
         }
         let (open, all, waiting) = harvest::unlocked(&self.progress());
         let line = match waiting {
-            0 => format!("Powerups unlocked: {open} of {all}"),
-            1 => format!("Powerups unlocked: {open} of {all}.  1 waiting to be found"),
-            n => format!("Powerups unlocked: {open} of {all}.  {n} waiting to be found"),
+            0 => trf("title.unlocked", &[&open, &all]),
+            1 => trf("title.unlocked_one", &[&open, &all]),
+            n => trf("title.unlocked_many", &[&open, &all, &n]),
         };
         f.top
             .label(line, SCREEN_W / 2.0, 530.0, 28.0, DIM, Align::Center);
         if self.reset_shown > 0.0 {
             let a = self.reset_shown.min(1.0);
             f.top.label(
-                "Progress erased: records, kills and found powerups",
+                tr("title.erased"),
                 SCREEN_W / 2.0,
                 480.0,
                 34.0,
@@ -1758,7 +1774,7 @@ impl Game {
         }
         if let Some((name, how)) = harvest::next_unlock(&self.progress()) {
             f.top.label(
-                format!("Next to find: {name}. {how}"),
+                trf("title.next", &[&name, &how]),
                 SCREEN_W / 2.0,
                 566.0,
                 24.0,
@@ -1793,12 +1809,12 @@ fn fit([w, h]: [f32; 2]) -> [f32; 2] {
 
 /// Players 2 and up, named for the title: "P2", "P2 and P3", "P2, P3 and P4".
 fn joined(players: usize) -> Option<String> {
-    let names: Vec<String> = (2..=players).map(|n| format!("P{n}")).collect();
+    let names: Vec<String> = (2..=players).map(|n| trf("run.mate", &[&n])).collect();
     let (last, rest) = names.split_last()?;
     Some(if rest.is_empty() {
         last.clone()
     } else {
-        format!("{} and {last}", rest.join(", "))
+        trf("title.and", &[&rest.join(", "), &last])
     })
 }
 
@@ -1973,7 +1989,7 @@ mod tests {
         assert!(says(&game));
     }
 
-    fn press(game: &mut Game, b: Buttons) {
+    pub(crate) fn press(game: &mut Game, b: Buttons) {
         game.update(
             &Input {
                 pressed: b,
@@ -2473,7 +2489,7 @@ mod tests {
         recorded_night_with(ticks, 0)
     }
 
-    fn recorded_night_with(ticks: usize, bots: usize) -> Vec<u8> {
+    pub(crate) fn recorded_night_with(ticks: usize, bots: usize) -> Vec<u8> {
         let mut game = Game::new(11);
         game.add_bots(bots);
         game.record_replays(vec![("game".into(), "test".into())]);
@@ -2633,7 +2649,7 @@ mod tests {
         assert!(matches!(game.state, State::Title), "the first leaves");
     }
 
-    fn watching(raw: Vec<u8>) -> Game {
+    pub(crate) fn watching(raw: Vec<u8>) -> Game {
         let mut game = Game::new(3);
         game.set_saved_replays(vec![("night-1795237918-00.lhr".into(), raw)]);
         game.page = Page::Replays;
@@ -3550,7 +3566,7 @@ mod tests {
             ..Default::default()
         };
         game.load(played);
-        settings_row(&mut game, 13);
+        settings_row(&mut game, 14);
         press(&mut game, Buttons::A);
         assert_eq!(
             game.save().records(Difficulty::HARD).kills,
@@ -3774,7 +3790,7 @@ mod tests {
 
     /// Every screen a player reads, drawn with `text`: the title, its pages, Settings and Controls, and a run's
     /// HUD, pause menu and level-up cards.
-    fn screens_at(text: crate::TextSize) -> Vec<(String, Canvas)> {
+    pub(crate) fn screens_at(text: crate::TextSize) -> Vec<(String, Canvas)> {
         let mut out = Vec::new();
         let mut game = Game::new(1);
         game.load(Save {
@@ -3843,7 +3859,7 @@ mod tests {
 
     /// The estimated box of each label left showing on a screen, as left, top, right and bottom, without the line's
     /// leading; what an opaque page drew over is left out.
-    fn text_boxes(c: &Canvas) -> Vec<(String, [f32; 4])> {
+    pub(crate) fn text_boxes(c: &Canvas) -> Vec<(String, [f32; 4])> {
         let covered = c
             .shapes
             .iter()
@@ -3878,7 +3894,7 @@ mod tests {
     }
 
     /// Each pair of labels on one screen whose boxes overlap, by screen and the two texts.
-    fn overlapping(screens: &[(String, Canvas)]) -> Vec<(String, String, String)> {
+    pub(crate) fn overlapping(screens: &[(String, Canvas)]) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
         for (name, c) in screens {
             let boxes = text_boxes(c);
@@ -3894,7 +3910,7 @@ mod tests {
     }
 
     /// Each label whose estimated box leaves the canvas, by screen and text.
-    fn text_outside(screens: &[(String, Canvas)]) -> Vec<(String, String)> {
+    pub(crate) fn text_outside(screens: &[(String, Canvas)]) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for (name, c) in screens {
             for s in &c.shapes {
@@ -4131,7 +4147,7 @@ mod tests {
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Settings);
-        assert_eq!(game.settings_list().len(), 12);
+        assert_eq!(game.settings_list().len(), 13);
         let t = game.summary();
         game.update(&Input::default(), 1.0);
         assert_eq!(game.summary(), t, "the run stays paused");
@@ -4187,7 +4203,7 @@ mod tests {
     #[test]
     fn the_enemies_page_turns_kinds_off_but_never_the_last() {
         let mut game = Game::new(1);
-        settings_row(&mut game, 12);
+        settings_row(&mut game, 13);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Enemies);
         game.draw();
@@ -4285,7 +4301,7 @@ mod tests {
             "no folder to choose by default"
         );
         game.set_folder("");
-        settings_row(&mut game, 13);
+        settings_row(&mut game, 14);
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Folder);
         game.draw();
         press(&mut game, Buttons::A);
@@ -4417,7 +4433,7 @@ mod tests {
         assert!(game.bench_report(|_| 0.0).is_none(), "and only once");
     }
 
-    fn texts(canvas: &Canvas) -> Vec<String> {
+    pub(crate) fn texts(canvas: &Canvas) -> Vec<String> {
         canvas
             .shapes
             .iter()
@@ -4929,7 +4945,7 @@ mod tests {
         assert!(game.mouse_turn() < base && game.mouse_turn() > 0.0);
     }
 
-    fn in_photo_mode(captures: bool) -> Game {
+    pub(crate) fn in_photo_mode(captures: bool) -> Game {
         let mut game = Game::new(1);
         game.set_captures(captures);
         game.open(Scene::Harvest);
@@ -5053,7 +5069,7 @@ mod tests {
     }
 
     /// A game on a night just won, its photos behind the dawn screen.
-    fn on_the_night_in_photos(captures: bool) -> Game {
+    pub(crate) fn on_the_night_in_photos(captures: bool) -> Game {
         let mut game = Game::new(1);
         game.set_captures(captures);
         let (h, ..) = harvest::last_stand(true);

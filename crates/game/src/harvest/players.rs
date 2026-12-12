@@ -8,6 +8,7 @@ use super::powerups::{Kind, book};
 use crate::Tier;
 use crate::art::Art;
 use crate::data::Card;
+use crate::strings::{Words, language_line};
 use crate::worn::Worn;
 
 /// The most a player card's id can be, so a save keeps it inline.
@@ -15,9 +16,9 @@ pub const ID_MAX: usize = 24;
 
 pub struct PlayerLook {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// A sentence about the look, for the Player setting; empty when it has none.
-    pub about: String,
+    pub about: Words,
     pub(crate) look: Look,
     /// The weapons a run starts with at each difficulty, by id; None keeps the game's. Ids, since the powerup
     /// table can't be read while the cards install.
@@ -32,9 +33,9 @@ pub struct PlayerLook {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerFields {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// Empty when the card has no `about`.
-    pub about: String,
+    pub about: Words,
     pub start: [Option<Vec<String>>; 3],
     /// Health, speed and magnet before upgrades, where the card sets them over tuning.txt's.
     pub base: [Option<f32>; 3],
@@ -51,7 +52,7 @@ pub fn weapons() -> Vec<(String, String)> {
         .defs
         .iter()
         .filter(|d| d.kind == Kind::Weapon)
-        .map(|d| (d.id.clone(), d.name.clone()))
+        .map(|d| (d.id.clone(), d.name.show().to_string()))
         .collect()
 }
 
@@ -136,11 +137,10 @@ pub fn use_player_farm(id: &str) {
 static LOOKS: OnceLock<Vec<PlayerLook>> = OnceLock::new();
 
 fn farmer() -> PlayerLook {
-    let about = "Up before dawn every day of the year; tonight, dawn is the hard part.".into();
     PlayerLook {
         id: String::new(),
-        name: "Farmer".into(),
-        about,
+        name: Words::of("player.farmer"),
+        about: Words::of("player.farmer_about"),
         look: super::player_look(),
         start: Default::default(),
         base: [None; 3],
@@ -182,7 +182,8 @@ impl PlayerLook {
         let defs = self
             .start_defs(difficulty)
             .unwrap_or_else(|| book().start[difficulty as usize].clone());
-        defs.iter().map(|&i| book().defs[i].name.clone()).collect()
+        let shown = defs.iter().map(|&i| book().defs[i].name.show());
+        shown.map(String::from).collect()
     }
 }
 
@@ -201,9 +202,9 @@ pub fn player_fields(text: &str) -> Result<PlayerFields, String> {
 /// Reads a player card's text, checking its weapons against the powerup table when `check` says to; installing
 /// cards can't, since that comes before the table can be read.
 fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
-    let (mut id, mut name, mut start): (Option<String>, Option<String>, [Option<Vec<String>>; 3]) =
-        (None, None, Default::default());
-    let mut about = String::new();
+    let (mut id, mut start): (Option<String>, [Option<Vec<String>>; 3]) =
+        (None, Default::default());
+    let (mut name, mut about) = (Words::default(), Words::default());
     let mut base = [None; 3];
     let mut farm = None;
     for (i, raw) in text.lines().enumerate() {
@@ -218,12 +219,17 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             &words[..],
         ) {
             (Some(v), _) if id.is_none() => id = Some(v.to_string()),
-            (None, ["name", ..]) if id.is_some() => {
-                name = Some(line["name".len()..].trim().to_string())
-            }
-            (None, ["about", ..]) if id.is_some() => {
-                about = super::enemies::about(line["about".len()..].trim())
-                    .map_err(|e| format!("line {n}: {e}"))?
+            (None, [key, ..])
+                if id.is_some() && matches!(language_line(key).0, "name" | "about") =>
+            {
+                let (word, code) = language_line(key);
+                let said = line[key.len()..].trim();
+                if word == "name" {
+                    name.set(code, said.to_string());
+                } else {
+                    let said = super::enemies::about(said).map_err(|e| format!("line {n}: {e}"))?;
+                    about.set(code, said);
+                }
             }
             (None, ["start", d, weapons @ ..]) if id.is_some() => {
                 let d = Tier::from_key(d).ok_or_else(|| {
@@ -298,7 +304,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             "[{id}]: a player card's id is 1 to {ID_MAX} of a-z, 0-9 and _"
         ));
     }
-    let name = name.unwrap_or_else(|| id.clone());
+    let name = name.or_base(&id);
     Ok(PlayerFields {
         id,
         name,
@@ -429,7 +435,7 @@ mod tests {
     fn a_player_card_reads_its_id_and_name_and_nothing_else() {
         let f = player_fields("[jo]\nname Jo the Farmer\nstart normal crows knife\nstart hard\n")
             .unwrap();
-        assert_eq!((f.id.as_str(), f.name.as_str()), ("jo", "Jo the Farmer"));
+        assert_eq!((f.id.as_str(), f.name.base()), ("jo", "Jo the Farmer"));
         assert_eq!(
             f.start,
             [
@@ -483,7 +489,7 @@ mod tests {
                 .contains("at most 80")
         );
         assert!(
-            super::super::enemies::about(&looks()[0].about).is_ok(),
+            super::super::enemies::about(looks()[0].about.base()).is_ok(),
             "the farmer's own fits the limits"
         );
     }
@@ -542,7 +548,7 @@ mod tests {
         let jo = PlayerLook {
             id: "jo".into(),
             name: "Jo".into(),
-            about: String::new(),
+            about: Words::default(),
             look: super::super::player_look(),
             start: [None, start, None],
             base: [None; 3],

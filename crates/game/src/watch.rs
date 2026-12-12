@@ -4,6 +4,7 @@
 use crate::draw::{Align, Canvas, Color};
 use crate::harvest::replay::{Device, Kind, Replay, SCRUB_WORK, Viewer};
 use crate::input::{Buttons, Input};
+use crate::strings::{count, tr, trf};
 use crate::{DIM, HOT, SCREEN_W, Sfx, WHITE, pad};
 
 pub(crate) const SPEEDS: [f32; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
@@ -52,7 +53,7 @@ impl Saved {
         let warn = r
             .info("data")
             .filter(|d| *d != here)
-            .map(|_| "Recorded with other game data or mods: it may drift".to_string());
+            .map(|_| tr("watch.drift").to_string());
         Ok((r, warn))
     }
 }
@@ -64,14 +65,17 @@ fn describe(r: &Replay, name: &str) -> String {
     let map = crate::data::maps()
         .iter()
         .find(|m| m.id == s.map)
-        .map_or("Random farm", |m| m.name.as_str());
+        .map_or(tr("setup.random_farm"), |m| m.name.as_str());
     let who = match &s.kind {
-        Kind::Host { .. } => format!("online, {}", plural(s.players, "player")),
-        _ if s.players + s.bots > 1 => plural(s.players + s.bots, "player"),
+        Kind::Host { .. } => trf("watch.online", &[&players(s.players)]),
+        _ if s.players + s.bots > 1 => players(s.players + s.bots),
         _ => crate::player_looks()
             .iter()
             .find(|l| l.id == s.look)
-            .map_or_else(|| "Farmer".to_string(), |l| l.name.clone()),
+            .map_or_else(
+                || tr("player.farmer").to_string(),
+                |l| l.name.show().to_string(),
+            ),
     };
     let when = when(name).unwrap_or_else(|| name.to_string());
     format!(
@@ -82,8 +86,8 @@ fn describe(r: &Replay, name: &str) -> String {
     )
 }
 
-fn plural(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+fn players(n: usize) -> String {
+    count(n as u32, "watch.one_player", "watch.players")
 }
 
 /// A replay file's time, from its `night-<unix seconds>-<n>` name, in UTC.
@@ -526,9 +530,9 @@ impl Watching {
         let shown = self.viewer.shown(self.follow);
         if self.viewer.players() > 1 {
             let who = if shown == self.follow {
-                format!("WATCHING P{}", self.follow + 1)
+                trf("watch.watching", &[&(self.follow + 1)])
             } else {
-                format!("P{} TURNED  -  WATCHING P{}", self.follow + 1, shown + 1)
+                trf("watch.turned", &[&(self.follow + 1), &(shown + 1)])
             };
             c.label(who, SCREEN_W / 2.0, y, 30.0, HOT, Align::Center);
             y += 44.0;
@@ -537,7 +541,7 @@ impl Watching {
             c.rect(0.0, y - 6.0, SCREEN_W, 96.0, [0.0, 0.0, 0.0, 0.6]);
             let at = clock(d.tick as f32 / 60.0);
             c.label(
-                format!("Drifted from the recording at {at} (tick {})", d.tick),
+                trf("watch.drifted", &[&at, &d.tick]),
                 SCREEN_W / 2.0,
                 y,
                 32.0,
@@ -555,12 +559,17 @@ impl Watching {
                             (d[0] * d[0] + d[1] * d[1]).sqrt()
                         })
                         .fold(0.0f32, f32::max);
-                    format!(
-                        "Checkpoint at tick {tick}: {} zombies recorded, {} here; a player {off:.0} px off",
-                        want.zombies, got.zombies
+                    trf(
+                        "watch.checkpoint",
+                        &[
+                            &tick,
+                            &want.zombies,
+                            &got.zombies,
+                            &format_args!("{:.0}", off),
+                        ],
                     )
                 }
-                None => "From here it no longer shows the night as it was played".to_string(),
+                None => tr("watch.from_here").to_string(),
             };
             c.label(more, SCREEN_W / 2.0, y + 44.0, 24.0, WHITE, Align::Center);
         } else if let Some(w) = &self.warn {
@@ -592,13 +601,13 @@ impl Watching {
             );
         }
         let state = if self.jump.is_some() {
-            "Seeking"
+            tr("watch.seeking")
         } else if self.viewer.ended() {
-            "Ended"
+            tr("watch.ended")
         } else if self.paused {
-            "Paused"
+            tr("watch.paused")
         } else {
-            "Replay"
+            tr("watch.replay")
         };
         c.label(
             format!("{state}   {} / {}", clock(secs), clock(total as f32 / 60.0)),
@@ -616,7 +625,7 @@ impl Watching {
         };
         let n = self.viewer.players();
         let who = if n > 1 {
-            format!("   P{} of {n}", self.follow + 1)
+            format!("   {}", trf("watch.which", &[&(self.follow + 1), &n]))
         } else {
             String::new()
         };
@@ -629,11 +638,11 @@ impl Watching {
             Align::Right,
         );
         let play = if self.viewer.ended() {
-            "Again"
+            tr("watch.again")
         } else if self.paused {
-            "Play"
+            tr("watch.play")
         } else {
-            "Pause"
+            tr("watch.pause")
         };
         let stepping = self.stepping();
         for (i, control) in CONTROLS.into_iter().enumerate() {
@@ -642,22 +651,22 @@ impl Watching {
                 || (control == Control::Faster && self.viewer.ended());
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.12 }]);
             let text = match (control, hints) {
-                (Control::Leave, true) => pad::hint("{B}: Leave"),
-                (Control::Leave, false) => "Leave".into(),
-                (Control::Slower, true) if stepping => "Left: Back".into(),
-                (Control::Slower, true) => "Left: Slower".into(),
-                (Control::Slower, false) if stepping => "Back".into(),
-                (Control::Slower, false) => "Slower".into(),
-                (Control::Play, true) => pad::hint(&format!("{{A}}: {play}")),
+                (Control::Leave, true) => pad::hint(tr("watch.leave_key")),
+                (Control::Leave, false) => tr("watch.leave").into(),
+                (Control::Slower, true) if stepping => tr("watch.back_key").into(),
+                (Control::Slower, true) => tr("watch.slower_key").into(),
+                (Control::Slower, false) if stepping => tr("watch.back").into(),
+                (Control::Slower, false) => tr("watch.slower").into(),
+                (Control::Play, true) => pad::hint(&trf("watch.play_key", &[&play])),
                 (Control::Play, false) => play.into(),
-                (Control::Faster, true) if stepping => "Right: Step".into(),
-                (Control::Faster, true) => "Right: Faster".into(),
-                (Control::Faster, false) if stepping => "Step".into(),
-                (Control::Faster, false) => "Faster".into(),
-                (Control::Player, true) => pad::hint("{L1} {R1}: Player"),
-                (Control::Player, false) => "Player".into(),
-                (Control::Photo, true) => pad::hint("{X}: Photo"),
-                (Control::Photo, false) => "Photo".into(),
+                (Control::Faster, true) if stepping => tr("watch.step_key").into(),
+                (Control::Faster, true) => tr("watch.faster_key").into(),
+                (Control::Faster, false) if stepping => tr("watch.step").into(),
+                (Control::Faster, false) => tr("watch.faster").into(),
+                (Control::Player, true) => pad::hint(tr("watch.player_key")),
+                (Control::Player, false) => tr("watch.player").into(),
+                (Control::Photo, true) => pad::hint(tr("watch.photo_key")),
+                (Control::Photo, false) => tr("watch.photo").into(),
             };
             crate::menu::fit_label(
                 c,
@@ -671,21 +680,18 @@ impl Watching {
             );
         }
         if !self.viewer.highlights().is_empty() {
-            for (i, (key, name)) in [("Down", "Previous"), ("Up", "Next")]
-                .into_iter()
-                .enumerate()
-            {
+            let names = [
+                ("watch.previous_key", "watch.photo_previous"),
+                ("watch.next_key", "watch.photo_next"),
+            ];
+            for (i, (key, name)) in names.into_iter().enumerate() {
                 let [x, y, w, h] = light_button(i, top);
                 let off = self.highlight_from(2 * i as i32 - 1).is_none();
                 c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.12 }]);
-                let label = if hints {
-                    format!("{key}: {name} photo")
-                } else {
-                    format!("{name} photo")
-                };
+                let label = tr(if hints { key } else { name });
                 crate::menu::fit_label(
                     c,
-                    &label,
+                    label,
                     x + w / 2.0,
                     y + 6.0,
                     22.0,
@@ -697,7 +703,7 @@ impl Watching {
         }
         if hints && self.paused && !self.viewer.ended() {
             c.label(
-                pad::hint("{Y}: step a tick"),
+                pad::hint(tr("watch.step_tick")),
                 bx + bw,
                 top + STRIP_H - 4.0,
                 20.0,
@@ -714,12 +720,12 @@ impl Watching {
         if self.viewer.highlights().is_empty() || !self.viewer.in_photo() {
             return;
         }
-        let names = ["Previous photo", "Next photo"];
+        let names = [tr("watch.photo_previous"), tr("watch.photo_next")];
         if one_screen {
             let c = &mut f.top;
             c.anchor([0.5, 0.0]);
             c.rect(0.0, 0.0, SCREEN_W, 48.0, [0.0, 0.0, 0.0, 0.55]);
-            let text = pad::hint("{L1} + Left / Right: previous / next highlight");
+            let text = pad::hint(tr("watch.highlight"));
             c.label(text, SCREEN_W / 2.0, 10.0, 26.0, WHITE, Align::Center);
             return;
         }
@@ -731,7 +737,7 @@ impl Watching {
             c.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.6]);
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.14 }]);
             let label = if hints {
-                pad::hint(&format!("{{L1}} + {}: {name}", ["Left", "Right"][i]))
+                pad::hint(tr(["watch.photo_left", "watch.photo_right"][i]))
             } else {
                 name.to_string()
             };

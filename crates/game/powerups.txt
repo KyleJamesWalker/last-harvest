@@ -8,6 +8,7 @@
 #
 #   [id]                start of a powerup; the id is how the save and the code know it
 #   name    Text        the card's title
+#   name.es Text        the title in another language strings.txt has, after the English; blurb takes one too
 #   kind    weapon | passive | filler      fillers are offered only when nothing else is left; the book needs one
 #   does    behaviour   for weapons, which behaviour it fires with; defaults to the id, so a copy
 #                       under a new id with `does scythe` is a second scythe with its own numbers
@@ -94,6 +95,7 @@ first_level  2
 
 [pistol]
 name      Pistol
+name.es   Pistola
 kind      weapon
 bullet    pistol_shot
 kick      0.015
@@ -101,6 +103,7 @@ flash     1.2 0.85 0.4 3.5 0.07
 zone      ahead
 unlock    start
 blurb     Shoots what's ahead, then fans out to a new zombie with every shot
+blurb.es  Dispara al frente y luego reparte cada tiro a otro zombi
 pattern   burst
 targets   each
 max       8
@@ -115,6 +118,7 @@ outside   40
 
 [shotgun]
 name      Shotgun
+name.es   Escopeta
 kind      weapon
 bullet    shotgun_pellet
 kick      0.04
@@ -124,6 +128,7 @@ flash     1.6 1.1 0.5 5 0.1
 zone      ahead
 unlock    start
 blurb     A spread of pellets at close range
+blurb.es  Una lluvia de perdigones a corta distancia
 max       8
 cooldown  1.2 1.15 1.1 1.0 0.95 0.9 0.8 0.7
 damage    8 8 9 9 10 11 12 13
@@ -136,6 +141,7 @@ knockback 45
 
 [rifle]
 name      Hunting rifle
+name.es   Rifle de caza
 kind      weapon
 bullet    rifle_round
 kick      0.05
@@ -148,6 +154,7 @@ sound_delay 0.5
 zone      ahead
 unlock    kills 500
 blurb     A slow, heavy round straight down your heading
+blurb.es  Una bala lenta y pesada, recta hacia donde miras
 max       8
 find      0.15
 cooldown  1.5 1.4 1.3 1.2 1.1 1.0 0.9 0.75
@@ -160,6 +167,7 @@ knockback 50
 
 [varmint_rifle]
 name      Varmint rifle
+name.es   Rifle de alimañas
 kind      weapon
 does      gun
 aim       strongest
@@ -177,6 +185,7 @@ sound_hit varmint_hit
 zone      far
 unlock    kills 1500
 blurb     Always finds the biggest thing out there
+blurb.es  Siempre encuentra lo más grande que haya
 max       8
 find      0.12
 cooldown  3.0 2.85 2.7 2.5 2.3 2.1 1.95 1.8
@@ -189,6 +198,7 @@ knockback 60
 
 [bottle_rockets]
 name      Bottle rockets
+name.es   Cohetes
 kind      weapon
 does      gun
 aim       random
@@ -202,6 +212,7 @@ sound_hit rocket_pop
 zone      around
 unlock    night 300
 blurb     A fistful of fireworks that curve onto zombies and pop
+blurb.es  Un puñado de cohetes que buscan zombis y estallan
 max       8
 find      0.12
 cooldown  2.2 2.1 2.0 1.9 1.8 1.7 1.6 1.5
@@ -215,10 +226,12 @@ knockback 20
 
 [lantern]
 name      Lantern beam
+name.es   Haz del farol
 kind      weapon
 zone      ahead
 unlock    night 120
 blurb     Your light burns and slows what it falls on
+blurb.es  Tu luz quema y frena lo que alumbra
 max       8
 cooldown  0.5
 damage    4 5 6 7 8 10 12 14
@@ -228,11 +241,13 @@ duration  0.6
 
 [burner]
 name      Weed burner
+name.es   Quemador de maleza
 kind      weapon
 flash     1.4 0.7 0.3 4 0.15
 zone      ahead
 unlock    kills 1500
 blurb     A short cone of flame that sets them burning
+blurb.es  Un cono corto de llamas que les prende fuego
 max       8
 cooldown  0.2
 damage    6 8 10 12 14 16 18 22
@@ -242,12 +257,14 @@ duration  2 2 2.5 2.5 3 3 3.5 4
 
 [kerosene]
 name      Kerosene sprayer
+name.es   Rociador de queroseno
 kind      weapon
 does      sprayer
 sound     spray
 zone      ahead
 unlock    kills 2000
 blurb     Soaks them in fuel; fire then burns them hotter and longer
+blurb.es  Los empapa; el fuego los quema más y por más tiempo
 max       8
 cooldown  0.4
 damage    1
@@ -259,11 +276,13 @@ soak_burn 1.5 1.7 1.9 2.1 2.3 2.5 2.75 3
 
 [pitchfork]
 name      Pitchfork
+name.es   Horca
 kind      weapon
 kick      0.02
 zone      ahead
 unlock    kills 3000
 blurb     Skewers everything in a line in front of you
+blurb.es  Ensarta todo lo que haya en línea ante ti
 max       8
 find      0.15
 cooldown  1.2 1.15 1.1 1.05 1.0 0.95 0.9 0.8
@@ -276,6 +295,7 @@ knockback 90
 
 [maul]
 name      Post maul
+name.es   Mazo de postes
 kind      weapon
 kick      0.04
 punch     2
@@ -283,6 +303,7 @@ shake     0.18
 zone      ahead
 unlock    breakers 1
 blurb     A slow overhead smash that cracks the ground ahead
+blurb.es  Un golpe lento desde arriba que agrieta el suelo
 max       8
 find      0.15
 cooldown  1.8 1.7 1.6 1.5 1.4 1.3 1.2 1.0
@@ -298,12 +319,14 @@ knockback 70
 
 [knife]
 name      Knife
+name.es   Cuchillo
 kind      weapon
 kick      0.02
 shake     0.06
 zone      around
 unlock    start
 blurb     Slashes everything close by
+blurb.es  Raja todo lo que tengas cerca
 max       8
 cooldown  1.1 1.05 1.0 0.95 0.9 0.85 0.8 0.75
 damage    15 20 25 30 35 40 45 50
@@ -312,12 +335,14 @@ knockback 60
 
 [scythe]
 name      Scythe
+name.es   Guadaña
 kind      weapon
 punch     1.5
 shake     0.1
 zone      around
 unlock    kills 100
 blurb     A full sweep all the way around you
+blurb.es  Un barrido completo a tu alrededor
 max       8
 cooldown  2.4 2.3 2.2 2.0 1.9 1.8 1.6 1.4
 damage    20 25 30 35 40 50 60 70
@@ -326,6 +351,7 @@ knockback 110
 
 [stump_charge]
 name      Stump charge
+name.es   Dinamita
 kind      weapon
 does      lob
 lands     blast
@@ -335,6 +361,7 @@ sound_hit stump_blast
 zone      far
 unlock    dawns 2
 blurb     Dynamite lobbed into the thickest of them
+blurb.es  Dinamita lanzada a donde hay más
 max       8
 find      0.15
 after     2
@@ -346,6 +373,7 @@ count     1 1 1 2 2 2 3 3
 
 [wire_coil]
 name      Wire coil
+name.es   Rollo de alambre
 kind      weapon
 does      lob
 lands     tacks
@@ -356,6 +384,7 @@ sound_hit wire_land
 zone      far
 unlock    night 360
 blurb     Barbed wire flung into a far crowd; it cuts and holds them
+blurb.es  Alambre de púas a un grupo lejano; corta y retiene
 max       8
 cooldown  7 6.5 6 5.5 5 4.6 4.3 4
 damage    6 7 9 10 12 14 16 18
@@ -366,6 +395,7 @@ slow      0.7
 
 [nail_gun]
 name      Nail gun
+name.es   Clavadora
 kind      weapon
 does      gun
 aim       ahead
@@ -375,6 +405,7 @@ sound     nail
 zone      ahead
 unlock    kills 600
 blurb     A framing nailer hosing nails down your heading
+blurb.es  Una clavadora que riega clavos hacia donde miras
 max       8
 cooldown  0.22 0.2 0.18 0.16 0.15 0.13 0.12 0.1
 damage    5 5 6 7 8 8 9 10
@@ -386,6 +417,7 @@ knockback 8
 
 [grain_shovel]
 name      Grain shovel
+name.es   Pala de grano
 kind      weapon
 does      blade
 aim       around
@@ -396,6 +428,7 @@ shake     0.08
 zone      ahead
 unlock    level 10
 blurb     A flat, wide swat that shoves even the big ones back
+blurb.es  Un golpe ancho que aparta hasta a los grandes
 max       8
 cooldown  1.4 1.33 1.26 1.19 1.12 1.05 0.97 0.9
 damage    18 22 27 32 38 45 52 60
@@ -405,10 +438,12 @@ knockback 120
 
 [crows]
 name      Crows
+name.es   Cuervos
 kind      weapon
 zone      around
 unlock    start
 blurb     Birds circle you and peck at what they touch
+blurb.es  Vuelan a tu alrededor y picotean lo que tocan
 max       8
 count     1 2 2 3 3 4 4 5
 damage    6 6 8 8 10 10 12 14
@@ -419,11 +454,13 @@ cooldown  0.5
 
 [zapper]
 name      Bug zapper
+name.es   Matamoscas
 kind      weapon
 flash     0.6 0.8 1.8 5 0.12
 zone      around
 unlock    kills 2000
 blurb     Lightning that jumps from one zombie to the next
+blurb.es  Un rayo que salta de un zombi a otro
 max       8
 find      0.15
 after     2
@@ -436,10 +473,12 @@ area      50
 
 [dog]
 name      Farm dog
+name.es   Perro de granja
 kind      weapon
 zone      around
 unlock    dawns 1
 blurb     A good dog that runs down whatever comes close
+blurb.es  Un buen perro que persigue lo que se acerque
 max       8
 find      0.15
 cooldown  0.8 0.75 0.7 0.65 0.6 0.55 0.55 0.5
@@ -454,6 +493,7 @@ charge 160
 
 [jumper_cables]
 name      Jumper cables
+name.es   Pinzas de batería
 kind      weapon
 flash     0.6 0.8 1.8 4 0.1
 sound     stake
@@ -462,6 +502,7 @@ sound_delay 0.15
 zone      behind
 unlock    kills 2500
 blurb     Stakes dropped behind you; current arcs back to them
+blurb.es  Estacas que sueltas atrás; la corriente vuelve a ellas
 max       8
 find      0.15
 after     2
@@ -479,10 +520,12 @@ duration  5 5 5.5 5.5 6 6 6.5 7
 
 [tacks]
 name      Tacks
+name.es   Tachuelas
 kind      weapon
 zone      behind
 unlock    start
 blurb     Scattered behind you; they hurt and slow
+blurb.es  Esparcidas detrás de ti; hieren y frenan
 max       8
 cooldown  1.4 1.3 1.2 1.1 1.0 0.95 0.9 0.8
 damage    8 10 12 14 16 18 20 24
@@ -493,10 +536,12 @@ slow      0.5
 
 [gas]
 name      Gas trail
+name.es   Rastro de gasolina
 kind      weapon
 zone      behind
 unlock    night 420
 blurb     Leaves a line of burning fuel where you walk
+blurb.es  Deja una línea de combustible ardiendo a tu paso
 max       8
 # Drops a fire this often while you move.
 cooldown  0.35 0.35 0.3 0.3 0.28 0.26 0.24 0.2
@@ -506,6 +551,7 @@ duration  3 3 3.5 3.5 4 4 4.5 5
 
 [holster]
 name      Back holster
+name.es   Pistolera trasera
 kind      weapon
 bullet    shotgun_pellet
 kick      0.04
@@ -515,6 +561,7 @@ flash     1.6 1.1 0.5 5 0.1
 zone      behind
 unlock    night 300
 blurb     A sawn-off that fires behind you
+blurb.es  Una recortada que dispara detrás de ti
 max       8
 cooldown  1.6 1.5 1.45 1.4 1.3 1.2 1.1 1.0
 damage    9 9 10 10 11 12 13 14
@@ -527,10 +574,12 @@ knockback 60
 
 [scarecrow]
 name      Scarecrow decoy
+name.es   Espantapájaros
 kind      weapon
 zone      behind
 unlock    kills 4000
 blurb     Dropped behind you; draws them in, then bursts
+blurb.es  Lo sueltas atrás; los atrae y luego estalla
 max       8
 chest
 cooldown  12 11 10 9 8 7 6 5
@@ -544,6 +593,7 @@ duration  4
 
 [molotov]
 name      Molotov
+name.es   Molotov
 kind      weapon
 does      lob
 lands     pool
@@ -551,6 +601,7 @@ bullet    molotov
 zone      far
 unlock    start
 blurb     Lobbed into a crowd, leaving a pool of fire
+blurb.es  Lanzado a un grupo, deja un charco de fuego
 max       8
 cooldown  4.0 3.8 3.6 3.3 3.0 2.7 2.4 2.0
 damage    12 14 16 18 20 23 26 30
@@ -561,6 +612,7 @@ count     1 1 1 2 2 2 3 3
 
 [flare]
 name      Flare gun
+name.es   Pistola de bengalas
 kind      weapon
 does      lob
 lands     flare
@@ -568,6 +620,7 @@ bullet    flare
 zone      far
 unlock    night 540
 blurb     Lights up a far crowd, and burns it
+blurb.es  Ilumina a un grupo lejano y lo quema
 max       8
 find      0.12
 after     4
@@ -579,12 +632,14 @@ range     160
 
 [drone]
 name      Drone
+name.es   Dron
 kind      weapon
 bullet    drone_shot
 sound     drone
 zone      far
 unlock    breaker_dawns 1
 blurb     Flies out like the dog and sprays full-auto bursts
+blurb.es  Sale volando como el perro y dispara ráfagas
 max       8
 find      0.12
 after     3
@@ -604,106 +659,132 @@ knockback 10
 
 [hollow_points]
 name      Hollow points
+name.es   Puntas huecas
 kind      passive
 unlock    start
 blurb     More damage for every weapon
+blurb.es  Más daño con todas las armas
 max       5
 damage    +10% +20% +30% +40% +50%
 
 [quick_hands]
 name      Quick hands
+name.es   Manos rápidas
 kind      passive
 unlock    start
 blurb     Every weapon attacks faster
+blurb.es  Todas las armas atacan más rápido
 max       5
 cooldown  -6% -12% -18% -24% -30%
 
 [running_shoes]
 name      Running shoes
+name.es   Zapatillas
 kind      passive
 unlock    start
 blurb     Move faster
+blurb.es  Te mueves más rápido
 max       5
 speed     +10% +20% +30% +40% +50%
 
 [canned_peaches]
 name      Canned peaches
+name.es   Melocotón en lata
 kind      passive
 unlock    start
 blurb     More max health, and a bite to eat now
+blurb.es  Más salud máxima y un bocado ahora mismo
 max       5
 max_hp    20 40 60 80 100
 heal      20
 
 [deep_pockets]
 name      Grave pull
+name.es   Llamada de tumba
 kind      passive
 unlock    start
 blurb     Draw hearts from further away
+blurb.es  Atrae corazones desde más lejos
 max       5
 magnet    +30% +60% +90% +120% +150%
 
 [work_jacket]
 name      Work jacket
+name.es   Chaqueta de faena
 kind      passive
 unlock    level 5
 blurb     Takes the edge off every bite
+blurb.es  Suaviza cada mordisco
 max       5
 armor     1 2 3 4 5
 
 [garden_tea]
 name      Garden tea
+name.es   Té del huerto
 kind      passive
 unlock    nights 2
 blurb     Slowly heals you
+blurb.es  Te cura poco a poco
 max       5
 regen     0.2 0.4 0.6 0.8 1.0
 
 [sharp_eye]
 name      Sharp eye
+name.es   Buen ojo
 kind      passive
 unlock    level 8
 blurb     A better chance of a critical hit
+blurb.es  Más posibilidades de golpe crítico
 max       5
 crit      0.05 0.1 0.15 0.2 0.25
 
 [bigger_blast]
 name      Bigger blast
+name.es   Mayor estallido
 kind      passive
 unlock    level 12
 blurb     Wider sweeps, pools and explosions
+blurb.es  Barridos, charcos y explosiones más amplios
 max       5
 area      +10% +20% +30% +40% +50%
 
 [long_barrel]
 name      Long barrel
+name.es   Cañón largo
 kind      passive
 unlock    level 10
 blurb     Weapons reach further
+blurb.es  Las armas llegan más lejos
 max       5
 reach     +10% +20% +30% +40% +50%
 
 [lucky_penny]
 name      Rabbit's foot
+name.es   Pata de conejo
 kind      passive
 unlock    nights 5
 blurb     Rare cards turn up more often
+blurb.es  Las cartas raras salen más a menudo
 max       5
 luck      0.05 0.1 0.15 0.2 0.25
 
 [pawn_shop]
 name      Blood price
+name.es   Precio de sangre
 kind      passive
 unlock    level 14
 blurb     Each heart is worth more
+blurb.es  Cada corazón vale más
 max       5
 greed     +20% +40% +60% +80% +100%
 
 [heavy_rounds]
 name      Heavy rounds
+name.es   Balas pesadas
 kind      passive
 unlock    dawns 2
 blurb     Hits shove harder, and bullets go through
+blurb.es  Los golpes empujan más y las balas atraviesan
 max       5
 find      0.12
 after     3
@@ -712,27 +793,33 @@ knockback +20% +40% +60% +80% +100%
 
 [brighter_lantern]
 name      Brighter lantern
+name.es   Farol potente
 kind      passive
 unlock    kills 5000
 blurb     See wider and further ahead
+blurb.es  Ves más ancho y más lejos
 max       5
 view      +10% +20% +30% +40% +50%
 
 [vaccine]
 name      Vaccine
+name.es   Vacuna
 kind      passive
 unlock    dawns 5
 blurb     When you start to turn, you come back as yourself
+blurb.es  Cuando empiezas a convertirte, vuelves a ser tú
 max       2
 chest
 revive    1 2
 
 [grenade_belt]
 name      Grenade belt
+name.es   Cinto de granadas
 kind      passive
 zone      far
 unlock    nights 3
 blurb     More grenades, sooner, and they scatter bomblets
+blurb.es  Más granadas, antes, y sueltan minibombas
 max       5
 find      0.15
 grenades  1 1 2 2 3
@@ -741,10 +828,12 @@ cluster   0 2 2 3 4
 
 [fuel_drums]
 name      Fuel drums
+name.es   Bidones
 kind      passive
 zone      far
 unlock    dawns 3
 blurb     Blown barrels come back, and blow bigger
+blurb.es  Los barriles volados vuelven y estallan más
 max       5
 chest
 drums     40 32 25 18 12
@@ -754,21 +843,27 @@ blast     +10% +20% +30% +40% +50%
 
 [snack]
 name      Snack
+name.es   Tentempié
 kind      filler
 unlock    start
 blurb     Heal 30
+blurb.es  Cura 30
 heal      30
 
 [ammo_crate]
 name      Ammo crate
+name.es   Caja de munición
 kind      filler
 unlock    start
 blurb     Every grenade, ready now
+blurb.es  Todas las granadas, listas ya
 refill    1
 
 [pocket_change]
 name      Spare heart
+name.es   Corazón de sobra
 kind      filler
 unlock    start
 blurb     Damage +3% for the rest of the run, again each time
+blurb.es  Daño +3% el resto de la partida, otra vez cada vez
 damage    +3%

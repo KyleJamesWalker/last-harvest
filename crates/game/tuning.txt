@@ -3,6 +3,7 @@
 # angles in radians. Any other [section] is a difficulty: name, blurb, kit (easy, normal or hard: whose starting
 # weapons and grenades), damage, hurt_time, health_drop and heal, and any section.key it changes, such as spawn.rate.
 # What it leaves out comes from its kit's difficulty and the sections above. The title lists them in this order.
+# name.es and blurb.es after a name and blurb say them in another language strings.txt has.
 
 [player]
 hp 100          # health before upgrades
@@ -57,7 +58,9 @@ unlock 2        # dawns reached before Daily opens, counting every difficulty
 
 [stroll]
 name Stroll
+name.es Paseo
 blurb Slow nights and soft bites, for learning the farm
+blurb.es Noches lentas y mordiscos suaves, para conocer la granja
 kit easy
 damage 0.4
 hurt_time 0.8
@@ -74,7 +77,9 @@ camp.after 0
 
 [easy]
 name Easy
+name.es Fácil
 blurb Gentle bites and plenty of health, for a first night
+blurb.es Mordiscos suaves y mucha salud, para una primera noche
 damage 0.55     # multiplies the damage zombies deal
 hurt_time 0.7   # seconds a hit leaves the player safe from the next
 health_drop 60  # one kill in this many drops health; the rest drop hearts
@@ -83,7 +88,9 @@ zombies.rise_bite 0
 
 [normal]
 name Normal
+name.es Normal
 blurb Bites hurt and health is scarce
+blurb.es Los mordiscos duelen y la salud escasea
 damage 1
 hurt_time 0.5
 health_drop 200
@@ -91,7 +98,9 @@ heal 20
 
 [hard]
 name Hard
+name.es Difícil
 blurb Every bite counts; health almost never turns up
+blurb.es Cada mordisco cuenta; casi nunca aparece salud
 damage 1.4
 hurt_time 0.4
 health_drop 400
@@ -99,7 +108,9 @@ heal 15
 
 [brutal]
 name Brutal
+name.es Brutal
 blurb Hard's bites, with more of the dead and sooner
+blurb.es Los mordiscos de Difícil, con más muertos y antes
 kit hard
 spawn.rate 1
 spawn.growth 1.2
@@ -113,7 +124,9 @@ leader.speed 40
 
 [dead]
 name Don't wake the dead
+name.es No despiertes a los muertos
 blurb Thick hordes, a fast leader and next to no health
+blurb.es Hordas densas, un líder rápido y casi nada de salud
 kit hard
 damage 1.8
 hurt_time 0.35
