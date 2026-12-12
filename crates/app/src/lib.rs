@@ -30,6 +30,17 @@ pub mod shot;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+/// Plays in the language the environment names until the player picks one.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_device_language() {
+    if let Some(locale) = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+    {
+        last_harvest_game::set_device_language(&locale);
+    }
+}
+
 /// The folder the game keeps its data, save and screenshots in: the binary's, or the one holding its app bundle on
 /// macOS, as a bundle is replaced whole on an update.
 pub fn home() -> Option<std::path::PathBuf> {

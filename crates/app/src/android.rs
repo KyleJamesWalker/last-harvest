@@ -1352,6 +1352,9 @@ fn run(android: AndroidApp) -> Result<(), String> {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|t| Save::parse(&t))
         .unwrap_or_default();
+    if let Some(language) = android.config().language() {
+        last_harvest_game::set_device_language(&language);
+    }
     let mut game = Game::new(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

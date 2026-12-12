@@ -736,6 +736,9 @@ fn start(
         .and_then(|s| s.get_item(SAVE_KEY).ok().flatten())
         .map(|t| Save::parse(&t))
         .unwrap_or_default();
+    if let Some(locale) = window.navigator().language() {
+        last_harvest_game::set_device_language(&locale);
+    }
     let mut game = Game::new(js_sys::Date::now() as u64);
     game.load(saved);
     game.set_mouse(
