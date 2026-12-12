@@ -257,7 +257,7 @@ history.es {A}: Historial
 touch_walk.en Drag on the left to walk. Slide on the strip under Around to turn; the view turns with you.
 touch_walk.es Arrastra a la izquierda para andar. Desliza en la franja bajo Vuelta para girar; la vista gira contigo.
 touch_cards.en Kills drop zombie hearts. Gather them to level up, then tap a card. Banish, Reroll and Favor help.
-touch_cards.es Los zombis sueltan corazones. Recógelos para subir de nivel y toca una carta. Descartar, Cambiar y Preferir ayudan.
+touch_cards.es Los zombis sueltan corazones: junta para subir de nivel y toca una carta. Puedes descartar, cambiar o preferir.
 touch_grenades.en Hold Grenade to throw ahead; longer goes further. Tap Map to throw on the map.
 touch_grenades.es Mantén Granada para lanzar al frente; cuanto más, más lejos. Toca Mapa para lanzar en el mapa.
 pad_grenades.en Hold Grenade to throw ahead; longer goes further. Hold Map to aim in slowed time.
@@ -267,7 +267,7 @@ touch_map.es El mapa muestra dónde se vio a los zombis. Fuera de la vista, se d
 walk.en D-pad: walk and strafe.   Y / A: turn; the view turns with you.   B: turn around.
 walk.es Cruceta: andar.   Y / A: girar; la vista gira contigo.   B: dar media vuelta.
 cards.en Kills drop zombie hearts. Gather them to level up and pick a card.   L1: banish.   R1: reroll.   Y: favor.
-cards.es Los zombis sueltan corazones. Recógelos para subir de nivel y elegir carta.   L1: descartar.   R1: cambiar.   Y: preferir.
+cards.es Los zombis sueltan corazones: junta para subir de nivel y elegir.   L1: descartar.   R1: cambiar.   Y: preferir.
 one_grenades.en Hold L2: aim a grenade, let go to throw.   Hold R1: throw one ahead.
 one_grenades.es Mantén L2: apunta una granada, suelta para lanzar.   Mantén R1: lanza al frente.
 one_map.en Hold L1: the map. It shows where zombies were last seen.
