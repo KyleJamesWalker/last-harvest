@@ -36,6 +36,8 @@ Each release carries one `game_data.pak` beside the packages. No package carries
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD` | Secrets | The APK signing key, alias `last-harvest`, so each release installs over the last. Without them, the workflow signs with a throwaway key and warns. |
 | `BUTLER_API_KEY` | Secret | An itch.io API key, from itch.io Settings > API keys |
 | `ITCH_TARGET` | Variable | The butler target, such as `user/last-harvest:html5` |
+| `LAST_HARVEST_METRICS_URL` | Variable | The metrics Worker's address. Without it, release builds send no play stats. |
+| `LAST_HARVEST_METRICS_KEY` | Secret | The Worker's `METRICS_KEY`, if it has one |
 
 Without `BUTLER_API_KEY` or `ITCH_TARGET`, releases skip itch.io. The repository's Pages source must be GitHub Actions.
 
@@ -58,6 +60,26 @@ Set up the project once:
 2. Under Embed options, set the viewport to a 2:3 size, such as 1024 x 1536 or 640 x 960. Click to launch in fullscreen also works.
 3. Store the API key and the butler target as above.
 4. After the first release pushes, edit the project and mark the upload as played in the browser.
+5. For downloads on itch.io, upload the release's packages stamped with `scripts/channel.sh itch <package>`, so their play stats say itch.io.
+
+## Play stats
+
+Release builds send anonymous play stats to the metrics Worker named by `LAST_HARVEST_METRICS_URL`, on by default, as [PRIVACY.md](../PRIVACY.md) describes. Pull request builds and local builds send nothing. The Worker lives in the private stores repository.
+
+Each copy reports a channel, so plays can be split by where the game came from. The Worker stores it as `<channel>-<os>`, such as `itch-web` or `github-windows`.
+
+| Copy | Channel | Set by |
+|---|---|---|
+| The site's `play/` | `site` | `LAST_HARVEST_CHANNEL=site` in the release workflow |
+| The web zip on itch.io | `itch` | detected at run time from itch.io's hosts |
+| The web zip elsewhere | `github` | the release workflow |
+| Release downloads: desktops, handhelds, APK | `github` | the release workflow |
+| A download re-uploaded to itch.io | `itch` | `scripts/channel.sh itch <package>`, which adds `channel.txt` beside the game |
+| Steam and other stores | `steam`, ... | the stores repository's build, which asks before sending |
+| A build from the Play Store | `android` | `LAST_HARVEST_CHANNEL=android` when that build exists |
+| A local build | `dev` | the default |
+
+A copy already on itch.io sends nothing until it is replaced with a release built with `LAST_HARVEST_METRICS_URL` set.
 
 ## The launcher
 

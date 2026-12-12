@@ -8,6 +8,10 @@ Last Harvest is a zombie survivors-like for the ANBERNIC RG DS Plus, a dual-scre
 - **Browser:** [play the game](https://kylejameswalker.github.io/last-harvest/play/) or [open the card editor](https://kylejameswalker.github.io/last-harvest/editor/) to make cards, props and maps.
 - **Learn:** the [game manual](docs/guides/GAME_MANUAL.md) covers controls, the night, powerups, photo mode and the card editor.
 
+## Play stats
+
+The free builds send anonymous play stats, on by default: play time (rounded to the minute), launch count, where the copy came from, how nights end, and crash reports. No account, lasting ID or IP address. The first launch says so and offers **Turn off**; **Settings** turns them off at any time. The [privacy policy](PRIVACY.md) lists every field.
+
 ## Develop
 
 The game is Rust, built on the [twinbit-ds](https://github.com/KyleJamesWalker/twinbit-ds) template. Every build needs the licensed tileset. See [development](docs/development.md) to set it up.
