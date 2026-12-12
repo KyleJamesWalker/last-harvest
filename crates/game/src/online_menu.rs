@@ -508,6 +508,11 @@ impl Game {
         }
     }
 
+    /// The relay never answered.
+    pub fn net_unanswered(&mut self) {
+        self.net_failed(tr("online.unanswered"));
+    }
+
     pub fn net_peer(&mut self, peer: u128, up: bool) {
         if let Some(n) = self.net.as_mut() {
             n.peer(peer, up);

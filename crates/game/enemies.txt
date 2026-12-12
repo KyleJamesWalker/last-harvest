@@ -73,7 +73,7 @@ chance      0.35
 name        Skinny
 name.es     Flaco
 about       The common dead: slow, frail, and never alone for long.
-about.es    El muerto común: lento, frágil y nunca solo por mucho tiempo.
+about.es    El muerto común: lento, frágil y nunca solo.
 look        SKINNY
 hp          20
 speed       20

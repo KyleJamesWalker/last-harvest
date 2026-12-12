@@ -126,7 +126,7 @@ impl Online {
             } else {
                 self.waited += dt;
                 if s.signaling_closed() || self.waited > JOIN_WAIT {
-                    game.net_failed("no answer");
+                    game.net_unanswered();
                     self.waited = f32::MIN;
                 }
             }
