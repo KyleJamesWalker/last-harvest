@@ -3,11 +3,11 @@
 mod common;
 
 use last_harvest::pak;
-use last_harvest_game::{Game, Save, data};
+use last_harvest_game::{Difficulty, Game, Save, data};
 use last_harvest_pack::{self as pack};
 
 #[test]
-fn a_mod_changes_a_line_and_adds_a_language_without_changing_the_rules() {
+fn a_mod_changes_a_line_and_adds_a_language_beside_its_own_difficulty_and_card() {
     let dir = common::isolate("mod-strings");
     let strings = "language fr Français\n\n[menu]\nplay.en Start the night\nplay.fr Jouer\n";
     let files = vec![
@@ -16,6 +16,15 @@ fn a_mod_changes_a_line_and_adds_a_language_without_changing_the_rules() {
             pack::mod_manifest("words").into_bytes(),
         ),
         (pack::STRINGS.into(), strings.as_bytes().to_vec()),
+        (
+            pack::TUNING.into(),
+            b"[nightmare]\nname Nightmare\nname.fr Cauchemar\nblurb Only for the brave\nkit hard\n"
+                .to_vec(),
+        ),
+        (
+            format!("{}wisp.enemy.png", pack::ENEMY_CARDS),
+            common::enemy("wisp", "kill"),
+        ),
     ];
     std::fs::write(dir.join("mods").join("words.pak"), common::bytes(&files)).unwrap();
     let base = common::read(&common::base());
@@ -33,6 +42,10 @@ fn a_mod_changes_a_line_and_adds_a_language_without_changing_the_rules() {
     let french = menu("language=fr");
     assert!(french.contains("Jouer"));
     assert!(french.contains("Settings"), "what it lacks is in English");
+    let nightmare = Difficulty::from_key("nightmare").expect("the mod's difficulty");
+    assert_eq!(nightmare.name(), "Cauchemar", "in the language last drawn");
+    menu("language=es");
+    assert_eq!(nightmare.name(), "Nightmare", "it has no Spanish");
     let codes: Vec<&str> = last_harvest_game::languages()
         .iter()
         .map(|(code, _)| code.as_str())

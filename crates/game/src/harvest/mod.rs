@@ -35,6 +35,11 @@ pub use highlights::Highlight;
 use highlights::Reel;
 #[cfg(test)]
 pub(crate) use highlights::last_stand;
+
+#[cfg(test)]
+pub(crate) fn checksum_for_test(h: &Harvest) -> u64 {
+    replay::checksum(h)
+}
 #[cfg(test)]
 pub use powerups::powerup_icon;
 pub use weapons::{SwingShow, swing_shown};

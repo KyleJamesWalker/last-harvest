@@ -390,6 +390,12 @@ fn the_language_changes_no_replay_and_only_its_own_line_of_a_save() {
     crate::set_device_language("es");
     assert!(en == night(), "the same night records the same bytes");
     crate::set_device_language("");
+    let last = |locale| {
+        crate::set_device_language(locale);
+        harvest::last_stand(true).2
+    };
+    assert!(last("en") == last("es"), "to its end, with its photos");
+    crate::set_device_language("");
 
     let mut game = Game::new(1);
     let was = game.save().to_text();
@@ -401,9 +407,49 @@ fn the_language_changes_no_replay_and_only_its_own_line_of_a_save() {
     assert!(texts(&game.draw().bottom).contains(&"Idioma".to_string()));
     let text = game.save().to_text();
     assert_eq!(text.replace("language=es\n", ""), was);
+    let chosen = Save::parse(&text);
+    assert_eq!(
+        Save::default().with_progress_of(&chosen).language,
+        None,
+        "a cloud copy brings progress, not this device's language"
+    );
     let mut back = Game::new(1);
-    back.load(Save::parse(&text));
+    back.load(chosen);
     assert!(texts(&back.draw().bottom).contains(&"Jugar".to_string()));
     press(&mut game, Buttons::RIGHT);
     assert!(texts(&game.draw().bottom).contains(&"Language".to_string()));
+}
+
+#[test]
+fn an_online_night_is_the_same_whatever_language_each_player_reads() {
+    let night = |client: Option<&str>| {
+        let mut pair = Pair::started();
+        if let Some(code) = client {
+            let save = format!("{}language={code}\n", pair.games[1].save().to_text());
+            pair.games[1].save.language = Save::parse(&save).language;
+        }
+        let mut spots = Vec::new();
+        for i in 0..8 {
+            let b = [Buttons::UP, Buttons::LEFT, Buttons::A, Buttons::DOWN][i % 4];
+            pair.press(i % 2, b);
+            if i == 4
+                && let State::Harvest(h) = &mut pair.games[0].state
+            {
+                h.deal_cards_with_rerolls(2);
+            }
+            pair.idle(0.4);
+            spots.push(format!(
+                "{:?}",
+                pair.games.each_ref().map(Game::player_spots)
+            ));
+        }
+        let hosts = match &pair.games[0].state {
+            State::Harvest(h) => harvest::checksum_for_test(h),
+            _ => panic!("the host left the night"),
+        };
+        (spots, hosts, texts(&pair.games[1].draw().top))
+    };
+    let (en, es) = (night(None), night(Some("es")));
+    assert_eq!((en.0, en.1), (es.0, es.1));
+    assert_ne!(en.2, es.2, "the client reads Spanish");
 }
