@@ -317,7 +317,7 @@ none.es Aún no hay partidas
 won.en Home at dawn
 won.es Llegó al alba
 lost.en Turned
-lost.es Infectado
+lost.es Acabó zombi
 page.en Page {0} of {1}
 page.es Página {0} de {1}
 turn_page.en Left / Right
@@ -411,7 +411,7 @@ leave.es Salir
 start.en Start
 start.es Empezar
 hint_host.en {A}: ready.   Left / Right: difficulty.   {START}: start once all are ready.   {B}: close.
-hint_host.es {A}: listo.   Izq. / Der.: dificultad.   {START}: empezar.   {B}: cerrar.
+hint_host.es {A}: listo.   Izq. / Der.: dificultad.   {START}: empezar con todos listos.   {B}: cerrar.
 hint_guest.en {A}: ready.   {B}: leave.
 hint_guest.es {A}: listo.   {B}: salir.
 no_seats.en The host's start named no seats this game can play.
@@ -459,7 +459,7 @@ map.es Mapa: {0}
 start.en Start
 start.es Empezar
 hint_each.en Up / Down: choose.   Left / Right: change.   Each player's Left / Right: their card.
-hint_each.es Arriba / Abajo: elegir.   Izq. / Der.: cambiar.   Cada jugador, su carta.
+hint_each.es Arriba / Abajo: elegir.   Izq. / Der.: cambiar.   Cada jugador, Izq. / Der.: su carta.
 hint.en Up / Down: choose.   Left / Right: change.   {A} on Start: play.
 hint.es Arriba / Abajo: elegir.   Izq. / Der.: cambiar.   {A} en Empezar: jugar.
 starts.en Starts with {0}
@@ -470,8 +470,10 @@ paused.en PAUSED
 paused.es EN PAUSA
 volume.en MUSIC {0}  EFFECTS {1}
 volume.es MÚSICA {0}  EFECTOS {1}
-joined.en {0} joined. Start again on a joined pad to leave
-joined.es Se unió {0}. Start otra vez en ese mando para salir
+joined_one.en {0} joined. Start again on a joined pad to leave
+joined_one.es Se unió {0}. Start otra vez en ese mando para salir
+joined_many.en {0} joined. Start again on a joined pad to leave
+joined_many.es Se unieron {0}. Start otra vez en su mando para salir
 no_data.en No game data: the game can't draw without game_data.pak.
 no_data.es Faltan los datos: el juego no puede dibujar sin game_data.pak.
 bad_files.en {0} files couldn't load:
@@ -695,7 +697,7 @@ survived.es Aguantaste {0}   Nivel {1}   Bajas {2}
 keys.en {A}: try another farm      {B}: menu
 keys.es {A}: probar otra granja      {B}: menú
 found.en Found: {0}
-found.es Hallado: {0}
+found.es Has hallado: {0}
 ready_one.en Something new can be found
 ready_one.es Ya puedes encontrar algo nuevo
 ready_many.en {0} new powerups can be found
@@ -749,7 +751,7 @@ harvester.es AMANECE.  VIENE EL SEGADOR.  VE A CASA.
 harvesters.en MORE HARVESTERS RISE.
 harvesters.es SE ALZAN MÁS SEGADORES.
 found.en FOUND: {0}
-found.es HALLADO: {0}
+found.es HAS HALLADO: {0}
 breaker.en LEVEL BREAKER: {0} {1}
 breaker.es ROMPENIVELES: {0} {1}
 vaccine_mate.en P{0}: THE VACCINE HOLDS
@@ -817,7 +819,7 @@ rise.es Mueve la cruz, {A}: álzate ahí, a {0} m o más de los vivos
 back.en One screen: Settings > Screens brings this one back
 back.es Una pantalla: Ajustes > Pantallas recupera esta
 keys.en Hold {L1}: map.   {L2}: aim a grenade, release to throw, {B} cancels.   {R1}: throw ahead
-keys.es Mantén {L1}: mapa.   {L2}: apuntar granada, {B} cancela.   {R1}: lanzar al frente
+keys.es Mantén {L1}: mapa.   {L2}: apuntar granada, soltar para lanzar, {B} cancela.   {R1}: lanzar al frente
 
 [reel]
 burst_many.en Scarecrow burst: {0} down in one blast
@@ -885,7 +887,7 @@ damage.es Daño
 count.en Count
 count.es Cantidad
 range.en Range
-range.es Alcance
+range.es Distancia
 area.en Size
 area.es Tamaño
 pierce.en Pierce
@@ -953,7 +955,7 @@ behind.es DETRÁS
 far.en FAR
 far.es LEJOS
 then_round.en {0}, THEN ALL ROUND
-then_round.es {0}, LUEGO TODO
+then_round.es {0}, LUEGO ALREDEDOR
 
 [photo]
 midnight.en Midnight

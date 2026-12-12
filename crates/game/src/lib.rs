@@ -1576,7 +1576,11 @@ impl Game {
         }
         if let Some(joined) = joined(self.players) {
             f.top.label(
-                trf("title.joined", &[&joined]),
+                if self.players == 2 {
+                    trf("title.joined_one", &[&joined])
+                } else {
+                    trf("title.joined_many", &[&joined])
+                },
                 SCREEN_W / 2.0,
                 736.0,
                 24.0,
