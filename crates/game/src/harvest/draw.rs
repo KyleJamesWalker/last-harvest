@@ -1707,17 +1707,20 @@ impl Harvest {
             );
             let left = x + 32.0 + 16.0 * icon;
             let name_color = if on { GOLD } else { WHITE };
-            c.label(
-                def.name.show(),
+            let name = def.name.show();
+            let wide = name.chars().count() as f32 * crate::menu::EM;
+            c.label_in(
+                name,
                 left,
                 y + 12.0,
                 40.0,
+                (SCREEN_W - left).max(wide * 40.0),
                 [name_color[0], name_color[1], name_color[2], alpha],
                 Align::Left,
             );
             if doomed && super::shapes::on() {
                 let size = crate::comfort::text(40.0);
-                let long = def.name.show().chars().count() as f32 * crate::menu::EM * size;
+                let long = wide * size;
                 super::shapes::strike(c, left - 6.0, y + 12.0 + size * 0.62, long + 12.0, alpha);
             }
             let tag = match def.kind {
