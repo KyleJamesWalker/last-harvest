@@ -7,12 +7,8 @@ cd "$(dirname "$0")/.."
 hours=${1:-6}
 mins=$((hours * 60))
 before=$(du -sk "$bin" | cut -f1)
-objs=0
-for deps in "$bin"/debug/deps "$bin"/*/debug/deps; do
-  [ -d "$deps" ] || continue
-  n=$(find "$deps" -maxdepth 1 -name '*.o' -mmin +"$mins" -print -delete | wc -l)
-  objs=$((objs + n))
-done
+# Newer cargos write to debug/build/<crate>/<hash>/out, which also holds build scripts' C objects: take only rustc's.
+objs=$(find "$bin/" \( -path '*/debug/deps/*.o' -o -path '*/debug/build/*/out/*.rcgu.o' \) -type f -mmin +"$mins" -print -delete | wc -l)
 caches=0
 for inc in "$bin"/debug/incremental "$bin"/*/debug/incremental; do
   [ -d "$inc" ] || continue
@@ -23,4 +19,4 @@ for inc in "$bin"/debug/incremental "$bin"/*/debug/incremental; do
   done
 done
 after=$(du -sk "$bin" | cut -f1)
-echo "removed $objs object files and $caches incremental caches older than ${hours}h: $(( (before - after) / 1024 )) MB freed, $bin is $((after / 1024)) MB"
+echo "removed $((objs)) object files and $caches incremental caches older than ${hours}h: $(( (before - after) / 1024 )) MB freed, $bin is $((after / 1024)) MB"
