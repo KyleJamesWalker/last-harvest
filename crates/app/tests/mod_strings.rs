@@ -38,7 +38,12 @@ fn a_mod_changes_a_line_and_adds_a_language_beside_its_own_difficulty_and_card()
         format!("{:?}", game.draw().bottom.shapes)
     };
     assert!(menu("").contains("Start the night"));
-    assert!(menu("language=es").contains("Jugar"));
+    let spanish = menu("language=es");
+    assert!(
+        spanish.contains("Start the night"),
+        "the old line's Spanish goes"
+    );
+    assert!(spanish.contains("Ajustes"), "the rest stays");
     let french = menu("language=fr");
     assert!(french.contains("Jouer"));
     assert!(french.contains("Settings"), "what it lacks is in English");

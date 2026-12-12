@@ -118,6 +118,14 @@ pub(crate) fn parse(text: &str, under: Option<&Strings>) -> Result<Strings, Stri
         }
         out.lines[at].insert(key, value.to_string());
     }
+    // A changed English line takes the translations of the old one with it, as a changed name does.
+    for key in own.keys().filter(|(at, _)| *at == 0).map(|(_, key)| key) {
+        if under.is_some_and(|u| u.lines[0].get(key) != out.lines[0].get(key)) {
+            for at in (1..out.lines.len()).filter(|&at| !own.contains_key(&(at, key.clone()))) {
+                out.lines[at].remove(key);
+            }
+        }
+    }
     for ((at, key), n) in own {
         let want = out.lines[0].get(&key).map(|t| blanks(t));
         let got = blanks(&out.lines[at][&key]);
@@ -485,6 +493,25 @@ mod tests {
         assert_eq!(all.get(es, "menu.quit"), Some("Salir"));
         assert_eq!(all.get(es, "menu.none"), None);
         assert_eq!(check(text), Ok(()));
+    }
+
+    #[test]
+    fn a_packs_english_shows_in_a_language_it_says_nothing_in() {
+        let read = |lines: &str| {
+            let all = parse(&format!("[menu]\n{lines}"), Some(built_in())).unwrap();
+            let es = all.language("es").unwrap();
+            all.get(es, "menu.play").unwrap().to_string()
+        };
+        assert_eq!(read("play.en Go"), "Go");
+        assert_eq!(read("play.en Play"), "Jugar", "the game's own English");
+        assert_eq!(read("play.en Go\nplay.es Ya"), "Ya");
+        assert_eq!(read("play.es Ya\nplay.en Go"), "Ya", "in either order");
+        let marks = "[stats]\nof.en {0} {1} {2}";
+        assert_eq!(
+            check(marks),
+            Ok(()),
+            "the old Spanish, with other marks, is gone"
+        );
     }
 
     #[test]
