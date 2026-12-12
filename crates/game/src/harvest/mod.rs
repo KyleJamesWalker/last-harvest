@@ -5802,6 +5802,13 @@ mod tests {
             check_table("farm.txt", &farm).is_ok() && check_own_table("farm.txt", &farm).is_err(),
             "only a mod's windmill can be its prop"
         );
+        let farm = built_in_table("farm.txt")
+            .unwrap()
+            .replace("truck TRUCK 3", "truck PROP_MINE 3");
+        assert!(
+            check_table("farm.txt", &farm).is_ok() && check_own_table("farm.txt", &farm).is_err(),
+            "only a mod's truck can be its prop"
+        );
         let powerups = built_in_table("powerups.txt").unwrap().replacen(
             "unlock    start",
             "unlock    start\nicon      PROP_MINE",
