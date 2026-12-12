@@ -28,7 +28,8 @@ pub(crate) enum Page {
     Replays,
     /// Play's page: the player cards, map and difficulty, then Start.
     Setup,
-    /// The first launch's question: share play stats and crash reports or not.
+    /// The first launch's question, share play stats and crash reports or not; or, where they are on by default, the
+    /// notice that says so.
     Share,
     /// The daily night: its lock or its start, today's best and the day's board.
     Daily,
@@ -172,12 +173,18 @@ const HOW_TO_H: f32 = 94.0;
 pub(crate) const HOW_TO_SIZE: f32 = 30.0;
 pub(crate) const HOW_TO_ROOM: f32 = SCREEN_W - 80.0 - HOW_TO_ICON - 24.0;
 
-/// The first launch's Share and Don't share buttons.
+/// The first launch's Share and Don't share buttons, or the notice's OK and Turn off.
 const SHARE_YES: [f32; 4] = [112.0, 560.0, 360.0, 90.0];
 const SHARE_NO: [f32; 4] = [552.0, 560.0, 360.0, 90.0];
 const SHARE_TEXT: &str = "Last Harvest can send play stats to help balance and fix the game: that it was installed, \
 how long you play, how each run ends and the build you took, and a report when it crashes. Nothing names you or \
 this device. You can change this in Settings at any time.";
+const NOTICE_TEXT: &str = "Last Harvest sends anonymous play stats to help balance and fix the game: that it was \
+installed, how long you play, how each run ends and the build you took, where you got the game, and a report when it \
+crashes. Nothing names you or this device, and nothing is sold. Turn off stops them now, or later in Settings under \
+Share play stats.";
+/// Where the privacy policy lives, shown under the notice.
+pub const PRIVACY_URL: &str = "github.com/KyleJamesWalker/last-harvest/blob/main/PRIVACY.md";
 
 /// Seconds a first press on reset waits for the second.
 pub(crate) const RESET_CONFIRM: f32 = 3.0;
@@ -419,11 +426,29 @@ impl Game {
     }
 
     /// A or Share shares play stats, B or Don't share doesn't; either way the title opens, and Settings can change it.
+    ///
+    /// Where stats are on by default it is a notice with OK and Turn off. OK has the focus, so A pressed straight
+    /// through keeps them on; Left and Right move the focus, and A or a tap picks a button. B does nothing, so turning
+    /// them off is always a choice made on purpose; Turn off sets what Settings' Share play stats does.
     fn share_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
-        let yes =
-            input.pressed.contains(Buttons::A) || tapped.is_some_and(|p| inside(p, SHARE_YES));
-        let no = input.pressed.contains(Buttons::B) || tapped.is_some_and(|p| inside(p, SHARE_NO));
+        let (yes, no) = if self.metrics_on_by_default {
+            if input.pressed.any(Buttons::LEFT | Buttons::RIGHT) {
+                self.notice_off = input.pressed.contains(Buttons::RIGHT);
+                self.sounds.push(Sfx::Tick(4));
+            }
+            let a = input.pressed.contains(Buttons::A);
+            (
+                (a && !self.notice_off) || tapped.is_some_and(|p| inside(p, SHARE_YES)),
+                (a && self.notice_off) || tapped.is_some_and(|p| inside(p, SHARE_NO)),
+            )
+        } else {
+            (
+                input.pressed.contains(Buttons::A) || tapped.is_some_and(|p| inside(p, SHARE_YES)),
+                input.pressed.contains(Buttons::B) || tapped.is_some_and(|p| inside(p, SHARE_NO)),
+            )
+        };
         if yes || no {
+            self.notice_off = false;
             self.save.metrics = if yes { Consent::Yes } else { Consent::No };
             self.page = Page::Main;
             self.sounds.push(Sfx::Tick(if yes { 9 } else { 0 }));
@@ -884,7 +909,7 @@ impl Game {
             Page::Relay => self.draw_relay(c),
             Page::Replays => self.draw_replays(c),
             Page::Setup => self.draw_setup(c),
-            Page::Share => draw_share(c),
+            Page::Share => draw_share(c, self.metrics_on_by_default.then_some(self.notice_off)),
             Page::Daily => self.draw_daily(c),
         }
     }
@@ -2161,31 +2186,47 @@ impl Game {
     }
 }
 
-fn draw_share(c: &mut Canvas) {
+/// The first launch's question, or with `notice` the notice, whose focus is on Turn off when it holds true.
+fn draw_share(c: &mut Canvas, notice: Option<bool>) {
     c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
-    c.label(
-        "Share play stats?",
-        SCREEN_W / 2.0,
-        40.0,
-        52.0,
-        WHITE,
-        Align::Center,
-    );
+    let (title, text) = if notice.is_some() {
+        ("Play stats are on", NOTICE_TEXT)
+    } else {
+        ("Share play stats?", SHARE_TEXT)
+    };
+    c.label(title, SCREEN_W / 2.0, 40.0, 52.0, WHITE, Align::Center);
     wrap_label(
         c,
-        SHARE_TEXT,
+        text,
         SCREEN_W / 2.0,
-        150.0,
+        130.0,
         34.0,
         SCREEN_W - 120.0,
         8,
         WHITE,
         Align::Center,
     );
-    for (rect, text, color) in [
-        (SHARE_YES, "{A} Share", HOT),
-        (SHARE_NO, "{B} Don't share", WHITE),
-    ] {
+    if notice.is_some() {
+        c.label(
+            format!("Privacy policy: {PRIVACY_URL}"),
+            SCREEN_W / 2.0,
+            500.0,
+            22.0,
+            WHITE,
+            Align::Center,
+        );
+    }
+    let buttons = match notice {
+        None => [
+            (SHARE_YES, "{A} Share", HOT),
+            (SHARE_NO, "{B} Don't share", WHITE),
+        ],
+        Some(off) => [
+            (SHARE_YES, "OK", if off { WHITE } else { HOT }),
+            (SHARE_NO, "Turn off", if off { HOT } else { WHITE }),
+        ],
+    };
+    for (rect, text, color) in buttons {
         let [x, y, w, h] = rect;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.1]);
         c.hint(

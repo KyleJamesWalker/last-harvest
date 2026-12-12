@@ -41,6 +41,11 @@ pub trait Metrics {
     fn collects(&self) -> bool {
         false
     }
+    /// Whether stats are on until the player turns them off, so the first launch shows a notice saying so, rather than
+    /// off until the player says yes to a question. The free builds' sink says yes; a store's keeps the question.
+    fn on_by_default(&self) -> bool {
+        false
+    }
     /// Starts delivering a batch of events.
     fn send(&mut self, _batch: u64, _events: &[Event]) {}
     /// Starts delivering a crash report: the panic, a backtrace, the release and the platform, as text.

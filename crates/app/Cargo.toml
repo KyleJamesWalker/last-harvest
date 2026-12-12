@@ -80,9 +80,15 @@ sdl2 = { version = "0.39", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 last-harvest-relay = { path = "../relay" }
+# Play stats to the metrics Worker (sink.rs), over the rustls and ring the online play already builds.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cpal = { version = "0.18", features = ["wasm-bindgen"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["AddEventListenerOptions", "console", "CssStyleDeclaration", "Document", "Element", "Event", "EventTarget", "Gamepad", "GamepadButton", "HtmlCanvasElement", "HtmlElement", "History", "KeyboardEvent", "Location", "MediaQueryList", "MouseEvent", "NodeList", "Navigator", "Performance", "PointerEvent", "Storage", "WebGl2RenderingContext", "WheelEvent", "Window"] }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["AddEventListenerOptions", "console", "CssStyleDeclaration", "Document", "Element", "Event", "EventTarget", "Gamepad", "GamepadButton", "Headers", "HtmlCanvasElement", "HtmlElement", "History", "KeyboardEvent", "Location", "MediaQueryList", "MouseEvent", "NodeList", "Navigator", "Performance", "PointerEvent", "RequestInit", "Response", "Storage", "WebGl2RenderingContext", "WheelEvent", "Window"] }
+
+[dev-dependencies]
+serde_json = "1"

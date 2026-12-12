@@ -298,6 +298,10 @@ pub struct Game {
     asks: Vec<Ask>,
     /// The platform has somewhere to send play stats, so the game asks the player whether to share them.
     metrics_offered: bool,
+    /// Play stats are on until the player turns them off: the first launch shows a notice rather than a question.
+    metrics_on_by_default: bool,
+    /// The focus on the play stats notice is on Turn off rather than OK.
+    notice_off: bool,
     /// The platform's overlay covers the game.
     overlay: bool,
     /// The UTC day by the platform's clock; none until a shell sets it.
@@ -393,6 +397,8 @@ impl Game {
             seat_looks: [None; SEATS],
             asks: Vec::new(),
             metrics_offered: false,
+            metrics_on_by_default: false,
+            notice_off: false,
             overlay: false,
             overlay_paused: false,
             today: None,
@@ -403,6 +409,12 @@ impl Game {
     /// The platform has a sink for play stats: the title asks once whether to share them, and Settings offers it.
     pub fn set_metrics_offered(&mut self, on: bool) {
         self.metrics_offered = on;
+    }
+
+    /// Play stats are on until the player turns them off, as in the free builds: the first launch shows a notice that
+    /// they are on and where Settings turns them off, and its OK starts them, in place of the question.
+    pub fn set_metrics_on_by_default(&mut self, on: bool) {
+        self.metrics_on_by_default = on;
     }
 
     /// The platform's overlay is open: while it is, a run in play gets Start, so it pauses and stays paused after.
@@ -4466,6 +4478,68 @@ mod tests {
         press(&mut yes, Buttons::DOWN);
         press(&mut yes, Buttons::A);
         assert_eq!((yes.page, yes.save().metrics), (Page::Main, Consent::Yes));
+    }
+
+    #[test]
+    fn where_play_stats_are_on_by_default_the_first_launch_says_so_and_only_settings_turns_them_off()
+     {
+        let mut game = Game::new(1);
+        game.load(Save::default());
+        game.set_metrics_offered(true);
+        game.set_metrics_on_by_default(true);
+        press(&mut game, Buttons::DOWN);
+        assert_eq!(game.page, Page::Share);
+        let shown = texts(&game.draw().bottom);
+        assert!(shown.contains(&"Play stats are on".to_string()));
+        assert!(shown.iter().any(|t| t.contains(menu::PRIVACY_URL)));
+        assert_eq!(
+            game.save().metrics,
+            Consent::Unasked,
+            "nothing goes until the notice is seen"
+        );
+        press(&mut game, Buttons::B);
+        assert_eq!(
+            (game.page, game.save().metrics),
+            (Page::Share, Consent::Unasked),
+            "B doesn't dismiss it"
+        );
+        press(&mut game, Buttons::A);
+        assert_eq!(
+            (game.page, game.save().metrics),
+            (Page::Main, Consent::Yes),
+            "A straight through keeps them on"
+        );
+        press(&mut game, Buttons::DOWN);
+        assert_eq!(game.page, Page::Main, "shown once");
+
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::Share)
+            .unwrap();
+        game.page = Page::Settings;
+        game.open_settings(false);
+        game.setting = at;
+        press(&mut game, Buttons::A);
+        assert_eq!(game.save().metrics, Consent::No, "Settings turns them off");
+
+        let mut off = Game::new(2);
+        off.load(Save::default());
+        off.set_metrics_offered(true);
+        off.set_metrics_on_by_default(true);
+        press(&mut off, Buttons::DOWN);
+        press(&mut off, Buttons::RIGHT);
+        assert_eq!(
+            (off.page, off.save().metrics),
+            (Page::Share, Consent::Unasked),
+            "moving the focus picks nothing"
+        );
+        press(&mut off, Buttons::A);
+        assert_eq!(
+            (off.page, off.save().metrics),
+            (Page::Main, Consent::No),
+            "Turn off, picked on purpose"
+        );
     }
 
     #[test]
