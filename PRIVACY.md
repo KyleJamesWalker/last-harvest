@@ -34,7 +34,7 @@ Store builds (Steam and others) ask before they send anything.
 
 ## Turn it off
 
-The first launch shows a notice that play stats are on, with **OK** and **Turn off**. Pick **Turn off**, or later go to **Settings** and turn off **Share play stats**. Turning it off stops sending at once and deletes any reports that haven't gone out yet. Turn it back on in the same place.
+The first launch shows a notice that play stats are on. Uncheck **Share play stats** there before you pick **OK**, or later go to **Settings** and turn off **Share play stats**. Turning it off stops sending at once and deletes any reports that haven't gone out yet. Turn it back on in the same place.
 
 ## Where it goes
 

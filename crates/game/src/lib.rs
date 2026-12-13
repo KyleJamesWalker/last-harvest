@@ -306,8 +306,8 @@ pub struct Game {
     metrics_offered: bool,
     /// Play stats are on until the player turns them off: the first launch shows a notice rather than a question.
     metrics_on_by_default: bool,
-    /// The focus on the play stats notice is on Turn off rather than OK.
-    notice_off: bool,
+    /// The play stats notice's checkbox and focus.
+    notice: menu::Notice,
     /// The platform's overlay covers the game.
     overlay: bool,
     /// The UTC day by the platform's clock; none until a shell sets it.
@@ -405,7 +405,7 @@ impl Game {
             asks: Vec::new(),
             metrics_offered: false,
             metrics_on_by_default: false,
-            notice_off: false,
+            notice: menu::Notice::default(),
             overlay: false,
             overlay_paused: false,
             today: None,
@@ -1602,6 +1602,71 @@ impl Game {
         }
     }
 
+    /// The title's night: a moon `mk` times its usual size at (`mx`, `my`), the dead walking along `ground`, and
+    /// fireflies. `dim` darkens the moon, so light letters stay readable over it.
+    pub(crate) fn draw_night(
+        &self,
+        c: &mut Canvas,
+        [mx, my]: [f32; 2],
+        mk: f32,
+        ground: f32,
+        dim: bool,
+    ) {
+        let t = self.clock;
+        let lit = |rgb: [f32; 3], a: f32| {
+            if dim {
+                [rgb[0] * 0.5, rgb[1] * 0.5, rgb[2] * 0.55, a]
+            } else {
+                [rgb[0], rgb[1], rgb[2], a]
+            }
+        };
+        c.circle(mx, my, 90.0 * mk, lit([0.8, 0.8, 0.7], 0.06));
+        c.circle(mx, my, 48.0 * mk, lit([0.85, 0.85, 0.75], 1.0));
+        c.circle(
+            mx - 18.0 * mk,
+            my - 12.0 * mk,
+            10.0 * mk,
+            lit([0.75, 0.75, 0.66], 1.0),
+        );
+        c.circle(
+            mx + 16.0 * mk,
+            my + 16.0 * mk,
+            7.0 * mk,
+            lit([0.75, 0.75, 0.66], 1.0),
+        );
+        c.rect(
+            0.0,
+            ground,
+            SCREEN_W,
+            SCREEN_H - ground,
+            [0.1, 0.08, 0.07, 1.0],
+        );
+        let walkers = self.title_walkers();
+        for (i, frames) in walkers.iter().enumerate() {
+            let span = SCREEN_W + 400.0;
+            let x = (i as f32 * span / walkers.len() as f32 + t * 22.0) % span - 200.0;
+            let a = frames[(t * 5.0 + i as f32) as usize % frames.len()];
+            // Side frames face left, as in the 3D view: flipped, they walk the way they move.
+            c.art(
+                a,
+                x,
+                ground - a.h() * 8.0 + 8.0,
+                8.0,
+                true,
+                [0.02, 0.02, 0.03, 1.0],
+            );
+        }
+        for i in 0..30 {
+            let seed = i as f32 * 7.31;
+            let x =
+                (fm::sin(seed) * 9000.0).fract().abs() * SCREEN_W + fm::sin(t * 0.3 + seed) * 30.0;
+            let y = (fm::cos(seed) * 7000.0).fract().abs() * 560.0
+                + fm::cos(t * 0.4 + seed * 2.0) * 20.0;
+            let glow = fm::powi(fm::sin(t * 1.7 + seed) * 0.5 + 0.5, 3);
+            c.circle(x, y, 3.0 + 3.0 * glow, [0.75, 1.0, 0.45, 0.2 + 0.7 * glow]);
+        }
+    }
+
     fn draw_title_top(&self, f: &mut Frame) {
         let t = self.clock;
         f.top.clear = [0.06, 0.07, 0.11, 1.0];
@@ -1622,56 +1687,7 @@ impl Game {
         } else {
             ([840.0, 120.0], 1.0, 240.0)
         };
-        // Behind the logo the moon is dimmed, so the light letters stay readable over it.
-        let lit = |c: [f32; 3], a: f32| {
-            if one {
-                [c[0] * 0.5, c[1] * 0.5, c[2] * 0.55, a]
-            } else {
-                [c[0], c[1], c[2], a]
-            }
-        };
-        f.top.circle(mx, my, 90.0 * mk, lit([0.8, 0.8, 0.7], 0.06));
-        f.top
-            .circle(mx, my, 48.0 * mk, lit([0.85, 0.85, 0.75], 1.0));
-        f.top.circle(
-            mx - 18.0 * mk,
-            my - 12.0 * mk,
-            10.0 * mk,
-            lit([0.75, 0.75, 0.66], 1.0),
-        );
-        f.top.circle(
-            mx + 16.0 * mk,
-            my + 16.0 * mk,
-            7.0 * mk,
-            lit([0.75, 0.75, 0.66], 1.0),
-        );
-        f.top
-            .rect(0.0, 600.0, SCREEN_W, 168.0, [0.1, 0.08, 0.07, 1.0]);
-        let walkers = self.title_walkers();
-        for (i, frames) in walkers.iter().enumerate() {
-            let span = SCREEN_W + 400.0;
-            let x = (i as f32 * span / walkers.len() as f32 + t * 22.0) % span - 200.0;
-            let a = frames[(t * 5.0 + i as f32) as usize % frames.len()];
-            // Side frames face left, as in the 3D view: flipped, they walk the way they move.
-            f.top.art(
-                a,
-                x,
-                600.0 - a.h() * 8.0 + 8.0,
-                8.0,
-                true,
-                [0.02, 0.02, 0.03, 1.0],
-            );
-        }
-        for i in 0..30 {
-            let seed = i as f32 * 7.31;
-            let x =
-                (fm::sin(seed) * 9000.0).fract().abs() * SCREEN_W + fm::sin(t * 0.3 + seed) * 30.0;
-            let y = (fm::cos(seed) * 7000.0).fract().abs() * 560.0
-                + fm::cos(t * 0.4 + seed * 2.0) * 20.0;
-            let glow = fm::powi(fm::sin(t * 1.7 + seed) * 0.5 + 0.5, 3);
-            f.top
-                .circle(x, y, 3.0 + 3.0 * glow, [0.75, 1.0, 0.45, 0.2 + 0.7 * glow]);
-        }
+        self.draw_night(&mut f.top, [mx, my], mk, 600.0, one);
         let flicker = 0.85 + 0.15 * (fm::sin(t * 13.0) * fm::sin(t * 7.3)).abs();
         let bob = if one { 0.0 } else { fm::sin(t * 1.2) * 4.0 };
         f.top.text_centered(
@@ -4544,17 +4560,44 @@ mod tests {
         off.set_metrics_offered(true);
         off.set_metrics_on_by_default(true);
         press(&mut off, Buttons::DOWN);
-        press(&mut off, Buttons::RIGHT);
+        press(&mut off, Buttons::UP);
+        press(&mut off, Buttons::A);
         assert_eq!(
             (off.page, off.save().metrics),
             (Page::Share, Consent::Unasked),
-            "moving the focus picks nothing"
+            "the checkbox alone settles nothing"
         );
+        assert!(texts(&off.draw().bottom).contains(&"Play stats are off".to_string()));
+        press(&mut off, Buttons::A);
+        assert!(texts(&off.draw().bottom).contains(&"Play stats are on".to_string()));
+        press(&mut off, Buttons::A);
+        press(&mut off, Buttons::DOWN);
         press(&mut off, Buttons::A);
         assert_eq!(
             (off.page, off.save().metrics),
             (Page::Main, Consent::No),
-            "Turn off, picked on purpose"
+            "unchecked, then OK"
+        );
+
+        let tap = |game: &mut Game, [x, y, w, h]: [f32; 4]| {
+            let input = Input {
+                touch: Some([x + w / 2.0, y + h / 2.0]),
+                touch_started: true,
+                ..Default::default()
+            };
+            game.update(&input, 0.016);
+        };
+        let mut tapped = Game::new(3);
+        tapped.load(Save::default());
+        tapped.set_metrics_offered(true);
+        tapped.set_metrics_on_by_default(true);
+        press(&mut tapped, Buttons::DOWN);
+        tap(&mut tapped, menu::NOTICE_BOX);
+        assert_eq!(tapped.save().metrics, Consent::Unasked);
+        tap(&mut tapped, menu::NOTICE_OK);
+        assert_eq!(
+            (tapped.page, tapped.save().metrics),
+            (Page::Main, Consent::No)
         );
     }
 

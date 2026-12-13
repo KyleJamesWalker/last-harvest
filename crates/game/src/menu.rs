@@ -177,9 +177,21 @@ const HOW_TO_H: f32 = 94.0;
 pub(crate) const HOW_TO_SIZE: f32 = 30.0;
 pub(crate) const HOW_TO_ROOM: f32 = SCREEN_W - 80.0 - HOW_TO_ICON - 24.0;
 
-/// The first launch's Share and Don't share buttons, or the notice's OK and Turn off.
-const SHARE_YES: [f32; 4] = [112.0, 560.0, 360.0, 90.0];
-const SHARE_NO: [f32; 4] = [552.0, 560.0, 360.0, 90.0];
+/// The play stats notice: unchecked, and the checkbox rather than OK in focus.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Notice {
+    off: bool,
+    on_box: bool,
+}
+
+/// The dark panel behind the first launch's words.
+const SHARE_PANEL: [f32; 4] = [72.0, 132.0, 880.0, 400.0];
+/// The notice's checkbox row and OK button.
+pub(crate) const NOTICE_BOX: [f32; 4] = [292.0, 452.0, 440.0, 64.0];
+pub(crate) const NOTICE_OK: [f32; 4] = [352.0, 636.0, 320.0, 92.0];
+/// The first launch's Share and Don't share buttons.
+const SHARE_YES: [f32; 4] = [112.0, 636.0, 360.0, 92.0];
+const SHARE_NO: [f32; 4] = [552.0, 636.0, 360.0, 92.0];
 /// Where the privacy policy lives, shown under the notice.
 pub const PRIVACY_URL: &str = "github.com/KyleJamesWalker/last-harvest/blob/main/PRIVACY.md";
 
@@ -424,32 +436,58 @@ impl Game {
 
     /// A or Share shares play stats, B or Don't share doesn't; either way the title opens, and Settings can change it.
     ///
-    /// Where stats are on by default it is a notice with OK and Turn off. OK has the focus, so A pressed straight
-    /// through keeps them on; Left and Right move the focus, and A or a tap picks a button. B does nothing, so turning
-    /// them off is always a choice made on purpose; Turn off sets what Settings' Share play stats does.
+    /// Where stats are on by default it is a notice instead.
     fn share_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
-        let (yes, no) = if self.metrics_on_by_default {
-            if input.pressed.any(Buttons::LEFT | Buttons::RIGHT) {
-                self.notice_off = input.pressed.contains(Buttons::RIGHT);
-                self.sounds.push(Sfx::Tick(4));
-            }
-            let a = input.pressed.contains(Buttons::A);
-            (
-                (a && !self.notice_off) || tapped.is_some_and(|p| inside(p, SHARE_YES)),
-                (a && self.notice_off) || tapped.is_some_and(|p| inside(p, SHARE_NO)),
-            )
-        } else {
-            (
-                input.pressed.contains(Buttons::A) || tapped.is_some_and(|p| inside(p, SHARE_YES)),
-                input.pressed.contains(Buttons::B) || tapped.is_some_and(|p| inside(p, SHARE_NO)),
-            )
-        };
-        if yes || no {
-            self.notice_off = false;
-            self.save.metrics = if yes { Consent::Yes } else { Consent::No };
-            self.page = Page::Main;
-            self.sounds.push(Sfx::Tick(if yes { 9 } else { 0 }));
+        if self.metrics_on_by_default {
+            return self.notice_page(input, tapped);
         }
+        let hit = |button, rect| {
+            input.pressed.contains(button) || tapped.is_some_and(|p| inside(p, rect))
+        };
+        if hit(Buttons::A, SHARE_YES) {
+            self.share(true);
+        } else if hit(Buttons::B, SHARE_NO) {
+            self.share(false);
+        }
+    }
+
+    /// The notice that stats are on: OK, in focus, keeps what the checkbox above it says, which starts checked. The
+    /// D-pad moves between them, A or a tap picks, and B does nothing, so turning stats off is a choice made on purpose.
+    fn notice_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
+        let was = self.notice;
+        if input.pressed.any(Buttons::UP | Buttons::LEFT) {
+            self.notice.on_box = true;
+        } else if input.pressed.any(Buttons::DOWN | Buttons::RIGHT) {
+            self.notice.on_box = false;
+        }
+        if let Some(p) = tapped.or(input.hover) {
+            if inside(p, NOTICE_BOX) {
+                self.notice.on_box = true;
+            } else if inside(p, NOTICE_OK) {
+                self.notice.on_box = false;
+            }
+        }
+        if self.notice != was {
+            self.sounds.push(Sfx::Tick(4));
+        }
+        let picked = input.pressed.contains(Buttons::A)
+            || tapped.is_some_and(|p| inside(p, NOTICE_BOX) || inside(p, NOTICE_OK));
+        if !picked {
+            return;
+        }
+        if self.notice.on_box {
+            self.notice.off = !self.notice.off;
+            self.sounds.push(Sfx::Tick(6));
+        } else {
+            self.share(!self.notice.off);
+            self.notice = Notice::default();
+        }
+    }
+
+    fn share(&mut self, on: bool) {
+        self.save.metrics = if on { Consent::Yes } else { Consent::No };
+        self.page = Page::Main;
+        self.sounds.push(Sfx::Tick(if on { 9 } else { 0 }));
     }
 
     /// Marks the how-to page seen; a first Start that opened it goes on into the run, or back to Play's page if B
@@ -911,9 +949,93 @@ impl Game {
             Page::Relay => self.draw_relay(c),
             Page::Replays => self.draw_replays(c),
             Page::Setup => self.draw_setup(c),
-            Page::Share => draw_share(c, self.metrics_on_by_default.then_some(self.notice_off)),
+            Page::Share => self.draw_share(c),
             Page::Daily => self.draw_daily(c),
         }
+    }
+
+    /// The first launch's question, or the notice where stats are on by default, over the title's night.
+    fn draw_share(&self, c: &mut Canvas) {
+        let mid = SCREEN_W / 2.0;
+        c.clear = [0.06, 0.07, 0.11, 1.0];
+        self.draw_night(c, [924.0, 84.0], 1.0, 620.0, false);
+        let [x, y, w, h] = SHARE_PANEL;
+        c.rect(x, y, w, h, [0.08, 0.08, 0.1, 0.8]);
+        let Notice { off, on_box } = self.notice;
+        let notice = self.metrics_on_by_default;
+        let (title, text, lines) = match (notice, off) {
+            (false, _) => ("share.title", "share.text", 9),
+            (true, false) => ("share.notice_title", "share.notice_text", 6),
+            (true, true) => ("share.notice_off_title", "share.notice_text", 6),
+        };
+        c.label(tr(title), mid, 48.0, 52.0, WHITE, Align::Center);
+        wrap_label(
+            c,
+            tr(text),
+            mid,
+            y + 20.0,
+            32.0,
+            w - 60.0,
+            lines,
+            WHITE,
+            Align::Center,
+        );
+        let button = |c: &mut Canvas, [x, y, w, h]: [f32; 4], text, on| {
+            let back = if on {
+                [0.36, 0.31, 0.14, 1.0]
+            } else {
+                [0.2, 0.2, 0.23, 1.0]
+            };
+            c.rect(x, y, w, h, back);
+            c.hint(
+                text,
+                x + w / 2.0,
+                y + h / 2.0 - 21.0,
+                42.0,
+                if on { HOT } else { WHITE },
+                Align::Center,
+            );
+        };
+        if !notice {
+            button(c, SHARE_YES, tr("share.yes"), true);
+            button(c, SHARE_NO, tr("share.no"), false);
+            return;
+        }
+        fit_label(
+            c,
+            &trf("share.policy", &[&PRIVACY_URL]),
+            mid,
+            414.0,
+            22.0,
+            w - 40.0,
+            DIM,
+            Align::Center,
+        );
+        let [x, y, w, h] = NOTICE_BOX;
+        if on_box {
+            c.rect(x, y, w, h, [1.0, 0.85, 0.3, 0.2]);
+        }
+        let color = if on_box { HOT } else { WHITE };
+        let (left, top) = (x + 70.0, y + 14.0);
+        c.rect(left, top, 36.0, 36.0, color);
+        c.rect(left + 3.0, top + 3.0, 30.0, 30.0, [0.08, 0.08, 0.1, 1.0]);
+        if !off {
+            for (i, j) in [(1, 4), (2, 5), (3, 6), (4, 5), (5, 4), (6, 3), (7, 2)] {
+                let (i, j) = (i as f32 * 4.0, j as f32 * 4.0);
+                c.rect(left + i, top + j - 2.0, 4.0, 8.0, color);
+            }
+        }
+        fit_label(
+            c,
+            tr("settings.share"),
+            left + 54.0,
+            y + 16.0,
+            32.0,
+            w - 134.0,
+            color,
+            Align::Left,
+        );
+        button(c, NOTICE_OK, tr("share.ok"), !on_box);
     }
 
     fn draw_main(&self, c: &mut Canvas) {
@@ -2220,64 +2342,6 @@ impl Game {
                 Align::Left,
             );
         }
-    }
-}
-
-/// The first launch's question, or with `notice` the notice, whose focus is on Turn off when it holds true.
-fn draw_share(c: &mut Canvas, notice: Option<bool>) {
-    c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
-    let (title, text) = if notice.is_some() {
-        (tr("share.notice_title"), tr("share.notice_text"))
-    } else {
-        (tr("share.title"), tr("share.text"))
-    };
-    c.label(title, SCREEN_W / 2.0, 40.0, 52.0, WHITE, Align::Center);
-    wrap_label(
-        c,
-        text,
-        SCREEN_W / 2.0,
-        130.0,
-        34.0,
-        SCREEN_W - 120.0,
-        8,
-        WHITE,
-        Align::Center,
-    );
-    if notice.is_some() {
-        c.label(
-            trf("share.policy", &[&PRIVACY_URL]),
-            SCREEN_W / 2.0,
-            500.0,
-            22.0,
-            WHITE,
-            Align::Center,
-        );
-    }
-    let buttons = match notice {
-        None => [
-            (SHARE_YES, tr("share.yes"), HOT),
-            (SHARE_NO, tr("share.no"), WHITE),
-        ],
-        Some(off) => [
-            (SHARE_YES, tr("share.ok"), if off { WHITE } else { HOT }),
-            (
-                SHARE_NO,
-                tr("share.turn_off"),
-                if off { HOT } else { WHITE },
-            ),
-        ],
-    };
-    for (rect, text, color) in buttons {
-        let [x, y, w, h] = rect;
-        c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.1]);
-        c.hint(
-            text,
-            x + w / 2.0,
-            y + h / 2.0 - 21.0,
-            42.0,
-            color,
-            Align::Center,
-        );
     }
 }
 
