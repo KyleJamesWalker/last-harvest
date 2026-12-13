@@ -10,7 +10,7 @@ Last Harvest is a zombie survivors-like for the ANBERNIC RG DS Plus, a dual-scre
 
 ## Play stats
 
-The free builds send anonymous play stats, on by default: play time (rounded to the minute), launch count, where the copy came from, how nights end, and crash reports. No account, lasting ID or IP address. The first launch says so and offers **Turn off**; **Settings** turns them off at any time. The [privacy policy](PRIVACY.md) lists every field.
+The free builds send anonymous play stats, on by default: play time (rounded to the minute), launch count, where the copy came from, how nights end, and crash reports. No account, lasting ID or IP address. The first launch says so, with a checkbox to turn them off; **Settings** turns them off at any time. The [privacy policy](PRIVACY.md) lists every field.
 
 ## Develop
 
