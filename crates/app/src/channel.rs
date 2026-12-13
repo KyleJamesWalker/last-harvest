@@ -2,13 +2,9 @@
 //! stats can be split by where players got the game: `site-web`, `itch-web`, `itch-windows`, `github-linux`,
 //! `github-android`, `steam-linux`.
 //!
-//! The channel is baked in at build time from `LAST_HARVEST_CHANNEL` (`dev` without it), and two things can change it
-//! at run time:
-//!
-//! - In a browser, a page served from itch.io's game hosts is `itch`, whatever the build says, since the one web zip
-//!   goes both on the GitHub release and on itch.io.
-//! - Elsewhere, a `channel.txt` in the game's folder (`home()`) names it, so the same download can be stamped for
-//!   itch.io without a second build (`scripts/channel.sh`).
+//! The channel is baked in at build time from `LAST_HARVEST_CHANNEL` (`dev` without it). Only a browser changes it at
+//! run time: a page served from itch.io's game hosts is `itch`, whatever the build says, since the one web zip goes both
+//! on the GitHub release and on itch.io.
 //!
 //! A channel is at most `MAX` characters of `a-z`, `0-9` and `-`; anything else falls back to the baked one.
 
@@ -20,9 +16,6 @@ pub const BUILT: &str = match option_env!("LAST_HARVEST_CHANNEL") {
     Some(c) => c,
     None => "dev",
 };
-
-/// The file in the game's folder that overrides the baked channel.
-pub const FILE: &str = "channel.txt";
 
 /// `raw` trimmed and lowercased, if it is a usable channel name.
 pub fn clean(raw: &str) -> Option<String> {
@@ -41,19 +34,18 @@ pub fn built() -> String {
 
 /// The channel this copy reports.
 pub fn channel() -> String {
-    runtime().unwrap_or_else(built)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn runtime() -> Option<String> {
-    let text = std::fs::read_to_string(crate::home()?.join(FILE)).ok()?;
-    clean(text.lines().next()?)
+    #[cfg(target_arch = "wasm32")]
+    if on_itch() {
+        return "itch".into();
+    }
+    built()
 }
 
 #[cfg(target_arch = "wasm32")]
-fn runtime() -> Option<String> {
-    let host = web_sys::window()?.location().hostname().ok()?;
-    itch_host(&host).then(|| "itch".into())
+fn on_itch() -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().hostname().ok())
+        .is_some_and(|host| itch_host(&host))
 }
 
 /// Whether `host` is one itch.io serves HTML5 games from.
