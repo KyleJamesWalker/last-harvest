@@ -1133,7 +1133,10 @@ impl Map {
     }
 
     fn gas_station(&mut self, rng: &mut Rng, road: usize) {
-        let s = &farm::farm().station;
+        self.gas_station_of(rng, road, &farm::farm().station);
+    }
+
+    fn gas_station_of(&mut self, rng: &mut Rng, road: usize, s: &farm::Station) {
         let station = one_of(rng, s.station);
         let (tw, th) = (tiles(station[0].w()), tiles(station[0].h()));
         let left = rng.below(2) == 0 && road > tw + 3;
@@ -1625,6 +1628,28 @@ mod tests {
             "rows between its ends"
         );
         assert!(map.props.is_empty(), "no fence, and no scarecrow in a crop");
+    }
+
+    #[test]
+    fn the_gas_station_parks_and_plays_as_its_rule_says() {
+        let rule = farm::parse(&format!(
+            "{}\n[gas_station]\ntruck TRUCK 12\ndriver TRUCK_DRIVER 5\nparked 0",
+            crate::harvest::built_in_table("farm.txt").unwrap()
+        ))
+        .unwrap()
+        .station;
+        let (mut stood, mut seed) = (false, 0);
+        while !stood && seed < 20 {
+            let mut map = Map::blank(40, 30);
+            map.gas_station_of(&mut Rng::new(seed), 10, &rule);
+            let fps = |a: Art| map.props.iter().find(|p| p.frames[0] == a).map(|p| p.fps);
+            if let Some(truck) = fps(rule.truck[0]) {
+                assert_eq!((truck, fps(rule.driver[0])), (12.0, Some(5.0)));
+                stood = true;
+            }
+            seed += 1;
+        }
+        assert!(stood, "a truck parked with no room to move");
     }
 
     #[test]
