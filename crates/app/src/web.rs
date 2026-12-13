@@ -63,6 +63,8 @@ struct Touch {
 struct Web {
     game: Game,
     platform: crate::platform::Hooks,
+    /// The page was hidden or closed and has drawn no frame since, so its exit is already sent.
+    left: bool,
     tracker: InputTracker,
     ticker: clock::Ticker,
     gl: glow::Context,
@@ -590,10 +592,12 @@ impl Web {
             self.game.update_all(&inputs, clock::STEP);
         }
         self.online.send(&mut self.game);
+        self.left = false;
+        // The first frame after the page was hidden spans all the time away, which isn't play.
         crate::platform::serve(
             &mut self.game,
             &mut self.platform,
-            (frame_ms / 1000.0) as f32,
+            (frame_ms / 1000.0).min(1.0) as f32,
         );
         let done = self.game.take_replays();
         if !done.is_empty() {
@@ -648,8 +652,18 @@ impl Web {
         self.renderer.draw(&self.gl, &frame.bottom, [0, 0, w, h]);
     }
 
+    /// Sends the exit once each time the page goes away; closing it fires both `visibilitychange` and `pagehide`.
+    fn leave(&mut self) {
+        if !std::mem::replace(&mut self.left, true) {
+            self.platform.leaving();
+        }
+    }
+
     /// A hidden page draws no frames, so the music and ambience fade out until it shows again.
     fn hidden(&mut self) {
+        if self.document.hidden() {
+            self.leave();
+        }
         if let Some(audio) = &self.audio
             && self.document.hidden()
         {
@@ -787,6 +801,7 @@ fn start(
     let web = Rc::new(RefCell::new(Web {
         game,
         platform: crate::platform::Hooks::new(crate::platform::backend(), None),
+        left: false,
         tracker: InputTracker::default(),
         ticker: clock::Ticker::default(),
         gl,
@@ -879,6 +894,7 @@ fn start(
     listen(&window, "pagehide", &web, |w, _: &Event| {
         let raws = w.game.end_replays();
         w.keep_replays(raws);
+        w.leave();
     });
 
     let tick: Rc<RefCell<Option<Frame>>> = Rc::new(RefCell::new(None));
