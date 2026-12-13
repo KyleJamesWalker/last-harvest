@@ -117,6 +117,7 @@ impl App {
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
+        last_harvest::use_device_language();
         let mut game = Game::new(seed);
         let (mut saver, save) = persist::Saver::load();
         let mut platform = last_harvest::platform::Hooks::new(platform, last_harvest::home());

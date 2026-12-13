@@ -47,9 +47,15 @@ impl Atlas {
             .map_or(GLYPH_PX * 0.8, |m| m.ascent);
         let mut glyphs = HashMap::new();
         let (mut x, mut y, mut row_h) = (PAD, PAD, 0);
-        for ch in (32u8..127).map(char::from) {
+        // A font without the accented letters, or without the room for them, still loads.
+        let extra = ('\u{a1}'..='\u{17f}').filter(|&ch| font.lookup_glyph_index(ch) != 0);
+        for ch in (' '..='~').chain(extra) {
+            let needed = ch.is_ascii();
             let m = font.metrics(ch, GLYPH_PX);
             if m.width as u32 + 2 * PAD > SIZE || m.height as u32 + 2 * PAD > SIZE {
+                if !needed {
+                    continue;
+                }
                 return Err(format!(
                     "its {ch:?} is too big for the {SIZE}px text texture"
                 ));
@@ -60,6 +66,9 @@ impl Atlas {
                 (x, y, row_h) = (PAD, y + row_h + PAD, 0);
             }
             if x + gw + PAD > SIZE || y + gh + PAD > SIZE {
+                if !needed {
+                    break;
+                }
                 return Err(format!("its glyphs don't fit the {SIZE}px text texture"));
             }
             for row in 0..gh {
@@ -135,6 +144,25 @@ mod tests {
     #[test]
     fn a_font_that_wont_read_is_an_error() {
         assert!(Atlas::from_font(b"not a font").is_err());
+    }
+
+    #[test]
+    fn the_games_font_has_every_letter_its_words_use() {
+        let atlas = Atlas::build().unwrap();
+        for file in last_harvest_game::TABLES {
+            let text = last_harvest_game::built_in_table(file).unwrap();
+            for line in text.lines().map(|l| l.split('#').next().unwrap_or("")) {
+                let missing: String = line
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && !atlas.glyphs.contains_key(c))
+                    .collect();
+                assert!(missing.is_empty(), "{file}: no {missing:?} for {line:?}");
+            }
+        }
+        for c in "áéíóúüñÁÉÍÓÚÜÑ¿¡ºª«»çãõàèêëïôßæøåłşğőů".chars()
+        {
+            assert!(atlas.glyphs.contains_key(&c), "{c}");
+        }
     }
 
     #[test]

@@ -437,6 +437,7 @@ pub fn section(name: &str) -> &'static str {
             Some("FARMS") => "Data/farms",
             Some("POWERUPS") => "Data/powerups",
             Some("ENEMIES") => "Data/enemies",
+            Some("STRINGS") => "Data/strings",
             _ => "Data",
         };
     }

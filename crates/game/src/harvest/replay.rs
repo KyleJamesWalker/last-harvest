@@ -8,6 +8,7 @@ use super::powerups::Progress;
 use super::sandbox::{Bot, Walk, build_text, parse_build};
 use super::weapons::Kit;
 use super::{Choice, Flow, Harvest, Phase};
+use crate::strings::{tr, trf};
 use crate::{Difficulty, Input, MAX_TOUCHES, Sfx};
 
 pub const FORMAT: u32 = 4;
@@ -1097,17 +1098,15 @@ impl Replay {
     /// Reads a replay's bytes, after any compression is undone.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         if bytes.get(..4) != Some(MAGIC.as_slice()) {
-            return Err("not a Last Harvest replay".into());
+            return Err(tr("replays.not_one").into());
         }
         let mut r = Reader { bytes, at: 4 };
         let format = r.u32()?;
         if format < OLDEST {
-            return Err(format!(
-                "replay format {format}, from an older build whose math differs; this build reads {FORMAT}"
-            ));
+            return Err(trf("replays.older", &[&format, &FORMAT]));
         }
         if format > FORMAT {
-            return Err(format!("replay format {format}; this build reads {FORMAT}"));
+            return Err(trf("replays.newer", &[&format, &FORMAT]));
         }
         let len = r.varint()? as usize;
         let head =

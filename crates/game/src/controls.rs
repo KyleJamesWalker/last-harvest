@@ -20,18 +20,18 @@ const KEYS: [&str; 10] = [
     "a", "b", "x", "y", "l1", "r1", "l2", "r2", "select", "start",
 ];
 
-/// Each game button's job, in the order the Controls page lists them.
+/// Each game button's job by its key in strings.txt, in the order the Controls page lists them.
 pub const ACTIONS: [(Buttons, &str); 10] = [
-    (Buttons::Y, "Turn left, favor"),
-    (Buttons::A, "Turn right, choose"),
-    (Buttons::B, "Turn around, back"),
-    (Buttons::X, "Pick, aim at barrels"),
-    (Buttons::L1, "Map, banish"),
-    (Buttons::L2, "Aim a grenade"),
-    (Buttons::R1, "Throw ahead, reroll"),
-    (Buttons::R2, "Screenshot"),
-    (Buttons::START, "Pause"),
-    (Buttons::SELECT, "Frame rate"),
+    (Buttons::Y, "action.turn_left"),
+    (Buttons::A, "action.turn_right"),
+    (Buttons::B, "action.turn_around"),
+    (Buttons::X, "action.pick"),
+    (Buttons::L1, "action.map"),
+    (Buttons::L2, "action.aim"),
+    (Buttons::R1, "action.throw"),
+    (Buttons::R2, "action.screenshot"),
+    (Buttons::START, "action.pause"),
+    (Buttons::SELECT, "action.rate"),
 ];
 
 fn index(b: Buttons) -> Option<usize> {

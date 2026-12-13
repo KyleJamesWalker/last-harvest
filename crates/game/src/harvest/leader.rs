@@ -2,6 +2,7 @@
 //! with it, and once it falls, pick where the next one rises.
 
 use crate::fmath as fm;
+use crate::strings::{tr, trf};
 use std::f32::consts::{PI, TAU};
 
 use super::map::TILE;
@@ -116,11 +117,8 @@ impl Harvest {
                 });
             }
         }
-        self.juice.banner(
-            format!("PLAYER {} LEADS THE DEAD", self.number(p)),
-            RED,
-            2.4,
-        );
+        self.juice
+            .banner(trf("leader.other", &[&self.number(p)]), RED, 2.4);
     }
 
     /// Each turned player steers their leader, or moves the cursor where the next one rises; ME by `input`.
@@ -391,7 +389,7 @@ impl Harvest {
         c.anchor([0.5, 0.0]);
         c.rect(0.0, 184.0, SCREEN_W, 96.0, [0.0, 0.0, 0.0, 0.5]);
         c.label(
-            "YOU LEAD THE DEAD",
+            tr("leader.you"),
             SCREEN_W / 2.0,
             190.0,
             36.0,
@@ -399,7 +397,7 @@ impl Harvest {
             Align::Center,
         );
         c.hint(
-            "Hunt the living.   {X}: call the dead near you",
+            tr("leader.hunt"),
             SCREEN_W / 2.0,
             234.0,
             26.0,
@@ -464,17 +462,14 @@ impl Harvest {
         c.anchor([0.5, 0.0]);
         c.rect(0.0, 20.0, SCREEN_W, 100.0, [0.0, 0.0, 0.0, 0.55]);
         c.label(
-            format!("YOUR LEADER FELL  -  RISE AGAIN  {}", clock(left.ceil())),
+            trf("leader.fell", &[&clock(left.ceil())]),
             SCREEN_W / 2.0,
             28.0,
             36.0,
             RED,
             Align::Center,
         );
-        let how = format!(
-            "Move the cross, {{A}}: rise there, {} m or more from the living",
-            t.leader_min_tiles
-        );
+        let how = trf("leader.rise", &[&t.leader_min_tiles]);
         c.hint(
             &how,
             SCREEN_W / 2.0,

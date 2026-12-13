@@ -21,6 +21,8 @@ pub struct Data {
     pub ground: Option<String>,
     /// `farm.txt`: how the random farm lays itself out.
     pub farm: Option<String>,
+    /// A pack's `strings.txt`, its lines laid over the game's own.
+    pub strings: Option<String>,
     /// A pack's own farms, which a player card picks.
     pub farms: Vec<FarmFile>,
     pub cards: Vec<Card>,
@@ -417,6 +419,11 @@ pub fn effects() -> &'static str {
 /// A pack's `tuning.txt`, if it has one; the game's own numbers are built in.
 pub fn tuning() -> Option<&'static str> {
     data().tuning.as_deref()
+}
+
+/// A pack's `strings.txt`, if it has one; the game's own words are built in.
+pub fn strings() -> Option<&'static str> {
+    data().strings.as_deref()
 }
 
 pub fn enemies() -> &'static str {

@@ -6,6 +6,7 @@
 use crate::art::{self, Art};
 use crate::fmath as fm;
 use crate::input::{Buttons, MAX_TOUCHES};
+use crate::strings::tr;
 use crate::{Align, Canvas, Color, SCREEN_H, SCREEN_W};
 
 /// x, y, width and height.
@@ -132,25 +133,25 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
         [
             (
                 Buttons::L2,
-                Face::Word("Setting"),
+                Face::Word("touch.setting"),
                 square(l, right[1] + 1.2 * cell, s),
             ),
             (
                 Buttons::R2,
-                Face::Word("Change"),
+                Face::Word("touch.change"),
                 square(r, right[1] + 1.2 * cell, s),
             ),
             (
                 Buttons::L1,
-                Face::Word("Height"),
+                Face::Word("touch.height"),
                 square(l, right[1] + 2.3 * cell, s),
             ),
             (
                 Buttons::X,
-                Face::Word("Reset"),
+                Face::Word("touch.reset"),
                 square(r, right[1] + 2.3 * cell, s),
             ),
-            (Buttons::B, Face::Word("Back"), corner),
+            (Buttons::B, Face::Word("touch.back"), corner),
         ]
     } else {
         [
@@ -381,7 +382,7 @@ impl Touchpad {
             match face {
                 Face::Icon(icon) => sprite(&mut c, icon, mid, w * 0.6, tint),
                 Face::Word(name) => c.label(
-                    name,
+                    tr(name),
                     mid[0],
                     mid[1] - word * 0.55,
                     word,
@@ -689,7 +690,14 @@ mod tests {
         {
             let l = layout(size, true, true, true);
             let keys: Vec<(Buttons, Face)> = l.keys().map(|k| (k.0, k.1)).collect();
-            let named = ["Setting", "Change", "Height", "Reset", "Back"].map(Face::Word);
+            let named = [
+                "touch.setting",
+                "touch.change",
+                "touch.height",
+                "touch.reset",
+                "touch.back",
+            ]
+            .map(Face::Word);
             assert_eq!(
                 keys,
                 [

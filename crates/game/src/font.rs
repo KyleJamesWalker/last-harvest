@@ -2,8 +2,36 @@
 
 pub const ADVANCE: f32 = 4.0;
 
+/// Whether the game's fonts are asked for `ch`: ASCII and the accented Latin letters.
+pub fn drawable(ch: char) -> bool {
+    matches!(ch, ' '..='~' | '\u{a1}'..='\u{17f}')
+}
+
+/// The dots of an accent, one octal digit, drawn two rows above its letter.
+pub fn mark(ch: char) -> u16 {
+    match ch {
+        'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'á' | 'é' | 'í' | 'ó' | 'ú' => 0o3,
+        'Ñ' | 'ñ' => 0o7,
+        'Ü' | 'ü' => 0o5,
+        _ => 0,
+    }
+}
+
+/// An accented letter's own, in capitals like the rest of the font.
+fn plain(ch: char) -> char {
+    match ch {
+        'Á' | 'á' => 'A',
+        'É' | 'é' => 'E',
+        'Í' | 'í' => 'I',
+        'Ó' | 'ó' => 'O',
+        'Ú' | 'ú' | 'Ü' | 'ü' => 'U',
+        'Ñ' | 'ñ' => 'N',
+        _ => ch.to_ascii_uppercase(),
+    }
+}
+
 pub fn glyph(ch: char) -> u16 {
-    match ch.to_ascii_uppercase() {
+    match plain(ch) {
         'A' => 0o25755,
         'B' => 0o65656,
         'C' => 0o34443,
@@ -42,6 +70,8 @@ pub fn glyph(ch: char) -> u16 {
         '9' => 0o75716,
         '!' => 0o22202,
         '?' => 0o61202,
+        '¡' => 0o20222,
+        '¿' => 0o20243,
         ':' => 0o02020,
         '-' => 0o00700,
         '+' => 0o02720,

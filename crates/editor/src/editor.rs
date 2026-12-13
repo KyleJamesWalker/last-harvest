@@ -218,6 +218,14 @@ enum Ask {
     Palette,
 }
 
+/// A card line's key in language `at` of the game's, such as `name` or `name.es`.
+fn line_key(line: Line, at: usize) -> String {
+    match last_harvest_game::languages().get(at) {
+        Some((code, _)) if at > 0 => format!("{}.{code}", line.key()),
+        _ => line.key().to_string(),
+    }
+}
+
 /// A line of a card's text typed on its stats page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Line {
@@ -242,7 +250,7 @@ impl Line {
     fn takes(self, c: char) -> bool {
         match self {
             Line::Name | Line::Value | Line::Added => !c.is_control() && c != '#',
-            Line::About => (' '..='~').contains(&c) && c != '#',
+            Line::About => last_harvest_game::drawable(c) && c != '#',
         }
     }
 
@@ -298,6 +306,8 @@ enum Action {
     Blood(i32),
     EditName,
     EditAbout,
+    /// Turns the name and about to the next language, to translate them.
+    CardLanguage,
     /// Turns a weapon, by its place in `weapons()`, on or off in a player card's start at a difficulty.
     StartWeapon(usize, usize),
     /// Gives a player card the game's own start at a difficulty.
@@ -683,6 +693,8 @@ pub struct Editor {
     coat: Option<usize>,
     /// The card's name or about as it's being typed.
     naming: Option<(Line, String)>,
+    /// The language a card's name and about show and change, by its place in the game's.
+    card_language: usize,
     /// The other cards' texts, read when the stats page opens, for the spawn mix.
     other_cards: Vec<(String, String)>,
     /// The open card's own death sound, by file name, when it has one.
@@ -791,6 +803,7 @@ impl Editor {
             coats_page: false,
             coat: None,
             naming: None,
+            card_language: 0,
             other_cards: Vec::new(),
             own_sound: None,
             mix: None,
@@ -3088,6 +3101,13 @@ impl Editor {
             Action::MapFarm(_) => {}
             Action::EditName => self.edit_line(Line::Name),
             Action::EditAbout => self.edit_line(Line::About),
+            Action::CardLanguage => {
+                if let Some((was, text)) = self.naming.take() {
+                    self.commit_line(was, text);
+                }
+                let all = last_harvest_game::languages().len();
+                self.card_language = (self.card_language + 1) % all;
+            }
             Action::AddFrame | Action::MoveFrame(_) if self.view.is_some() => {
                 self.say("Pick a frame first: frames are added and moved from a frame, not a view")
             }
@@ -3728,9 +3748,13 @@ impl Editor {
         let text = text.trim();
         match line {
             Line::Value | Line::Added => self.commit_data(line, text),
-            Line::Name if text.is_empty() => self.say("A card needs a name"),
-            Line::About if text.is_empty() => self.set_card(line.key(), None),
-            _ => self.set_card(line.key(), Some(text)),
+            Line::Name if text.is_empty() && self.card_language == 0 => {
+                self.say("A card needs a name")
+            }
+            _ => {
+                let key = line_key(line, self.card_language);
+                self.set_card(&key, Some(text).filter(|t| !t.is_empty()));
+            }
         }
     }
 
@@ -6053,7 +6077,7 @@ mod tests {
         .unwrap();
         let f = last_harvest_game::card_fields(&saved.text).unwrap();
         assert_eq!(
-            (f.id.as_str(), f.name.as_str(), f.about.as_str()),
+            (f.id.as_str(), f.name.base(), f.about.base()),
             ("ghoul", "Bog Ghoul", "Wet and slow, but it never gives up.")
         );
         assert_eq!(
@@ -7500,6 +7524,16 @@ mod tests {
             e.key(Key::Enter);
             assert_eq!(e.sprite.name, "DATA_TUNING_NIGHTMARE", "{:?}", e.status);
             e.key(Key::Save);
+            let copy = e.data.as_ref().unwrap().table.entries("nightmare");
+            assert!(
+                copy.iter().any(|x| x.key == "name") && !copy.iter().any(|x| x.key == "name.es"),
+                "the original's Spanish name goes, modding {modding}"
+            );
+            assert!(e.unsaved(), "the game's own file needs a Spanish name");
+            e.act(Action::DataAdd, false);
+            e.set_text("name.es Pesadilla");
+            e.key(Key::Enter);
+            e.key(Key::Save);
             assert!(!e.unsaved(), "{:?}", e.status);
             let saved = std::fs::read_to_string(dir.join("tuning.txt")).unwrap();
             let rules = last_harvest_game::tuning::parse(
@@ -7508,13 +7542,19 @@ mod tests {
             )
             .unwrap();
             let nightmare = rules.presets.last().unwrap();
+            let brutal = rules.presets.iter().find(|p| p.id == "brutal").unwrap();
             assert_eq!(
                 (
                     nightmare.id.as_str(),
-                    nightmare.name.as_str(),
+                    nightmare.name.base(),
                     nightmare.tuning.spawn_rate
                 ),
                 ("nightmare", "nightmare", 1.0),
+                "modding {modding}"
+            );
+            assert_eq!(
+                (nightmare.name.line("es"), nightmare.blurb.line("es")),
+                (Some("Pesadilla"), brutal.blurb.line("es")),
                 "modding {modding}"
             );
             assert!(e.names.iter().any(|(n, _)| n == "DATA_TUNING_NIGHTMARE"));
@@ -7606,6 +7646,84 @@ mod tests {
                 ],
                 "modding {modding}"
             );
+        }
+    }
+
+    #[test]
+    fn both_editors_change_the_games_words_and_refuse_a_line_with_the_wrong_marks() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding { "strings-mod" } else { "strings" });
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            assert_eq!(sprite::section("DATA_STRINGS_MENU"), "Data/strings");
+            let set = |e: &mut Editor, section: &str, key: &str, text: &str| {
+                e.switch_to(section.into());
+                let at = e.data.as_ref().and_then(|d| {
+                    let entries = d.table.entries(&d.section);
+                    entries.iter().position(|x| x.key == key)
+                });
+                e.act(Action::DataEdit(at.expect("the line")), false);
+                e.set_text(text);
+                e.key(Key::Enter);
+                e.draw(&mut Canvas::default());
+                buttons_fit(e);
+                e.act(Action::Save, false);
+            };
+            set(&mut e, "DATA_STRINGS_MENU", "play.es", "¡Juega ya!");
+            assert!(!e.unsaved(), "{:?}", e.status);
+            let saved = std::fs::read_to_string(dir.join("strings.txt")).unwrap();
+            assert!(saved.contains("play.es ¡Juega ya!"));
+            set(&mut e, "DATA_STRINGS_STATS", "of.es", "{0}");
+            assert!(e.unsaved(), "{{1}} is gone");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_cards_name_and_about_are_translated_on_its_stats_page() {
+        for (card, modding) in [("card wight", false), ("player card ana", true)] {
+            let dir = tmp().join(if modding { "words-mod" } else { "words" });
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            e.act(Action::Ask(Ask::New), false);
+            type_in(&mut e, card);
+            e.key(Key::Enter);
+            e.act(Action::Stats, false);
+            let name = e.card_line(Line::Name).unwrap();
+            e.act(Action::CardLanguage, false);
+            e.draw(&mut Canvas::default());
+            buttons_fit(&e);
+            assert_eq!(e.card_line(Line::Name).as_deref(), Some(""));
+            e.act(Action::EditName, false);
+            e.set_text("Araña");
+            e.act(Action::EditAbout, false);
+            e.set_text("Pequeña, pero ¡cuidado!");
+            e.act(Action::CardLanguage, false);
+            assert_eq!(e.card_line(Line::Name), Some(name), "the English stays");
+            let text = e.sprite.card.clone().unwrap();
+            let words = last_harvest_game::card_fields(&text)
+                .map(|f| (f.name, f.about))
+                .or_else(|_| last_harvest_game::player_fields(&text).map(|f| (f.name, f.about)))
+                .unwrap();
+            assert_eq!(
+                (words.0.line("es"), words.1.line("es")),
+                (Some("Araña"), Some("Pequeña, pero ¡cuidado!"))
+            );
+            e.act(Action::CardLanguage, false);
+            e.act(Action::EditName, false);
+            e.set_text("");
+            e.key(Key::Enter);
+            let text = e.sprite.card.clone().unwrap();
+            assert!(!text.contains("name.es"), "{text}");
+            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 

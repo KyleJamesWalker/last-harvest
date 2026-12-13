@@ -6,8 +6,8 @@ const DT: f32 = 1.0 / 60.0;
 const IDS: [u128; 2] = [11, 22];
 
 /// A host and a client game joined by a perfect wire.
-struct Pair {
-    games: [Game; 2],
+pub(crate) struct Pair {
+    pub(crate) games: [Game; 2],
     /// Drops everything a game sends on the unreliable channel, or on both when `all`.
     cut: [bool; 2],
     all: bool,
@@ -62,13 +62,13 @@ impl Pair {
         self.wire();
     }
 
-    fn idle(&mut self, secs: f32) {
+    pub(crate) fn idle(&mut self, secs: f32) {
         for _ in 0..(secs / DT) as u32 {
             self.step(Input::default(), Input::default());
         }
     }
 
-    fn press(&mut self, who: usize, b: Buttons) {
+    pub(crate) fn press(&mut self, who: usize, b: Buttons) {
         let p = Input {
             held: b,
             pressed: b,
@@ -82,7 +82,7 @@ impl Pair {
         self.idle(0.1);
     }
 
-    fn started() -> Self {
+    pub(crate) fn started() -> Self {
         let mut pair = Pair::new();
         pair.games[0].host_online(Some("ACDEF"));
         pair.wire();
