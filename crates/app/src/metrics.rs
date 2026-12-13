@@ -152,6 +152,8 @@ impl Telemetry {
                 for e in build_picks(run) {
                     self.push(Item::Event(with_run(e, &id)));
                 }
+                // Players often leave as a run ends, so it doesn't wait for a fuller batch.
+                self.since_flush = FLUSH_EVERY;
                 checkpoint = true;
             }
         }
@@ -971,6 +973,22 @@ mod tests {
         off.frame(Consent::No, &[], &mut unasked, 0.0);
         off.leaving(&mut unasked);
         assert!(unasked.0.is_empty(), "nothing goes without consent");
+    }
+
+    #[test]
+    fn a_run_that_ends_is_sent_at_once_won_or_lost() {
+        for won in [true, false] {
+            let mut backend = Silent::default();
+            let mut t = Telemetry::new(None);
+            t.frame(Consent::Yes, &[], &mut backend, 0.0);
+            assert!(backend.0.is_empty());
+            let run = last_harvest_game::Run {
+                won,
+                ..Default::default()
+            };
+            t.frame(Consent::Yes, &[Ask::RunEnded(run)], &mut backend, 0.016);
+            assert_eq!(backend.0[0].1[..3], ["install", "launch", "run_end"]);
+        }
     }
 
     #[test]
