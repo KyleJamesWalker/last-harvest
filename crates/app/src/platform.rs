@@ -74,6 +74,12 @@ impl Hooks {
         self.metrics
             .send_before_exit(self.backend.as_mut(), crate::metrics::EXIT_WAIT);
     }
+
+    /// Notes the exit and sends it without waiting, as a web page is hidden or closed.
+    #[cfg(target_arch = "wasm32")]
+    pub fn leaving(&mut self) {
+        self.metrics.leaving(self.backend.as_mut());
+    }
 }
 
 /// Hands this frame's asks to the backend and the outbox; every shell calls it once a frame, `dt` seconds long.

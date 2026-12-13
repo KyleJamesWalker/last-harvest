@@ -11,14 +11,14 @@
 //! | `install` | once, when the player first shares | the common ones |
 //! | `launch` | once a launch, as it starts sharing | `launches`, `lifetime_secs` |
 //! | `playtime` | each `PLAYTIME_CHUNK` seconds the game runs | `secs`, `lifetime_secs` |
-//! | `exit` | at a clean exit, such as Quit, or when a phone puts the game away | `secs` (this launch's play), `launches`, `lifetime_secs` |
+//! | `exit` | at a clean exit, such as Quit, or when a phone puts the game away or a web page is hidden or closed | `secs` (this launch's play), `launches`, `lifetime_secs` |
 //! | `run_end` | as a run ends | `difficulty`, `won`, `secs`, `kills`, `level`, `dps`, `broke`, `build` (`id:level` with spaces between) |
 //! | `build_pick` | as a run ends, one per powerup it ended with | `powerup`, `level`, `difficulty`, `won`, `secs` |
 //!
 //! `launches` counts this install's launches since it began sharing, and `lifetime_secs` its play since then. Play
 //! time is kept to the second on the device but always sent rounded to the nearest minute (`ROUND_SECS`), both
 //! `lifetime_secs` and an exit's `secs`, so no sent time is precise enough to tell one player from another. A phone
-//! that puts the game away more than once sends one `exit` each time, the latest with the most. Both counts live
+//! or page that puts the game away more than once sends one `exit` each time, the latest with the most. Both counts live
 //! only in the outbox, so they say how long one install has played without any id: turning sharing off deletes them,
 //! and they start again from zero. A browser keeps no outbox, so there they count one visit. At an exit the outbox
 //! gets up to `EXIT_WAIT` to send what it holds, so a player who never comes back still sends their `exit`. `won` and
@@ -152,6 +152,8 @@ impl Telemetry {
                 for e in build_picks(run) {
                     self.push(Item::Event(with_run(e, &id)));
                 }
+                // Players often leave as a run ends, so it doesn't wait for a fuller batch.
+                self.since_flush = FLUSH_EVERY;
                 checkpoint = true;
             }
         }
@@ -199,6 +201,34 @@ impl Telemetry {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         self.write();
+    }
+
+    /// Notes the exit and sends everything at once, for a web page that may never run again. What waits behind a batch
+    /// still in flight goes without waiting for its own answer, so it is lost if it doesn't arrive.
+    pub fn leaving(&mut self, backend: &mut dyn Metrics) {
+        if !self.launched || !backend.collects() {
+            return;
+        }
+        self.exiting();
+        self.deliver(backend, 0.0);
+        if let Some(f) = self.flight {
+            self.send(backend, f.id, f.items);
+            let behind: Vec<Event> = self
+                .items
+                .drain(f.items..)
+                .filter_map(|i| match i {
+                    Item::Event(e) => Some(e),
+                    Item::Crash(_) => None,
+                })
+                .collect();
+            for events in behind.chunks(BATCH) {
+                backend.send(self.next_id, events);
+                self.next_id += 1;
+            }
+        } else {
+            self.since_flush = FLUSH_EVERY;
+            self.deliver(backend, 0.0);
+        }
     }
 
     /// Takes the backend's answers, sends a batch again that went unanswered, and sends the next; true once an
@@ -896,6 +926,69 @@ mod tests {
         assert_eq!(names, ["install", "launch", "exit"]);
         assert!(t.items.is_empty());
         fs::remove_dir_all(t.store.as_ref().unwrap()).ok();
+    }
+
+    /// Takes batches and answers nothing, as a page that is closing never hears back.
+    #[derive(Default)]
+    struct Silent(Vec<(u64, Vec<String>)>);
+
+    impl Metrics for Silent {
+        fn collects(&self) -> bool {
+            true
+        }
+
+        fn send(&mut self, batch: u64, events: &[Event]) {
+            self.0
+                .push((batch, events.iter().map(|e| e.name.clone()).collect()));
+        }
+    }
+
+    #[test]
+    fn a_page_going_away_sends_its_exit_at_once_even_behind_a_batch_in_flight() {
+        let mut quick = Silent::default();
+        let mut t = Telemetry::new(None);
+        t.frame(Consent::Yes, &[], &mut quick, 0.0);
+        t.frame(Consent::Yes, &[], &mut quick, 20.0);
+        assert!(quick.0.is_empty(), "nothing was due yet");
+        t.leaving(&mut quick);
+        assert_eq!(quick.0.len(), 1);
+        assert_eq!(quick.0[0].1, ["install", "launch", "exit"]);
+
+        let mut backend = Silent::default();
+        let mut t = Telemetry::new(None);
+        t.frame(Consent::Yes, &[], &mut backend, FLUSH_EVERY);
+        let first = backend.0[0].0;
+        backend.0.clear();
+        t.leaving(&mut backend);
+        assert_eq!(backend.0[0].0, first, "offered again under its own id");
+        assert_eq!(backend.0[1].1, ["exit"]);
+        assert_ne!(backend.0[1].0, first);
+
+        let mut unasked = Silent::default();
+        let mut t = Telemetry::new(None);
+        t.frame(Consent::Unasked, &[], &mut unasked, FLUSH_EVERY);
+        t.leaving(&mut unasked);
+        let mut off = Telemetry::new(None);
+        off.frame(Consent::Yes, &[], &mut unasked, 0.0);
+        off.frame(Consent::No, &[], &mut unasked, 0.0);
+        off.leaving(&mut unasked);
+        assert!(unasked.0.is_empty(), "nothing goes without consent");
+    }
+
+    #[test]
+    fn a_run_that_ends_is_sent_at_once_won_or_lost() {
+        for won in [true, false] {
+            let mut backend = Silent::default();
+            let mut t = Telemetry::new(None);
+            t.frame(Consent::Yes, &[], &mut backend, 0.0);
+            assert!(backend.0.is_empty());
+            let run = last_harvest_game::Run {
+                won,
+                ..Default::default()
+            };
+            t.frame(Consent::Yes, &[Ask::RunEnded(run)], &mut backend, 0.016);
+            assert_eq!(backend.0[0].1[..3], ["install", "launch", "run_end"]);
+        }
     }
 
     #[test]

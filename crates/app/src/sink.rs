@@ -232,6 +232,8 @@ mod web {
             init.set_method("POST");
             init.set_headers(&headers);
             init.set_body(&JsValue::from_str(&json));
+            // Lets the request finish after the page closes; web-sys has no setter for it.
+            let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &JsValue::TRUE);
             let promise =
                 window.fetch_with_str_and_init(&format!("{}{path}", self.endpoint), &init);
             let outcomes = self.outcomes.clone();

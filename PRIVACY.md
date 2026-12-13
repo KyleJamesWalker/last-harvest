@@ -24,7 +24,7 @@ The reports themselves:
 | First use | once, the first time stats are on | nothing more |
 | Launch | each time the game starts | how many times this copy has launched, and its total play time |
 | Play time | every 5 minutes of play | the total play time so far |
-| Exit | when you quit from the menu, or a phone puts the game away | how long this launch was played, the launch count and the total play time |
+| Exit | when you quit from the menu, a phone puts the game away, or you leave or close the web page | how long this launch was played, the launch count and the total play time |
 | Night ended | each time a night ends | difficulty, whether you won, how long the night lasted, kills, level reached, damage per second, and the powerups you ended with; also a random ID for that night |
 | Crash | after the game crashes | the error message and where in the game's code it happened |
 
