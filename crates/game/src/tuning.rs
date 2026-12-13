@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::sync::OnceLock;
 
 use crate::difficulty::Tier;
+use crate::strings::{Words, language_line};
 
 macro_rules! tuning {
     ($($field:ident = $section:literal $key:literal,)*) => {
@@ -181,8 +182,8 @@ tuning! {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub id: String,
-    pub name: String,
-    pub blurb: String,
+    pub name: Words,
+    pub blurb: Words,
     pub kit: Tier,
     /// Multiplies the damage a zombie deals.
     pub damage: f32,
@@ -275,8 +276,8 @@ fn number(n: usize, section: &str, key: &str, value: &str) -> Result<f32, String
 struct Partial {
     id: String,
     line: usize,
-    name: Option<String>,
-    blurb: Option<String>,
+    name: Option<Words>,
+    blurb: Option<Words>,
     kit: Option<Tier>,
     numbers: [Option<f32>; 4],
     overrides: Vec<(usize, f32)>,
@@ -338,10 +339,22 @@ pub fn parse(text: &str, base: Option<&Rules>) -> Result<Rules, String> {
             .map_or((line, ""), |(k, v)| (k, v.trim()));
         if let Some(p) = preset {
             let part = &mut parts[p];
+            let (word, code) = language_line(key);
             match key {
-                "name" if !value.is_empty() => part.name = Some(value.to_string()),
-                "name" => return Err(format!("{n}: name needs some words")),
-                "blurb" => part.blurb = Some(value.to_string()),
+                _ if word == "name" && value.is_empty() => {
+                    return Err(format!("{n}: {key} needs some words"));
+                }
+                // A new name or blurb doesn't keep the translations of the one it replaces.
+                "name" => part.name = Some(value.into()),
+                "blurb" => part.blurb = Some(value.into()),
+                _ if word == "name" => {
+                    let name = part.name.get_or_insert_default();
+                    name.set(code, value.to_string());
+                }
+                _ if word == "blurb" => {
+                    let blurb = part.blurb.get_or_insert_default();
+                    blurb.set(code, value.to_string());
+                }
                 "kit" => {
                     part.kit = Some(
                         Tier::from_key(value)
@@ -400,9 +413,9 @@ pub fn parse(text: &str, base: Option<&Rules>) -> Result<Rules, String> {
             .or_else(|| Tier::from_key(&p.id))
             .unwrap_or(Tier::Normal);
         let name = match &p.name {
-            Some(name) => name.clone(),
-            None if i < known || Tier::from_key(&p.id).is_some() => p.id.clone(),
-            None => {
+            Some(name) if !name.base().is_empty() => name.clone(),
+            _ if i < known || Tier::from_key(&p.id).is_some() => p.id.as_str().into(),
+            _ => {
                 return Err(format!(
                     "{}: [{}] isn't a section, and a new difficulty needs a name line",
                     p.line, p.id
@@ -639,7 +652,7 @@ mod tests {
         assert_eq!(
             (
                 nightmare.id.as_str(),
-                nightmare.name.as_str(),
+                nightmare.name.base(),
                 nightmare.damage
             ),
             ("nightmare", "Nightmare", 0.55),

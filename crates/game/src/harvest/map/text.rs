@@ -433,7 +433,7 @@ impl MapSource {
         let name: String = self
             .name
             .chars()
-            .filter(|&c| c != '#' && (' '..='~').contains(&c))
+            .filter(|&c| c != '#' && crate::font::drawable(c))
             .take(NAME_MAX)
             .collect();
         let mut s = format!(
@@ -1106,7 +1106,7 @@ mod tests {
         let mut src = MapSource::parse(&farm("")).unwrap();
         for (name, reads) in [
             ("Pen #2", "Pen 2"),
-            ("Caf\u{e9} Farm", "Caf Farm"),
+            ("Caf\u{e9} \u{2014}Farm", "Caf\u{e9} Farm"),
             ("Old Mill", "Old Mill"),
         ] {
             src.name = name.into();
@@ -1170,9 +1170,9 @@ mod tests {
         assert!(err(&farm("").replace("spawn 4 11", "spawn 0 5")).contains("edge"));
         assert!(err(&farm("").replace("name Test", "wings 2")).starts_with("1: wings"));
         assert!(
-            err(&farm("").replace("name Test", "name Caf\u{e9}"))
-                .starts_with("1: name uses letters"),
-            "the font draws ASCII only"
+            err(&farm("").replace("name Test", "name Caf\u{2014}"))
+                .starts_with("1: name uses Latin letters"),
+            "the font draws Latin letters only"
         );
         assert!(
             err(&farm("").replace("name Test", &format!("name {}", "x".repeat(41))))

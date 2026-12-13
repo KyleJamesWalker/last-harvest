@@ -50,7 +50,7 @@ pub fn atlas() -> Vec<u8> {
     vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize]
 }
 
-/// A base pack's files: its manifest, a right-sized atlas and the game's own seven tables.
+/// A base pack's files: its manifest, a right-sized atlas and the game's own tables.
 pub fn base() -> Files {
     let mut files: Files = vec![
         (pack::MANIFEST.into(), pack::manifest().into_bytes()),

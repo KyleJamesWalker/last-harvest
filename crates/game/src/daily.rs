@@ -5,6 +5,7 @@ use crate::draw::{Align, Canvas};
 use crate::harvest::{self, Progress, Run};
 use crate::input::{Buttons, Input};
 use crate::menu::{Page, inside, wrap_label};
+use crate::strings::{tr, trf};
 use crate::{DIM, Difficulty, Game, HOT, SCREEN_W, Sfx, WHITE, fmath as fm, pad, replay};
 
 const BACK: [f32; 4] = [40.0, 626.0, 280.0, 96.0];
@@ -81,11 +82,11 @@ impl Score {
 
     pub fn text(self) -> String {
         let how = if self.won {
-            "Dawn".to_string()
+            tr("daily.dawn").to_string()
         } else {
             format!("{}:{:02}", self.secs / 60, self.secs % 60)
         };
-        format!("{how}, {} kills", self.kills)
+        trf("daily.kills", &[&how, &self.kills])
     }
 
     pub fn to_text(self) -> String {
@@ -215,16 +216,9 @@ impl Game {
     pub(crate) fn draw_daily(&self, c: &mut Canvas) {
         c.rect(0.0, 0.0, SCREEN_W, crate::SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
         let mid = SCREEN_W / 2.0;
-        c.label("Daily night", mid, 24.0, 52.0, WHITE, Align::Center);
+        c.label(tr("daily.title"), mid, 24.0, 52.0, WHITE, Align::Center);
         let Some(today) = self.today else {
-            c.label(
-                "No clock to tell the day",
-                mid,
-                120.0,
-                34.0,
-                DIM,
-                Align::Center,
-            );
+            c.label(tr("daily.no_clock"), mid, 120.0, 34.0, DIM, Align::Center);
             return self.draw_daily_buttons(c, false);
         };
         c.label(
@@ -237,15 +231,10 @@ impl Game {
         );
         let open = self.daily_open();
         let about = if open {
-            format!(
-                "Everyone plays the same farm, waves and powerups today. You start with {}.",
-                kit_names(today).join(", ")
-            )
+            trf("daily.same", &[&kit_names(today).join(", ")])
         } else {
             let (dawns, need) = self.daily_dawns();
-            format!(
-                "Opens once you reach dawn on {need} nights, on any difficulty. Dawns so far: {dawns}."
-            )
+            trf("daily.locked", &[&need, &dawns])
         };
         wrap_label(
             c,
@@ -259,11 +248,11 @@ impl Game {
             Align::Center,
         );
         let best = match self.daily_best() {
-            Some(s) => format!("Your best today: {}", s.text()),
-            None => "No run yet today".to_string(),
+            Some(s) => trf("daily.best", &[&s.text()]),
+            None => tr("daily.no_run").to_string(),
         };
         c.label(best, mid, 262.0, 32.0, WHITE, Align::Center);
-        c.label("Today's board", mid, 324.0, 30.0, DIM, Align::Center);
+        c.label(tr("daily.board"), mid, 324.0, 30.0, DIM, Align::Center);
         let board = self
             .daily_board
             .as_ref()
@@ -277,8 +266,8 @@ impl Game {
                     c.label(s.text(), SCREEN_W - 120.0, y, 30.0, WHITE, Align::Right);
                 }
             }
-            Some(_) => c.label("No scores yet", mid, 380.0, 28.0, DIM, Align::Center),
-            None => c.label("No board offline", mid, 380.0, 28.0, DIM, Align::Center),
+            Some(_) => c.label(tr("daily.no_scores"), mid, 380.0, 28.0, DIM, Align::Center),
+            None => c.label(tr("daily.offline"), mid, 380.0, 28.0, DIM, Align::Center),
         }
         self.draw_daily_buttons(c, open);
     }
@@ -287,7 +276,7 @@ impl Game {
         let [x, y, w, h] = BACK;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint("{B}: Back"),
+            pad::hint(tr("menu.back")),
             x + w / 2.0,
             y + h / 2.0 - 20.0,
             40.0,
@@ -303,7 +292,7 @@ impl Game {
         };
         c.rect(x, y, w, h, fill);
         c.label(
-            "Start",
+            tr("setup.start"),
             x + w / 2.0,
             y + h / 2.0 - 26.0,
             52.0,

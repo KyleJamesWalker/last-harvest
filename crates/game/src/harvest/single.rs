@@ -5,6 +5,7 @@ use super::{Harvest, Phase, len, map_scale, view_h, view_w};
 use crate::fmath as fm;
 use crate::input::{Buttons, Input};
 use crate::sfx::Sfx;
+use crate::strings::tr;
 use crate::{Align, Canvas, Frame, SCREEN_H, SCREEN_W};
 
 /// A grenade being aimed: L2 is down and one was ready.
@@ -247,14 +248,21 @@ impl Harvest {
         f.bottom.clear = [0.0, 0.0, 0.0, 1.0];
         let dim = [1.0, 1.0, 1.0, 0.45];
         f.bottom.label(
-            "One screen: Settings > Screens brings this one back",
+            tr("single.back"),
             SCREEN_W / 2.0,
             SCREEN_H / 2.0 - 30.0,
             32.0,
             dim,
             Align::Center,
         );
-        f.bottom.hint("Hold {L1}: map.   {L2}: aim a grenade, release to throw, {B} cancels.   {R1}: throw ahead", SCREEN_W / 2.0, SCREEN_H / 2.0 + 20.0, 24.0, dim, Align::Center);
+        f.bottom.hint(
+            tr("single.keys"),
+            SCREEN_W / 2.0,
+            SCREEN_H / 2.0 + 20.0,
+            24.0,
+            dim,
+            Align::Center,
+        );
     }
 }
 

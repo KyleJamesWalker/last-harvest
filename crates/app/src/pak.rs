@@ -633,7 +633,7 @@ fn install_noting(
         text(pack::TUNING)?,
         text(pack::EFFECTS)?,
     );
-    let (ground, farm) = (text(pack::GROUND)?, text(pack::FARM)?);
+    let (ground, farm, strings) = (text(pack::GROUND)?, text(pack::FARM)?, text(pack::STRINGS)?);
     let farms = pak
         .farms()
         .into_iter()
@@ -702,6 +702,7 @@ fn install_noting(
         effects,
         ground,
         farm,
+        strings,
         farms,
         cards,
         players,

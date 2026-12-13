@@ -30,6 +30,27 @@ pub mod shot;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+/// Plays in the language the environment names until the player picks one.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_device_language() {
+    if let Some(locale) = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+    {
+        last_harvest_game::set_device_language(&locale);
+    }
+}
+
+/// The language in the two bytes Android's configuration holds, or none for a three-letter code, which it packs into
+/// them with the high bit set.
+#[cfg(any(test, target_os = "android"))]
+fn android_language(bytes: [u8; 2]) -> Option<String> {
+    bytes
+        .iter()
+        .all(u8::is_ascii_alphabetic)
+        .then(|| bytes.map(char::from).iter().collect())
+}
+
 /// The folder the game keeps its data, save and screenshots in: the binary's, or the one holding its app bundle on
 /// macOS, as a bundle is replaced whole on an update.
 pub fn home() -> Option<std::path::PathBuf> {
@@ -156,6 +177,18 @@ pub fn draw_phone(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_android_language_of_three_letters_is_none_rather_than_a_crash() {
+        assert_eq!(super::android_language(*b"es").as_deref(), Some("es"));
+        assert_eq!(super::android_language([0, 0]), None, "unset");
+        // As Android packs them: the high bit, then five bits a letter, the last letter first.
+        for code in ["fil", "haw", "yue", "gsw"] {
+            let [a, b, c] = [0, 1, 2].map(|i| code.as_bytes()[i] - b'a');
+            let packed = [0x80 | (c << 2) | (b >> 3), (b << 5) | a];
+            assert_eq!(super::android_language(packed), None, "{code}");
+        }
+    }
+
     #[test]
     fn split_views_take_two_to_four() {
         assert_eq!(

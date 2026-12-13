@@ -68,11 +68,11 @@ impl Difficulty {
     }
 
     pub fn name(self) -> &'static str {
-        &self.preset().name
+        self.preset().name.show()
     }
 
     pub fn blurb(self) -> &'static str {
-        &self.preset().blurb
+        self.preset().blurb.show()
     }
 
     pub fn key(self) -> &'static str {

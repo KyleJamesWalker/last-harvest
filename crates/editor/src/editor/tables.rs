@@ -442,9 +442,20 @@ impl Editor {
                 keep.push(("does", d.section.clone()));
             }
         }
-        let named = |t: &mut Table| match t.entries(id).iter().position(|e| e.key == "name") {
-            Some(at) => t.set(id, at, id),
-            None => t.add(id, "name", id),
+        let named = |t: &mut Table| {
+            while let Some(at) = t
+                .entries(id)
+                .iter()
+                .position(|e| e.key.starts_with("name."))
+            {
+                if !t.remove(id, at) {
+                    return false;
+                }
+            }
+            match t.entries(id).iter().position(|e| e.key == "name") {
+                Some(at) => t.set(id, at, id),
+                None => t.add(id, "name", id),
+            }
         };
         let difficulty = is_difficulty(d);
         if d.change(|t, s| {

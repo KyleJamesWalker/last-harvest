@@ -307,6 +307,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits, Onl
 | Flashes | Off removes the light that shots and blasts throw on the ground, the rays from a gun's muzzle, the red flash over the screen and the lantern when you are hit, the lantern's flicker, and the white flash of a picked card or a screenshot. A hit zombie, prop or barrel still blinks, and the screen's edges still pulse red when you are nearly dead. |
 | Shapes for colors | On (off by default) adds a shape wherever only color tells things apart: a crown over a horde's leader, drops falling off a zombie soaked in fuel, DOWN beside a downed teammate's number, a line through each card while you banish, and a bar under a powerup at its top level. A spot your leader can't rise on is always an X, not a red cross. |
 | Text size | Large draws small text up to 30% bigger, as far as it still fits; titles keep their size. |
+| Language | English or Spanish. Until you choose, the game follows the device's language where it knows it, else English. Mod packs can add languages. |
 | Controls | Moves a button's jobs to another button. See [Controls](#controls). |
 | Enemies | Each kind of zombie, walking, with its numbers. A turns a kind on or off. At least one stays on. |
 | Mod packs | Each mod pack found, by name, with its file under it. A, Left, Right or a tap turns one on or off. Packs load as the game starts, so a change applies at the next start; until then the page marks each pack it will change. Shown only when there are packs. |
@@ -527,7 +528,7 @@ The palette is PICO-8's 32 colors. **Palette file** loads a `.hex` palette, such
 
 ### The Stats page
 
-Rename and About set the name and the one-sentence about line. For an enemy card, - and + step each number, ten times as far with Shift:
+Rename and About set the name and the one-sentence about line; **EN** switches them to another language, to translate the card. For an enemy card, - and + step each number, ten times as far with Shift:
 
 - Health, Speed, Bite, Hearts, Weight and Gibs.
 - Arrives after (minutes), Chance and Chance per minute.

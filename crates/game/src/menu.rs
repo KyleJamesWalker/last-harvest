@@ -8,6 +8,7 @@ use crate::harvest::{self, roster};
 use crate::input::{Buttons, Input};
 use crate::pad::{self, PadFamily};
 use crate::save::{Consent, LEVELS};
+use crate::strings::{tr, trf};
 use crate::{DIM, Game, HOT, SCREEN_H, SCREEN_W, Sfx, WHITE};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,14 +36,14 @@ pub(crate) enum Page {
 }
 
 const MAIN: [(Page, &str); 8] = [
-    (Page::Setup, "Play"),
-    (Page::HowTo, "How to play"),
-    (Page::Settings, "Settings"),
-    (Page::Stats, "Stats"),
-    (Page::Credits, "Credits"),
-    (Page::Online, "Online"),
-    (Page::Daily, "Daily"),
-    (Page::Main, "Quit"),
+    (Page::Setup, "menu.play"),
+    (Page::HowTo, "menu.how_to"),
+    (Page::Settings, "menu.settings"),
+    (Page::Stats, "menu.stats"),
+    (Page::Credits, "menu.credits"),
+    (Page::Online, "menu.online"),
+    (Page::Daily, "menu.daily"),
+    (Page::Main, "menu.quit"),
 ];
 /// The last row, shown only where the game can quit.
 const QUIT_ROW: usize = 7;
@@ -65,6 +66,7 @@ pub(crate) enum Setting {
     Flashes,
     Shapes,
     TextSize,
+    Language,
     Controls,
     Enemies,
     Mods,
@@ -75,7 +77,7 @@ pub(crate) enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 23] = [
+    const ALL: [Setting; 24] = [
         Setting::TopBrightness,
         Setting::BottomBrightness,
         Setting::Music,
@@ -92,6 +94,7 @@ impl Setting {
         Setting::Flashes,
         Setting::Shapes,
         Setting::TextSize,
+        Setting::Language,
         Setting::Controls,
         Setting::Enemies,
         Setting::Mods,
@@ -103,29 +106,30 @@ impl Setting {
 
     fn name(self) -> &'static str {
         match self {
-            Setting::TopBrightness => "Top brightness",
-            Setting::BottomBrightness => "Bottom brightness",
-            Setting::Music => "Music",
-            Setting::Effects => "Effects",
-            Setting::Mouse => "Mouse speed",
-            Setting::Rumble => "Rumble",
-            Setting::Fps => "Show FPS",
-            Setting::FrameCap => "Frame rate",
-            Setting::Screens => "Screens",
-            Setting::CornerMap => "Corner map",
-            Setting::Touch => "Touch controls",
-            Setting::Grenades => "Grenades",
-            Setting::Shake => "Screen shake",
-            Setting::Flashes => "Flashes",
-            Setting::Shapes => "Shapes for colors",
-            Setting::TextSize => "Text size",
-            Setting::Controls => "Controls",
-            Setting::Enemies => "Enemies",
-            Setting::Mods => "Mod packs",
-            Setting::Folder => "Game folder",
-            Setting::Relay => "Online relay",
-            Setting::Share => "Share play stats",
-            Setting::Reset => "Reset progress",
+            Setting::TopBrightness => tr("settings.top_brightness"),
+            Setting::BottomBrightness => tr("settings.bottom_brightness"),
+            Setting::Music => tr("settings.music"),
+            Setting::Effects => tr("settings.effects"),
+            Setting::Mouse => tr("settings.mouse"),
+            Setting::Rumble => tr("settings.rumble"),
+            Setting::Fps => tr("settings.fps"),
+            Setting::FrameCap => tr("settings.frame_cap"),
+            Setting::Screens => tr("settings.screens"),
+            Setting::CornerMap => tr("settings.corner_map"),
+            Setting::Touch => tr("settings.touch"),
+            Setting::Grenades => tr("settings.grenades"),
+            Setting::Shake => tr("settings.shake"),
+            Setting::Flashes => tr("settings.flashes"),
+            Setting::Shapes => tr("settings.shapes"),
+            Setting::TextSize => tr("settings.text_size"),
+            Setting::Language => tr("settings.language"),
+            Setting::Controls => tr("settings.controls"),
+            Setting::Enemies => tr("settings.enemies"),
+            Setting::Mods => tr("settings.mods"),
+            Setting::Folder => tr("settings.folder"),
+            Setting::Relay => tr("settings.relay"),
+            Setting::Share => tr("settings.share"),
+            Setting::Reset => tr("settings.reset"),
         }
     }
 }
@@ -175,9 +179,6 @@ pub(crate) const HOW_TO_ROOM: f32 = SCREEN_W - 80.0 - HOW_TO_ICON - 24.0;
 /// The first launch's Share and Don't share buttons.
 const SHARE_YES: [f32; 4] = [112.0, 560.0, 360.0, 90.0];
 const SHARE_NO: [f32; 4] = [552.0, 560.0, 360.0, 90.0];
-const SHARE_TEXT: &str = "Last Harvest can send play stats to help balance and fix the game: that it was installed, \
-how long you play, how each run ends and the build you took, and a report when it crashes. Nothing names you or \
-this device. You can change this in Settings at any time.";
 
 /// Seconds a first press on reset waits for the second.
 pub(crate) const RESET_CONFIRM: f32 = 3.0;
@@ -255,13 +256,13 @@ fn draw_paging(c: &mut Canvas, top: usize, n: usize, window: usize) {
         return;
     }
     for (rect, text, live) in [
-        (PAGE_UP, "^   Up", top > 0),
-        (PAGE_DOWN, "Down   v", top + window < n),
+        (PAGE_UP, "menu.page_up", top > 0),
+        (PAGE_DOWN, "menu.page_down", top + window < n),
     ] {
         let [x, y, w, h] = rect;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            text,
+            tr(text),
             x + w / 2.0,
             y + h / 2.0 - 20.0,
             36.0,
@@ -299,7 +300,7 @@ impl Rebind {
 }
 
 fn action_name(game: Buttons) -> &'static str {
-    ACTIONS.iter().find(|a| a.0 == game).map_or("", |a| a.1)
+    ACTIONS.iter().find(|a| a.0 == game).map_or("", |a| tr(a.1))
 }
 
 impl Game {
@@ -630,6 +631,11 @@ impl Game {
             Setting::TextSize if by != 0 || press => {
                 self.save.text = self.save.text.step(if by == 0 { 1 } else { by })
             }
+            Setting::Language if by != 0 || press => {
+                let by = if by == 0 { 1 } else { by };
+                self.save.language = crate::strings::step(self.save.language, by);
+                crate::strings::speak(self.save.language);
+            }
             Setting::Controls if by > 0 || press => {
                 self.rebind = Some(Rebind::default());
                 self.sounds.push(Sfx::Tick(9));
@@ -690,8 +696,8 @@ impl Game {
             } else if let Some(&pad) = BINDABLE.iter().find(|&&b| self.raw_pressed.contains(b)) {
                 let (game, name) = ACTIONS[r.row];
                 match self.save.controls.bind(game, pad) {
-                    Some(other) => r.say(format!("Swapped with {}", action_name(other))),
-                    None => r.say(format!("{name}: no change")),
+                    Some(other) => r.say(trf("controls.swapped", &[&action_name(other)])),
+                    None => r.say(trf("controls.no_change", &[&tr(name)])),
                 }
                 r.waiting = 0.0;
                 self.sounds.push(Sfx::Tick(9));
@@ -727,7 +733,7 @@ impl Game {
             Some(i) if i == ACTIONS.len() => {
                 r.row = i;
                 self.save.controls = Controls::default();
-                r.say("Every button is back in its place");
+                r.say(tr("controls.all_back"));
                 self.sounds.push(Sfx::Tick(6));
             }
             Some(i) => {
@@ -916,7 +922,7 @@ impl Game {
             };
             let size = if i == 0 { 52.0 } else { 42.0 };
             c.label(
-                *name,
+                tr(name),
                 x + w / 2.0,
                 y + h / 2.0 - size / 2.0,
                 size,
@@ -933,13 +939,13 @@ impl Game {
                 150.0,
                 [0.45, 0.12, 0.12, 0.35],
             );
-            c.label("No game_data.pak", mid, y + 6.0, 44.0, red, Align::Center);
+            c.label(tr("menu.no_pak"), mid, y + 6.0, 44.0, red, Align::Center);
             wrap_label(c, how, mid, y + 62.0, 28.0, 800.0, 2, WHITE, Align::Center);
             return;
         }
         if self.title_on_one() && !self.has_touch() {
             c.hint(
-                "D-pad: walk.   {Y} / {A}: turn.   {B}: turn around.",
+                tr("menu.hint_walk"),
                 SCREEN_W / 2.0,
                 SCREEN_H - 86.0,
                 36.0,
@@ -947,7 +953,7 @@ impl Game {
                 Align::Center,
             );
             c.hint(
-                "{L1}: map.   {L2}: aim a grenade.   {R1}: throw ahead.",
+                tr("menu.hint_map"),
                 SCREEN_W / 2.0,
                 SCREEN_H - 44.0,
                 36.0,
@@ -957,7 +963,7 @@ impl Game {
             return;
         }
         c.hint(
-            "D-pad: walk and strafe.   {Y} / {A}: turn.   {B}: turn around.   {R2}: screenshot.",
+            tr("menu.hint_strafe"),
             SCREEN_W / 2.0,
             SCREEN_H - 84.0,
             24.0,
@@ -965,7 +971,7 @@ impl Game {
             Align::Center,
         );
         c.hint(
-            "Hold {X}: aim at barrels.   Tap the map, or hold {R1}: throw.",
+            tr("menu.hint_pick"),
             SCREEN_W / 2.0,
             SCREEN_H - 50.0,
             24.0,
@@ -979,7 +985,14 @@ impl Game {
             return self.draw_controls(c, r);
         }
         c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
-        c.label("Settings", SCREEN_W / 2.0, 24.0, 48.0, WHITE, Align::Center);
+        c.label(
+            tr("menu.settings"),
+            SCREEN_W / 2.0,
+            24.0,
+            48.0,
+            WHITE,
+            Align::Center,
+        );
         let list = self.settings_list();
         let first = top_row(self.setting_top, self.setting, list.len(), SET_ROWS);
         let shown = list.len().min(SET_ROWS);
@@ -1001,7 +1014,7 @@ impl Game {
             let armed = s == Setting::Reset && self.reset_armed > 0.0;
             let red = [1.0, 0.45, 0.4, 1.0];
             let name = if armed {
-                pad::hint("Press {A} again to erase")
+                pad::hint(tr("settings.press_again"))
             } else {
                 s.name().to_string()
             };
@@ -1042,7 +1055,11 @@ impl Game {
                         _ => self.save.corner_map,
                     };
                     c.label(
-                        if v { "On" } else { "Off" },
+                        if v {
+                            tr("settings.on")
+                        } else {
+                            tr("settings.off")
+                        },
                         (LESS_X + MORE_X) / 2.0,
                         mid - 20.0,
                         38.0,
@@ -1055,15 +1072,17 @@ impl Game {
                 | Setting::Touch
                 | Setting::Grenades
                 | Setting::TextSize
+                | Setting::Language
                 | Setting::FrameCap => {
                     let label = match s {
                         Setting::FrameCap => self.save.frame_cap.name(),
-                        Setting::Screens if self.save.one_screen => "One",
-                        Setting::Screens => "Two",
+                        Setting::Screens if self.save.one_screen => tr("settings.one"),
+                        Setting::Screens => tr("settings.two"),
                         Setting::Touch => self.save.touch.name(),
                         Setting::TextSize => self.save.text.name(),
-                        _ if self.save.touch_grenades => "Touch",
-                        _ => "Pad",
+                        Setting::Language => crate::strings::language_name(),
+                        _ if self.save.touch_grenades => tr("settings.by_touch"),
+                        _ => tr("settings.by_pad"),
                     };
                     c.label(
                         label,
@@ -1079,9 +1098,9 @@ impl Game {
                     let changed = !self.save.controls.is_default();
                     c.label(
                         if changed {
-                            "Changed   >"
+                            tr("settings.changed")
                         } else {
-                            "Default   >"
+                            tr("settings.default")
                         },
                         x + w - 30.0,
                         mid - 20.0,
@@ -1097,7 +1116,7 @@ impl Game {
                         .filter(|i| self.save.enemies_off & 1 << i == 0)
                         .count();
                     c.label(
-                        format!("{on} of {} on   >", r.enemies.len()),
+                        trf("settings.some_on", &[&on, &r.enemies.len()]),
                         x + w - 30.0,
                         mid - 20.0,
                         38.0,
@@ -1110,9 +1129,9 @@ impl Game {
                     let pending = self.packs.iter().any(|p| self.pack_wanted(p) != p.on);
                     let on = self.packs.iter().filter(|p| self.pack_wanted(p)).count();
                     let text = if pending {
-                        "Restart to apply   >".to_string()
+                        tr("settings.restart").to_string()
                     } else {
-                        format!("{on} of {} on   >", self.packs.len())
+                        trf("settings.some_on", &[&on, &self.packs.len()])
                     };
                     c.label(
                         text,
@@ -1130,7 +1149,7 @@ impl Game {
                 }
                 Setting::Folder => {
                     let (name, color) = match self.folder.as_deref() {
-                        Some("") | None => ("Choose", HOT),
+                        Some("") | None => (tr("settings.choose"), HOT),
                         Some(name) => (name, if on { HOT } else { WHITE }),
                     };
                     fit_label(
@@ -1148,7 +1167,7 @@ impl Game {
                 Setting::Relay => {
                     let relay = self.save.relay.as_str();
                     let (name, color) = if relay.is_empty() {
-                        ("This machine", DIM)
+                        (tr("settings.this_machine"), DIM)
                     } else {
                         (relay, if on { HOT } else { WHITE })
                     };
@@ -1166,9 +1185,9 @@ impl Game {
                 }
                 Setting::Reset => {
                     let hint = if armed {
-                        "Clears records, kills and found powerups"
+                        tr("settings.reset_armed")
                     } else {
-                        "Settings stay"
+                        tr("settings.reset_safe")
                     };
                     c.label(
                         hint,
@@ -1219,7 +1238,14 @@ impl Game {
     /// a keyboard; the row awaiting a button pulses.
     fn draw_controls(&self, c: &mut Canvas, r: &Rebind) {
         c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
-        c.label("Controls", SCREEN_W / 2.0, 24.0, 48.0, WHITE, Align::Center);
+        c.label(
+            tr("settings.controls"),
+            SCREEN_W / 2.0,
+            24.0,
+            48.0,
+            WHITE,
+            Align::Center,
+        );
         let family = pad::last_pad();
         let (pad_x, key_x) = if self.keyboard {
             (700.0, 880.0)
@@ -1229,21 +1255,20 @@ impl Game {
         let head = 74.0;
         c.label(family.name(), pad_x, head, 22.0, DIM, Align::Center);
         if self.keyboard {
-            c.label("Keys", key_x, head, 22.0, DIM, Align::Center);
+            c.label(tr("controls.keys"), key_x, head, 22.0, DIM, Align::Center);
         }
         let (status, color) = if r.waiting() {
             (
-                format!(
-                    "Press the button for {}   {}",
-                    ACTIONS[r.row].1,
-                    r.waiting.ceil()
+                trf(
+                    "controls.press",
+                    &[&tr(ACTIONS[r.row].1), &r.waiting.ceil()],
                 ),
                 HOT,
             )
         } else if r.note_t > 0.0 {
             (r.note.clone(), HOT)
         } else {
-            (pad::hint("Tap or {A}: change   {B}: back"), DIM)
+            (pad::hint(tr("controls.hint")), DIM)
         };
         fit_label(
             c,
@@ -1280,7 +1305,7 @@ impl Game {
             let name_color = if sel { HOT } else { WHITE };
             let Some(&(game, name)) = ACTIONS.get(i) else {
                 c.label(
-                    "Default",
+                    tr("controls.default"),
                     x + 30.0,
                     mid - 20.0,
                     38.0,
@@ -1290,9 +1315,9 @@ impl Game {
                 let same = self.save.controls.is_default();
                 c.label(
                     if same {
-                        "In use"
+                        tr("controls.in_use")
                     } else {
-                        "Put every button back"
+                        tr("controls.put_back")
                     },
                     x + w - 30.0,
                     mid - 14.0,
@@ -1304,7 +1329,7 @@ impl Game {
             };
             fit_label(
                 c,
-                name,
+                tr(name),
                 x + 30.0,
                 mid - 20.0,
                 38.0,
@@ -1347,7 +1372,14 @@ impl Game {
     fn draw_enemies(&self, c: &mut Canvas) {
         let r = roster();
         c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
-        c.label("Enemies", SCREEN_W / 2.0, 24.0, 48.0, WHITE, Align::Center);
+        c.label(
+            tr("settings.enemies"),
+            SCREEN_W / 2.0,
+            24.0,
+            48.0,
+            WHITE,
+            Align::Center,
+        );
         let first = top_row(self.enemy_top, self.enemy, r.enemies.len(), ENEMY_ROWS);
         draw_paging(c, first, r.enemies.len(), ENEMY_ROWS);
         for (row, i) in (first..r.enemies.len().min(first + ENEMY_ROWS)).enumerate() {
@@ -1380,7 +1412,7 @@ impl Game {
             let left = x + 40.0 + icon.w() * scale;
             fit_label(
                 c,
-                &e.name,
+                e.name.show(),
                 left,
                 y + h / 2.0 - 20.0,
                 38.0,
@@ -1395,7 +1427,11 @@ impl Game {
                 Align::Left,
             );
             c.label(
-                if on { "On" } else { "Off" },
+                if on {
+                    tr("settings.on")
+                } else {
+                    tr("settings.off")
+                },
                 (LESS_X + MORE_X) / 2.0,
                 y + h / 2.0 - 20.0,
                 38.0,
@@ -1404,7 +1440,7 @@ impl Game {
             );
             if e.from_card {
                 c.label(
-                    "Card",
+                    tr("enemies.card"),
                     x + w - 24.0,
                     y + h / 2.0 - 14.0,
                     26.0,
@@ -1421,7 +1457,7 @@ impl Game {
     fn draw_mods(&self, c: &mut Canvas) {
         c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
         c.label(
-            "Mod packs",
+            tr("settings.mods"),
             SCREEN_W / 2.0,
             24.0,
             48.0,
@@ -1466,11 +1502,15 @@ impl Game {
             let under = if crate::save::pack_key(stem) == p.key {
                 p.file.clone()
             } else {
-                format!("{}   id {}", p.file, p.key)
+                trf("mods.id", &[&p.file, &p.key])
             };
             fit_label(c, &under, x + 24.0, y + 30.0, 18.0, room, DIM, Align::Left);
             c.label(
-                if on { "On" } else { "Off" },
+                if on {
+                    tr("settings.on")
+                } else {
+                    tr("settings.off")
+                },
                 x + w - 24.0,
                 y + 1.0,
                 28.0,
@@ -1480,9 +1520,9 @@ impl Game {
             if on != p.on {
                 c.label(
                     if on {
-                        "On after restart"
+                        tr("mods.on_after")
                     } else {
-                        "Off after restart"
+                        tr("mods.off_after")
                     },
                     x + w - 24.0,
                     y + 30.0,
@@ -1493,10 +1533,11 @@ impl Game {
             }
         }
         let [_, y, _, h] = setting_row(self.packs.len().min(MOD_ROWS), MOD_ROWS);
-        let note = if self.packs.iter().any(|p| self.pack_wanted(p) != p.on) {
-            "Restart the game to apply the changes"
+        let pending = self.packs.iter().any(|p| self.pack_wanted(p) != p.on);
+        let note = if pending {
+            tr("mods.restart")
         } else {
-            "Packs load as the game starts: a change applies after a restart"
+            tr("mods.applies")
         };
         fit_label(
             c,
@@ -1505,11 +1546,7 @@ impl Game {
             y + h / 2.0 - 12.0,
             24.0,
             SCREEN_W - 80.0,
-            if note.starts_with("Restart") {
-                HOT
-            } else {
-                DIM
-            },
+            if pending { HOT } else { DIM },
             Align::Center,
         );
         back_button(c);
@@ -1541,7 +1578,7 @@ impl Game {
         );
         fit_label(
             c,
-            &p.name,
+            p.name.show(),
             SCREEN_W / 2.0,
             40.0,
             64.0,
@@ -1551,7 +1588,7 @@ impl Game {
         );
         wrap_label(
             c,
-            &p.about,
+            p.about.show(),
             SCREEN_W / 2.0,
             118.0,
             28.0,
@@ -1561,25 +1598,27 @@ impl Game {
             Align::Center,
         );
         let note = if looks.len() > 1 {
-            format!(
-                "{} of {}: Left and Right to change",
-                looks.iter().position(|l| l.id == p.id).unwrap_or(0) + 1,
-                looks.len()
+            trf(
+                "player.which",
+                &[
+                    &(looks.iter().position(|l| l.id == p.id).unwrap_or(0) + 1),
+                    &looks.len(),
+                ],
             )
         } else {
-            "Add a .player.png to data/players for more".to_string()
+            tr("player.add_more").to_string()
         };
         c.label(note, SCREEN_W / 2.0, 200.0, 26.0, DIM, Align::Center);
         let d = self.save.difficulty;
         let start = p.start_names(d.tier());
         let kit = if start.is_empty() {
-            "no weapons".to_string()
+            tr("player.no_weapons").to_string()
         } else {
             start.join(", ")
         };
         fit_label(
             c,
-            &format!("{} starts with {kit}", d.name()),
+            &trf("player.starts", &[&d.name(), &kit]),
             SCREEN_W / 2.0,
             240.0,
             28.0,
@@ -1609,14 +1648,7 @@ impl Game {
         const COLUMNS: usize = 60;
         let r = roster();
         let [x, y, w, h] = [40.0, 664.0, SCREEN_W - 80.0, 64.0];
-        c.label(
-            "Spawn mix through the night",
-            x,
-            628.0,
-            26.0,
-            DIM,
-            Align::Left,
-        );
+        c.label(tr("enemies.mix"), x, 628.0, 26.0, DIM, Align::Left);
         let col = w / COLUMNS as f32;
         for k in 0..COLUMNS {
             let minutes = (k as f32 + 0.5) / COLUMNS as f32 * crate::harvest::night_minutes();
@@ -1639,8 +1671,15 @@ impl Game {
                 top -= tall;
             }
         }
-        c.label("dusk", x, y + h + 4.0, 22.0, DIM, Align::Left);
-        c.label("dawn", x + w, y + h + 4.0, 22.0, DIM, Align::Right);
+        c.label(tr("enemies.dusk"), x, y + h + 4.0, 22.0, DIM, Align::Left);
+        c.label(
+            tr("enemies.dawn"),
+            x + w,
+            y + h + 4.0,
+            22.0,
+            DIM,
+            Align::Right,
+        );
     }
 
     /// The highlighted kind walking on the top screen, turning through its facings, beside its numbers.
@@ -1666,7 +1705,7 @@ impl Game {
         );
         if !on {
             c.label(
-                "OFF",
+                tr("enemies.off"),
                 280.0,
                 400.0,
                 64.0,
@@ -1676,7 +1715,7 @@ impl Game {
         }
         wrap_label(
             c,
-            &e.about,
+            e.about.show(),
             280.0,
             60.0,
             30.0,
@@ -1688,7 +1727,7 @@ impl Game {
         self.draw_spawn_mix(c);
         fit_label(
             c,
-            &e.name,
+            e.name.show(),
             560.0,
             60.0,
             64.0,
@@ -1698,35 +1737,32 @@ impl Game {
         );
         let minutes = |m: f32| {
             if m == 1.0 {
-                "1 minute".to_string()
+                tr("enemies.minute").to_string()
             } else {
-                format!("{m} minutes")
+                trf("enemies.minutes", &[&m])
             }
         };
         let arrives = match (e.chance >= 1.0 && e.per_minute == 0.0, e.after > 0.0) {
-            (true, false) => "Whenever no other kind does".to_string(),
-            (true, true) => format!("After {}", minutes(e.after)),
+            (true, false) => tr("enemies.whenever").to_string(),
+            (true, true) => trf("enemies.after", &[&minutes(e.after)]),
             (false, after) => {
                 let percent = |p: f32| (p * 1000.0).round() / 10.0;
-                let grows = if e.per_minute > 0.0 {
-                    format!(" +{}%/min", percent(e.per_minute))
-                } else {
-                    String::new()
-                };
-                let from = if after {
-                    format!(" after {} min", e.after)
-                } else {
-                    String::new()
-                };
-                format!("Chance {}%{grows}{from}", percent(e.chance))
+                let mut line = trf("enemies.chance", &[&percent(e.chance)]);
+                if e.per_minute > 0.0 {
+                    line = trf("enemies.growing", &[&line, &percent(e.per_minute)]);
+                }
+                if after {
+                    line = trf("enemies.after_minute", &[&line, &e.after]);
+                }
+                line
             }
         };
         let rows = [
-            ("Health", e.hp.to_string()),
-            ("Speed", e.speed.to_string()),
-            ("Bite", e.damage.to_string()),
-            ("Hearts", e.xp.to_string()),
-            ("Weight", e.mass.to_string()),
+            (tr("enemies.health"), e.hp.to_string()),
+            (tr("enemies.speed"), e.speed.to_string()),
+            (tr("enemies.bite"), e.damage.to_string()),
+            (tr("enemies.hearts"), e.xp.to_string()),
+            (tr("enemies.weight"), e.mass.to_string()),
         ];
         for (i, (name, value)) in rows.iter().enumerate() {
             let y = 160.0 + i as f32 * 56.0;
@@ -1735,10 +1771,10 @@ impl Game {
         }
         c.label(arrives, 560.0, 450.0, 28.0, DIM, Align::Left);
         let traits = [
-            (e.heavy, "Staggers on a hard hit"),
-            (r.leader == self.enemy, "Leads hordes"),
-            (r.harvester == self.enemy, "Rises at dawn as the Harvester"),
-            (e.from_card, "From an enemy card"),
+            (e.heavy, tr("enemies.staggers")),
+            (r.leader == self.enemy, tr("enemies.leads")),
+            (r.harvester == self.enemy, tr("enemies.rises")),
+            (e.from_card, tr("enemies.from_card")),
         ];
         for (i, (_, line)) in traits.iter().filter(|t| t.0).enumerate() {
             c.label(
@@ -1757,28 +1793,31 @@ impl Game {
         let (open, all, _) = harvest::unlocked(&self.progress());
         let rows = [
             (
-                "Longest night",
+                tr("stats.longest"),
                 format!("{}:{:02}", s.best / 60, s.best % 60),
             ),
-            ("Highest level", s.best_level.to_string()),
-            ("Zombies killed", s.kills.to_string()),
-            ("Nights played", s.nights.to_string()),
-            ("Nights survived", s.dawns.to_string()),
+            (tr("stats.level"), s.best_level.to_string()),
+            (tr("stats.kills"), s.kills.to_string()),
+            (tr("stats.nights"), s.nights.to_string()),
+            (tr("stats.dawns"), s.dawns.to_string()),
             (
-                "Level breakers",
-                format!("{}, {} to dawn", s.breakers, s.breaker_dawns),
+                tr("stats.breakers"),
+                trf("stats.to_dawn", &[&s.breakers, &s.breaker_dawns]),
             ),
-            ("Best damage a second", s.best_dps.to_string()),
-            ("Powerups unlocked", format!("{open} of {all}")),
-            ("Cards loaded", crate::data::load_report().cards.to_string()),
+            (tr("stats.dps"), s.best_dps.to_string()),
+            (tr("stats.unlocked"), trf("stats.of", &[&open, &all])),
             (
-                "Mod packs",
+                tr("stats.cards"),
+                crate::data::load_report().cards.to_string(),
+            ),
+            (
+                tr("settings.mods"),
                 crate::data::load_report().mods.len().to_string(),
             ),
         ];
         fit_label(
             c,
-            &format!("Stats: {}", self.save.difficulty.name()),
+            &trf("stats.title", &[&self.save.difficulty.name()]),
             SCREEN_W / 2.0,
             24.0,
             48.0,
@@ -1814,7 +1853,7 @@ impl Game {
         if !report.version.is_empty() {
             fit_label(
                 c,
-                &format!("Version {}", report.versions()),
+                &trf("stats.version", &[&report.versions()]),
                 24.0,
                 36.0,
                 24.0,
@@ -1827,7 +1866,7 @@ impl Game {
         let [x, y, w, h] = REPLAYS;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint("{X}: Replays"),
+            pad::hint(tr("stats.replays")),
             x + w / 2.0,
             y + h / 2.0 - 22.0,
             40.0,
@@ -1837,7 +1876,7 @@ impl Game {
         let [x, y, w, h] = HISTORY;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint("{A}: History"),
+            pad::hint(tr("stats.history")),
             x + w / 2.0,
             y + h / 2.0 - 22.0,
             40.0,
@@ -1860,48 +1899,31 @@ impl Game {
             .map(|p| p.look.walk[0][0]);
         let (walk, cards, grenades, map) = if touch {
             (
-                "Drag on the left to walk. Slide on the strip under Around to turn; the view turns with you.",
-                "Kills drop zombie hearts. Gather them to level up, then tap a card. Banish, Reroll and Favor help.",
+                tr("how_to.touch_walk"),
+                tr("how_to.touch_cards"),
                 if self.save.touch_grenades {
-                    "Hold Grenade to throw ahead; longer goes further. Tap Map to throw on the map."
+                    tr("how_to.touch_grenades")
                 } else {
-                    "Hold Grenade to throw ahead; longer goes further. Hold Map to aim in slowed time."
+                    tr("how_to.pad_grenades")
                 },
-                "The map shows where zombies were last seen. Out of sight, they fade where they stood.",
+                tr("how_to.touch_map"),
             )
         } else {
-            let walk =
-                "D-pad: walk and strafe.   Y / A: turn; the view turns with you.   B: turn around.";
-            let cards = "Kills drop zombie hearts. Gather them to level up and pick a card.   L1: banish.   R1: reroll.   Y: favor.";
+            let walk = tr("how_to.walk");
+            let cards = tr("how_to.cards");
             if self.one_screen() {
-                (
-                    walk,
-                    cards,
-                    "Hold L2: aim a grenade, let go to throw.   Hold R1: throw one ahead.",
-                    "Hold L1: the map. It shows where zombies were last seen.",
-                )
+                (walk, cards, tr("how_to.one_grenades"), tr("how_to.one_map"))
             } else {
-                (
-                    walk,
-                    cards,
-                    "Tap the map: throw a grenade there.   Hold R1: throw one ahead.",
-                    "The map below shows where zombies were last seen.",
-                )
+                (walk, cards, tr("how_to.two_grenades"), tr("how_to.two_map"))
             }
         };
         [
             (player, walk),
-            (
-                Some(art::ICON_PISTOL),
-                "Your weapons fire on their own. You choose where to face.",
-            ),
+            (Some(art::ICON_PISTOL), tr("how_to.weapons")),
             (Some(art::ZOMBIE_HEART[0]), cards),
             (Some(art::GRENADE), grenades),
             (Some(art::TOUCH_MAP), map),
-            (
-                harvester,
-                "Survive the night. At dawn the Harvester rises: run home to the farmhouse before it catches you.",
-            ),
+            (harvester, tr("how_to.dawn")),
         ]
     }
 
@@ -1913,7 +1935,7 @@ impl Game {
     /// How to play, a row per lesson with its picture, over a button that leaves or, on a first Play, plays.
     fn draw_how_to(&self, c: &mut Canvas) {
         c.label(
-            "How to play",
+            tr("menu.how_to"),
             SCREEN_W / 2.0,
             20.0,
             48.0,
@@ -1962,9 +1984,9 @@ impl Game {
         c.rect(x, y, w, h, [1.0, 0.85, 0.3, 0.3]);
         c.label(
             if self.how_to_by_touch() {
-                "Play"
+                tr("menu.play")
             } else {
-                "A: Play"
+                tr("how_to.play")
             },
             x + w / 2.0,
             y + h / 2.0 - 22.0,
@@ -2008,10 +2030,17 @@ impl Game {
 
     /// The replays this device keeps, newest first, a line each; one from another build says why it won't play.
     fn draw_replays(&self, c: &mut Canvas) {
-        c.label("Replays", SCREEN_W / 2.0, 24.0, 48.0, WHITE, Align::Center);
+        c.label(
+            tr("replays.title"),
+            SCREEN_W / 2.0,
+            24.0,
+            48.0,
+            WHITE,
+            Align::Center,
+        );
         if self.saved_replays.is_empty() {
             c.label(
-                "No replays yet",
+                tr("replays.none"),
                 SCREEN_W / 2.0,
                 280.0,
                 36.0,
@@ -2019,7 +2048,7 @@ impl Game {
                 Align::Center,
             );
             c.label(
-                "Every night you play is kept here, the last ten.",
+                tr("replays.kept"),
                 SCREEN_W / 2.0,
                 336.0,
                 28.0,
@@ -2067,7 +2096,7 @@ impl Game {
             let [x, y, w, h] = HISTORY;
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
             c.label(
-                pad::hint("{A}: Watch"),
+                pad::hint(tr("replays.watch")),
                 x + w / 2.0,
                 y + h / 2.0 - 22.0,
                 40.0,
@@ -2090,13 +2119,20 @@ impl Game {
     /// The last runs, newest first, a page at a time: difficulty, how it ended, how long, the level reached and
     /// damage a second, over the powerups it ended with.
     fn draw_history(&self, c: &mut Canvas) {
-        c.label("History", SCREEN_W / 2.0, 24.0, 48.0, WHITE, Align::Center);
+        c.label(
+            tr("history.title"),
+            SCREEN_W / 2.0,
+            24.0,
+            48.0,
+            WHITE,
+            Align::Center,
+        );
         let cols: [(f32, &str, Align); 5] = [
-            (60.0, "Difficulty", Align::Left),
-            (300.0, "Result", Align::Left),
-            (640.0, "Time", Align::Right),
-            (790.0, "Level", Align::Right),
-            (964.0, "Damage/s", Align::Right),
+            (60.0, tr("history.difficulty"), Align::Left),
+            (300.0, tr("history.result"), Align::Left),
+            (640.0, tr("history.time"), Align::Right),
+            (790.0, tr("history.level"), Align::Right),
+            (964.0, tr("history.dps"), Align::Right),
         ];
         for (x, name, align) in cols {
             c.label(name, x, 96.0, 28.0, DIM, align);
@@ -2104,7 +2140,7 @@ impl Game {
         let runs: Vec<_> = self.save.history.iter().flatten().collect();
         if runs.is_empty() {
             c.label(
-                "No runs yet",
+                tr("history.none"),
                 SCREEN_W / 2.0,
                 300.0,
                 36.0,
@@ -2122,7 +2158,12 @@ impl Game {
             let y = 136.0 + i as f32 * 104.0;
             let cells = [
                 r.difficulty.name().to_string(),
-                (if r.won { "Home at dawn" } else { "Turned" }).to_string(),
+                (if r.won {
+                    tr("history.won")
+                } else {
+                    tr("history.lost")
+                })
+                .to_string(),
                 format!("{}:{:02}", r.secs / 60, r.secs % 60),
                 r.level.to_string(),
                 r.dps.to_string(),
@@ -2142,7 +2183,7 @@ impl Game {
             let [x, y, w, h] = HISTORY;
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
             c.label(
-                format!("Page {} of {}", page + 1, self.history_pages()),
+                trf("history.page", &[&(page + 1), &self.history_pages()]),
                 x + w / 2.0,
                 y + h / 2.0 - 18.0,
                 32.0,
@@ -2150,7 +2191,7 @@ impl Game {
                 Align::Center,
             );
             c.label(
-                "Left / Right",
+                tr("history.turn_page"),
                 24.0,
                 SCREEN_H - 52.0,
                 24.0,
@@ -2164,7 +2205,7 @@ impl Game {
 fn draw_share(c: &mut Canvas) {
     c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
     c.label(
-        "Share play stats?",
+        tr("share.title"),
         SCREEN_W / 2.0,
         40.0,
         52.0,
@@ -2173,7 +2214,7 @@ fn draw_share(c: &mut Canvas) {
     );
     wrap_label(
         c,
-        SHARE_TEXT,
+        tr("share.text"),
         SCREEN_W / 2.0,
         150.0,
         34.0,
@@ -2183,8 +2224,8 @@ fn draw_share(c: &mut Canvas) {
         Align::Center,
     );
     for (rect, text, color) in [
-        (SHARE_YES, "{A} Share", HOT),
-        (SHARE_NO, "{B} Don't share", WHITE),
+        (SHARE_YES, tr("share.yes"), HOT),
+        (SHARE_NO, tr("share.no"), WHITE),
     ] {
         let [x, y, w, h] = rect;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.1]);
@@ -2317,7 +2358,7 @@ pub(crate) fn back_button(c: &mut Canvas) {
     let [x, y, w, h] = BACK;
     c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
     c.label(
-        pad::hint("{B}: Back"),
+        pad::hint(tr("menu.back")),
         x + w / 2.0,
         y + h / 2.0 - 22.0,
         40.0,

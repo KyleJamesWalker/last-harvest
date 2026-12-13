@@ -70,10 +70,10 @@ fn subjects() -> Vec<(String, Vec<Art>)> {
     let enemies = roster()
         .enemies
         .iter()
-        .map(|e| (format!("Zombie: {}", e.name), e.look.walk[0].clone()));
+        .map(|e| (format!("Zombie: {}", e.name.show()), e.look.walk[0].clone()));
     let players = player_looks()
         .iter()
-        .map(|p| (format!("Player: {}", p.name), p.look.walk[0].clone()));
+        .map(|p| (format!("Player: {}", p.name.show()), p.look.walk[0].clone()));
     enemies
         .chain(players)
         .filter(|(_, walk)| !walk.is_empty())

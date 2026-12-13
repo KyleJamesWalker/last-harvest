@@ -5,13 +5,14 @@ use std::sync::OnceLock;
 use super::Look;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::data::Card;
+use crate::strings::{Words, language_line};
 
 #[derive(Clone)]
 pub struct Enemy {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// A sentence on what to expect of it, for the Enemies page; empty when it has none.
-    pub about: String,
+    pub about: Words,
     pub look: Look,
     pub hp: f32,
     pub speed: f32,
@@ -83,9 +84,12 @@ pub(super) fn about(text: &str) -> Result<String, String> {
 /// A line of text `key` sets, checked: at most `max` of the characters the game's font draws, without the `#` that
 /// would start a comment when it's written back.
 pub(super) fn font_line(key: &str, text: &str, max: usize) -> Result<String, String> {
-    if let Some(c) = text.chars().find(|c| !(' '..='~').contains(c) || *c == '#') {
+    if let Some(c) = text
+        .chars()
+        .find(|&c| !crate::font::drawable(c) || c == '#')
+    {
         return Err(format!(
-            "{key} uses letters, digits, spaces and plain punctuation, not {c:?}"
+            "{key} uses Latin letters, digits, spaces and plain punctuation, not {c:?}"
         ));
     }
     match text.chars().count() {
@@ -286,8 +290,8 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             };
             let enemy = Enemy {
                 id: id.to_string(),
-                name: id.to_string(),
-                about: String::new(),
+                name: id.into(),
+                about: Words::default(),
                 look: blank,
                 hp: 10.0,
                 speed: 20.0,
@@ -324,6 +328,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             .split_once(char::is_whitespace)
             .map(|(k, r)| (k, r.trim()))
             .unwrap_or((line, ""));
+        let (word, code) = language_line(key);
         let number = || {
             rest.parse::<f32>()
                 .ok()
@@ -331,8 +336,11 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 .ok_or_else(|| format!("{n}: {key} is a number, not {rest:?}"))
         };
         match key {
-            "name" => e.name = rest.to_string(),
-            "about" => e.about = about(rest).map_err(|err| format!("{n}: {err}"))?,
+            _ if word == "name" => e.name.set(code, rest.to_string()),
+            _ if word == "about" => {
+                let text = about(rest).map_err(|err| format!("{n}: {err}"))?;
+                e.about.set(code, text);
+            }
             "look" => entry.look = Some((n, rest.to_string())),
             "hp" => e.hp = number()?,
             "speed" => e.speed = number()?,
@@ -440,7 +448,7 @@ pub fn spawn_mix(cards: &[&str], minutes: &[f32]) -> Result<SpawnMix, String> {
         kinds: r
             .enemies
             .iter()
-            .map(|e| (e.id.clone(), e.name.clone()))
+            .map(|e| (e.id.clone(), e.name.show().to_string()))
             .collect(),
         replaced,
         shares: minutes.iter().map(|&m| r.shares(m, 0)).collect(),
@@ -450,9 +458,9 @@ pub fn spawn_mix(cards: &[&str], minutes: &[f32]) -> Result<SpawnMix, String> {
 /// A card's settings as the game reads them, defaults filled in, for an editor to show.
 pub struct CardFields {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// Empty when the card has no `about`.
-    pub about: String,
+    pub about: Words,
     /// Every number a card sets, by key, in `NUMBERS` order.
     pub numbers: Vec<(&'static str, f32)>,
     pub sound: String,
@@ -789,7 +797,7 @@ mod tests {
         assert_eq!(big.sound, "kill-big");
         assert_eq!(r.common(), r.index("skinny").unwrap());
         assert!(
-            r.enemies.iter().all(|e| !e.about.is_empty()),
+            r.enemies.iter().all(|e| !e.about.base().is_empty()),
             "every kind says what to expect of it"
         );
     }
@@ -816,6 +824,7 @@ mod tests {
             card_fields(&format!("[a]\nabout {}", "x".repeat(ABOUT_MAX)))
                 .unwrap()
                 .about
+                .base()
                 .len(),
             ABOUT_MAX
         );
@@ -839,10 +848,11 @@ mod tests {
                     .map(|f| f.about),
             ];
             for about in reads.into_iter().flatten() {
+                let about = about.base();
                 assert!(
                     !about.is_empty()
                         && about.chars().count() <= ABOUT_MAX
-                        && about.chars().all(|c| (' '..='~').contains(&c)),
+                        && about.chars().all(crate::font::drawable),
                     "{about:?}"
                 );
             }
@@ -1062,7 +1072,7 @@ mod tests {
         let r = parse(base).unwrap().with(&kept);
         assert_eq!(r.enemies.len(), 3);
         assert_eq!(
-            (r.enemies[1].name.as_str(), r.enemies[1].speed),
+            (r.enemies[1].name.base(), r.enemies[1].speed),
             ("Imp", 50.0)
         );
     }
@@ -1111,7 +1121,7 @@ mod tests {
         let text = "# my ghoul\n[ghoul]\nname Ghoul\nhp 40\nheavy\n";
         let f = card_fields(text).unwrap();
         assert_eq!(
-            (f.id.as_str(), f.name.as_str(), f.sound.as_str()),
+            (f.id.as_str(), f.name.base(), f.sound.as_str()),
             ("ghoul", "Ghoul", "kill-ghoul")
         );
         assert_eq!(f.numbers[0], ("hp", 40.0));

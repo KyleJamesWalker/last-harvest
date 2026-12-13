@@ -22,6 +22,7 @@ pub const TUNING: &str = "tuning.txt";
 pub const EFFECTS: &str = "effects.txt";
 pub const GROUND: &str = "ground.txt";
 pub const FARM: &str = "farm.txt";
+pub const STRINGS: &str = "strings.txt";
 /// A pack's own farms: `farms/<id>.txt` and `farms/<id>.ground.txt`.
 pub const FARMS: &str = last_harvest_game::FARM_DIR;
 pub const SOUNDS: &str = "sounds/";
@@ -298,6 +299,7 @@ impl Pak {
             GROUND,
             FARM,
             TUNING,
+            STRINGS,
         ]
         .into_iter()
         .filter_map(check)
