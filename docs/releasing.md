@@ -60,7 +60,12 @@ Set up the project once:
 2. Under Embed options, set the viewport to a 2:3 size, such as 1024 x 1536 or 640 x 960. Click to launch in fullscreen also works.
 3. Store the API key and the butler target as above.
 4. After the first release pushes, edit the project and mark the upload as played in the browser.
-5. For downloads on itch.io, upload the release's packages stamped with `scripts/channel.sh itch <package>`, so their play stats say itch.io.
+
+For downloads on itch.io, upload the itch.io builds of the desktops and Android, whose play stats say itch.io. Each release run keeps them as `itch-*` artifacts until GitHub expires them, after 90 days by default. Download them from the run's page, or with:
+
+```sh
+gh run download <run id> -R KyleJamesWalker/last-harvest -p 'itch-*' -D itch
+```
 
 ## Play stats
 
@@ -74,7 +79,7 @@ Each copy reports a channel, so plays can be split by where the game came from. 
 | The web zip on itch.io | `itch` | detected at run time from itch.io's hosts |
 | The web zip elsewhere | `github` | the release workflow |
 | Release downloads: desktops, handhelds, APK | `github` | the release workflow |
-| A download re-uploaded to itch.io | `itch` | `scripts/channel.sh itch <package>`, which adds `channel.txt` beside the game |
+| The `itch-*` builds: desktops, APK | `itch` | the release workflow, which compiles them a second time |
 | Steam and other stores | `steam`, ... | the stores repository's build, which asks before sending |
 | A build from the Play Store | `android` | `LAST_HARVEST_CHANNEL=android` when that build exists |
 | A local build | `dev` | the default |
