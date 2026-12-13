@@ -41,6 +41,9 @@ jobs:
       - name: Build
         env:
           LAST_HARVEST_VERSION: ${{ env.TAG }}
+          LAST_HARVEST_CHANNEL: github
+          LAST_HARVEST_METRICS_URL: ${{ vars.LAST_HARVEST_METRICS_URL }}
+          LAST_HARVEST_METRICS_KEY: ${{ secrets.LAST_HARVEST_METRICS_KEY }}
           # Released builds ship without symbols or line tables; dev builds keep them for crash.log.
           CARGO_PROFILE_RELEASE_STRIP: symbols
           CARGO_PROFILE_RELEASE_DEBUG: "false"
@@ -122,12 +125,16 @@ jobs:
           version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
 
+      # Play stats go to the metrics Worker when LAST_HARVEST_METRICS_URL is set. The site's copy says it came from
+      # the site; the zip says GitHub, and says itch.io when it runs on itch.io's pages.
       - name: Build
         env:
           LAST_HARVEST_VERSION: ${{ env.TAG }}
+          LAST_HARVEST_METRICS_URL: ${{ vars.LAST_HARVEST_METRICS_URL }}
+          LAST_HARVEST_METRICS_KEY: ${{ secrets.LAST_HARVEST_METRICS_KEY }}
         run: |
-          scripts/pages.sh
-          scripts/web-game.sh --zip
+          LAST_HARVEST_CHANNEL=site scripts/pages.sh
+          LAST_HARVEST_CHANNEL=github scripts/web-game.sh --zip
           mv target/last-harvest-web.zip "last-harvest-$TAG-web.zip"
           python3 tools/third_party.py THIRD_PARTY_LICENSES.txt
           cp assets/fonts/OFL.txt THIRD_PARTY_LICENSES.txt target/pages/

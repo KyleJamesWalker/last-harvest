@@ -212,7 +212,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `crates/pack` | Reads and writes data packs. Its binary builds `game_data.pak` and mod packs. |
 | `crates/net` | WebRTC peers in a matchbox signaling room, each with a reliable and an unreliable channel. Native and browser builds. Nothing uses it yet. |
 | `crates/lobby` | The online co-op lobby: room codes, the join handshake, ready-up, start and drop-in. No transport of its own. See [online](online.md). |
-| `crates/platform` | The hooks a store or console plugs into: achievements, cloud saves, metrics, the store overlay, input glyphs and the daily leaderboard. The public build's backend does nothing; a recording backend lets tests check the calls. The metrics events, their outbox and the crash reports are in `crates/app/src/metrics.rs`. Another crate runs the desktop game with its own backend through `last_harvest::desktop::run`. |
+| `crates/platform` | The hooks a store or console plugs into: achievements, cloud saves, metrics, the store overlay, input glyphs and the daily leaderboard. The public build's backend does nothing but send play stats when the build names a metrics Worker (`crates/app/src/sink.rs`, with the channel from `crates/app/src/channel.rs`); a recording backend lets tests check the calls. The metrics events, their outbox and the crash reports are in `crates/app/src/metrics.rs`. Another crate runs the desktop game with its own backend through `last_harvest::desktop::run`. |
 | `crates/relay` | `last-harvest-relay`: signaling and TURN credentials for online co-op. Native only. See [online](online.md). |
 | `deploy` | The relay's Dockerfile and a compose file with Caddy and coturn. Not deployed. |
 | `scripts` | Build, deploy, install, debug, capture, web and Pages scripts. |
@@ -257,6 +257,9 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | Variable | Effect |
 |---|---|
 | `LAST_HARVEST_VERSION` | At build time, the release that the binary and `game_data.pak` report. |
+| `LAST_HARVEST_METRICS_URL` | At build time, the metrics Worker the free build sends play stats to, such as `https://last-harvest-metrics.<account>.workers.dev`. Unset, the build sends nothing. See [releasing](releasing.md#play-stats). |
+| `LAST_HARVEST_METRICS_KEY` | At build time, the key the Worker checks in `x-metrics-key`, when it has one. |
+| `LAST_HARVEST_CHANNEL` | At build time, where this copy is published: `site`, `itch`, `github`, `steam` or `android`. Default: `dev`. |
 | `LAST_HARVEST_STORE_PAK` | At build time, the `game_data.pak` a `store` build carries, relative to the workspace. Default: `target/game_data.pak`. |
 | `LAST_HARVEST_FEATURES` | Cargo features `scripts/android.sh` adds, such as `store`. |
 | `LAST_HARVEST_NO_PAK` | `1`: `scripts/android.sh` leaves `game_data.pak` out of the APK, which then fetches the release's pack on first run. Release builds set it. |

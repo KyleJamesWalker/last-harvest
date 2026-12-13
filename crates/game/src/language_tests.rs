@@ -84,6 +84,10 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
         game.page = page;
         shot(&mut game, &format!("one screen {page:?}"));
     }
+    game.set_metrics_on_by_default(true);
+    game.page = Page::Share;
+    shot(&mut game, "play stats notice");
+    game.set_metrics_on_by_default(false);
     game.reset_shown = 2.0;
     game.page = Page::Main;
     game.save.one_screen = false;

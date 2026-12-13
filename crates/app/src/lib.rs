@@ -12,6 +12,7 @@ extern crate self as last_harvest;
 #[cfg(target_os = "android")]
 mod android;
 pub mod audio;
+pub mod channel;
 pub mod clock;
 pub mod cloud;
 pub mod controllers;
@@ -27,6 +28,7 @@ pub mod replays;
 pub mod samples;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shot;
+pub mod sink;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

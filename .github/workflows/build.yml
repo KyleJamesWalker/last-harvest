@@ -2,6 +2,10 @@ name: Platform builds
 
 # The Android, muOS and desktop packages. A release calls this with its tag and each job attaches its package; a pull
 # request that could break one builds them all and attaches nothing.
+#
+# A release build sends anonymous play stats to the metrics Worker in the LAST_HARVEST_METRICS_URL variable (and the
+# LAST_HARVEST_METRICS_KEY secret, when the Worker has one), labelled with the channel `github`. A pull request's build,
+# or a release without the variable, sends nothing.
 on:
   workflow_call:
     inputs:
@@ -72,6 +76,9 @@ jobs:
       - name: Build
         env:
           LAST_HARVEST_VERSION: ${{ env.TAG }}
+          LAST_HARVEST_CHANNEL: github
+          LAST_HARVEST_METRICS_URL: ${{ inputs.tag != '' && vars.LAST_HARVEST_METRICS_URL || '' }}
+          LAST_HARVEST_METRICS_KEY: ${{ inputs.tag != '' && secrets.LAST_HARVEST_METRICS_KEY || '' }}
           LAST_HARVEST_NO_PAK: 1
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -126,6 +133,9 @@ jobs:
       - name: Build
         env:
           LAST_HARVEST_VERSION: ${{ env.TAG }}
+          LAST_HARVEST_CHANNEL: github
+          LAST_HARVEST_METRICS_URL: ${{ inputs.tag != '' && vars.LAST_HARVEST_METRICS_URL || '' }}
+          LAST_HARVEST_METRICS_KEY: ${{ inputs.tag != '' && secrets.LAST_HARVEST_METRICS_KEY || '' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libsdl2-dev
@@ -185,6 +195,9 @@ jobs:
       - name: Build
         env:
           LAST_HARVEST_VERSION: ${{ env.TAG }}
+          LAST_HARVEST_CHANNEL: github
+          LAST_HARVEST_METRICS_URL: ${{ inputs.tag != '' && vars.LAST_HARVEST_METRICS_URL || '' }}
+          LAST_HARVEST_METRICS_KEY: ${{ inputs.tag != '' && secrets.LAST_HARVEST_METRICS_KEY || '' }}
           # Released builds ship without symbols or line tables; dev builds keep them for crash.log.
           CARGO_PROFILE_RELEASE_STRIP: symbols
           CARGO_PROFILE_RELEASE_DEBUG: "false"

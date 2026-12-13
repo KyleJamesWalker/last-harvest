@@ -332,6 +332,16 @@ no.en {B} Don't share
 no.es {B} No compartir
 text.en Last Harvest can send play stats to help balance and fix the game: that it was installed, how long you play, how each run ends and the build you took, and a report when it crashes. Nothing names you or this device. You can change this in Settings at any time.
 text.es Last Harvest puede enviar datos de juego para ayudar a equilibrarlo y corregirlo: que se instaló, cuánto juegas, cómo acaba cada partida y la combinación que llevabas, y un informe cuando falla. Nada te identifica a ti ni a este dispositivo. Puedes cambiarlo en Ajustes cuando quieras.
+notice_title.en Play stats are on
+notice_title.es Los datos de juego están activados
+notice_text.en Last Harvest sends anonymous play stats to help balance and fix the game: that it was installed, how long you play, how each run ends and the build you took, where you got the game, and a report when it crashes. Nothing names you or this device, and nothing is sold. Turn off stops them now, or later in Settings under Share play stats.
+notice_text.es Last Harvest envía datos de juego anónimos para ayudar a equilibrarlo y corregirlo: que se instaló, cuánto juegas, cómo acaba cada partida y la combinación que llevabas, dónde conseguiste el juego y un informe cuando falla. Nada te identifica a ti ni a este dispositivo, y no se vende nada. Desactivar los detiene ahora; más tarde, en Ajustes, en Compartir datos.
+policy.en Privacy policy: {0}
+policy.es Política de privacidad: {0}
+ok.en OK
+ok.es Aceptar
+turn_off.en Turn off
+turn_off.es Desactivar
 
 [action]
 turn_left.en Turn left, favor
