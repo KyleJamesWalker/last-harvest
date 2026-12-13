@@ -96,7 +96,7 @@ first_level  2
 name      Pistol
 kind      weapon
 bullet    pistol_shot
-kick      0.015
+kick      0.004
 flash     1.2 0.85 0.4 3.5 0.07
 zone      ahead
 unlock    start
