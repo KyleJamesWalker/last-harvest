@@ -1,5 +1,7 @@
 //! Settings and records kept between runs, as `key=value` lines.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::Difficulty;
 use crate::controls::Controls;
 use crate::daily::{Day, Score};
@@ -17,6 +19,12 @@ pub const HISTORY: usize = 10;
 const KIT_TEXT_MAX: usize = 240;
 /// Record slots: room for every difficulty this build loads and as many from a newer build or a mod pack.
 pub const RECORD_SLOTS: usize = 2 * PRESETS_MAX;
+/// Most counters a record keeps that this build doesn't know.
+const KEPT_COUNTERS_MAX: usize = 16;
+/// Most found powerups a record keeps that this build doesn't know: as many as one build can have.
+const KEPT_FOUND_MAX: usize = 64;
+/// Most characters in the name of a counter or powerup this build doesn't know.
+const KEPT_NAME_MAX: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Save {
@@ -48,7 +56,7 @@ pub struct Save {
     /// The hand-made map runs start on, by id; empty for a generated farm.
     pub map: LookId,
     /// The last runs, newest first.
-    pub history: [Option<Run>; HISTORY],
+    pub history: [Option<PastRun>; HISTORY],
     /// The how-to-play page has been shown, so the first Play no longer opens it.
     pub how_to_seen: bool,
     /// Which pad button sends each game button.
@@ -395,6 +403,69 @@ impl PresetId {
     }
 }
 
+/// A run in the history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PastRun {
+    Known(Run),
+    /// A run on a difficulty this build doesn't load, as its `run=` line has it.
+    Unknown(String),
+}
+
+impl PastRun {
+    fn to_text(&self) -> String {
+        match self {
+            PastRun::Known(run) => run_text(run),
+            PastRun::Unknown(text) => text.clone(),
+        }
+    }
+}
+
+/// What a record holds that this build doesn't know, from a newer build or a mod pack.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    counters: BTreeMap<String, u64>,
+    found: BTreeSet<String>,
+}
+
+impl Kept {
+    /// Keeps the first names in order, so which ones a full list drops doesn't depend on the order they came in.
+    fn trim(&mut self) {
+        while self.counters.len() > KEPT_COUNTERS_MAX {
+            self.counters.pop_last();
+        }
+        while self.found.len() > KEPT_FOUND_MAX {
+            self.found.pop_last();
+        }
+    }
+
+    fn max(&self, o: &Self) -> Self {
+        let mut out = self.clone();
+        for (word, &n) in &o.counters {
+            let mine = out.counters.entry(word.clone()).or_default();
+            *mine = n.max(*mine);
+        }
+        out.found.extend(o.found.iter().cloned());
+        out.trim();
+        out
+    }
+}
+
+fn valid_kept_name(name: &str) -> bool {
+    (1..=KEPT_NAME_MAX).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The ids in a `found` list that the book doesn't have.
+fn unknown_found(ids: &str) -> BTreeSet<String> {
+    ids.split(',')
+        .map(str::trim)
+        .filter(|id| valid_kept_name(id) && powerup_index(id).is_none())
+        .map(String::from)
+        .collect()
+}
+
 /// What one difficulty's nights have earned: its records, and the counts and finds that unlock powerups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Records {
@@ -411,12 +482,24 @@ pub struct Records {
     pub found: u64,
     /// Most damage a second over a whole run.
     pub best_dps: u32,
+    pub kept: Kept,
 }
 
 impl Records {
     fn to_text(&self) -> String {
+        let known = found_ids(self.found);
+        let found: Vec<&str> = std::iter::once(known.as_str())
+            .filter(|ids| !ids.is_empty())
+            .chain(self.kept.found.iter().map(String::as_str))
+            .collect();
+        let counters: String = self
+            .kept
+            .counters
+            .iter()
+            .map(|(word, n)| format!(" {word}:{n}"))
+            .collect();
         format!(
-            "best:{} kills:{} level:{} nights:{} dawns:{} breakers:{} breaker_dawns:{} dps:{} found:{}",
+            "best:{} kills:{} level:{} nights:{} dawns:{} breakers:{} breaker_dawns:{} dps:{} found:{}{counters}",
             self.best,
             self.kills,
             self.best_level,
@@ -425,7 +508,7 @@ impl Records {
             self.breakers,
             self.breaker_dawns,
             self.best_dps,
-            found_ids(self.found)
+            found.join(",")
         )
     }
 
@@ -440,10 +523,11 @@ impl Records {
             breaker_dawns: self.breaker_dawns.max(o.breaker_dawns),
             found: self.found | o.found,
             best_dps: self.best_dps.max(o.best_dps),
+            kept: self.kept.max(&o.kept),
         }
     }
 
-    /// Words it doesn't know, and numbers that don't read, are left at 0.
+    /// Numbers that don't read are left at 0, and whole numbers under words it doesn't know are kept.
     fn from_text(text: &str) -> Self {
         let mut r = Self::default();
         for (key, value) in text.split_whitespace().filter_map(|w| w.split_once(':')) {
@@ -457,10 +541,20 @@ impl Records {
                 "breakers" => r.breakers = n(),
                 "breaker_dawns" => r.breaker_dawns = n(),
                 "dps" => r.best_dps = n(),
-                "found" => r.found = found_from_ids(value),
-                _ => {}
+                "found" => {
+                    r.found = found_from_ids(value);
+                    r.kept.found = unknown_found(value);
+                }
+                _ => {
+                    if let Ok(n) = value.parse()
+                        && valid_kept_name(key)
+                    {
+                        r.kept.counters.insert(key.to_string(), n);
+                    }
+                }
             }
         }
+        r.kept.trim();
         r
     }
 }
@@ -483,7 +577,7 @@ impl Default for Save {
             enemies_off: 0,
             player: LookId::default(),
             map: LookId::default(),
-            history: [None; HISTORY],
+            history: [const { None }; HISTORY],
             how_to_seen: false,
             controls: Controls::default(),
             mouse: MOUSE_DEFAULT,
@@ -570,7 +664,7 @@ impl Save {
             self.history
                 .iter()
                 .flatten()
-                .map(|r| format!("run={}\n", run_text(r)))
+                .map(|r| format!("run={}\n", r.to_text()))
                 .collect::<String>()
         )
     }
@@ -581,14 +675,22 @@ impl Save {
             r.best_dps = r.best_dps.max(run.dps);
         }
         self.history.rotate_right(1);
-        self.history[0] = Some(run);
+        self.history[0] = Some(PastRun::Known(run));
+    }
+
+    /// The history's runs on difficulties this build loads, newest first.
+    pub fn runs(&self) -> impl Iterator<Item = &Run> {
+        self.history.iter().flatten().filter_map(|r| match r {
+            PastRun::Known(run) => Some(run),
+            PastRun::Unknown(_) => None,
+        })
     }
 
     /// The run records and found powerups wiped, keeping the settings, and marked so a merge doesn't bring them back.
     pub fn without_progress(&self) -> Self {
         Self {
             records: Save::default().records,
-            history: [None; HISTORY],
+            history: Save::default().history,
             reset: self.reset.saturating_add(1),
             ..self.clone()
         }
@@ -596,7 +698,8 @@ impl Save {
 
     /// This save with `other`'s progress folded in, keeping this save's settings: each record the higher of the two,
     /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
-    /// reset more often than the other wins outright: its progress replaces the other's.
+    /// reset more often than the other wins outright: its progress replaces the other's. Counters, powerups and runs
+    /// this build doesn't know merge the same way, so a counter from a newer build must be one where higher is better.
     pub fn with_progress_of(&self, other: &Save) -> Self {
         let mut out = self.clone();
         out.how_to_seen |= other.how_to_seen;
@@ -605,7 +708,7 @@ impl Save {
             std::cmp::Ordering::Less => return out,
             std::cmp::Ordering::Greater => {
                 out.records = other.records.clone();
-                out.history = other.history;
+                out.history = other.history.clone();
                 out.reset = other.reset;
                 return out;
             }
@@ -616,18 +719,18 @@ impl Save {
                 *r = r.max(theirs);
             }
         }
-        let mut runs: Vec<Run> = self.history.iter().flatten().copied().collect();
-        let mut unmatched: Vec<String> = runs.iter().map(run_text).collect();
+        let mut runs: Vec<PastRun> = self.history.iter().flatten().cloned().collect();
+        let mut unmatched: Vec<String> = runs.iter().map(PastRun::to_text).collect();
         for run in other.history.iter().flatten() {
-            let text = run_text(run);
+            let text = run.to_text();
             match unmatched.iter().position(|t| *t == text) {
                 Some(at) => {
                     unmatched.swap_remove(at);
                 }
-                None => runs.push(*run),
+                None => runs.push(run.clone()),
             }
         }
-        out.history = [None; HISTORY];
+        out.history = Save::default().history;
         for (slot, run) in out.history.iter_mut().zip(runs) {
             *slot = Some(run);
         }
@@ -720,7 +823,11 @@ impl Save {
                 "breaker_dawns" => {
                     legacy.breaker_dawns = value.parse().unwrap_or(legacy.breaker_dawns)
                 }
-                "found" => legacy.found = found_from_ids(value),
+                "found" => {
+                    legacy.found = found_from_ids(value);
+                    legacy.kept.found = unknown_found(value);
+                    legacy.kept.trim();
+                }
                 "enemies_off" => save.enemies_off = off_from_ids(value),
                 "player" => save.player = LookId::new(value),
                 "map" => save.map = LookId::new(value),
@@ -780,13 +887,18 @@ impl Save {
 /// A run as `difficulty,won|lost,level,seconds,damage a second,kills,powerups`, the powerups as `id:level` with
 /// spaces between.
 fn run_text(r: &Run) -> String {
-    let mut kit = String::new();
-    for (id, level) in r
+    let kit = r
         .kit
         .iter()
         .flatten()
-        .filter_map(|&(d, l)| Some((powerup_id(d as usize)?, l)))
-    {
+        .filter_map(|&(d, l)| Some((powerup_id(d as usize)?, l)));
+    run_line(r.difficulty.key(), r, kit)
+}
+
+/// `r` as a `run=` line, on `difficulty` and with `held` in place of its own.
+fn run_line<'a>(difficulty: &str, r: &Run, held: impl Iterator<Item = (&'a str, u8)>) -> String {
+    let mut kit = String::new();
+    for (id, level) in held {
         let one = format!("{id}:{level}");
         if kit.len() + one.len() + 1 > KIT_TEXT_MAX {
             break;
@@ -797,8 +909,7 @@ fn run_text(r: &Run) -> String {
         kit.push_str(&one);
     }
     format!(
-        "{},{},{},{},{},{},{kit}",
-        r.difficulty.key(),
+        "{difficulty},{},{},{},{},{},{kit}",
         if r.won { "won" } else { "lost" },
         r.level,
         r.secs,
@@ -820,7 +931,7 @@ fn kit_from_text(text: &str) -> [Option<(u16, u8)>; RUN_KIT] {
     kit
 }
 
-fn run_from_text(text: &str) -> Option<Run> {
+fn run_from_text(text: &str) -> Option<PastRun> {
     let f: Vec<&str> = text.split(',').map(str::trim).collect();
     let (difficulty, result, level, secs, dps, kills, kit) = match f[..] {
         [a, b, c, d, e, g] => (a, b, c, d, e, g, ""),
@@ -832,8 +943,9 @@ fn run_from_text(text: &str) -> Option<Run> {
         "lost" => false,
         _ => return None,
     };
-    Some(Run {
-        difficulty: Difficulty::from_key(difficulty)?,
+    let known = Difficulty::from_key(difficulty);
+    let run = Run {
+        difficulty: known.unwrap_or_default(),
         won,
         level: level.parse().ok()?,
         secs: secs.parse().ok()?,
@@ -841,6 +953,20 @@ fn run_from_text(text: &str) -> Option<Run> {
         kills: kills.parse().ok()?,
         kit: kit_from_text(kit),
         broke: false,
+    };
+    if known.is_some() {
+        return Some(PastRun::Known(run));
+    }
+    let held = kit.split_whitespace().filter_map(|w| {
+        let (id, level) = w.split_once(':')?;
+        Some((id, level.parse().ok()?))
+    });
+    crate::tuning::valid_preset_id(difficulty).then(|| {
+        PastRun::Unknown(run_line(
+            difficulty,
+            &run,
+            held.filter(|(id, _)| valid_kept_name(id)),
+        ))
     })
 }
 
@@ -869,7 +995,6 @@ mod tests {
             enemies_off: 0b10,
             player: LookId::new("jo"),
             map: LookId::new("old_farm"),
-            history: [None; HISTORY],
             how_to_seen: true,
             controls: Controls::default(),
             relay: Relay::new("wss://relay.example.com"),
@@ -893,7 +1018,7 @@ mod tests {
             breakers: 3,
             breaker_dawns: 1,
             found: 0b1010_0000_0000,
-            best_dps: 0,
+            ..Records::default()
         };
         *save.records_mut(Difficulty::DEAD).unwrap() = Records {
             kills: 5,
@@ -1037,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn ids_the_tables_no_longer_have_drop_and_ones_they_gained_start_off() {
+    fn a_powerup_the_book_lacks_stays_found_and_a_kind_the_roster_lacks_drops() {
         let (rifle, crows) = (found_from_ids("rifle"), found_from_ids("crows"));
         assert!(rifle.count_ones() == 1 && crows.count_ones() == 1 && rifle != crows);
         let kinds = off_ids(u64::MAX);
@@ -1048,7 +1173,7 @@ mod tests {
         assert_eq!(
             save.records(Difficulty::NORMAL).found,
             rifle | crows,
-            "an unknown powerup is dropped, and every other starts unfound"
+            "an unknown powerup sets no bit, and every other starts unfound"
         );
         assert_eq!(
             save.enemies_off,
@@ -1058,9 +1183,10 @@ mod tests {
         assert_eq!(save.enemies_off.count_ones(), 1);
         let text = save.to_text();
         assert!(
-            !text.contains("laser_from_v9") && !text.contains("dragon"),
-            "the next save forgets them: {text}"
+            text.contains("found:rifle,crows,laser_from_v9\n"),
+            "the next save keeps it: {text}"
         );
+        assert!(!text.contains("dragon"), "{text}");
         assert_eq!(Save::parse(&text), save);
     }
 
@@ -1199,19 +1325,14 @@ mod tests {
         assert_eq!(merged.records(Difficulty::EASY).dawns, 2);
         assert!(merged.how_to_seen);
         assert_eq!(
-            merged
-                .history
-                .iter()
-                .flatten()
-                .map(|r| r.secs)
-                .collect::<Vec<_>>(),
+            merged.runs().map(|r| r.secs).collect::<Vec<_>>(),
             [300, 600],
             "this save's runs first, then the other's it lacks, once each"
         );
         assert_eq!(
             Save {
                 records: mine.records.clone(),
-                history: mine.history,
+                history: mine.history.clone(),
                 how_to_seen: mine.how_to_seen,
                 ..merged.clone()
             },
@@ -1243,7 +1364,7 @@ mod tests {
             text.contains("run=hard,lost,3,300,40,7,pistol:3 knife:1 crows:5 hollow_points:2\n"),
             "{text}"
         );
-        assert_eq!(Save::parse(&text).history[0].unwrap().kit, kit);
+        assert_eq!(Save::parse(&text).runs().next().unwrap().kit, kit);
     }
 
     #[test]
@@ -1251,7 +1372,7 @@ mod tests {
         let save =
             Save::parse("run=hard,lost,3,300,40,7,pistol:3 laser_from_v9:4 knife:x crows:5\n");
         assert_eq!(
-            save.history[0].unwrap().kit,
+            save.runs().next().unwrap().kit,
             holding(&[("pistol", 3), ("crows", 5)])
         );
     }
@@ -1289,17 +1410,20 @@ mod tests {
         assert_eq!(save.records(Difficulty::HARD).best_dps, 50);
         assert_eq!(
             save.history[0],
-            Some(run(100 + HISTORY as u32 + 1, 50 - HISTORY as u32 - 1)),
+            Some(PastRun::Known(run(
+                100 + HISTORY as u32 + 1,
+                50 - HISTORY as u32 - 1
+            ))),
             "newest first"
         );
         assert_eq!(
             save.history[HISTORY - 1],
-            Some(run(102, 48)),
+            Some(PastRun::Known(run(102, 48))),
             "the oldest two dropped"
         );
         save.record(run(600, 90));
         assert_eq!(Save::parse(&save.to_text()), save);
-        assert_eq!(save.without_progress().history, [None; HISTORY]);
+        assert_eq!(save.without_progress().history, Save::default().history);
         assert_eq!(
             save.without_progress().records(Difficulty::HARD).best_dps,
             0
@@ -1312,7 +1436,7 @@ mod tests {
         let save = Save::parse(old);
         let hard = save.records(Difficulty::HARD);
         assert_eq!((save.music, hard.best, hard.best_level), (3, 320, 6));
-        assert_eq!((hard.best_dps, save.history), (0, [None; HISTORY]));
+        assert_eq!((hard.best_dps, save.history), (0, Save::default().history));
     }
 
     #[test]
@@ -1329,6 +1453,7 @@ mod tests {
             breaker_dawns: 1,
             found: found_from_ids("rifle"),
             best_dps: 55,
+            ..Records::default()
         };
         for d in [Difficulty::EASY, Difficulty::NORMAL, Difficulty::HARD] {
             assert_eq!(save.records(d), want, "{}", d.key());
@@ -1367,12 +1492,12 @@ mod tests {
     #[test]
     fn a_damaged_history_line_is_dropped_and_the_rest_kept() {
         let save = Save::parse(
-            "run=hard,lost,3,100,40,7\nrun=nightmare,lost,3,100,40,7\nrun=easy,maybe,1,1,1,1\nrun=easy,won,3\nrun=normal,won,9,600,80,12\n",
+            "run=hard,lost,3,100,40,7\nrun=Night-mare,lost,3,100,40,7\nrun=easy,maybe,1,1,1,1\nrun=easy,won,3\nrun=normal,won,9,600,80,12\n",
         );
-        assert_eq!(save.history[0], Some(run(100, 40)));
+        assert_eq!(save.history[0], Some(PastRun::Known(run(100, 40))));
         assert_eq!(
             save.history[1],
-            Some(Run {
+            Some(PastRun::Known(Run {
                 difficulty: Difficulty::NORMAL,
                 won: true,
                 level: 9,
@@ -1381,7 +1506,7 @@ mod tests {
                 kills: 12,
                 kit: [None; RUN_KIT],
                 ..Run::default()
-            }),
+            })),
             "a line from before powerups loads with none"
         );
         assert_eq!(save.history[2], None);
@@ -1596,6 +1721,205 @@ mod tests {
         );
         assert_eq!(merged.records(Difficulty::NORMAL).kills, 2);
         assert_eq!(ids(&merged).len(), RECORD_SLOTS);
+    }
+
+    const KNOWN: &str = "best:5 kills:9 level:2 nights:3 dawns:1 breakers:0 breaker_dawns:0 dps:4";
+
+    fn record_line(save: &Save, id: &str) -> String {
+        let start = format!("record.{id}=");
+        let text = save.to_text();
+        text.lines()
+            .find_map(|l| l.strip_prefix(&start))
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn run_lines(save: &Save) -> Vec<String> {
+        let text = save.to_text();
+        text.lines()
+            .filter_map(|l| l.strip_prefix("run="))
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn a_save_with_nothing_unknown_is_written_byte_for_byte_as_before() {
+        let text = "music=3\neffects=6\nbrightness_top=4\nbrightness_bottom=4\nrumble=on\nfps=off\nlayout=two\ncorner_map=on\ngrenades=touch\ntouch=auto\nshake=on\nflashes=on\nshapes=off\ntext=normal\ndifficulty=hard\nenemies_off=\nplayer=\nmap=\nhow_to=seen\nreset=2\nrecord.normal=best:41 kills:900 level:12 nights:7 dawns:1 breakers:3 breaker_dawns:1 dps:80 found:rifle,crows\nrecord.hard=best:0 kills:5 level:0 nights:1 dawns:0 breakers:0 breaker_dawns:0 dps:40 found:\nrun=hard,lost,3,300,40,7,pistol:3 knife:1\nrun=normal,won,9,600,80,12,\n";
+        assert_eq!(Save::parse(text).to_text(), text);
+    }
+
+    #[test]
+    fn counters_this_build_doesnt_know_survive_a_round_trip_and_a_merge_takes_the_higher() {
+        let line = format!("{KNOWN} found: fish:12 owls:3");
+        let a = Save::parse(&format!("record.normal={line}\n"));
+        assert_eq!(record_line(&a, "normal"), line);
+        assert_eq!(Save::parse(&a.to_text()), a);
+
+        let b = Save::parse("record.normal=fish:7 owls:8 bats:1 found:\n");
+        let merged = a.with_progress_of(&b);
+        assert_eq!(
+            record_line(&merged, "normal"),
+            format!("{KNOWN} found: bats:1 fish:12 owls:8")
+        );
+        assert_eq!(b.with_progress_of(&a).records, merged.records, "either way");
+        assert_eq!(merged.with_progress_of(&b), merged, "and only once");
+        assert_eq!(merged.with_progress_of(&a), merged);
+        assert_eq!(merged.with_progress_of(&merged), merged);
+
+        let played = with_kills(merged, Difficulty::NORMAL, 1);
+        assert!(record_line(&played, "normal").ends_with(" bats:1 fish:12 owls:8"));
+    }
+
+    #[test]
+    fn powerups_this_build_doesnt_know_stay_found_through_a_round_trip_and_a_merge() {
+        let a = Save::parse("record.normal=found:rifle,zap_v9,laser_v9\n");
+        let b = Save::parse("record.normal=found:crows,ice_v9,zap_v9\n");
+        let merged = a.with_progress_of(&b);
+        assert!(
+            record_line(&merged, "normal").ends_with(" found:rifle,crows,ice_v9,laser_v9,zap_v9"),
+            "{}",
+            merged.to_text()
+        );
+        assert_eq!(b.with_progress_of(&a).records, merged.records);
+        assert_eq!(merged.with_progress_of(&b), merged);
+        assert_eq!(Save::parse(&merged.to_text()), merged);
+
+        let only = Save::parse("record.normal=found:zap_v9\n");
+        assert!(record_line(&only, "normal").ends_with(" found:zap_v9"));
+        let old = Save::parse("nights=2\nfound=rifle,zap_v9\n");
+        for id in ["easy", "normal", "hard"] {
+            assert!(
+                record_line(&old, id).ends_with(" found:rifle,zap_v9"),
+                "a save from before difficulties had their own records"
+            );
+        }
+    }
+
+    #[test]
+    fn runs_on_a_difficulty_this_build_doesnt_load_stay_in_the_history_in_their_place() {
+        let lines = [
+            "nightmare,won,12,600,90,300,pistol:3 zap_v9:2",
+            "hard,lost,3,300,40,7,pistol:3",
+            "abyss,lost,2,60,5,1,",
+        ];
+        let text: String = lines.iter().map(|l| format!("run={l}\n")).collect();
+        let mut save = Save::parse(&text);
+        assert_eq!(run_lines(&save), lines);
+        assert_eq!(Save::parse(&save.to_text()), save);
+        assert_eq!(
+            save.runs().map(|r| r.secs).collect::<Vec<_>>(),
+            [300],
+            "only the run it knows is read"
+        );
+        assert_eq!(save.records, Save::default().records);
+
+        for k in 0..HISTORY as u32 - 2 {
+            save.record(run(100 + k, 1));
+        }
+        assert_eq!(run_lines(&save).len(), HISTORY);
+        assert_eq!(
+            run_lines(&save)[HISTORY - 2..],
+            lines[..2],
+            "the oldest leaves first, known or not"
+        );
+    }
+
+    #[test]
+    fn a_merge_keeps_each_sides_unknown_runs_once_within_the_history_limit() {
+        let a =
+            Save::parse("run=nightmare,won,12,600,90,300,zap_v9:2\nrun=hard,lost,3,300,40,7,\n");
+        let b = Save::parse("run=abyss,lost,2,60,5,1,\nrun=nightmare,won,12,600,90,300,zap_v9:2\n");
+        let mut merged = a.with_progress_of(&b);
+        let want = [
+            "nightmare,won,12,600,90,300,zap_v9:2",
+            "hard,lost,3,300,40,7,",
+            "abyss,lost,2,60,5,1,",
+        ];
+        assert_eq!(run_lines(&merged), want);
+        let sorted = |save: &Save| {
+            let mut lines = run_lines(save);
+            lines.sort();
+            lines
+        };
+        assert_eq!(sorted(&b.with_progress_of(&a)), sorted(&merged));
+        for _ in 0..5 {
+            merged = Save::parse(&merged.with_progress_of(&b).to_text());
+            merged = Save::parse(&merged.with_progress_of(&a).to_text());
+        }
+        assert_eq!(run_lines(&merged), want, "syncing again adds nothing");
+
+        let many: String = (0..HISTORY)
+            .map(|k| format!("run=abyss,lost,2,{k},5,1,\n"))
+            .collect();
+        let full = a.with_progress_of(&Save::parse(&many));
+        assert_eq!(run_lines(&full).len(), HISTORY);
+        assert_eq!(run_lines(&full)[..2], want[..2]);
+    }
+
+    #[test]
+    fn a_reset_clears_what_this_build_doesnt_know_and_an_older_copy_cant_bring_it_back() {
+        let played = Save::parse(
+            "record.normal=kills:3 fish:12 found:zap_v9\nrecord.abyss=fish:2 found:zap_v9\nrun=abyss,lost,2,60,5,1,\n",
+        );
+        let reset = played.without_progress();
+        assert_eq!(
+            reset,
+            Save {
+                reset: 1,
+                how_to_seen: played.how_to_seen,
+                ..Save::default()
+            }
+        );
+        assert_eq!(reset.with_progress_of(&played), reset);
+        assert_eq!(played.with_progress_of(&reset), reset);
+    }
+
+    #[test]
+    fn malformed_words_and_runs_are_dropped_not_kept_as_unknown() {
+        let save = Save::parse(&format!(
+            "record.normal=kills:oops fish:many owls:-1 b@ts:4 :5 {}:6 found:b@d,,{}\n",
+            "w".repeat(KEPT_NAME_MAX + 1),
+            "p".repeat(KEPT_NAME_MAX + 1)
+        ));
+        assert_eq!(save.records, {
+            let mut empty = Save::default();
+            empty.records_mut(Difficulty::NORMAL);
+            empty.records
+        });
+        let save = Save::parse(
+            "run=abyss,maybe,1,1,1,1\nrun=abyss,won,3\nrun=abyss,won,x,1,1,1\nrun=abyss,won,1,1,1,1,,\nrun=Abyss!,won,1,1,1,1\nrun=hard,won,x,1,1,1\n",
+        );
+        assert_eq!(save.history, Save::default().history);
+        let save = Save::parse("run=abyss,won,1,1,1,1,pistol:3 zap_v9 knife:x b@d:2\n");
+        assert_eq!(run_lines(&save), ["abyss,won,1,1,1,1,pistol:3"]);
+    }
+
+    #[test]
+    fn a_damaged_file_cant_grow_what_is_kept_without_bound() {
+        let flood = |from: usize| {
+            let words: String = (from..from + 5000).map(|i| format!(" w{i}:{i}")).collect();
+            let ids: String = (from..from + 5000).map(|i| format!("p{i},")).collect();
+            let kit: String = (from..from + 5000).map(|i| format!("p{i}:1 ")).collect();
+            let runs: String = (0..500)
+                .map(|i| format!("run=abyss,lost,1,{i},1,1,{kit}\n"))
+                .collect();
+            Save::parse(&format!("record.normal=found:{ids}{words}\n{runs}"))
+        };
+        let (a, b) = (flood(0), flood(2500));
+        let merged = a.with_progress_of(&b);
+        for save in [&a, &b, &merged] {
+            let kept = save.records(Difficulty::NORMAL).kept;
+            assert_eq!(
+                (kept.counters.len(), kept.found.len()),
+                (KEPT_COUNTERS_MAX, KEPT_FOUND_MAX)
+            );
+            let runs = run_lines(save);
+            assert_eq!(runs.len(), HISTORY);
+            assert!(runs.iter().all(|r| r.len() <= KIT_TEXT_MAX + 60));
+            assert_eq!(Save::parse(&save.to_text()), *save);
+        }
+        assert_eq!(b.with_progress_of(&a).records, merged.records);
+        assert_eq!(merged.with_progress_of(&b), merged);
     }
 
     #[test]

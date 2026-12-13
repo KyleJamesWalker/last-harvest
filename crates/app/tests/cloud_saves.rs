@@ -201,17 +201,35 @@ fn when_each_copy_holds_progress_the_other_lacks_nothing_is_lost() {
         got.records(Difficulty::EASY),
         other.records(Difficulty::EASY)
     );
-    assert_eq!(
-        got.history
-            .iter()
-            .flatten()
-            .map(|r| r.secs)
-            .collect::<Vec<_>>(),
-        [120, 480]
-    );
+    assert_eq!(got.runs().map(|r| r.secs).collect::<Vec<_>>(), [120, 480]);
     assert_eq!((got.music, got.effects), (local().music, local().effects));
     assert_eq!(stored(&seen), [got.to_text().into_bytes()]);
     assert!(!sync.poll(&mut game, &mut cloud), "it merges once");
+}
+
+#[test]
+fn progress_from_a_newer_build_stays_in_the_cloud_when_this_build_syncs() {
+    let seen = Recorder::new();
+    seen.put_cloud(
+        NAME,
+        b"record.normal=kills:3 fish:12 found:zap_v9\nrun=abyss,lost,2,60,5,1,zap_v9:2\n",
+    );
+    let mut cloud = seen.clone();
+    for _ in 0..2 {
+        let (game, _, _) = launch(local(), &mut cloud);
+        let text = String::from_utf8(seen.cloud(NAME).unwrap()).unwrap();
+        assert_eq!(text, game.save().to_text());
+        let record = text
+            .lines()
+            .find(|l| l.starts_with("record.normal="))
+            .unwrap();
+        assert!(record.contains("kills:100 ") && record.ends_with(",zap_v9 fish:12"));
+        assert_eq!(
+            text.matches("run=abyss,lost,2,60,5,1,zap_v9:2\n").count(),
+            1
+        );
+        assert_eq!(game.save().history.iter().flatten().count(), 2);
+    }
 }
 
 /// A backend whose fetch never answers.

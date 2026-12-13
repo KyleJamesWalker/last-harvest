@@ -88,7 +88,8 @@ pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
 pub use save::{
-    Consent, FrameCap, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key,
+    Consent, FrameCap, Kept, ModsOff, PastRun, Records, Save, TextSize, TouchControls, mods_off_in,
+    pack_key,
 };
 pub use sfx::Sfx;
 pub use strings::{Language, Words, languages, set_device_language};
@@ -4839,6 +4840,27 @@ mod tests {
         assert_eq!(game.page, Page::Stats);
         press(&mut game, Buttons::B);
         assert_eq!(game.page, Page::Main);
+    }
+
+    #[test]
+    fn history_and_stats_pass_over_runs_on_a_difficulty_this_build_doesnt_load() {
+        let mut game = Game::new(1);
+        let unknown = "run=abyss,won,12,599,90,300,zap_v9:2\n";
+        let text = |game: &mut Game, page| {
+            game.page = page;
+            format!("{:?}", game.draw().bottom.shapes)
+        };
+        let empty = [Page::Stats, Page::History].map(|p| text(&mut game, p));
+        game.load(Save::parse(&unknown.repeat(6)));
+        assert_eq!(
+            [Page::Stats, Page::History].map(|p| text(&mut game, p)),
+            empty
+        );
+        game.load(Save::parse(&format!(
+            "{unknown}run=hard,lost,3,61,40,7,\n{unknown}"
+        )));
+        let shown = text(&mut game, Page::History);
+        assert!(shown.contains("1:01") && !shown.contains("9:59"), "{shown}");
     }
 
     #[test]
