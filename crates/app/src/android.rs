@@ -980,7 +980,7 @@ impl App {
 
     fn persist(&mut self, dt: f32, now: bool) {
         let save = self.game.save();
-        if save == self.written {
+        if *save == self.written {
             self.unsaved = 0.0;
             return;
         }
@@ -990,7 +990,7 @@ impl App {
         {
             let tmp = path.with_extension("tmp");
             match std::fs::write(&tmp, save.to_text()).and_then(|()| std::fs::rename(&tmp, path)) {
-                Ok(()) => self.written = save,
+                Ok(()) => self.written = save.clone(),
                 Err(e) => log!("save: {}: {e}", path.display()),
             }
             self.unsaved = 0.0;
@@ -1375,7 +1375,7 @@ fn run(android: AndroidApp) -> Result<(), String> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64),
     );
-    game.load(saved);
+    game.load(saved.clone());
     game.record_replays(crate::replays::info());
     game.set_backlights(false);
     game.set_frame_caps(true);

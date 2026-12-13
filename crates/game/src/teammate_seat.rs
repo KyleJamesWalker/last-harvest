@@ -7,7 +7,7 @@ use crate::{Game, Input, State};
 impl Game {
     /// Readies a game nobody watches: past the how-to, with player card `card` and at `difficulty` when given.
     pub fn unattended(&mut self, card: Option<&str>, difficulty: Option<crate::Difficulty>) {
-        let save = self.save();
+        let save = self.save().clone();
         self.load(crate::Save {
             how_to_seen: true,
             player: card.map_or(save.player, crate::save::LookId::new),

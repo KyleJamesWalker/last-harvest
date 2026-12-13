@@ -453,15 +453,15 @@ impl Web {
 
     fn persist(&mut self) {
         let save = self.game.save();
-        if save == self.saved {
+        if *save == self.saved {
             return;
         }
         let Some(s) = &self.storage else {
-            self.saved = save;
+            self.saved = save.clone();
             return;
         };
         if s.set_item(SAVE_KEY, &save.to_text()).is_ok() {
-            self.saved = save;
+            self.saved = save.clone();
             self.refused = false;
         } else if !std::mem::replace(&mut self.refused, true) {
             web_sys::console::warn_1(
@@ -754,7 +754,7 @@ fn start(
         last_harvest_game::set_device_language(&locale);
     }
     let mut game = Game::new(js_sys::Date::now() as u64);
-    game.load(saved);
+    game.load(saved.clone());
     game.set_mouse(
         web_sys::window()
             .and_then(|w| w.match_media("(any-pointer: fine)").ok().flatten())

@@ -96,7 +96,7 @@ impl Saver {
         (
             Self {
                 path,
-                written: save,
+                written: save.clone(),
                 changed_at: None,
                 cloud: CloudSave::default(),
             },
@@ -117,8 +117,8 @@ impl Saver {
     }
 
     /// Writes `save` once it has stopped changing, or right away with `now`, and stores it in the cloud.
-    pub fn update(&mut self, save: Save, now: bool, cloud: &mut dyn CloudSaves) {
-        if save == self.written {
+    pub fn update(&mut self, save: &Save, now: bool, cloud: &mut dyn CloudSaves) {
+        if *save == self.written {
             self.changed_at = None;
             return;
         }
@@ -131,13 +131,13 @@ impl Saver {
         }
     }
 
-    fn write(&mut self, save: Save) -> bool {
-        if save == self.written {
+    fn write(&mut self, save: &Save) -> bool {
+        if *save == self.written {
             return false;
         }
         match write_atomic(&self.path, save.to_text().as_bytes()) {
             Ok(()) => {
-                self.written = save;
+                self.written = save.clone();
                 true
             }
             Err(e) => {
@@ -237,14 +237,14 @@ mod tests {
             ..Save::default()
         };
 
-        saver.update(louder(9), true, &mut cloud);
+        saver.update(&louder(9), true, &mut cloud);
         assert_eq!(
             seen.calls(),
             [Call::Fetch("save.txt".into())],
             "held until the answer"
         );
         saver.sync(&mut game, &mut cloud);
-        saver.update(louder(3), true, &mut cloud);
+        saver.update(&louder(3), true, &mut cloud);
         let stored: Vec<String> = seen
             .calls()
             .iter()
@@ -285,10 +285,10 @@ mod tests {
     }
 
     fn play(saver: &mut Saver, game: &mut Game, kills: u32, cloud: &mut Recorder) {
-        let mut save = game.save();
+        let mut save = game.save().clone();
         save.records_mut(Difficulty::NORMAL).unwrap().kills += kills;
         game.load(save);
-        saver.update(save, true, cloud);
+        saver.update(game.save(), true, cloud);
     }
 
     fn reset(saver: &mut Saver, game: &mut Game, cloud: &mut Recorder) {
@@ -343,10 +343,10 @@ mod tests {
         play(&mut a, &mut a_game, 50, &mut cloud);
         let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
         assert_eq!(kills(&b_game), 50);
-        let mut louder = b_game.save();
+        let mut louder = b_game.save().clone();
         louder.music = 9;
         b_game.load(louder);
-        b.update(louder, true, &mut cloud);
+        b.update(b_game.save(), true, &mut cloud);
 
         reset(&mut a, &mut a_game, &mut cloud);
         assert_eq!(cloud_kills(&seen), 0);
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(kills(&b_game), 0, "the other device's reset comes over");
         assert_eq!(b_game.save().music, 9, "this device's settings stay");
         assert_eq!(
-            Save::parse(&fs::read_to_string(&b_path).unwrap()),
+            &Save::parse(&fs::read_to_string(&b_path).unwrap()),
             b_game.save()
         );
         play(&mut b, &mut b_game, 7, &mut cloud);

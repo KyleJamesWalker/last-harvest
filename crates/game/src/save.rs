@@ -18,7 +18,7 @@ const KIT_TEXT_MAX: usize = 240;
 /// Record slots: room for every difficulty this build loads and as many from a newer build or a mod pack.
 pub const RECORD_SLOTS: usize = 2 * PRESETS_MAX;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Save {
     /// The music, the ambience and the drone under it, in 0..=LEVELS.
     pub music: u8,
@@ -207,7 +207,7 @@ impl TouchControls {
 
 pub const RELAY_MAX: usize = 96;
 
-/// The relay's address, kept inline so the save stays `Copy`.
+/// The relay's address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Relay {
     bytes: [u8; RELAY_MAX],
@@ -262,7 +262,7 @@ pub fn pack_key(text: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-/// The mod packs turned off, by key, kept inline so the save stays `Copy`.
+/// The mod packs turned off, by key.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModsOff {
     keys: [[u8; PACK_KEY_MAX]; MODS_OFF_MAX],
@@ -345,7 +345,7 @@ pub fn mods_off_in(save: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A player look's id, kept inline so the save stays `Copy`.
+/// A player look's id.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LookId {
     bytes: [u8; crate::PLAYER_ID_MAX],
@@ -372,7 +372,7 @@ impl LookId {
     }
 }
 
-/// A difficulty's id, kept inline so the save stays `Copy`.
+/// A difficulty's id.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PresetId {
     bytes: [u8; PRESET_ID_MAX],
@@ -396,7 +396,7 @@ impl PresetId {
 }
 
 /// What one difficulty's nights have earned: its records, and the counts and finds that unlock powerups.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Records {
     /// Longest night survived, in seconds.
     pub best: u32,
@@ -414,7 +414,7 @@ pub struct Records {
 }
 
 impl Records {
-    fn to_text(self) -> String {
+    fn to_text(&self) -> String {
         format!(
             "best:{} kills:{} level:{} nights:{} dawns:{} breakers:{} breaker_dawns:{} dps:{} found:{}",
             self.best,
@@ -429,7 +429,7 @@ impl Records {
         )
     }
 
-    fn max(self, o: Records) -> Self {
+    fn max(&self, o: &Records) -> Self {
         Self {
             best: self.best.max(o.best),
             kills: self.kills.max(o.kills),
@@ -478,7 +478,7 @@ impl Default for Save {
             touch_grenades: true,
             touch: TouchControls::Auto,
             difficulty: Difficulty::default(),
-            records: [(PresetId::default(), Records::default()); RECORD_SLOTS],
+            records: std::array::from_fn(|_| Default::default()),
             reset: 0,
             enemies_off: 0,
             player: LookId::default(),
@@ -585,26 +585,26 @@ impl Save {
     }
 
     /// The run records and found powerups wiped, keeping the settings, and marked so a merge doesn't bring them back.
-    pub fn without_progress(self) -> Self {
+    pub fn without_progress(&self) -> Self {
         Self {
             records: Save::default().records,
             history: [None; HISTORY],
             reset: self.reset.saturating_add(1),
-            ..self
+            ..self.clone()
         }
     }
 
     /// This save with `other`'s progress folded in, keeping this save's settings: each record the higher of the two,
     /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
     /// reset more often than the other wins outright: its progress replaces the other's.
-    pub fn with_progress_of(self, other: &Save) -> Self {
-        let mut out = self;
+    pub fn with_progress_of(&self, other: &Save) -> Self {
+        let mut out = self.clone();
         out.how_to_seen |= other.how_to_seen;
         out.daily = self.daily.max(other.daily);
         match other.reset.cmp(&self.reset) {
             std::cmp::Ordering::Less => return out,
             std::cmp::Ordering::Greater => {
-                out.records = other.records;
+                out.records = other.records.clone();
                 out.history = other.history;
                 out.reset = other.reset;
                 return out;
@@ -613,7 +613,7 @@ impl Save {
         }
         for (id, theirs) in other.records.iter().filter(|(id, _)| id.len > 0) {
             if let Some(r) = out.records_kept(id.as_str()) {
-                *r = r.max(*theirs);
+                *r = r.max(theirs);
             }
         }
         let mut runs: Vec<Run> = self.history.iter().flatten().copied().collect();
@@ -639,7 +639,7 @@ impl Save {
         self.records
             .iter()
             .find(|(id, _)| id.as_str() == d.key())
-            .map(|(_, r)| *r)
+            .map(|(_, r)| r.clone())
             .unwrap_or_default()
     }
 
@@ -766,7 +766,7 @@ impl Save {
         if !any_record && legacy != Records::default() {
             for key in ["easy", "normal", "hard"] {
                 if let Some(r) = save.records_for(key, |_| true) {
-                    *r = legacy;
+                    *r = legacy.clone();
                 }
             }
         }
@@ -1210,10 +1210,10 @@ mod tests {
         );
         assert_eq!(
             Save {
-                records: mine.records,
+                records: mine.records.clone(),
                 history: mine.history,
                 how_to_seen: mine.how_to_seen,
-                ..merged
+                ..merged.clone()
             },
             mine,
             "every setting stays this save's"
@@ -1437,7 +1437,10 @@ mod tests {
                         reset,
                         ..Save::default()
                     };
-                    let mine = Save { reset: 1, ..save };
+                    let mine = Save {
+                        reset: 1,
+                        ..save.clone()
+                    };
                     assert_eq!(
                         mine.with_progress_of(&other).metrics,
                         metrics,
@@ -1491,13 +1494,13 @@ mod tests {
             taken,
             Save {
                 music: played.music,
-                ..reset
+                ..reset.clone()
             },
             "the other device reset since: its progress comes over, this device's settings stay"
         );
 
-        let a = with_kills(reset, Difficulty::NORMAL, 5);
-        let b = with_kills(taken, Difficulty::HARD, 7);
+        let a = with_kills(reset.clone(), Difficulty::NORMAL, 5);
+        let b = with_kills(taken.clone(), Difficulty::HARD, 7);
         let merged = a.with_progress_of(&b);
         assert_eq!(merged.reset, 1);
         assert_eq!(merged.records(Difficulty::NORMAL).kills, 5);
@@ -1512,10 +1515,10 @@ mod tests {
             );
         }
 
-        for (mine, theirs) in [(reset, played), (played, reset), (a, b)] {
-            let once = mine.with_progress_of(&theirs);
+        for (mine, theirs) in [(&reset, &played), (&played, &reset), (&a, &b)] {
+            let once = mine.with_progress_of(theirs);
             assert_eq!(
-                once.with_progress_of(&theirs),
+                once.with_progress_of(theirs),
                 once,
                 "merging twice adds nothing"
             );

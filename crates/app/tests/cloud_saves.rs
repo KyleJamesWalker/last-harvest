@@ -86,7 +86,7 @@ fn with_no_cloud_copy_the_local_save_stays_and_is_stored() {
     let mut cloud = seen.clone();
     let (game, sync, arrived) = launch(local(), &mut cloud);
     assert!(arrived);
-    assert_eq!(game.save(), local());
+    assert_eq!(*game.save(), local());
     assert_eq!(stored(&seen), [local().to_text().into_bytes()]);
     sync.store(b"next write", &mut cloud);
     assert_eq!(
@@ -124,7 +124,7 @@ fn a_newer_cloud_copy_brings_its_progress_and_leaves_this_devices_settings() {
         effects: 5,
         ..Save::default()
     };
-    let (game, _, arrived) = launch(fresh, &mut cloud);
+    let (game, _, arrived) = launch(fresh.clone(), &mut cloud);
     assert!(arrived);
     let got = game.save();
     assert_eq!(
@@ -239,7 +239,7 @@ fn a_fetch_that_never_answers_leaves_the_game_as_it_was_and_the_cloud_untouched(
     for _ in 0..600 {
         assert!(!sync.poll(&mut game, &mut cloud));
     }
-    assert_eq!(game.save(), local(), "the game starts on the local save");
+    assert_eq!(*game.save(), local(), "the game starts on the local save");
     sync.store(local().to_text().as_bytes(), &mut cloud);
     assert_eq!(seen.calls(), [Call::Fetch(NAME.into())]);
     assert_eq!(

@@ -510,15 +510,15 @@ impl Game {
 
     pub fn load(&mut self, save: Save) {
         self.how_to_due = !save.how_to_seen;
-        self.save = save;
         pad::set_controls(save.controls);
         comfort::set(comfort::Comfort::of(&save));
         strings::speak(save.language);
+        self.save = save;
         self.ask_achievements();
     }
 
-    pub fn save(&self) -> Save {
-        self.save
+    pub fn save(&self) -> &Save {
+        &self.save
     }
 
     /// Folds another copy of the save, such as the cloud's, into this one's progress; this device's settings stay.
@@ -2358,7 +2358,7 @@ mod tests {
         assert!(game.save.touch_grenades, "touch by default");
         let save = Save {
             touch_grenades: false,
-            ..game.save
+            ..game.save.clone()
         };
         assert!(!Save::parse(&save.to_text()).touch_grenades);
     }
@@ -2409,7 +2409,10 @@ mod tests {
             ..Default::default()
         };
         for (touch, hidden) in [(TouchControls::Auto, true), (TouchControls::On, false)] {
-            game.load(Save { touch, ..game.save });
+            game.load(Save {
+                touch,
+                ..game.save.clone()
+            });
             game.touchpad.hidden = false;
             game.update(&walk, 0.016);
             assert!(game.phone_layout(size).key(Buttons::L2).is_some());
@@ -2425,7 +2428,7 @@ mod tests {
         game.set_touch(false);
         game.load(Save {
             touch: TouchControls::On,
-            ..game.save
+            ..game.save.clone()
         });
         assert!(
             !game.has_touch(),
@@ -3583,7 +3586,7 @@ mod tests {
             difficulty: Difficulty::HARD,
             ..Save::default()
         };
-        let mut played = kept;
+        let mut played = kept.clone();
         *played.records_mut(Difficulty::HARD).unwrap() = crate::save::Records {
             kills: 900,
             best: 300,
@@ -3610,7 +3613,7 @@ mod tests {
         );
         press(&mut game, Buttons::A);
         assert_eq!(
-            game.save(),
+            *game.save(),
             Save { reset: 1, ..kept },
             "marked so a cloud copy doesn't undo it"
         );
@@ -3811,7 +3814,7 @@ mod tests {
         assert_eq!(game.save().text, crate::TextSize::Large);
         game.update(&Input::default(), 0.016);
         assert!(
-            crate::comfort::get() == crate::comfort::Comfort::of(&game.save()),
+            crate::comfort::get() == crate::comfort::Comfort::of(game.save()),
             "the run draws with them from the next frame"
         );
     }
@@ -3823,7 +3826,7 @@ mod tests {
         let mut game = Game::new(1);
         game.load(Save {
             text,
-            ..game.save()
+            ..game.save().clone()
         });
         let mut shot = |game: &mut Game, name: &str| {
             game.update(&Input::default(), 0.016);
@@ -3870,7 +3873,7 @@ mod tests {
             let mut game = Game::new(1);
             game.load(Save {
                 text,
-                ..game.save()
+                ..game.save().clone()
             });
             game.open(Scene::Harvest);
             for _ in 0..30 {
@@ -4278,7 +4281,7 @@ mod tests {
         ];
         game.load(Save {
             mods_off: crate::ModsOff::parse("thanksgiving,gone"),
-            ..game.save()
+            ..game.save().clone()
         });
         let row = game
             .settings_list()
@@ -4357,7 +4360,7 @@ mod tests {
         let mut game = Game::new(1);
         game.load(Save {
             how_to_seen: true,
-            ..game.save()
+            ..game.save().clone()
         });
         press(&mut game, Buttons::A);
         for _ in 0..3 {
@@ -4369,7 +4372,7 @@ mod tests {
         assert!(game.take_sounds().contains(&Sfx::Miss));
         game.load(Save {
             player: save::LookId::new("nobody"),
-            ..game.save()
+            ..game.save().clone()
         });
         game.draw();
         press(&mut game, Buttons::START);
@@ -4396,7 +4399,7 @@ mod tests {
         );
         game.load(Save {
             enemies_off: 0b010,
-            ..game.save()
+            ..game.save().clone()
         });
         assert_eq!(
             names(&game),
@@ -4405,7 +4408,7 @@ mod tests {
         );
         game.load(Save {
             enemies_off: 0b100,
-            ..game.save()
+            ..game.save().clone()
         });
         assert_eq!(
             names(&game),
