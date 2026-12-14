@@ -2250,13 +2250,7 @@ impl Game {
     }
 
     fn history_pages(&self) -> usize {
-        self.save
-            .history
-            .iter()
-            .flatten()
-            .count()
-            .div_ceil(HISTORY_PAGE)
-            .max(1)
+        self.save.runs().count().div_ceil(HISTORY_PAGE).max(1)
     }
 
     /// The last runs, newest first, a page at a time: difficulty, how it ended, how long, the level reached and
@@ -2280,7 +2274,7 @@ impl Game {
         for (x, name, align) in cols {
             c.label(name, x, 96.0, 28.0, DIM, align);
         }
-        let runs: Vec<_> = self.save.history.iter().flatten().collect();
+        let runs: Vec<_> = self.save.runs().collect();
         if runs.is_empty() {
             c.label(
                 tr("history.none"),

@@ -20,7 +20,7 @@ impl Pair {
             g.set_online(true);
             g.load(crate::Save {
                 how_to_seen: true,
-                ..g.save()
+                ..g.save().clone()
             });
         }
         Pair {

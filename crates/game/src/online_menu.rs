@@ -1589,7 +1589,7 @@ mod tests {
         assert!(room.contains("ACDEF"), "{room}");
 
         let mut next = Game::new(1);
-        next.save = g.save();
+        next.save = g.save().clone();
         next.set_online(true);
         next.page = Page::Online;
         next.online.row = 1;
@@ -1604,7 +1604,7 @@ mod tests {
         g.host_online(None);
         let code = g.save().hosted.expect("the code is saved");
         let mut next = Game::new(2);
-        next.save = g.save();
+        next.save = g.save().clone();
         next.set_online(true);
         next.host_online(None);
         assert_eq!(next.online.fixed, Some(code));

@@ -16,7 +16,7 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
         game.load(Save {
             text,
             how_to_seen: true,
-            ..game.save()
+            ..game.save().clone()
         })
     };
     let mut shot = |game: &mut Game, name: &str| {
