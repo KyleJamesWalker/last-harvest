@@ -166,6 +166,9 @@ const REPLAYS: [f32; 4] = [22.0, 660.0, 300.0, 76.0];
 /// Beside Back on a list longer than its window: a page up and a page down, for touch.
 pub(crate) const PAGE_UP: [f32; 4] = REPLAYS;
 pub(crate) const PAGE_DOWN: [f32; 4] = HISTORY;
+/// The Stats page's rows; the mods' names go under the last, above the buttons.
+const STATS_TOP: f32 = 100.0;
+const STATS_H: f32 = 52.0;
 const REPLAY_TOP: f32 = 96.0;
 const REPLAY_H: f32 = 54.0;
 /// Runs on each History page.
@@ -1969,7 +1972,7 @@ impl Game {
             Align::Center,
         );
         for (i, (name, value)) in rows.iter().enumerate() {
-            let y = 100.0 + i as f32 * 60.0;
+            let y = STATS_TOP + i as f32 * STATS_H;
             c.label(*name, 160.0, y, 36.0, DIM, Align::Left);
             c.label(value.clone(), SCREEN_W - 160.0, y, 36.0, HOT, Align::Right);
         }
@@ -1986,7 +1989,7 @@ impl Game {
             c.label(
                 line,
                 SCREEN_W - 160.0,
-                100.0 + rows.len() as f32 * 60.0 - 14.0,
+                STATS_TOP + rows.len() as f32 * STATS_H - 8.0,
                 24.0,
                 DIM,
                 Align::Right,
