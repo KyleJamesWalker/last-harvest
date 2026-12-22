@@ -405,18 +405,30 @@ impl PresetId {
 
 /// A run in the history.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PastRun {
-    Known(Run),
-    /// A run on a difficulty this build doesn't load, as its `run=` line has it.
-    Unknown(String),
+pub struct PastRun {
+    /// None on a difficulty this build doesn't load.
+    run: Option<Run>,
+    /// Its `run=` line, with any powerups this build doesn't know.
+    line: String,
+    /// Every build that wrote it since it was played keeps powerups it doesn't know, so none are missing.
+    whole: bool,
 }
 
 impl PastRun {
     fn to_text(&self) -> String {
-        match self {
-            PastRun::Known(run) => run_text(run),
-            PastRun::Unknown(text) => text.clone(),
-        }
+        let whole = if self.whole { "run_kit=whole\n" } else { "" };
+        format!("run={}\n{whole}", self.line)
+    }
+
+    /// Whether `other` is this run after a build that lacks some of its powerups dropped them.
+    fn is_fuller_than(&self, other: &PastRun) -> bool {
+        let (Some((mine, held)), Some((theirs, left))) =
+            (self.line.rsplit_once(','), other.line.rsplit_once(','))
+        else {
+            return false;
+        };
+        let mut held = held.split(' ');
+        !other.whole && mine == theirs && left.split_whitespace().all(|w| held.any(|h| h == w))
     }
 }
 
@@ -664,7 +676,7 @@ impl Save {
             self.history
                 .iter()
                 .flatten()
-                .map(|r| format!("run={}\n", r.to_text()))
+                .map(PastRun::to_text)
                 .collect::<String>()
         )
     }
@@ -675,15 +687,16 @@ impl Save {
             r.best_dps = r.best_dps.max(run.dps);
         }
         self.history.rotate_right(1);
-        self.history[0] = Some(PastRun::Known(run));
+        self.history[0] = Some(PastRun {
+            run: Some(run),
+            line: run_text(&run),
+            whole: true,
+        });
     }
 
     /// The history's runs on difficulties this build loads, newest first.
     pub fn runs(&self) -> impl Iterator<Item = &Run> {
-        self.history.iter().flatten().filter_map(|r| match r {
-            PastRun::Known(run) => Some(run),
-            PastRun::Unknown(_) => None,
-        })
+        self.history.iter().flatten().filter_map(|r| r.run.as_ref())
     }
 
     /// The run records and found powerups wiped, keeping the settings, and marked so a merge doesn't bring them back.
@@ -700,6 +713,7 @@ impl Save {
     /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
     /// reset more often than the other wins outright: its progress replaces the other's. Counters, powerups and runs
     /// this build doesn't know merge the same way, so a counter from a newer build must be one where higher is better.
+    /// A run that an older build stripped of powerups is the same run, and keeps the fuller list.
     pub fn with_progress_of(&self, other: &Save) -> Self {
         let mut out = self.clone();
         out.how_to_seen |= other.how_to_seen;
@@ -720,12 +734,27 @@ impl Save {
             }
         }
         let mut runs: Vec<PastRun> = self.history.iter().flatten().cloned().collect();
-        let mut unmatched: Vec<String> = runs.iter().map(PastRun::to_text).collect();
+        let mut unmatched: Vec<usize> = (0..runs.len()).collect();
+        let mut rest = Vec::new();
         for run in other.history.iter().flatten() {
-            let text = run.to_text();
-            match unmatched.iter().position(|t| *t == text) {
+            match unmatched.iter().position(|&i| runs[i].line == run.line) {
+                Some(at) => runs[unmatched.remove(at)].whole |= run.whole,
+                None => rest.push(run),
+            }
+        }
+        for run in rest {
+            let closest = (0..unmatched.len())
+                .filter(|&at| {
+                    let mine = &runs[unmatched[at]];
+                    mine.is_fuller_than(run) || run.is_fuller_than(mine)
+                })
+                .min_by_key(|&at| runs[unmatched[at]].line.len().abs_diff(run.line.len()));
+            match closest {
                 Some(at) => {
-                    unmatched.swap_remove(at);
+                    let mine = &mut runs[unmatched.remove(at)];
+                    if run.is_fuller_than(mine) {
+                        *mine = run.clone();
+                    }
                 }
                 None => runs.push(run.clone()),
             }
@@ -780,6 +809,7 @@ impl Save {
     pub fn parse(text: &str) -> Self {
         let mut save = Self::default();
         let mut runs = 0;
+        let mut last_run = None;
         let mut how_to = None;
         let (mut volume, mut music, mut effects) = (None, None, None);
         let level = |v: &str| v.parse::<u8>().ok().map(|v| v.min(LEVELS));
@@ -860,10 +890,19 @@ impl Save {
                 "hosted" => save.hosted = last_harvest_lobby::RoomCode::parse(value).ok(),
                 "joined" => save.joined = last_harvest_lobby::RoomCode::parse(value).ok(),
                 "reset" => save.reset = value.parse().unwrap_or(0),
-                "run" if runs < HISTORY => {
-                    if let Some(run) = run_from_text(value) {
+                "run" => {
+                    last_run = None;
+                    if runs < HISTORY
+                        && let Some(run) = run_from_text(value)
+                    {
                         save.history[runs] = Some(run);
+                        last_run = Some(runs);
                         runs += 1;
+                    }
+                }
+                "run_kit" => {
+                    if let Some(run) = last_run.and_then(|i| save.history[i].as_mut()) {
+                        run.whole = value == "whole";
                     }
                 }
                 _ => {}
@@ -954,19 +993,18 @@ fn run_from_text(text: &str) -> Option<PastRun> {
         kit: kit_from_text(kit),
         broke: false,
     };
-    if known.is_some() {
-        return Some(PastRun::Known(run));
-    }
     let held = kit.split_whitespace().filter_map(|w| {
         let (id, level) = w.split_once(':')?;
         Some((id, level.parse().ok()?))
     });
-    crate::tuning::valid_preset_id(difficulty).then(|| {
-        PastRun::Unknown(run_line(
+    crate::tuning::valid_preset_id(difficulty).then(|| PastRun {
+        run: known.map(|_| run),
+        line: run_line(
             difficulty,
             &run,
-            held.filter(|(id, _)| valid_kept_name(id)),
-        ))
+            held.filter(|(id, _)| powerup_index(id).is_some() || valid_kept_name(id)),
+        ),
+        whole: false,
     })
 }
 
@@ -1268,6 +1306,21 @@ mod tests {
         }
     }
 
+    fn past(run: Run) -> PastRun {
+        PastRun {
+            run: Some(run),
+            line: run_text(&run),
+            whole: false,
+        }
+    }
+
+    fn recorded(run: Run) -> PastRun {
+        PastRun {
+            whole: true,
+            ..past(run)
+        }
+    }
+
     fn holding(pairs: &[(&str, u8)]) -> [Option<(u16, u8)>; RUN_KIT] {
         let mut kit = [None; RUN_KIT];
         for (slot, &(id, level)) in kit.iter_mut().zip(pairs) {
@@ -1410,7 +1463,7 @@ mod tests {
         assert_eq!(save.records(Difficulty::HARD).best_dps, 50);
         assert_eq!(
             save.history[0],
-            Some(PastRun::Known(run(
+            Some(recorded(run(
                 100 + HISTORY as u32 + 1,
                 50 - HISTORY as u32 - 1
             ))),
@@ -1418,7 +1471,7 @@ mod tests {
         );
         assert_eq!(
             save.history[HISTORY - 1],
-            Some(PastRun::Known(run(102, 48))),
+            Some(recorded(run(102, 48))),
             "the oldest two dropped"
         );
         save.record(run(600, 90));
@@ -1494,10 +1547,10 @@ mod tests {
         let save = Save::parse(
             "run=hard,lost,3,100,40,7\nrun=Night-mare,lost,3,100,40,7\nrun=easy,maybe,1,1,1,1\nrun=easy,won,3\nrun=normal,won,9,600,80,12\n",
         );
-        assert_eq!(save.history[0], Some(PastRun::Known(run(100, 40))));
+        assert_eq!(save.history[0], Some(past(run(100, 40))));
         assert_eq!(
             save.history[1],
-            Some(PastRun::Known(Run {
+            Some(past(Run {
                 difficulty: Difficulty::NORMAL,
                 won: true,
                 level: 9,
@@ -1854,6 +1907,105 @@ mod tests {
         let full = a.with_progress_of(&Save::parse(&many));
         assert_eq!(run_lines(&full).len(), HISTORY);
         assert_eq!(run_lines(&full)[..2], want[..2]);
+    }
+
+    /// What a released build that loads no `lost` powerup and no `run_kit` line stores after it syncs `cloud` into
+    /// its own runs: it matches runs by their whole text.
+    fn old_build_syncs(own: &mut Vec<String>, cloud: &str, lost: &str) -> String {
+        let read = |line: &str| {
+            let (head, kit) = line.rsplit_once(',').unwrap();
+            let kit: Vec<&str> = kit
+                .split(' ')
+                .filter(|w| w.split(':').next() != Some(lost))
+                .collect();
+            format!("{head},{}", kit.join(" "))
+        };
+        let mut unmatched = own.clone();
+        for run in cloud.lines().filter_map(|l| l.strip_prefix("run=")) {
+            let run = read(run);
+            match unmatched.iter().position(|r| *r == run) {
+                Some(at) => {
+                    unmatched.swap_remove(at);
+                }
+                None => own.push(run),
+            }
+        }
+        own.truncate(HISTORY);
+        own.iter().map(|r| format!("run={r}\n")).collect()
+    }
+
+    #[test]
+    fn a_run_synced_with_a_build_that_lacks_its_powerup_stays_one_row() {
+        // One this build has in its book, and one it keeps by name.
+        for lost in ["crows", "zap_v9"] {
+            let line = format!("hard,lost,3,300,40,7,pistol:3 {lost}:5 knife:1");
+            let mut new = Save::parse(&format!("run={line}\n"));
+            let mut old = Vec::new();
+            let mut cloud = new.to_text();
+            for sync in 0..12 {
+                cloud = old_build_syncs(&mut old, &cloud, lost);
+                new = Save::parse(&new.with_progress_of(&Save::parse(&cloud)).to_text());
+                assert_eq!(run_lines(&new), [line.as_str()], "sync {sync}");
+                cloud = new.to_text();
+            }
+            assert_eq!(old, ["hard,lost,3,300,40,7,pistol:3 knife:1"]);
+
+            let stripped = Save::parse(&format!("run={}\n", old[0]));
+            assert_eq!(
+                run_lines(&stripped.with_progress_of(&new)),
+                [line.as_str()],
+                "a copy that only saw the shorter one takes the powerup back"
+            );
+        }
+    }
+
+    #[test]
+    fn runs_alike_but_for_their_powerups_stay_apart() {
+        let lines = |text: &str| run_lines(&Save::parse(text));
+        let both = |a: &str, b: &str| {
+            let (a, b) = (Save::parse(a), Save::parse(b));
+            let mut merged = a.with_progress_of(&b);
+            assert_eq!(run_lines(&b.with_progress_of(&a)).len(), 2);
+            for _ in 0..3 {
+                merged = Save::parse(&merged.to_text())
+                    .with_progress_of(&b)
+                    .with_progress_of(&a);
+            }
+            assert_eq!(run_lines(&merged).len(), 2, "{}", merged.to_text());
+        };
+        let full = "run=hard,lost,3,300,40,7,pistol:3 crows:5\n";
+        for other in [
+            "hard,lost,3,300,40,8,pistol:3",
+            "hard,lost,3,301,40,7,pistol:3",
+            "hard,won,3,300,40,7,pistol:3",
+            "normal,lost,3,300,40,7,pistol:3",
+            "hard,lost,3,300,40,7,pistol:2",
+            "hard,lost,3,300,40,7,pistol:3 knife:1",
+        ] {
+            both(full, &format!("run={other}\n"));
+        }
+
+        let mut a = Save::default();
+        a.record(Run {
+            kit: holding(&[("pistol", 3), ("crows", 5)]),
+            ..run(300, 40)
+        });
+        let mut b = Save::default();
+        b.record(Run {
+            kit: holding(&[("pistol", 3)]),
+            ..run(300, 40)
+        });
+        both(&a.to_text(), &b.to_text());
+
+        // Two runs in one copy are two runs, even once an older build has made them read the same.
+        let two = format!("{full}run=hard,lost,3,300,40,7,pistol:3\n");
+        let mut old = Vec::new();
+        let mut new = Save::parse(&two);
+        for _ in 0..12 {
+            let cloud = old_build_syncs(&mut old, &new.to_text(), "crows");
+            new = new.with_progress_of(&Save::parse(&cloud));
+            assert_eq!(run_lines(&new), lines(&two));
+        }
     }
 
     #[test]
