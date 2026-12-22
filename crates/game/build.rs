@@ -111,12 +111,14 @@ fn decode(path: &Path) -> Result<Image, String> {
     buf.truncate(info.buffer_size());
     if info.color_type == png::ColorType::Rgb {
         buf = buf
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect();
     }
     // A few stray, nearly clear pixels would otherwise show as faint squares.
-    for px in buf.chunks_exact_mut(4) {
+    for px in buf.as_chunks_mut::<4>().0 {
         px[3] = if px[3] >= 128 { 255 } else { 0 };
     }
     Ok(Image {
@@ -160,7 +162,9 @@ fn cut(sheet: &Image, dir: &Path, frame: &str, line: usize) -> Vec<Image> {
                 );
                 let mut img = Image::new(8 * frames, 8);
                 img.rgba
-                    .chunks_exact_mut(4)
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
                     .for_each(|p| p.copy_from_slice(&[255, 0, 255, 255]));
                 img
             });
@@ -492,7 +496,9 @@ fn list(
             let mut copy = drawn[i % drawn.len()].clone();
             for px in copy
                 .rgba
-                .chunks_exact_mut(4)
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
                 .filter(|p| p[3] > 0 && clear.contains(&[p[0], p[1], p[2]]))
             {
                 px.fill(0);

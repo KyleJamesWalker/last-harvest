@@ -1134,7 +1134,9 @@ mod modding {
                 for row in y..y + h {
                     for px in atlas
                         [(row * ATLAS_W as usize + x) * 4..(row * ATLAS_W as usize + x + w) * 4]
-                        .chunks_exact_mut(4)
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
                     {
                         px.copy_from_slice(&[*r, *g, *b, 255]);
                     }

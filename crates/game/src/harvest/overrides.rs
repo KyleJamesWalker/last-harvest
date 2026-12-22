@@ -89,7 +89,12 @@ fn cleared(atlas: &[u8], a: Art) -> Vec<[u8; 3]> {
     };
     let ((_, frame), (_, solid)) = (packed(atlas, a), packed(atlas, *copy));
     let mut colors: Vec<[u8; 3]> = Vec::new();
-    for (p, q) in frame.chunks_exact(4).zip(solid.chunks_exact(4)) {
+    for (p, q) in frame
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(solid.as_chunks::<4>().0.iter())
+    {
         let c = [p[0], p[1], p[2]];
         if p[3] > 0 && q[3] == 0 && !colors.contains(&c) {
             colors.push(c);
@@ -167,7 +172,9 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
         let (size, frame) = match s.frames.get(k % n.max(1)) {
             Some((size, px)) => {
                 let px: Vec<u8> = px
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|p| {
                         if p[3] >= 128 {
                             [p[0], p[1], p[2], 255]
@@ -188,7 +195,9 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
                 a
             } else {
                 let copy = frame
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .flat_map(|p| {
                         if colors.contains(&[p[0], p[1], p[2]]) {
                             [0; 4]

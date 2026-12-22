@@ -75,7 +75,9 @@ impl Frame {
         paint.repaint(k, &mut bytes);
         Self {
             px: bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| [p[0], p[1], p[2], p[3]])
                 .collect(),
             ..self.clone()
@@ -903,11 +905,15 @@ pub fn decode_png(bytes: &[u8]) -> Result<Frame, String> {
     let buf = &buf[..info.buffer_size()];
     let px = match info.color_type {
         png::ColorType::Rgba => buf
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]])
             .collect(),
         png::ColorType::GrayscaleAlpha => buf
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         other => return Err(format!("unsupported {other:?}")),
