@@ -674,6 +674,7 @@ fn install_noting(
         mod_packs: laid.mods,
         packs: laid.packs,
         layer,
+        changed_by_player: laid.changed,
     });
     log!("audio: {} sound files", laid.sounds.len());
     Ok(laid.sounds)
@@ -784,6 +785,8 @@ struct Laid {
     /// Each mod pack laid, with its fingerprint, and every one found, on or off.
     mods: Vec<(String, u64)>,
     packs: Vec<data::FoundPack>,
+    /// The mods or loose files may change what a night plays.
+    changed: bool,
     problems: Vec<String>,
 }
 
@@ -819,6 +822,12 @@ fn lay_out(
     let mut found = read_mods(&mut problems);
     found.extend(more);
     let (mods, packs) = choose_mods(found, off, &mut problems);
+    let named = ["LAST_HARVEST_PAK", "LAST_HARVEST_CONTENT"];
+    let mut changed = mods.iter().any(|(_, m)| m.changes_play())
+        || [&TRIED, &TRIED_EFFECTS]
+            .iter()
+            .any(|t| t.lock().is_ok_and(|t| t.is_some()))
+        || (cfg!(feature = "store") && named.iter().any(|v| std::env::var_os(v).is_some()));
     let mod_packs: Vec<(String, u64)> = mods
         .iter()
         .map(|(n, p)| (n.clone(), fingerprint(p)))
@@ -926,21 +935,26 @@ fn lay_out(
         data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize].into());
     }
     if let Some(dir) = props_folder() {
-        data.props.extend(read_props(
+        let own_props = read_props(
             samples::read_files(&dir, &[pack::prop::EXTENSION]),
             &mut problems,
-        ));
+        );
+        changed |= !own_props.is_empty();
+        data.props.extend(own_props);
     }
     keep_last_of_each_name(&mut data.props);
     if let Some(dir) = maps_folder() {
-        data.maps.extend(read_maps(
+        let own_maps = read_maps(
             samples::read_files(&dir, &[last_harvest_game::MAP_EXTENSION]),
             &mut problems,
-        ));
+        );
+        changed |= !own_maps.is_empty();
+        data.maps.extend(own_maps);
     }
     if let Some(dir) = farms_folder() {
         // A loose farm stands in for a pack's of the same id.
         for f in read_farms(samples::read_files(&dir, &[".txt"]), &mut problems) {
+            changed = true;
             data.farms.retain(|p| p.id != f.id);
             data.farms.push(f);
         }
@@ -952,17 +966,20 @@ fn lay_out(
             &mut problems,
             &mut own,
         );
+        changed |= !added.is_empty();
         data.built_in_cards
             .retain(|c| !added.iter().any(|a| a.name == *c));
         data.cards.extend(added);
     }
     if let Some(dir) = players_folder() {
-        data.players.extend(read_cards(
+        let own_players = read_cards(
             player,
             samples::read_files(&dir, &[player.extension()]),
             &mut problems,
             &mut Vec::new(),
-        ));
+        );
+        changed |= !own_players.is_empty();
+        data.players.extend(own_players);
     }
     keep_last_of_each_name(&mut data.cards);
     keep_last_of_each_name(&mut data.players);
@@ -984,6 +1001,7 @@ fn lay_out(
         sounds: with_own_sounds(sounds, own),
         mods: mod_packs,
         packs,
+        changed,
         problems,
     })
 }

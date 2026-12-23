@@ -30,11 +30,11 @@ pub(super) struct Mark {
 }
 
 impl Mark {
-    pub fn of(z: &Zombie) -> Self {
+    pub fn of(h: &Harvest, z: &Zombie) -> Self {
         Mark {
             id: z.id,
             pos: z.pos,
-            art: z.art(z.facing.0),
+            art: h.zombie_art(z, z.facing.0),
             flip: z.facing.1,
             rise: z.rise,
             leader: z.leader,
@@ -152,7 +152,7 @@ impl Harvest {
             .iter()
             .chain(climbing)
             .filter(|z| self.in_sight_of(p, z.pos))
-            .map(Mark::of)
+            .map(|z| Mark::of(self, z))
             .collect();
         let old = std::mem::take(&mut self.players[p].marks);
         let kept: Vec<Mark> = old

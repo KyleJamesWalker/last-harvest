@@ -52,7 +52,8 @@ fn pads() {
 
 /// Points a store build at the `game_data.pak` it builds in: `LAST_HARVEST_STORE_PAK`, else the packer's
 /// `target/game_data.pak`. An Android store build carries the pack as an APK asset instead.
-/// `LAST_HARVEST_STORE_CONTENT` names a content pack to build in over it, which the game shares with its guests.
+/// `LAST_HARVEST_STORE_CONTENT` names a content pack to build in over it, which the game shares with its guests;
+/// an empty file stands for none.
 fn store_pak() {
     println!("cargo::rustc-check-cfg=cfg(store_content)");
     println!("cargo:rerun-if-env-changed=LAST_HARVEST_STORE_PAK");
@@ -86,6 +87,9 @@ fn store_pak() {
         .canonicalize()
         .unwrap_or_else(|e| panic!("LAST_HARVEST_STORE_CONTENT: {}: {e}", content.display()));
     println!("cargo:rerun-if-changed={}", content.display());
+    if std::fs::metadata(&content).is_ok_and(|m| m.len() == 0) {
+        return;
+    }
     println!(
         "cargo:rustc-env=LAST_HARVEST_BUNDLED_CONTENT={}",
         content.display()

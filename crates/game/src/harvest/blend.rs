@@ -176,7 +176,8 @@ impl Harvest {
                 dt,
             });
         }
-        for p in &mut self.juice.particles {
+        let flung = &mut self.juice.flung;
+        for p in self.juice.particles.iter_mut().chain(flung) {
             let dt = lived(p.age, juice);
             out.push(Mover {
                 pos: Some(&mut p.pos),
