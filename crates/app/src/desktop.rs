@@ -24,7 +24,7 @@ use last_harvest::platform::Platform;
 use last_harvest::{VERSION, audio, clock, log, pak, samples};
 use last_harvest_game::{
     Buttons, Capture, Game, InputTracker, MAX_TOUCHES, RangeSetup, RawInput, SCREEN_H, SCREEN_W,
-    Scene, System, photo,
+    Scene, System, pad, photo,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -173,6 +173,12 @@ impl App {
         game.set_keyboard(!on_device);
         game.set_touch(std::env::var("LAST_HARVEST_TOUCH").map_or(true, |v| v != "off"));
         last_harvest::online::set_up(&mut game);
+        #[cfg(pads)]
+        let pads = pads::Pads::open();
+        #[cfg(pads)]
+        if let Some(family) = pads.first_family() {
+            game.set_pad_family(family);
+        }
         Self {
             game,
             tracker: InputTracker::default(),
@@ -186,7 +192,7 @@ impl App {
             #[cfg(target_os = "linux")]
             device,
             #[cfg(pads)]
-            pads: pads::Pads::open(),
+            pads,
             #[cfg(pads)]
             seats: Default::default(),
             #[cfg(pads)]
@@ -688,7 +694,11 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(on) => self.focused = on,
             WindowEvent::MouseInput { state, button, .. } if self.mouse_look => {
                 let down = state == ElementState::Pressed;
-                if down {
+                // Gaming Mode sends the touchscreen's taps as clicks, which must not name keys to a player on the pad.
+                if down
+                    && !(gfx::gaming_mode()
+                        && pad::active() != last_harvest_game::PadFamily::Keyboard)
+                {
                     self.game.mouse_used();
                 }
                 match button {

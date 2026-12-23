@@ -23,6 +23,29 @@ pub fn combine(pads: &[Pad]) -> (Buttons, [f32; 2], f32) {
         })
 }
 
+/// The virtual pad Steam Input plays through, by USB vendor and product.
+const STEAM_VIRTUAL: (u16, u16) = (0x28DE, 0x11FF);
+
+/// The pads, by vendor and product, that Steam's virtual pad among `here` already plays for, from the value of
+/// `SDL_GAMECONTROLLER_IGNORE_DEVICES` that Steam sets, such as `0x054c/0x0ce6,0x28de/0x1205`.
+pub fn doubled_by_steam(ignore: &str, here: &[(u16, u16)]) -> Vec<(u16, u16)> {
+    if !here.contains(&STEAM_VIRTUAL) {
+        return Vec::new();
+    }
+    let hex = |s: &str| {
+        let s = s.trim();
+        u16::from_str_radix(s.strip_prefix("0x").unwrap_or(s), 16).ok()
+    };
+    ignore
+        .split(',')
+        .filter_map(|pair| {
+            let (vendor, product) = pair.split_once('/')?;
+            Some((hex(vendor)?, hex(product)?))
+        })
+        .filter(|id| *id != STEAM_VIRTUAL && here.contains(id))
+        .collect()
+}
+
 /// The most players who share one screen.
 pub const MAX_PLAYERS: usize = 4;
 
@@ -191,6 +214,18 @@ mod tests {
             Motors::default().changes(&seats, &pads, 0, |seat| seat == 0),
             [(0, true), (5, true)]
         );
+    }
+
+    #[test]
+    fn a_pad_steam_plays_through_its_virtual_one_counts_once() {
+        let (steam, sony, xbox) = (STEAM_VIRTUAL, (0x054C, 0x0CE6), (0x045E, 0x028E));
+        let ignore = "0x054c/0x0ce6,0x28de/0x11ff,junk,0x28DE/0x1205";
+        assert_eq!(doubled_by_steam(ignore, &[sony, steam, xbox]), [sony]);
+        assert!(
+            doubled_by_steam(ignore, &[sony, xbox]).is_empty(),
+            "without the virtual pad the real one plays"
+        );
+        assert!(doubled_by_steam("", &[sony, steam]).is_empty());
     }
 
     #[test]

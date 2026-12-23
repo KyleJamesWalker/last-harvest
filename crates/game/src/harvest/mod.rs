@@ -3362,22 +3362,30 @@ impl Harvest {
             || len(sub(pos, self.me().pos)) <= view
     }
 
-    /// A zombie left off screen and far behind long enough rises again ahead of the player, unchanged. The Harvester
-    /// never does.
+    /// A zombie left off screen and far behind long enough, above ground or tunneling, rises again ahead of the player,
+    /// unchanged. The Harvester never does.
     fn recycle(&mut self, dt: f32) {
+        let mut zombies = std::mem::take(&mut self.zombies);
+        self.recycle_from(&mut zombies, |z| z.rise >= 1.0, dt);
+        self.zombies = zombies;
+        let mut burrowed = std::mem::take(&mut self.burrowed);
+        self.recycle_from(&mut burrowed, |z| z.rise == 0.0, dt);
+        self.burrowed = burrowed;
+    }
+
+    fn recycle_from(&mut self, zombies: &mut Vec<Zombie>, settled: fn(&Zombie) -> bool, dt: f32) {
         let t = crate::tuning::tuning();
         let mut i = 0;
-        while i < self.zombies.len() {
-            let z = &self.zombies[i];
+        while i < zombies.len() {
+            let z = &mut zombies[i];
             let far = !z.boss
                 && z.led.is_none()
-                && z.rise >= 1.0
+                && settled(z)
                 && self
                     .players
                     .iter()
                     .all(|p| !p.alive() || len(sub(z.pos, p.pos)) > t.straggler_reach)
                 && !self.on_screen(z.pos);
-            let z = &mut self.zombies[i];
             z.away = if far { z.away + dt } else { 0.0 };
             if !far || z.away < t.straggler_time {
                 i += 1;
@@ -3390,7 +3398,7 @@ impl Harvest {
                 .or_else(|| self.ring_spot(p, None))
             {
                 Some(pos) => {
-                    let z = self.zombies.swap_remove(i);
+                    let z = zombies.swap_remove(i);
                     self.tells.push(Tell {
                         kind: z.kind,
                         pos,
@@ -3621,15 +3629,7 @@ impl Harvest {
                 to[1] * speed + s[1] * 20.0 + z.push[1],
             ];
             let half = t.zombie_half();
-            // Whole cells can't reach prey in a solid cell's open part, so near it, or caught in one, it bumps as the player does.
-            let as_player = (len(sub(prey, z.pos)) < TILE * 1.5
-                && self.map.hits_cells(prey[0], prey[1], half))
-                || self.map.hits_cells(z.pos[0], z.pos[1], half);
-            z.pos = if as_player {
-                self.map.slide(z.pos, [v[0] * dt, v[1] * dt], half)
-            } else {
-                self.map.slide_cells(z.pos, [v[0] * dt, v[1] * dt], half)
-            };
+            z.pos = shuffle(&self.map, z.pos, prey, [v[0] * dt, v[1] * dt], half);
             z.push = [
                 z.push[0] * (1.0 - 8.0 * dt).max(0.0),
                 z.push[1] * (1.0 - 8.0 * dt).max(0.0),
@@ -3687,6 +3687,11 @@ impl Harvest {
             );
             self.burrowed.push(z);
         }
+        self.chew(bites, dt);
+    }
+
+    /// Props lose what the dead chewed off them in `bites`: each prop, where, and the damage.
+    fn chew(&mut self, bites: Vec<(usize, [f32; 2], f32)>, dt: f32) {
         for (i, at, damage) in bites {
             self.map.hurt_prop(i, damage, 0.0);
             if self.juice.rng.range(0.0, 1.0) < dt * 3.0 {
@@ -3718,6 +3723,7 @@ impl Harvest {
                 .min_by(|a, b| len(sub(*a, at)).total_cmp(&len(sub(*b, at))))
                 .unwrap_or(at)
         };
+        let mut bites = Vec::new();
         for i in (0..self.burrowed.len()).rev() {
             let z = &mut self.burrowed[i];
             z.flash = (z.flash - dt).max(0.0);
@@ -3734,21 +3740,28 @@ impl Harvest {
                 }
                 continue;
             }
-            let direct = sub(nearest(z.pos), z.pos);
+            let prey = nearest(z.pos);
+            let direct = sub(prey, z.pos);
             let to = if len(direct) < TILE * 1.5 {
                 norm(direct)
             } else {
                 self.map.downhill(&self.flow, z.pos).unwrap_or(norm(direct))
             };
             let speed = z.kind.stats().speed;
-            z.pos = self.map.slide_cells(
+            z.pos = shuffle(
+                &self.map,
                 z.pos,
+                prey,
                 [to[0] * speed * dt, to[1] * speed * dt],
                 t.zombie_half(),
             );
             z.dir = to;
             z.facing = Facing::of(to);
             let pos = z.pos;
+            let ahead = [pos[0] + to[0] * TILE / 2.0, pos[1] + to[1] * TILE / 2.0];
+            if let Some(p) = self.map.breakable_at(ahead[0], ahead[1]) {
+                bites.push((p, ahead, z.kind.stats().damage * t.chew * self.fury * dt));
+            }
             if self.juice.rng.range(0.0, 1.0) < dt * 24.0 {
                 self.juice.burst(
                     pos,
@@ -3788,6 +3801,7 @@ impl Harvest {
             sounds.push(Sfx::Rise { pan, gain });
             self.hush[3] = 0.3;
         }
+        self.chew(bites, dt);
     }
 
     /// Spit flies straight until it splashes on the player or on cover, or falls short.
@@ -4082,7 +4096,8 @@ impl Harvest {
             if pl.hurt > 0.0 || !pl.alive() {
                 continue;
             }
-            let biters = self.zombies.iter().filter(|z| {
+            let climbing = self.burrowed.iter().filter(|z| z.rise > 0.0);
+            let biters = self.zombies.iter().chain(climbing).filter(|z| {
                 z.rise >= crate::tuning::tuning().rise_bite_from.min(1.0)
                     && len(sub(z.pos, pl.pos)) < crate::tuning::tuning().bite_reach
             });
@@ -5349,6 +5364,18 @@ fn strike(
     crit
 }
 
+/// Moves a zombie by `by`, bumping into whole cells. Those can't reach prey in a solid cell's open part, so near it, or
+/// caught in one, it bumps as the player does.
+fn shuffle(map: &Map, pos: [f32; 2], prey: [f32; 2], by: [f32; 2], half: [f32; 2]) -> [f32; 2] {
+    let as_player = (len(sub(prey, pos)) < TILE * 1.5 && map.hits_cells(prey[0], prey[1], half))
+        || map.hits_cells(pos[0], pos[1], half);
+    if as_player {
+        map.slide(pos, by, half)
+    } else {
+        map.slide_cells(pos, by, half)
+    }
+}
+
 /// Soaks a zombie for `soak`'s seconds and burn multiplier, when it has any.
 fn wet(z: &mut Zombie, [secs, k]: [f32; 2]) {
     if secs > 0.0 {
@@ -5677,6 +5704,71 @@ mod tests {
             h.burrowed[0].rise, 0.0,
             "to tunnel, not to climb straight back out"
         );
+    }
+
+    fn burrowed(h: &mut Harvest, kind: Kind, pos: [f32; 2]) {
+        h.burrowed.push(Zombie::new(kind, pos, 1000.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_burrower_bites_its_rise_bite_while_it_climbs_out_but_never_from_its_tunnel() {
+        let bitten = |rise_bite: f32| {
+            let mut h = Harvest::calm(3);
+            let kind = skinny_but(|e| (e.burrow, e.rise_bite) = (5.0, rise_bite));
+            let at = [h.me().pos[0] + 4.0, h.me().pos[1]];
+            burrowed(&mut h, kind, at);
+            let t = crate::tuning::tuning();
+            h.contact(&mut Vec::new(), &mut Flow::default());
+            let full = h.me().kit.max_hp();
+            assert_eq!(h.me().hp, full, "no bite from a tunnel");
+            h.update(&Input::default(), 0.001, &mut Vec::new());
+            assert!(h.burrowed[0].rise > 0.0, "it breaks ground");
+            let until = |h: &mut Harvest, k: f32| {
+                h.update(&Input::default(), t.rise * k, &mut Vec::new());
+            };
+            until(&mut h, t.rise_bite_from * 0.5);
+            assert_eq!(h.me().hp, full, "no bite before rise_bite_from");
+            until(&mut h, 0.6);
+            assert_eq!(h.burrowed.len(), 1, "still climbing");
+            full - h.me().hp
+        };
+        let (whole, half) = (bitten(1.0), bitten(0.5));
+        assert!(whole > half && half > 0.0, "{whole} then {half}");
+        assert_eq!(bitten(0.0), 0.0, "0 keeps it harmless until it's out");
+    }
+
+    #[test]
+    fn a_burrower_digs_through_a_fence_to_get_at_the_player() {
+        let mut h = penned();
+        let fence = h.map.props.len();
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        burrowed(&mut h, mole, [3.5 * TILE, 7.5 * TILE]);
+        for _ in 0..60 * 20 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            if h.me().hp < h.me().kit.max_hp() {
+                break;
+            }
+        }
+        assert!(h.map.props.len() < fence, "a piece of fence is gone");
+        assert!(h.me().hp < h.me().kit.max_hp(), "and it came through");
+    }
+
+    #[test]
+    fn a_burrower_left_far_behind_rises_again_ahead_of_the_player() {
+        let mut h = open_field();
+        let t = crate::tuning::tuning();
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        let far = [h.me().pos[0] - 400.0, h.me().pos[1]];
+        burrowed(&mut h, mole, far);
+        h.recycle(t.straggler_time - 0.1);
+        assert_eq!((h.burrowed.len(), h.tells.len()), (1, 0), "not yet");
+        h.recycle(0.2);
+        assert_eq!((h.burrowed.len(), h.tells.len()), (0, 1));
+        assert_eq!((h.tells[0].kind, h.tells[0].hp), (mole, 1000.0));
+        burrowed(&mut h, mole, far);
+        h.burrowed[0].rise = 0.5;
+        h.recycle(t.straggler_time * 2.0);
+        assert_eq!(h.burrowed.len(), 1, "one climbing out finishes first");
     }
 
     /// Built-in cues have a synth voice; a group or death sound without a clip falls back to one or to silence.

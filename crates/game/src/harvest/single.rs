@@ -220,13 +220,16 @@ impl Harvest {
             self.world(&mut map, cam, scale, self.map_tint(), true);
             self.view_cone(&mut map, cam);
             let shown = [reach * 2.0 * scale, reach * 1.5 * scale];
-            self.home_on_map(&mut map, cam, shown);
-            self.ticket_on_map(&mut map, cam, shown);
-            self.teammates_on_map(&mut map, cam, shown);
+            let placed = w / shown[0];
+            crate::comfort::placed_at(placed, || {
+                self.home_on_map(&mut map, cam, shown);
+                self.ticket_on_map(&mut map, cam, shown);
+                self.teammates_on_map(&mut map, cam, shown);
+            });
             top.rect(x - 4.0, y - 4.0, w + 8.0, h + 8.0, [0.06, 0.05, 0.04, 0.9]);
             top.rect(x, y, w, h, [0.0, 0.0, 0.0, 1.0]);
             top.clip(Some([x, y, w, h]));
-            top.place(&map, [x, y], w / (reach * 2.0 * scale));
+            top.place(&map, [x, y], placed);
             top.clip(None);
             below = y + h + 12.0;
         }
