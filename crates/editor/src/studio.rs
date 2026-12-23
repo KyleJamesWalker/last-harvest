@@ -212,6 +212,8 @@ impl Studio {
         );
         art::set_live_detail(self.editor.live_detail());
         art::set_live_alpha(self.editor.live_alpha());
+        art::set_live_style(self.editor.live_style());
+        art::set_live_depths(self.editor.live_depths());
         let (worn, wears) = self.editor.live_worn();
         last_harvest_game::art::set_live_worn(worn);
         self.showcase.wear_grenade(wears && self.grenade);

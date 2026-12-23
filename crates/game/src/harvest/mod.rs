@@ -24,6 +24,7 @@ mod quick;
 mod range;
 mod remote;
 pub mod replay;
+mod rim;
 pub mod sandbox;
 mod shapes;
 pub mod showcase;
@@ -50,6 +51,7 @@ mod weapons;
 use crate::controls::Scope;
 use crate::fmath as fm;
 use crate::strings::{Words, tr, trf};
+use crate::style::Style;
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use crate::art::{self, Art};
@@ -96,7 +98,7 @@ pub use props::{
     load_for_checks as load_props_for_checks, prop_fields, prop_text, props as named_props,
     set_props, turned_depth,
 };
-pub(crate) use props::{alpha_of, stand_of};
+pub(crate) use props::{alpha_of, stand_of, style_of};
 pub use range::{ADDABLE, RangeSetup, effects_with, powerups_with, table_with};
 pub(crate) use view3d::drop_shared_shapes;
 use weapons::{Bolt, Decoy, Kit, Patch, Stake};
@@ -203,6 +205,15 @@ pub(crate) struct Look {
     /// Attacking, per facing: the first half raises, and the rest swings from the moment the bite lands. Empty for a
     /// zombie that bites in its walk.
     pub attack: [Vec<Art>; 3],
+    /// The style its card or `enemies.txt` gives every frame, over the sprites' own.
+    pub style: Style,
+}
+
+impl Look {
+    /// The style `a`, one of its frames, stands with in the 3D view: what it leaves out is its front walk's.
+    fn style_of(&self, a: Art) -> Style {
+        self.style.or(a.style()).or(self.walk[0][0].style())
+    }
 }
 
 fn player_look() -> Look {
@@ -216,6 +227,7 @@ fn player_look() -> Look {
         hurt: art::PLAYER_HURT,
         dead: None,
         attack: Default::default(),
+        style: Style::default(),
     }
 }
 
@@ -1107,15 +1119,28 @@ fn worn_corner(at: [u8; 2], a: Art, flip: bool) -> [f32; 2] {
     ]
 }
 
+/// Seconds since player `p` fell, if they have.
+fn fallen(h: &Harvest, p: PlayerId) -> Option<f32> {
+    match h.phase {
+        Phase::Over { t, won: false } if p == h.viewer => Some(t),
+        _ => h.players[p].down,
+    }
+}
+
+/// The style of the frame `player_pose` gives: once risen, the common zombie's.
+fn player_style(h: &Harvest, p: PlayerId, a: Art) -> Style {
+    if fallen(h, p).is_some_and(|t| t >= TURN_RISE) {
+        Kind::common().stats().look.style_of(a)
+    } else {
+        players::look(&h.players[p].look).look.style_of(a)
+    }
+}
+
 /// Player `p`'s frame for a facing, and how far out of the ground it stands, 0 to 1. Once fallen, it sinks
 /// and climbs back out as a zombie.
 fn player_pose(h: &Harvest, p: PlayerId, facing: Facing) -> (Art, f32) {
     let look = &players::look(&h.players[p].look).look;
-    let fallen = match h.phase {
-        Phase::Over { t, won: false } if p == h.viewer => Some(t),
-        _ => h.players[p].down,
-    };
-    let Some(t) = fallen else {
+    let Some(t) = fallen(h, p) else {
         return (art_for(h, p, look, facing), 1.0);
     };
     let i = facing.index();
@@ -1820,6 +1845,7 @@ impl Harvest {
             h.stains.push((stain, at[0], at[1], [1.0; 3]));
             h.juice.corpse(Corpse {
                 art: art::SKINNY_HURT[0],
+                style: Style::default(),
                 dead: None,
                 flip: false,
                 pos: at,
@@ -4781,6 +4807,7 @@ impl Harvest {
         let dead = look.dead.map(|d| (d, dir));
         self.juice.corpse(Corpse {
             art: look.hurt[Facing::Front.index()],
+            style: look.style_of(look.dead.unwrap_or(look.hurt)[0]),
             dead,
             flip,
             pos,
@@ -5574,7 +5601,7 @@ mod tests {
     }
 
     /// A kind past the roster's end: a skinny with `change` made, for trying a behavior the shipped kinds lack.
-    fn skinny_but(change: impl FnOnce(&mut Enemy)) -> Kind {
+    pub(super) fn skinny_but(change: impl FnOnce(&mut Enemy)) -> Kind {
         let mut e = Kind::named("skinny").stats().clone();
         change(&mut e);
         let mut added = ADDED.lock().unwrap();

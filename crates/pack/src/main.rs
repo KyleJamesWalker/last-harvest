@@ -165,11 +165,13 @@ fn make_card(
         card::Kind::Player => last_harvest_game::player_fields(&text).map(|_| false)?,
     };
     // A sheet both five and six frames tall reads as five; a dead row needs one six only divides.
-    let rows = match h % 5 {
-        _ if attacks => 9,
-        0 => 5,
-        _ => 6,
-    };
+    let halves = if card::painted(&text) { 2 } else { 1 };
+    let rows = halves
+        * match h % (5 * halves) {
+            _ if attacks => 9,
+            0 => 5,
+            _ => 6,
+        };
     let bytes = card::write_as(kind, &text, "", detail, w, h, rows, &rgba)?;
     let name = out.display().to_string();
     let made = card::read_as(kind, &name, &bytes)?;

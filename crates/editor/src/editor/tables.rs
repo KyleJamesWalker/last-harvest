@@ -281,6 +281,8 @@ impl Editor {
                 self.sprite = Sprite {
                     detail: 1,
                     alpha: Vec::new(),
+                    style: Default::default(),
+                    depths: Vec::new(),
                     worn: Vec::new(),
                     name: name.into(),
                     frames: vec![Frame::blank(16, 16)],

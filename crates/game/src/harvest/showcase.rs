@@ -366,6 +366,7 @@ impl Showcase {
                     hurt: figure.hurt,
                     dead: figure.dead,
                     attack: Default::default(),
+                    style: Default::default(),
                 };
                 let (gibs, blood) = (figure.gibs, figure.blood);
                 self.harvest.gore(
@@ -398,6 +399,7 @@ impl Showcase {
             let dead = f.dead.map(|d| (d, [-forward[0], -forward[1]]));
             h.juice.corpses.push(Corpse {
                 art: f.hurt[0],
+                style: f.stand[0].style(),
                 dead,
                 flip: false,
                 pos: s.pos,

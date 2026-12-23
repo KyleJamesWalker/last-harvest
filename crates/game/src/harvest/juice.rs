@@ -7,6 +7,7 @@ use std::f32::consts::TAU;
 use super::effects::{FLARE, Fade, SMOKE as SMOKE_ART, SPARK, Shot};
 use crate::art::Art;
 use crate::rng::Rng;
+use crate::style::Style;
 
 const MAX_PARTICLES: usize = 400;
 /// Seconds a muzzle flare shows: a frame or two.
@@ -194,6 +195,7 @@ pub struct Corpse {
     pub art: Art,
     /// Its own dead frames, per facing, and the way the body faces; they tip over in place of `art`.
     pub dead: Option<([Art; 3], [f32; 2])>,
+    pub style: Style,
     pub flip: bool,
     pub pos: [f32; 2],
     pub z: f32,
@@ -1024,6 +1026,7 @@ mod tests {
         j.corpse(Corpse {
             art: Art(0),
             dead: None,
+            style: Style::default(),
             flip: false,
             pos: [0.0; 2],
             z: 0.0,

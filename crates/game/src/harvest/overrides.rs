@@ -1,7 +1,9 @@
-//! Mod packs' changes to the game's own sprites: new frames, a stand, and the colors the 3D view leaves out.
+//! Mod packs' changes to the game's own sprites: new frames, a stand, a style, and the colors the 3D view
+//! leaves out.
 
 use crate::art::{self, ATLAS_W, Art, Over, Stand};
 use crate::data::SpriteFiles;
+use crate::style::Style;
 
 /// The biggest frame a change can draw, in texture pixels.
 pub const MAX_FRAME: u32 = 256;
@@ -113,6 +115,21 @@ fn parse_clear(text: &str) -> Result<Vec<[u8; 3]>, String> {
         .collect()
 }
 
+/// Pixels as the game draws them, each opaque or clear.
+fn hard(px: &[u8]) -> Vec<u8> {
+    px.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            if p[3] >= 128 {
+                [p[0], p[1], p[2], 255]
+            } else {
+                [0; 4]
+            }
+        })
+        .collect()
+}
+
 /// One change's pictures drawn into `drawn`, and the places it changes.
 fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize, Over)>, String> {
     let (_, arts) = art::ALL
@@ -129,6 +146,13 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
         })
         .transpose()?;
     let clear = s.clear.as_deref().map(parse_clear).transpose()?;
+    let mut style = Style::default();
+    for (key, text) in [("depth", &s.depth), ("outline", &s.outline)] {
+        if let Some(t) = text {
+            let read = style.read(key, t).unwrap_or(Ok(()));
+            read.map_err(|e| format!("{key}.txt: {e}"))?;
+        }
+    }
     let n = s.frames.len();
     if n > 0 && !arts.len().is_multiple_of(n) {
         return Err(format!(
@@ -167,22 +191,12 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
         let detail = a.detail();
         let mut o = Over {
             stand,
+            style,
             ..Over::default()
         };
         let (size, frame) = match s.frames.get(k % n.max(1)) {
             Some((size, px)) => {
-                let px: Vec<u8> = px
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .flat_map(|p| {
-                        if p[3] >= 128 {
-                            [p[0], p[1], p[2], 255]
-                        } else {
-                            [0; 4]
-                        }
-                    })
-                    .collect();
+                let px = hard(px);
                 drawn.add(*size, px.clone(), detail)?;
                 o.rect = drawn.rects.last().copied();
                 (*size, px)
@@ -208,6 +222,13 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
                     .collect();
                 drawn.add(size, copy, detail)?
             });
+        }
+        let own = |i: usize| s.depths.get(i).and_then(Option::as_ref);
+        if let Some((at, px)) = own(if n > 0 { k % n } else { k }).or(own(0)) {
+            if *at != size || px.len() != (at[0] * at[1] * 4) as usize {
+                return Err("a depth picture is as big as its frame".into());
+            }
+            o.depth = Some(drawn.add(size, hard(px), detail)?);
         }
         changes.push((a.0 as usize, o));
     }

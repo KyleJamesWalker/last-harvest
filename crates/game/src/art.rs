@@ -3,6 +3,7 @@
 use std::sync::RwLock;
 
 use crate::sets::{Held, PerSet};
+use crate::style::Style;
 use crate::worn::Worn;
 
 /// Sprites the editor adds while it runs, numbered after the packed ones: rects in the scratch area,
@@ -18,6 +19,10 @@ struct Live {
     detail: Vec<u8>,
     /// Each live sprite's alpha, by place, as `Art::alpha` says.
     alpha: Vec<f32>,
+    /// Each live sprite's style, by place, as `Art::style` says.
+    style: Vec<Style>,
+    /// Live frames with their depth pictures.
+    depths: Vec<(Art, Art)>,
 }
 
 static LIVE: RwLock<Live> = RwLock::new(Live {
@@ -27,6 +32,8 @@ static LIVE: RwLock<Live> = RwLock::new(Live {
     worn: Vec::new(),
     detail: Vec::new(),
     alpha: Vec::new(),
+    style: Vec::new(),
+    depths: Vec::new(),
 });
 
 /// Counts `set_live` calls, so work done from the live sprites can be kept until they change.
@@ -53,6 +60,13 @@ pub(crate) fn set_added_solids(solids: Vec<(Art, Art)>) {
     ADDED_SOLIDS.set(solids);
 }
 
+/// Added frames with their depth pictures.
+static ADDED_DEPTHS: PerSet<Vec<(Art, Art)>> = PerSet::new();
+
+pub(crate) fn set_added_depths(depths: Vec<(Art, Art)>) {
+    ADDED_DEPTHS.set(depths);
+}
+
 /// Where added sprites wear a ready grenade, as `Art::worn` says.
 static ADDED_WORN: PerSet<Vec<(Art, Worn)>> = PerSet::new();
 
@@ -70,6 +84,9 @@ pub(crate) struct Over {
     pub stand: Option<Stand>,
     /// Itself when the 3D view clears no color.
     pub solid: Option<Art>,
+    pub style: Style,
+    /// The picture its painted depth takes its colors from.
+    pub depth: Option<Art>,
 }
 
 static OVER: PerSet<Vec<Over>> = PerSet::new();
@@ -126,6 +143,8 @@ pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
         worn: Vec::new(),
         detail: Vec::new(),
         alpha: Vec::new(),
+        style: Vec::new(),
+        depths: Vec::new(),
     };
     LIVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     arts
@@ -149,6 +168,16 @@ pub fn set_live_detail(detail: Vec<u8>) {
 /// Sets the live sprites' alphas, by place; those left out are opaque.
 pub fn set_live_alpha(alpha: Vec<f32>) {
     LIVE.write().unwrap().alpha = alpha;
+}
+
+/// Sets the live sprites' styles, by place; those left out have none.
+pub fn set_live_style(style: Vec<Style>) {
+    LIVE.write().unwrap().style = style;
+}
+
+/// Pairs live frames with their depth pictures.
+pub fn set_live_depths(depths: Vec<(Art, Art)>) {
+    LIVE.write().unwrap().depths = depths;
 }
 
 /// Runs `f` on the texture a sprite's pixels live in.
@@ -380,6 +409,33 @@ impl Art {
             .get(i - count())
             .copied()
             .unwrap_or(1.0)
+    }
+
+    /// Its own style in the 3D view: its folder's `depth.txt` and `outline.txt`, its prop's lines, or the editor's.
+    pub fn style(self) -> Style {
+        let i = self.0 as usize;
+        if let Some(&s) = STYLES.get(i) {
+            return over(i).map_or(s, |o| o.style.or(s));
+        }
+        if i < count() {
+            return crate::harvest::style_of(self).unwrap_or_default();
+        }
+        let live = LIVE.read().unwrap();
+        live.style.get(i - count()).copied().unwrap_or_default()
+    }
+
+    /// The picture its sides and tops take their colors from when its depth is painted, as big as it is.
+    pub(crate) fn depth(self) -> Option<Art> {
+        let i = self.0 as usize;
+        let paired = |all: &[(Art, Art)]| all.iter().find(|(a, _)| *a == self).map(|&(_, d)| d);
+        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.depth.is_some()) {
+            return o.depth;
+        }
+        match DEPTHS.get(i) {
+            Some(&d) => d,
+            None if self.is_live() => paired(&LIVE.read().unwrap().depths),
+            None => ADDED_DEPTHS.get().and_then(|v| paired(v)),
+        }
     }
 
     /// Width in game pixels: its texture pixels over its detail.

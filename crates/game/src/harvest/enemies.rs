@@ -5,6 +5,7 @@ use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::data::Card;
 use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
+use crate::style::Style;
 
 #[derive(Clone)]
 pub struct Enemy {
@@ -278,6 +279,7 @@ fn look(prefix: &str) -> Result<Look, String> {
             [Ok(front), Ok(side), Ok(back)] => [front, side, back],
             _ => Default::default(),
         },
+        style: Style::default(),
     })
 }
 
@@ -333,6 +335,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 hurt: [art::WHITE; 3],
                 dead: None,
                 attack: Default::default(),
+                style: Style::default(),
             };
             let enemy = Enemy {
                 id: id.to_string(),
@@ -405,6 +408,10 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             "ranged" => e.ranged = number()?.min(RANGED_MAX),
             "burrow" => e.burrow = number()?.min(BURROW_MAX),
             "rise_bite" => e.rise_bite = number()?,
+            "depth" | "outline" => {
+                let read = e.look.style.read(key, rest).unwrap_or(Ok(()));
+                read.map_err(|err| format!("{n}: {err}"))?;
+            }
             "blood" => {
                 e.blood = Some(
                     crate::paint::hex(rest)
@@ -454,7 +461,10 @@ pub fn parse(text: &str) -> Result<Roster, String> {
     } in entries
     {
         let (n, prefix) = at.ok_or_else(|| format!(" [{}] has no look", enemy.id))?;
-        enemy.look = look(&prefix).map_err(|err| format!("{n}:{err}"))?;
+        enemy.look = Look {
+            style: enemy.look.style,
+            ..look(&prefix).map_err(|err| format!("{n}:{err}"))?
+        };
         enemies.push(enemy);
     }
     Ok(Roster {
@@ -520,6 +530,8 @@ pub struct CardFields {
     pub sound: String,
     /// Its own blood color, or None for effects.txt's.
     pub blood: Option<[u8; 3]>,
+    /// Its style in the 3D view.
+    pub style: Style,
     /// Every flag a card sets, by key, in `FLAGS` order.
     pub flags: Vec<(&'static str, bool)>,
     /// Walk frames per facing.
@@ -578,6 +590,7 @@ pub fn card_fields(text: &str) -> Result<CardFields, String> {
         numbers: NUMBERS.into_iter().zip(numbers).collect(),
         sound: e.sound.clone(),
         blood: e.blood,
+        style: e.look.style,
         flags: FLAGS
             .into_iter()
             .zip([e.heavy, entry.leader, entry.harvester])
@@ -646,12 +659,15 @@ pub(crate) fn install_cards(
     atlas: &mut [u8],
 ) -> Vec<String> {
     let mut cursor = start();
-    let (mut notes, mut rects, mut details, mut kept) = pack(cards, base, atlas, &mut cursor);
+    let (mut notes, mut rects, mut details, mut kept, mut depths) =
+        pack(cards, base, atlas, &mut cursor);
     let packed = super::players::pack(players, atlas, &mut cursor, art::RECTS.len() + rects.len());
     notes.extend(packed.notes);
     rects.extend(packed.rects);
     details.extend(packed.detail);
     art::set_added_worn(packed.worn);
+    depths.extend(packed.depths);
+    art::set_added_depths(depths);
     let (more, prop_rects, prop_details, named, solids) =
         super::props::pack(props, atlas, &mut cursor, art::RECTS.len() + rects.len());
     art::set_added_solids(solids);
@@ -690,9 +706,33 @@ pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
         0
     };
     let fits = (1..=most).contains(&fw) && (1..=most).contains(&fh);
-    [5, 6, 9]
-        .into_iter()
-        .find(|&rows| fits && card.sheet.len() == row * rows as usize)
+    [5, 6, 9].into_iter().find(|&rows| {
+        let all = row * rows as usize;
+        fits && (card.sheet.len() == all || card.sheet.len() == 2 * all)
+    })
+}
+
+/// The depth pictures of the frames at `cells` of a card whose sheet has them, each with its frame's place in `cells`
+/// and its own cell. They fill the sheet's lower half, row for row; a walking frame without one takes the first's.
+pub(super) fn depth_cells(
+    card: &Card,
+    cols: u32,
+    rows: u32,
+    cells: &[(u32, u32)],
+) -> Vec<(usize, (u32, u32))> {
+    if card.sheet.len() <= (card.frame[0] * cols * card.frame[1] * rows * 4) as usize {
+        return Vec::new();
+    }
+    let drawn = |&(col, row): &(u32, u32)| !blank(card, cols, col, row);
+    cells
+        .iter()
+        .enumerate()
+        .filter_map(|(k, &(col, row))| {
+            let own = Some((col, row + rows)).filter(drawn);
+            let first = || Some((0, row + rows)).filter(|c| row < 3 && drawn(c));
+            Some((k, own.or_else(first)?))
+        })
+        .collect()
 }
 
 /// Whether a card draws its own dead frames: a sixth row with something in it.
@@ -779,19 +819,23 @@ pub(super) fn draw_cell(
     }
 }
 
-/// The cards' kinds with their sprites drawn into `atlas` from `cursor` on, the rects drawn, and a line for each
-/// card left out.
-fn pack(
-    cards: &[Card],
-    base: &str,
-    atlas: &mut [u8],
-    cursor: &mut [u16; 3],
-) -> (Vec<String>, Vec<[u16; 4]>, Vec<u8>, Vec<Entry>) {
+/// A line for each card left out, the rects drawn with their details, the cards' kinds, and frames with their depth
+/// pictures.
+type Kinds = (
+    Vec<String>,
+    Vec<[u16; 4]>,
+    Vec<u8>,
+    Vec<Entry>,
+    Vec<(Art, Art)>,
+);
+
+/// The cards' kinds with their sprites drawn into `atlas` from `cursor` on.
+fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> Kinds {
     let mut ids: Vec<String> = entries(base)
         .map(|es| es.into_iter().map(|e| e.enemy.id).collect())
         .unwrap_or_default();
-    let (mut notes, mut rects, mut details, mut kept) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut notes, mut rects, mut details, mut kept, mut depths) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for card in cards {
         let mut entry = match card_entry(&card.text) {
             Ok(e) => e,
@@ -814,7 +858,7 @@ fn pack(
         // Each walking row's frames, then a flash, a hurt and maybe a dead frame per facing, then each attack row's, by
         // column and row.
         let dead = has_dead(card, cols);
-        let cells: Vec<(u32, u32)> = (0..rows)
+        let mut cells: Vec<(u32, u32)> = (0..rows)
             .filter(|&row| row != 5 || dead)
             .flat_map(|row| {
                 let across = match row {
@@ -825,6 +869,9 @@ fn pack(
                 (0..across as u32).map(move |col| (col, row))
             })
             .collect();
+        let painted = depth_cells(card, cols, rows, &cells);
+        let frames = cells.len();
+        cells.extend(painted.iter().map(|&(_, cell)| cell));
         let new = !ids.contains(&entry.enemy.id);
         if new && ids.len() >= MAX_KINDS {
             notes.push(format!(
@@ -850,6 +897,7 @@ fn pack(
             details.push(card.detail);
         }
         let at = |k: usize| Art((first + k) as u16);
+        depths.extend((painted.iter().enumerate()).map(|(i, &(k, _))| (at(k), at(frames + i))));
         let still = 3 * walk;
         let swing = still + if dead { 9 } else { 6 };
         entry.enemy.look = Look {
@@ -862,6 +910,7 @@ fn pack(
                     .map(at)
                     .collect()
             }),
+            style: entry.enemy.look.style.whole(),
         };
         if new {
             ids.push(entry.enemy.id.clone());
@@ -869,12 +918,13 @@ fn pack(
         entry.card = card.name.clone();
         kept.push(entry);
     }
-    (notes, rects, details, kept)
+    (notes, rects, details, kept, depths)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::{Depth, Outline};
 
     #[test]
     fn the_shipped_file_parses() {
@@ -892,6 +942,30 @@ mod tests {
             r.enemies.iter().all(|e| !e.about.base().is_empty()),
             "every kind says what to expect of it"
         );
+    }
+
+    #[test]
+    fn style_lines_read_on_a_card_and_in_the_file_over_the_sprites_own() {
+        let fields = |line: &str| card_fields(&format!("[ghoul]\n{line}\n"));
+        assert_eq!(fields("").unwrap().style, Style::default());
+        let half = fields("outline half").unwrap().style;
+        assert_eq!((half.depth, half.outline), (None, Some(Outline::Half)));
+        assert_eq!(fields("depth black").unwrap().style.depth(), Depth::Black);
+        assert!(
+            fields("outline thick")
+                .err()
+                .unwrap()
+                .starts_with("line 2: outline is none")
+        );
+        let file = |line: &str| parse(&format!("[big]\nlook BIG\n{line}\n")).unwrap();
+        for (line, of) in [
+            ("", art::BIG_FRONT[0].style().outline()),
+            ("outline full", Outline::Full),
+            ("outline none", Outline::None),
+        ] {
+            let look = &file(line).enemies[0].look;
+            assert_eq!(look.style_of(look.hurt[1]).outline(), of, "{line:?}");
+        }
     }
 
     #[test]
@@ -1011,10 +1085,27 @@ mod tests {
     }
 
     #[test]
+    fn a_painted_cards_frames_take_their_own_depths_or_their_facings_first() {
+        let mut c = card("[ghoul]\ndepth painted", [2, 2]);
+        let row = 2 * 3 * 2 * 4;
+        assert!(depth_cells(&c, 3, 5, &[(0, 0)]).is_empty(), "no lower half");
+        c.sheet.extend(vec![0; 5 * row]);
+        let mut paint = |col: usize, r: usize| c.sheet[(5 + r) * row + col * 2 * 4 + 3] = 255;
+        paint(0, 0);
+        paint(2, 0);
+        paint(1, 4);
+        let cells = [(0, 0), (1, 0), (2, 0), (0, 1), (0, 4), (1, 4)];
+        assert_eq!(
+            depth_cells(&c, 3, 5, &cells),
+            [(0, (0, 5)), (1, (0, 5)), (2, (2, 5)), (5, (1, 9))]
+        );
+    }
+
+    #[test]
     fn a_card_adds_a_kind_before_the_last_and_draws_its_frames() {
         let base = include_str!("../../enemies.txt");
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-        let (notes, rects, _, kept) = pack(
+        let (notes, rects, _, kept, _) = pack(
             &[card("[ghoul]\nname Ghoul\nhp 40\nleader", [12, 20])],
             base,
             &mut atlas,
@@ -1059,7 +1150,7 @@ mod tests {
         c.sheet[3 * row_bytes..].fill(0);
         c.sheet[..4].copy_from_slice(&[0, 0, 0, 255]);
         c.sheet[4..8].copy_from_slice(&[255, 255, 255, 255]);
-        let (_, rects, _, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, &mut atlas, &mut start());
         let px = |r: [u16; 4], dx: u32| {
             let i = (((r[1] as u32) * ATLAS_W + r[0] as u32 + dx) * 4) as usize;
             <[u8; 4]>::try_from(&atlas[i..i + 4]).unwrap()
@@ -1083,7 +1174,7 @@ mod tests {
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(255, 3 * 4 * 4 * 4));
-        let (notes, rects, _, kept) = pack(&[c], base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 18);
         assert_eq!(
@@ -1092,7 +1183,7 @@ mod tests {
         );
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(0, 3 * 4 * 4 * 4));
-        let (_, rects, _, kept) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
         assert_eq!(
             (rects.len(), kept[0].enemy.look.dead),
             (15, None),
@@ -1107,7 +1198,7 @@ mod tests {
         let c = card("[ghoul]\nname Ghoul", [4, 4]);
         let first = (4 * 4 * 3 * 4 * 4) as usize;
         let want: [u8; 4] = c.sheet[first..first + 4].try_into().unwrap();
-        let (_, rects, _, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, &mut atlas, &mut start());
         let i = (((rects[12][1] as u32) * ATLAS_W + rects[12][0] as u32) * 4) as usize;
         assert_eq!(atlas[i..i + 4], want);
     }
@@ -1126,7 +1217,7 @@ mod tests {
             frame: [w, h],
             sheet,
         };
-        let (notes, rects, _, kept) = pack(&[card], base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&[card], base, &mut atlas, &mut start());
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 5 * 3 + 6);
         let look = &kept[0].enemy.look;
@@ -1161,7 +1252,7 @@ mod tests {
         };
         let packed = |c: Card| {
             let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-            let (notes, rects, _, kept) = pack(&[c], base, &mut atlas, &mut start());
+            let (notes, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
             (notes, rects, kept, atlas)
         };
         let (notes, rects, kept, atlas) = packed(card("[x]\nattack 5", 9));
@@ -1199,7 +1290,7 @@ mod tests {
     fn a_card_with_a_known_id_replaces_that_kind() {
         let base = include_str!("../../enemies.txt");
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-        let (_, _, _, kept) = pack(
+        let (_, _, _, kept, _) = pack(
             &[card("[kid]\nname Imp\nspeed 50", [16, 16])],
             base,
             &mut atlas,
@@ -1226,7 +1317,7 @@ mod tests {
             short,
             card("[a]", [64, 64]),
         ];
-        let (notes, rects, _, kept) = pack(&cards, base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&cards, base, &mut atlas, &mut start());
         assert_eq!(kept.len(), 1, "{notes:?}");
         assert_eq!(
             rects.len(),

@@ -407,6 +407,8 @@ impl Editor {
         self.sprite = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
+            depths: Vec::new(),
             worn: Vec::new(),
             name: String::new(),
             frames: vec![Frame::blank(16, 16)],
@@ -671,17 +673,20 @@ impl Editor {
                 let source = sprite::card_names_of(card, &from).unwrap_or_default();
                 let mut parts = Vec::new();
                 for (src, name) in source.iter().zip(&names) {
-                    let (frames, worn) = if *src == self.sprite.name {
-                        (self.sprite.frames.clone(), self.sprite.worn.clone())
+                    let (frames, worn, depths) = if *src == self.sprite.name {
+                        let s = &self.sprite;
+                        (s.frames.clone(), s.worn.clone(), s.depths.clone())
                     } else {
                         self.store
                             .load(src)
-                            .map(|s| (s.frames, s.worn))
+                            .map(|s| (s.frames, s.worn, s.depths))
                             .unwrap_or_default()
                     };
                     parts.push(Sprite {
                         detail: self.sprite.detail,
                         alpha: Vec::new(),
+                        style: Default::default(),
+                        depths,
                         worn,
                         name: name.clone(),
                         frames,
@@ -710,6 +715,8 @@ impl Editor {
                     .map(|(name, f)| Sprite {
                         detail: 1,
                         alpha: Vec::new(),
+                        style: Default::default(),
+                        depths: Vec::new(),
                         worn: Vec::new(),
                         name: name.clone(),
                         frames: f.to_vec(),
