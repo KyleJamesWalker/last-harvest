@@ -32,6 +32,8 @@ const BEDS: [(&str, f32); 3] = [
 /// Cues waiting for the audio callback; a frame queues a handful.
 const QUEUED_CUES: usize = 64;
 const QUEUED_SWAPS: usize = 2;
+/// How many times a second PulseAudio asks for sound; it holds two of them.
+const PULSE_PERIODS: u32 = 50;
 /// A level under this is silence: the music, beds and drone stop, and their decoders wait.
 const SILENT: f32 = 0.001;
 
@@ -668,16 +670,38 @@ pub struct Audio {
 
 impl Audio {
     pub fn open(sounds: &Files) -> Result<Self, Box<dyn Error>> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or("no output device")?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let host = |id| cpal::host_from_id(id).map_err(Box::<dyn Error>::from);
+            let pulse = host(cpal::HostId::PulseAudio).and_then(|h| Self::open_on(&h, sounds));
+            let why = match pulse {
+                Ok(audio) => return Ok(audio),
+                Err(e) => e,
+            };
+            let audio = host(cpal::HostId::Alsa)
+                .and_then(|h| Self::open_on(&h, sounds))
+                .map_err(|e| format!("PulseAudio: {why}; ALSA: {e}"))?;
+            log!("audio: playing through ALSA; PulseAudio: {why}");
+            Ok(audio)
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        Self::open_on(&cpal::default_host(), sounds)
+    }
+
+    fn open_on(host: &cpal::Host, sounds: &Files) -> Result<Self, Box<dyn Error>> {
+        let device = host.default_output_device().ok_or("no output device")?;
         let supported = device.default_output_config()?;
         log!(
-            "audio: {:?} {:?}",
+            "audio: {} {:?} {:?}",
+            host.id(),
             device.description().map(|d| d.name().to_string()),
             supported
         );
-        let config = supported.config();
+        let mut config = supported.config();
+        // PulseAudio's own default holds two seconds, which every cue would lag by.
+        if host.id().name() == "PulseAudio" {
+            config.buffer_size = cpal::BufferSize::Fixed(config.sample_rate / PULSE_PERIODS);
+        }
         let channels = config.channels as usize;
         let (tx, rx) = sync_channel(QUEUED_CUES);
         let rate = config.sample_rate as f32;
@@ -694,27 +718,37 @@ impl Audio {
         let failed = Arc::new(AtomicBool::new(false));
         let on_error = {
             let failed = failed.clone();
+            let mut said = String::new();
             move |e: cpal::Error| {
-                log!("audio: {e}");
-                if e.kind() == cpal::ErrorKind::DeviceNotAvailable {
+                let why = e.to_string();
+                if why != said {
+                    log!("audio: {why}");
+                    said = why;
+                }
+                if matches!(
+                    e.kind(),
+                    cpal::ErrorKind::DeviceNotAvailable
+                        | cpal::ErrorKind::HostUnavailable
+                        | cpal::ErrorKind::StreamInvalidated
+                ) {
                     failed.store(true, Ordering::Relaxed);
                 }
             }
         };
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => device.build_output_stream(
-                config,
-                move |d: &mut [f32], _: &_| synth.fill(d, channels),
-                on_error,
-                None,
-            )?,
             SampleFormat::I16 => device.build_output_stream(
                 config,
                 move |d: &mut [i16], _: &_| synth.fill(d, channels),
                 on_error,
                 None,
             )?,
-            f => return Err(format!("unsupported output format {f:?}").into()),
+            // The rest don't have to match the device's own: PulseAudio takes floats for any of them.
+            _ => device.build_output_stream(
+                config,
+                move |d: &mut [f32], _: &_| synth.fill(d, channels),
+                on_error,
+                None,
+            )?,
         };
         stream.play()?;
         Ok(Self {

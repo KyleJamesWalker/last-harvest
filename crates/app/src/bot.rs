@@ -452,6 +452,10 @@ impl Session {
                         "{name}: the night didn't start within {LOBBY_WAIT} s"
                     ));
                 }
+                if self.game.content_offered() {
+                    println!("{name}: getting the host's content");
+                    self.game.accept_content();
+                }
                 if self.game.lobby_ready() && !ready {
                     ready = true;
                     input = press(Buttons::A);

@@ -21,7 +21,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use last_harvest::platform::Platform;
-use last_harvest::{VERSION, audio, clock, log, pak, samples};
+use last_harvest::{VERSION, clock, log, output, pak, samples};
 use last_harvest_game::{
     Buttons, Capture, Game, InputTracker, MAX_TOUCHES, RangeSetup, RawInput, SCREEN_H, SCREEN_W,
     Scene, System, pad, photo,
@@ -40,11 +40,9 @@ const QUIT_HOLD: f32 = 1.0;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const WAKE_GRACE: Duration = Duration::from_secs(2);
 const STATS_WINDOW: Duration = Duration::from_secs(1);
-const AUDIO_RETRY: Duration = Duration::from_secs(1);
 const LID_FRAME: Duration = Duration::from_secs(1);
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const LID_SLEEP: Duration = Duration::from_secs(5 * 60);
-const AUDIO_RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// Frame timing over the last window, plus sensors read once per window.
 #[derive(Default)]
@@ -62,10 +60,7 @@ struct App {
     tracker: InputTracker,
     ticker: clock::Ticker,
     gfx: Option<gfx::Gfx>,
-    audio: Option<audio::Audio>,
-    /// The sound files, to open the audio again with, and when to next try after the output went away.
-    sounds: samples::Files,
-    audio_retry: Option<(Instant, Duration)>,
+    audio: output::Output,
     #[cfg(target_os = "linux")]
     device: Option<device::Device>,
     #[cfg(pads)]
@@ -184,11 +179,7 @@ impl App {
             tracker: InputTracker::default(),
             ticker: clock::Ticker::default(),
             gfx: None,
-            audio: audio::Audio::open(&sounds)
-                .inspect_err(|e| log!("audio disabled: {e}"))
-                .ok(),
-            sounds,
-            audio_retry: None,
+            audio: output::Output::new(sounds),
             #[cfg(target_os = "linux")]
             device,
             #[cfg(pads)]
@@ -305,28 +296,6 @@ impl App {
         self.last = Instant::now();
         self.woke = self.last;
         self.stats = Stats::default();
-    }
-
-    /// Drops audio whose output went away and opens it again, waiting twice as long after each failed try.
-    fn keep_audio(&mut self) {
-        if self.audio.as_ref().is_some_and(audio::Audio::failed) {
-            log!("audio: the output went away; opening it again");
-            self.audio = None;
-            self.audio_retry = Some((Instant::now(), AUDIO_RETRY));
-        }
-        let Some((since, wait)) = self.audio_retry else {
-            return;
-        };
-        if self.audio.is_some() || since.elapsed() < wait {
-            return;
-        }
-        self.audio = audio::Audio::open(&self.sounds)
-            .inspect_err(|e| log!("audio: still disabled: {e}"))
-            .ok();
-        self.audio_retry = self
-            .audio
-            .is_none()
-            .then(|| (Instant::now(), (wait * 2).min(AUDIO_RETRY_MAX)));
     }
 
     fn tick(&mut self, el: &ActiveEventLoop) {
@@ -468,9 +437,8 @@ impl App {
         self.stats.work_ms[0] += started.elapsed().as_secs_f32() * 1000.0;
         self.saver
             .update(self.game.save(), false, self.platform.backend.as_mut());
-        self.keep_audio();
         let sounds = self.game.take_sounds();
-        if let Some(audio) = &self.audio {
+        if let Some(audio) = self.audio.playing(Instant::now()) {
             let outputs = self.game.outputs();
             audio.follow_data();
             audio.set_volumes(outputs.music, outputs.effects);
