@@ -57,8 +57,8 @@ use crate::rng::Rng;
 use crate::{Buttons, Color, Difficulty, Input, SCREEN_H, SCREEN_W, Sfx, Tier};
 use enemies::Enemy;
 pub use enemies::{
-    ABOUT_MAX, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, flash_pixel, frame_limits,
-    hurt_pixel,
+    ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, flash_pixel,
+    frame_limits, hurt_pixel,
 };
 pub use enemies::{
     CardFields, FLAGS as CARD_FLAGS, NUMBERS as CARD_NUMBERS, SpawnMix, card_fields,
@@ -200,6 +200,9 @@ pub(crate) struct Look {
     pub hurt: [Art; 3],
     /// Dead, per facing, tipped over as a corpse; without it a corpse is the front hurt frame.
     pub dead: Option<[Art; 3]>,
+    /// Attacking, per facing: the first half raises, and the rest swings from the moment the bite lands. Empty for a
+    /// zombie that bites in its walk.
+    pub attack: [Vec<Art>; 3],
 }
 
 fn player_look() -> Look {
@@ -212,6 +215,7 @@ fn player_look() -> Look {
         flash: art::PLAYER_FLASH,
         hurt: art::PLAYER_HURT,
         dead: None,
+        attack: Default::default(),
     }
 }
 
@@ -971,6 +975,70 @@ impl Zombie {
     /// How many walk frames it has stepped through; each facing's cycle wraps at its own length.
     fn step(&self) -> usize {
         (self.anim * crate::tuning::tuning().walk_fps * self.kind.stats().speed / 20.0) as usize
+    }
+}
+
+/// Clods of dirt a burrower throws as it breaks ground.
+const CLODS_OUT: usize = 24;
+
+/// How far past its bite's reach a zombie starts to raise its attack, in pixels.
+const ATTACK_RAISE: f32 = 12.0;
+/// How far past its bite's reach it still follows a bite through, as the bite shoves the two apart.
+const ATTACK_SLACK: f32 = 3.0;
+/// The longest an attack follows through after the bite, in seconds, and the most of the player's safe time it takes.
+const ATTACK_FOLLOW: f32 = 0.3;
+const ATTACK_FOLLOW_SHARE: f32 = 0.6;
+
+/// Which of `n` attack frames shows at `k`: raising from 0 to 1, then swinging from 1 to 2.
+fn attack_frame(n: usize, k: f32) -> usize {
+    let raise = (n / 2).max(1);
+    if k < 1.0 {
+        ((k * raise as f32) as usize).min(raise - 1)
+    } else {
+        (raise + ((k - 1.0) * (n - raise) as f32) as usize).min(n - 1)
+    }
+}
+
+impl Harvest {
+    /// The frame a zombie shows now, for a facing: its attack while it climbs out of the ground or closes in on a
+    /// player, else its walk. Worked out from where things stand, so it never touches a run and a guest sees it too.
+    fn zombie_art(&self, z: &Zombie, facing: Facing) -> Art {
+        let frames = &z.kind.stats().look.attack[facing.index()];
+        let posed = || self.photo.as_ref().is_some_and(|p| p.has_posed(z.id));
+        if frames.is_empty() || z.flash > 0.0 || z.hurt > 0.0 || z.stagger > 0.0 || posed() {
+            return z.art(facing);
+        }
+        self.attack_of(z)
+            .map_or_else(|| z.art(facing), |k| frames[attack_frame(frames.len(), k)])
+    }
+
+    /// How far through its attack a zombie is: 0 to 1 raising it, 1 to 2 swinging; None with nobody near to bite.
+    fn attack_of(&self, z: &Zombie) -> Option<f32> {
+        if z.rise < 1.0 {
+            return Some(z.rise);
+        }
+        if self.range.is_some() || matches!(self.phase, Phase::Over { .. }) {
+            return None;
+        }
+        let (away, pl) = self
+            .players
+            .iter()
+            .filter(|p| p.alive())
+            .map(|p| (len(sub(p.pos, z.pos)), p))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let past = away - crate::tuning::tuning().bite_reach;
+        if past >= ATTACK_RAISE {
+            return None;
+        }
+        let safe = self.difficulty.hurt_time();
+        let follow = ATTACK_FOLLOW.min(safe * ATTACK_FOLLOW_SHARE);
+        let since = safe - pl.hurt;
+        if past < ATTACK_SLACK && pl.hurt > 0.0 && (0.0..follow).contains(&since) {
+            return Some(1.0 + since / follow);
+        }
+        let ready = 1.0 - (pl.hurt / (safe - follow).max(1e-3)).min(1.0);
+        let near = 1.0 - past.max(0.0) / ATTACK_RAISE;
+        Some(ready.min(near).min(0.999))
     }
 }
 
@@ -3745,6 +3813,7 @@ impl Harvest {
             z.stagger = (z.stagger - dt).max(0.0);
             if z.rise > 0.0 {
                 z.rise += dt / t.rise;
+                self.juice.dig(z.pos, dt);
                 if z.rise >= 1.0 {
                     let mut z = self.burrowed.swap_remove(i);
                     z.rise = 1.0;
@@ -3793,6 +3862,7 @@ impl Harvest {
                 continue;
             }
             self.burrowed[i].rise = f32::MIN_POSITIVE;
+            self.juice.clods(pos, CLODS_OUT);
             self.fx.push(Fx::play(
                 effects::effects().mound_breaks,
                 [pos[0], pos[1] - 3.0],
@@ -5782,6 +5852,130 @@ mod tests {
         h.burrowed[0].rise = 0.5;
         h.recycle(t.straggler_time * 2.0);
         assert_eq!(h.burrowed.len(), 1, "one climbing out finishes first");
+    }
+
+    /// A skinny with six attack frames a facing, no two the same.
+    fn swinger(change: impl FnOnce(&mut Enemy)) -> Kind {
+        skinny_but(|e| {
+            e.look.attack =
+                std::array::from_fn(|f| (0..6).map(|k| Art((f * 6 + k) as u16)).collect());
+            change(e);
+        })
+    }
+
+    #[test]
+    fn an_attack_raises_as_a_zombie_closes_in_and_swings_as_its_bite_lands() {
+        let mut h = open_field();
+        let kind = swinger(|_| ());
+        let (me, bite) = (h.me().pos, crate::tuning::tuning().bite_reach);
+        let safe = h.difficulty.hurt_time();
+        let shown = |h: &Harvest, away: f32| {
+            let z = Zombie::new(kind, [me[0] + away, me[1]], 20.0, 1.0, 0.0);
+            let look = &kind.stats().look;
+            look.attack[0]
+                .iter()
+                .position(|&a| a == h.zombie_art(&z, Facing::Front))
+        };
+        let near = |k: f32| bite + ATTACK_RAISE * k;
+        assert_eq!(
+            [near(1.1), near(0.9), near(0.5), near(0.1)].map(|d| shown(&h, d)),
+            [None, Some(0), Some(1), Some(2)],
+            "its walk, then higher the nearer it is"
+        );
+        for (since, frame) in [(0.0, 3), (0.15, 4), (0.25, 5), (0.32, 0), (safe - 0.01, 2)] {
+            h.me_mut().hurt = safe - since;
+            assert_eq!(
+                shown(&h, bite - 1.0),
+                Some(frame),
+                "{since} s after the bite"
+            );
+        }
+        h.me_mut().hurt = safe;
+        assert_eq!(
+            shown(&h, near(0.6)),
+            Some(0),
+            "one that couldn't have bitten doesn't swing"
+        );
+        h.me_mut().hp = 0.0;
+        h.me_mut().down = Some(0.0);
+        assert_eq!(shown(&h, bite - 1.0), None, "nobody left to bite");
+    }
+
+    #[test]
+    fn a_zombie_climbs_out_with_its_attack_raised_and_one_without_attacks_walks() {
+        let h = open_field();
+        let far = [h.me().pos[0] + 100.0, h.me().pos[1]];
+        let at = |kind: Kind, rise: f32| {
+            h.zombie_art(&Zombie::new(kind, far, 20.0, rise, 0.0), Facing::Side)
+        };
+        let kind = swinger(|e| e.burrow = 5.0);
+        let look = &kind.stats().look;
+        assert_eq!(at(kind, 0.1), look.attack[1][0]);
+        assert_eq!(at(kind, 0.9), look.attack[1][2], "raised, never swung");
+        assert_eq!(at(kind, 1.0), look.walk[1][0]);
+        let plain = Kind::named("skinny");
+        assert_eq!(at(plain, 0.5), plain.stats().look.walk[1][0]);
+        let mut z = Zombie::new(kind, far, 20.0, 0.5, 0.0);
+        z.flash = 0.1;
+        assert_eq!(
+            h.zombie_art(&z, Facing::Side),
+            look.flash[1],
+            "a hit still shows"
+        );
+        for n in 1..=enemies::MAX_WALK {
+            assert!((0..40).all(|k| attack_frame(n, k as f32 / 20.0) < n));
+        }
+    }
+
+    #[test]
+    fn attack_frames_change_nothing_about_a_run() {
+        let played = |kind: Kind| {
+            let mut h = open_field();
+            let at = h.me().pos;
+            burrowed(&mut h, kind, [at[0] + 50.0, at[1]]);
+            h.zombies
+                .push(Zombie::new(kind, [at[0] - 40.0, at[1]], 1000.0, 1.0, 0.0));
+            for _ in 0..600 {
+                h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            }
+            let zombies: Vec<_> = h.zombies.iter().map(|z| (z.pos, z.hp)).collect();
+            (h.me().hp, zombies)
+        };
+        let plain = played(skinny_but(|e| e.burrow = 5.0));
+        assert_eq!(played(swinger(|e| e.burrow = 5.0)), plain);
+    }
+
+    #[test]
+    fn a_burrower_throws_clods_as_it_breaks_ground_and_while_it_climbs() {
+        let mut h = open_field();
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        let at = [h.me().pos[0] + 10.0, h.me().pos[1]];
+        burrowed(&mut h, mole, at);
+        let clods = |h: &Harvest| h.juice.flung.len();
+        let mut before = h.juice.clone();
+        h.juice.clods(at, 1000);
+        assert_eq!(
+            h.juice.particles.len(),
+            before.particles.len(),
+            "it crowds nothing out"
+        );
+        for (now, then) in [
+            (&mut h.juice.rng, &mut before.rng),
+            (&mut h.juice.fx, &mut before.fx),
+        ] {
+            assert_eq!(
+                now.clone().next_u32(),
+                then.next_u32(),
+                "nor changes another roll"
+            );
+        }
+        h.juice.flung.clear();
+        h.tunnel(1.0 / 60.0, &mut Vec::new());
+        assert_eq!(clods(&h), CLODS_OUT);
+        for _ in 0..30 {
+            h.tunnel(1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(clods(&h) > CLODS_OUT + 2, "{}", clods(&h));
     }
 
     /// Built-in cues have a synth voice; a group or death sound without a clip falls back to one or to silence.

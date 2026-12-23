@@ -38,7 +38,7 @@ Edits of the tileset's sprites fall under its license. Commit them in the `asset
 | Draw a sprite or prop see-through | Alpha - and + step the frame on show by a tenth, from 0.1 to 1. Shift steps every frame. |
 | Place a player's ready grenade | W, or Grenade, on a player's walking part, then click. The first click sets every frame, a later click sets the frame on show, and Shift-click sets every frame. |
 | Compare a sprite with its family | C, or Compare |
-| Draw flash, hurt or dead frames from the walk | Generate, on a `_FLASH`, `_HURT` or `_DEAD` sprite. A three-frame `<KIND>_DEAD` sprite gives that kind its own corpse. |
+| Draw flash, hurt or dead frames from the walk | Generate, on a `_FLASH`, `_HURT` or `_DEAD` sprite. A three-frame `<KIND>_DEAD` sprite gives that kind its own corpse, and `<KIND>_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` sprites its own attack. |
 | Select, then move | S, then drag inside. The arrows nudge 1 pixel, or 8 with Shift. |
 | Copy, cut, paste | Cmd+C, Cmd+X, Cmd+V. A paste floats until Enter, Esc or a click outside. |
 | Delete the selection | Delete or Backspace |
@@ -111,9 +111,10 @@ R, or History, lists the commits that touched the open sprite in the assets repo
 
 The editor lists the cards, props and maps in `assets/private/`.
 
-- **Enemy cards** list as six sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on.
+- **Enemy cards** list as nine sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`, then `_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` attacking. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on, without the attack parts.
     - Each part saves into its row of the card's PNG. Resizing one part resizes the whole card.
     - A walking part takes 1 to 8 frames, and the other walking parts follow its count. Player card parts keep three.
+    - An attack part takes 1 to 8 frames, and the other two follow its count. Drawing in any of them gives the card attacks, and clearing all three takes them away.
     - A new card leaves the flash, hurt and dead parts clear for the game to draw. Generate draws them in, and Clear empties them again.
     - New with a name starting `CARD_` starts a card. Copy on a part copies the whole card under a new id.
     - The Stats page (T) works as in the card editor.
@@ -123,7 +124,7 @@ The editor lists the cards, props and maps in `assets/private/`.
 
 A sprite that a `ground.txt` crop line names shows its place in the crop over the canvas, such as "Crop: north end of a Corn run (ground c)". Data opens that ground code. The line says when the sprite stands only on the map or only in 3D, by the code's `crop_3d` line. The 2.5D view and the map stand the crop in a field 3 tiles wide and 4 deep, in place of the sprite: its top, two middles and its bottom, picked as a map picks them. The map draws `crop`, and the 2.5D view `crop_3d`, `tall` cards high, swaying by `sway`. The open piece shows as drawn, and the other two as saved. See [Making a crop](modding.md#making-a-crop).
 
-The game's own sprites follow the card rules where the game needs them. A zombie's walk takes 1 to 8 frames, its flash, hurt and dead parts take 3, and the player's sprites take 3.
+The game's own sprites follow the card rules where the game needs them. A zombie's walk and attack take 1 to 8 frames, its flash, hurt and dead parts take 3, and the player's sprites take 3.
 
 ## Data pages
 

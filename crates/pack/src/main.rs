@@ -160,12 +160,16 @@ fn make_card(
     }
     let (w, h, rgba) = decode_sheet(sheet)?;
     let text = std::fs::read_to_string(text)?;
-    match kind {
-        card::Kind::Enemy => _ = last_harvest_game::card_fields(&text)?,
-        card::Kind::Player => _ = last_harvest_game::player_fields(&text)?,
-    }
+    let attacks = match kind {
+        card::Kind::Enemy => last_harvest_game::card_fields(&text)?.attack > 0,
+        card::Kind::Player => last_harvest_game::player_fields(&text).map(|_| false)?,
+    };
     // A sheet both five and six frames tall reads as five; a dead row needs one six only divides.
-    let rows = if h % 5 == 0 { 5 } else { 6 };
+    let rows = match h % 5 {
+        _ if attacks => 9,
+        0 => 5,
+        _ => 6,
+    };
     let bytes = card::write_as(kind, &text, "", detail, w, h, rows, &rgba)?;
     let name = out.display().to_string();
     let made = card::read_as(kind, &name, &bytes)?;

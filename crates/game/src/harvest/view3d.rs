@@ -1383,7 +1383,7 @@ pub fn scene(h: &Harvest) -> CardScene {
     }
     for z in nearest {
         let (facing, flip) = facing_from(z.dir, forward, right);
-        let a = z.art(facing);
+        let a = h.zombie_art(z, facing);
         let s = z.squash;
         // A rising zombie starts below the ground plane, which hides the part still buried.
         let mut b = Board::new(
@@ -1843,7 +1843,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             });
         }
     }
-    for pt in &h.juice.particles {
+    for pt in h.juice.particles.iter().chain(&h.juice.flung) {
         let q = world(pt.pos) + Vec3::Y * (pt.z * PX);
         if near(q) && (q - p).dot(forward) > 0.0 {
             match pt.frame() {
