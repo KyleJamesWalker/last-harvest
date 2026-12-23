@@ -19,7 +19,7 @@ fn a_tried_section_stands_in_for_the_packs_own_and_the_range_holds_it() {
         "{:?}",
         data::load_report().problems
     );
-    let pistol = weapon_levels(data::powerups(), "pistol").unwrap();
+    let pistol = weapon_levels(&data::powerups(), "pistol").unwrap();
     assert_eq!(pistol.max, 3);
     assert!(
         data::powerups().contains("[shotgun]"),

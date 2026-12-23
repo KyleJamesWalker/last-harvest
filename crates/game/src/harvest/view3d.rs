@@ -3,9 +3,9 @@
 // Drawing only: nothing here may feed Harvest::update, so std's float functions are fine.
 #![allow(clippy::disallowed_methods)]
 
-use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::hash::Hash;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use glam::{Mat4, Vec3};
 
@@ -19,6 +19,7 @@ use super::{
 use crate::art::Stand;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::scene3d::{Card, CardScene, Flash};
+use crate::sets::{ForSet, Held};
 use crate::{SCREEN_H, SCREEN_W};
 
 /// World units are tiles; sprite pixels are this big.
@@ -55,28 +56,60 @@ struct Face {
 
 /// Front and back faces, then the side faces along every edge of the silhouette.
 /// `top` is a strip whose colors cap the sprite's columns; packed sprites carry their own, the editor's are passed in.
-fn faces(art: Art, reach: Reach, top: Option<Art>) -> Cow<'static, [Face]> {
-    static ALL: [OnceLock<Vec<Vec<Face>>>; 2] = [OnceLock::new(), OnceLock::new()];
+fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
+    static OWN: [OnceLock<Vec<Vec<Face>>>; 2] = [OnceLock::new(), OnceLock::new()];
     if art.is_live() || top != art.top() {
-        return Cow::Owned(art::with_pixels(art, |pixels| {
+        return art::with_pixels(art, |pixels| {
             extrude(pixels, art.rect(), reach, top.map(Art::rect), art.detail())
-        }));
+        })
+        .into();
     }
-    let all = ALL[reach as usize].get_or_init(|| {
-        (0..art::count() as u16)
-            .map(Art)
-            .map(|a| {
-                extrude(
-                    art::pixels(),
-                    a.rect(),
-                    reach,
-                    a.top().map(Art::rect),
-                    a.detail(),
-                )
-            })
-            .collect()
-    });
-    Cow::Borrowed(&all[art.0 as usize])
+    let work_out = |a: Art, pixels: &[u8]| {
+        extrude(pixels, a.rect(), reach, a.top().map(Art::rect), a.detail())
+    };
+    let own = &OWN[reach as usize];
+    let all = if crate::data::is_shared() {
+        own.get().filter(|_| art::as_own(art))
+    } else {
+        Some(own.get_or_init(|| {
+            let pixels = art::pixels();
+            (0..art::count() as u16)
+                .map(|i| work_out(Art(i), &pixels))
+                .collect()
+        }))
+    };
+    match all {
+        Some(all) => Held::Own(&all[art.0 as usize]),
+        None => SHAPES[reach as usize].of(art, || work_out(art, &art::pixels())),
+    }
+}
+
+/// A shape worked out once for each key, for the data set in use.
+struct Shapes<K, T: 'static>(ForSet<Mutex<HashMap<K, Arc<[T]>>>>);
+
+impl<K: Eq + Hash, T> Shapes<K, T> {
+    const fn new() -> Self {
+        Shapes(ForSet::new())
+    }
+
+    fn of(&self, key: K, make: impl FnOnce() -> Vec<T>) -> Held<T> {
+        let all = self.0.get_or_init(Default::default);
+        let mut all = all.lock().unwrap_or_else(|e| e.into_inner());
+        Held::Shared(all.entry(key).or_insert_with(|| make().into()).clone())
+    }
+}
+
+/// Whole sprites' faces by `Reach`, for a host's data.
+static SHAPES: [Shapes<Art, Face>; 2] = [Shapes::new(), Shapes::new()];
+static PARTS: Shapes<(Art, [u16; 2]), Face> = Shapes::new();
+static CARVED: Shapes<Carving, carve::Quad> = Shapes::new();
+static ENDS: Shapes<Art, f32> = Shapes::new();
+
+pub(crate) fn drop_shared_shapes() {
+    SHAPES.iter().for_each(|s| s.0.clear());
+    PARTS.0.clear();
+    CARVED.0.clear();
+    ENDS.0.clear();
 }
 
 /// The crop cells the 3D view stands from where the player looks, and the cards their columns take.
@@ -123,15 +156,19 @@ fn clear_ends(a: Art) -> [f32; 2] {
     if a.is_live() {
         return art::with_pixels(a, |p| scan(p, a));
     }
+    if crate::data::is_shared() {
+        let ends = ENDS.of(a, || scan(&art::pixels(), a).to_vec());
+        return [ends[0], ends[1]];
+    }
     let all = ALL.get_or_init(|| {
+        let pixels = art::pixels();
         (0..art::count() as u16)
-            .map(Art)
-            .map(|a| scan(art::pixels(), a))
+            .map(|i| scan(&pixels, Art(i)))
             .collect()
     });
     all.get(a.0 as usize)
         .copied()
-        .unwrap_or_else(|| scan(art::pixels(), a))
+        .unwrap_or_else(|| scan(&art::pixels(), a))
 }
 
 /// How far inside the outline an extrusion's sides look for their color.
@@ -535,23 +572,16 @@ pub(super) fn dropped(
 
 /// The faces of part of a sprite, the game rows `rows` of it, extruded as `stand` extrudes a whole one; worked out once
 /// for packed sprites and every time for live ones.
-fn part_faces(a: Art, rows: [u16; 2]) -> Cow<'static, [Face]> {
-    type Cache = Mutex<HashMap<(Art, [u16; 2]), &'static [Face]>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
+fn part_faces(a: Art, rows: [u16; 2]) -> Held<Face> {
     let ([rx, ry, w, h], d) = (a.rect(), a.detail());
     let [top, bottom] = rows.map(|r| (r * d as u16).min(h));
     let rect = [rx, ry + top, w, bottom - top];
     if a.is_live() {
-        return Cow::Owned(art::with_pixels(a, |px| {
-            extrude(px, rect, Reach::Deep, None, d)
-        }));
+        return art::with_pixels(a, |px| extrude(px, rect, Reach::Deep, None, d)).into();
     }
-    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
-    Cow::Borrowed(
-        *cache
-            .entry((a, rows))
-            .or_insert_with(|| extrude(art::pixels(), rect, Reach::Deep, None, d).leak()),
-    )
+    PARTS.of((a, rows), || {
+        extrude(&art::pixels(), rect, Reach::Deep, None, d)
+    })
 }
 
 /// The top row of a sprite folded at `rows`: the rows above it its roof, the rest its front.
@@ -729,9 +759,7 @@ pub(super) fn quads(a: Art, how: Stand, top: Option<Art>) -> usize {
 
 /// The carved solid for a sprite and its views, worked out once for packed sprites, and for live ones once each
 /// time the editor repacks them.
-fn carving(c: Carving) -> Cow<'static, [carve::Quad]> {
-    type Cache = Mutex<HashMap<Carving, &'static [carve::Quad]>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
+fn carving(c: Carving) -> Held<carve::Quad> {
     let views = carve::Views {
         top: c.top.rect(),
         footprint: c.footprint.map(Art::rect),
@@ -752,14 +780,11 @@ fn carving(c: Carving) -> Cow<'static, [carve::Quad]> {
         let quads = live.1.entry((c, d)).or_insert_with(|| {
             art::with_pixels(c.top, |px| carve::carve(px, ATLAS_W as usize, &views, d))
         });
-        return Cow::Owned(quads.clone());
+        return quads.clone().into();
     }
-    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
-    Cow::Borrowed(
-        *cache
-            .entry(c)
-            .or_insert_with(|| carve::carve(art::pixels(), ATLAS_W as usize, &views, d).leak()),
-    )
+    CARVED.of(c, || {
+        carve::carve(&art::pixels(), ATLAS_W as usize, &views, d)
+    })
 }
 
 /// Places a carved solid with its north-west ground corner at `origin`.

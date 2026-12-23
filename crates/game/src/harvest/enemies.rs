@@ -1,10 +1,9 @@
 //! The kinds of zombie, read from `enemies.txt` and from enemy cards.
 
-use std::sync::OnceLock;
-
 use super::Look;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::data::Card;
+use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
 
 #[derive(Clone)]
@@ -229,13 +228,13 @@ pub fn off_ids(off: u64) -> String {
         .join(",")
 }
 
-static CARDS: OnceLock<Vec<Entry>> = OnceLock::new();
+static CARDS: PerSet<Vec<Entry>> = PerSet::new();
 
 /// The zombies in the shipped file, with the installed cards.
 pub fn roster() -> &'static Roster {
-    static ROSTER: OnceLock<Roster> = OnceLock::new();
+    static ROSTER: PerSet<Roster> = PerSet::new();
     ROSTER.get_or_init(|| {
-        let base = parse(crate::data::enemies()).unwrap_or_else(|e| panic!("enemies.txt:{e}"));
+        let base = parse(&crate::data::enemies()).unwrap_or_else(|e| panic!("enemies.txt:{e}"));
         base.with(CARDS.get().map_or(&[], Vec::as_slice))
     })
 }
@@ -277,7 +276,7 @@ fn look(prefix: &str) -> Result<Look, String> {
 pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
     let (prefix, part) = name.rsplit_once('_')?;
     let zombie = || {
-        entries(crate::data::enemies())
+        entries(&crate::data::enemies())
             .ok()?
             .into_iter()
             .find(|e| e.look.as_ref().is_some_and(|(_, p)| p == prefix))
@@ -468,7 +467,7 @@ pub struct SpawnMix {
 /// The spawn mix through the night with `cards` added to the enemy file, at each of `minutes`. Horde leaders
 /// and kinds a player turns off aren't counted.
 pub fn spawn_mix(cards: &[&str], minutes: &[f32]) -> Result<SpawnMix, String> {
-    let base = parse(crate::data::enemies()).map_err(|e| format!("enemies.txt:{e}"))?;
+    let base = parse(&crate::data::enemies()).map_err(|e| format!("enemies.txt:{e}"))?;
     let entries = cards
         .iter()
         .map(|t| card_entry(t))
@@ -640,7 +639,7 @@ pub(crate) fn install_cards(
     for entry in &mut kept {
         entry.enemy.built_in = built_in.contains(&entry.card);
     }
-    CARDS.set(kept).ok();
+    CARDS.set(kept);
     super::players::install(packed.looks);
     notes
 }

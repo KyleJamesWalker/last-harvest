@@ -1106,7 +1106,7 @@ mod modding {
             None => (None, None),
         };
         data::install(Data {
-            atlas: Some(atlas.unwrap_or_else(plain_ground)),
+            atlas: Some(atlas.unwrap_or_else(plain_ground).into()),
             ..Data::default()
         })?;
         Ok(note)

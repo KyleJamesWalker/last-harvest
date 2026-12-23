@@ -1,6 +1,6 @@
 //! The powerups the level-up cards offer, read from `powerups.txt`.
 
-use std::sync::OnceLock;
+use crate::sets::PerSet;
 
 use crate::Tier;
 use crate::art::{self, Art};
@@ -967,9 +967,9 @@ impl Book {
 
 /// The powerups in the shipped file.
 pub fn book() -> &'static Book {
-    static BOOK: OnceLock<Book> = OnceLock::new();
+    static BOOK: PerSet<Book> = PerSet::new();
     BOOK.get_or_init(|| {
-        let book = parse(crate::data::powerups()).unwrap_or_else(|e| panic!("powerups.txt:{e}"));
+        let book = parse(&crate::data::powerups()).unwrap_or_else(|e| panic!("powerups.txt:{e}"));
         for name in &book.missing {
             crate::data::note(format!("powerups.txt: no prop called {name} for an icon"));
         }

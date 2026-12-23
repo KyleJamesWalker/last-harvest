@@ -129,9 +129,9 @@ pub fn parse_props(text: &str) -> Result<PropBook, String> {
 
 /// The game's own props, read from `props.txt` the first time they're asked for.
 pub fn book() -> &'static PropBook {
-    static BOOK: std::sync::OnceLock<PropBook> = std::sync::OnceLock::new();
+    static BOOK: crate::sets::PerSet<PropBook> = crate::sets::PerSet::new();
     BOOK.get_or_init(|| {
-        parse_props(crate::data::props()).unwrap_or_else(|e| panic!("props.txt:{e}"))
+        parse_props(&crate::data::props()).unwrap_or_else(|e| panic!("props.txt:{e}"))
     })
 }
 

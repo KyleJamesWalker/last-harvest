@@ -62,7 +62,8 @@ impl Saved {
 fn describe(r: &Replay, name: &str) -> String {
     let s = &r.setup;
     let secs = r.ticks / 60;
-    let map = crate::data::maps()
+    let maps = crate::data::maps();
+    let map = maps
         .iter()
         .find(|m| m.id == s.map)
         .map_or(tr("setup.random_farm"), |m| m.name.as_str());

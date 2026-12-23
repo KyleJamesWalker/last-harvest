@@ -1,7 +1,8 @@
 //! Sprites from the Zombie Apocalypse Tileset, packed at build time from `art.txt`.
 
-use std::sync::{OnceLock, RwLock};
+use std::sync::RwLock;
 
+use crate::sets::{Held, PerSet};
 use crate::worn::Worn;
 
 /// Sprites the editor adds while it runs, numbered after the packed ones: rects in the scratch area,
@@ -39,28 +40,28 @@ pub(crate) fn live_generation() -> u64 {
 pub const DETAILS: [u8; 3] = [1, 2, 4];
 
 /// Sprites from enemy cards, drawn into the texture's free rows at startup and numbered after the packed ones.
-static ADDED: OnceLock<Vec<[u16; 4]>> = OnceLock::new();
+static ADDED: PerSet<Vec<[u16; 4]>> = PerSet::new();
 
 fn added() -> &'static [[u16; 4]] {
     ADDED.get().map_or(&[], Vec::as_slice)
 }
 
 /// Added sprites paired with the copies the 3D view stands up in their place, as `Art::solid` says.
-static ADDED_SOLIDS: OnceLock<Vec<(Art, Art)>> = OnceLock::new();
+static ADDED_SOLIDS: PerSet<Vec<(Art, Art)>> = PerSet::new();
 
 pub(crate) fn set_added_solids(solids: Vec<(Art, Art)>) {
-    ADDED_SOLIDS.set(solids).ok();
+    ADDED_SOLIDS.set(solids);
 }
 
 /// Where added sprites wear a ready grenade, as `Art::worn` says.
-static ADDED_WORN: OnceLock<Vec<(Art, Worn)>> = OnceLock::new();
+static ADDED_WORN: PerSet<Vec<(Art, Worn)>> = PerSet::new();
 
 pub(crate) fn set_added_worn(worn: Vec<(Art, Worn)>) {
-    ADDED_WORN.set(worn).ok();
+    ADDED_WORN.set(worn);
 }
 
 /// Each added sprite's detail, by place, as `Art::detail` says.
-static ADDED_DETAIL: OnceLock<Vec<u8>> = OnceLock::new();
+static ADDED_DETAIL: PerSet<Vec<u8>> = PerSet::new();
 
 /// A pack's change to one packed sprite, by place: its frame drawn elsewhere, its stand, and its copy for the 3D view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -71,21 +72,31 @@ pub(crate) struct Over {
     pub solid: Option<Art>,
 }
 
-static OVER: OnceLock<Vec<Over>> = OnceLock::new();
+static OVER: PerSet<Vec<Over>> = PerSet::new();
 
 /// Sets the packs' changes to packed sprites, by place; the texture must already hold their pixels.
 pub(crate) fn set_over(over: Vec<Over>) {
-    OVER.set(over).ok();
+    OVER.set(over);
 }
 
 fn over(i: usize) -> Option<&'static Over> {
     OVER.get()?.get(i)
 }
 
+/// Whether the set in use draws this sprite as the game's own does, so what was worked out for that one still holds.
+pub(crate) fn as_own(art: Art) -> bool {
+    let i = art.0 as usize;
+    let changed = |over: Option<&'static Vec<Over>>| {
+        over.and_then(|v| v.get(i))
+            .is_some_and(|o| *o != Over::default())
+    };
+    crate::sets::is_own() || i < RECTS.len() && !changed(OVER.get()) && !changed(OVER.own().get())
+}
+
 /// Sets the added sprites' rects and details; the texture the game reads must already hold their pixels.
 pub(crate) fn set_added(rects: Vec<[u16; 4]>, detail: Vec<u8>) {
-    ADDED.set(rects).ok();
-    ADDED_DETAIL.set(detail).ok();
+    ADDED.set(rects);
+    ADDED_DETAIL.set(detail);
 }
 
 /// Packed and added sprites, every one but the editor's live ones.
@@ -145,7 +156,7 @@ pub(crate) fn with_pixels<T>(art: Art, f: impl FnOnce(&[u8]) -> T) -> T {
     if art.is_live() {
         f(&LIVE.read().unwrap().pixels)
     } else {
-        f(self::pixels())
+        f(&self::pixels())
     }
 }
 
@@ -201,7 +212,7 @@ pub(crate) fn live_detailed(arts: &[Art], d: u16) -> Vec<Art> {
 }
 
 /// The packed texture, `ATLAS_W` by `ATLAS_H` RGBA.
-pub fn pixels() -> &'static [u8] {
+pub fn pixels() -> Held<u8> {
     crate::data::atlas()
 }
 
