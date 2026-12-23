@@ -1,4 +1,4 @@
-//! Save file and crash log, kept next to the binary. `LAST_HARVEST_SAVE` moves the save, and the replays and screenshots with it.
+//! Save file and crash log, kept in `last_harvest::home()`. `LAST_HARVEST_SAVE` moves the save, and the replays and screenshots with it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -17,7 +17,7 @@ fn home() -> PathBuf {
     last_harvest::home().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The folder replays and screenshots go in: the save's, else the binary's.
+/// The folder replays and screenshots go in: the save's, else the game's own.
 fn dir() -> PathBuf {
     folder_of(
         std::env::var_os("LAST_HARVEST_SAVE")

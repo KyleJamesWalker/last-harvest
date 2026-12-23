@@ -484,7 +484,7 @@ Cards change zombies and your look. Props and maps add your own sprites and farm
 
 ### Where files go
 
-The game reads your files from its `data/` folder, beside `game_data.pak`, when it starts.
+The game reads your files from its `data/` folder, beside `game_data.pak`, when it starts. A copy from Steam reads `data/` in your user data folder instead: `~/.local/share/last-harvest` on Linux, `%LOCALAPPDATA%\Last Harvest` on Windows and `~/Library/Application Support/Last Harvest` on macOS. Make the folders you need there.
 
 | Folder | Holds |
 |---|---|

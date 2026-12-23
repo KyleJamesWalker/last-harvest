@@ -29,6 +29,8 @@ pub mod samples;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shot;
 pub mod sink;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod user_folder;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -53,9 +55,13 @@ fn android_language(bytes: [u8; 2]) -> Option<String> {
         .then(|| bytes.map(char::from).iter().collect())
 }
 
-/// The folder the game keeps its data, save and screenshots in: the binary's, or the one holding its app bundle on
-/// macOS, as a bundle is replaced whole on an update.
+/// The folder the game keeps its data, save and screenshots in: the one `user_folder::keep_files_in` named, else the
+/// binary's, or the one holding its app bundle on macOS, as a bundle is replaced whole on an update.
 pub fn home() -> Option<std::path::PathBuf> {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if let Some(dir) = user_folder::chosen() {
+        return Some(dir);
+    }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let bundle = dir.ancestors().nth(2).filter(|app| {
