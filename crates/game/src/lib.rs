@@ -1385,6 +1385,8 @@ impl Game {
             && h.views() > 1
         {
             h.set_canvas(fitted(0));
+            let scale = self.view_rects.first().zip(fitted(0));
+            comfort::set_view_scale(scale.map(|(r, [w, _])| r[2] / w));
         }
         let one = self
             .phone
@@ -1439,6 +1441,7 @@ impl Game {
                 canvas.refit(fit([w, h]));
             }
         }
+        comfort::set_view_scale(None);
         if let (State::Harvest(h), Some(undo)) = (&mut self.state, undo) {
             h.unblend(undo);
         }

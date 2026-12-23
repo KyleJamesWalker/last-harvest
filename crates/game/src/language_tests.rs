@@ -5,7 +5,9 @@ use crate::tests::{
     in_photo_mode, on_the_night_in_photos, overlapping, press, recorded_night_with, screens_at,
     text_outside, texts, watching,
 };
-use crate::{Buttons, Canvas, Game, Input, Run, Save, Scene, State, data, hardware, harvest};
+use crate::{
+    Buttons, Canvas, Game, Input, Run, Save, Scene, Shape, State, data, hardware, harvest,
+};
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -311,6 +313,53 @@ fn every_screen_plays_in_spanish_and_fits() {
     assert!(left.is_empty(), "still in English: {left:#?}");
     let bad = misfits(&en, &es);
     assert!(bad.is_empty(), "{bad:#?}");
+    let unfilled: Vec<_> = en
+        .iter()
+        .chain(&es)
+        .flat_map(|(name, c)| texts(c).into_iter().map(move |t| (name, t)))
+        .filter(|(_, t)| t.contains('{'))
+        .collect();
+    assert!(unfilled.is_empty(), "no such button: {unfilled:#?}");
+}
+
+#[test]
+fn split_views_on_a_1280x800_screen_draw_no_letter_under_9_pixels() {
+    for (n, h) in [(2, 800.0), (4, 400.0)] {
+        let mut game = Game::new(4);
+        game.set_players(n);
+        game.set_phone(Some([1280.0, 800.0]));
+        game.start_with("pistol,hollow_points:5,maul:2");
+        game.start_clock(420.0);
+        game.open(Scene::Harvest);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, h]; n]);
+        let look = |game: &mut Game, name: &str| {
+            let f = game.draw_at(1.0);
+            for c in std::iter::once(&f.top).chain(&f.views) {
+                let px = 640.0 / c.size.unwrap()[0];
+                for s in &c.shapes {
+                    if let Shape::Text { text, size, .. } = s {
+                        let cap = size * px * crate::comfort::CAP;
+                        assert!(cap > 8.95, "{n} players, {name}: {text:?} is {cap} px");
+                    }
+                }
+            }
+        };
+        for _ in 0..180 {
+            game.update_all(&vec![Input::default(); n], DT);
+        }
+        look(&mut game, "run");
+        press(&mut game, Buttons::START);
+        look(&mut game, "paused");
+        press(&mut game, Buttons::START);
+        if let State::Harvest(h) = &mut game.state {
+            h.deal_cards_with_rerolls(2);
+        }
+        look(&mut game, "cards");
+        if let State::Harvest(h) = &mut game.state {
+            h.end_for_test(false, 30.0);
+        }
+        look(&mut game, "over");
+    }
 }
 
 type Screens = [(String, Canvas)];
@@ -372,6 +421,8 @@ fn misfits(en: &Screens, es: &Screens) -> Vec<String> {
         overlapping(es)
             .into_iter()
             .filter(|(name, ..)| !was.contains(name))
+            // The cards' keys lie over the dimmed kit, whose labels are its levels.
+            .filter(|(name, a, _)| !(name.contains("cards") && a.parse::<u32>().is_ok()))
             .map(|(name, a, b)| format!("{name}: {a:?} over {b:?}")),
     );
     for ((name, a), (_, b)) in en.iter().zip(es) {

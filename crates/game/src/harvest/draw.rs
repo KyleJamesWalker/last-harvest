@@ -1753,24 +1753,35 @@ impl Harvest {
             let tag = format!("{zone}  {tag}");
             let blurb = def.change(from, to);
             let em = crate::menu::EM;
-            let mut room = x + w - 28.0 - left;
+            let least = blurb.chars().count() as f32 * em * 26.0;
+            let (mut room, mut blurb_y) = (x + w - 28.0 - left, y + 62.0);
             if ch.rare || ch.found {
-                room -= tag.chars().count() as f32 * em * crate::comfort::text(26.0) + 24.0;
+                let beside = tag.chars().count() as f32 * em * crate::comfort::text(26.0) + 24.0;
+                if room - beside >= least {
+                    room -= beside;
+                } else {
+                    blurb_y = y + 92.0;
+                }
             }
             c.label_in(
                 &blurb,
                 left,
-                y + 62.0,
+                blurb_y,
                 26.0,
-                room.max(blurb.chars().count() as f32 * em * 26.0),
+                room.max(least),
                 [1.0, 1.0, 1.0, 0.75 * alpha],
                 Align::Left,
             );
-            c.label(
+            let mut tag_room = x + w - 28.0 - left;
+            if !(ch.rare || ch.found) {
+                tag_room -= wide * crate::comfort::text(40.0) + 16.0;
+            }
+            c.label_in(
                 tag,
                 x + w - 28.0,
                 tag_y,
                 26.0,
+                tag_room,
                 [
                     zone_color(def.zone)[0],
                     zone_color(def.zone)[1],
