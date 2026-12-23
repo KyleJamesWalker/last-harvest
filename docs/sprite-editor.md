@@ -36,7 +36,7 @@ Edits of the tileset's sprites fall under its license. Commit them in the `asset
 | Show the previous frame faintly | O, or Onion |
 | Draw at finer pixels, same size in the game | Detail - and +. Going coarser keeps each block's most common color. |
 | Draw a sprite or prop see-through | Alpha - and + step the frame on show by a tenth, from 0.1 to 1. Shift steps every frame. |
-| Color a figure's sides in the 3D view | Depth steps through `edge`, `black` and `painted`, on a sprite that stands as a Figure and on any card. `painted` gives each frame a depth picture in its sides' present colors; open it with the Depth thumbnail beside the frames and paint over it. Onion shows the frame under its clear pixels, clicking another frame shows that one's, and Delete drops it. |
+| Color a figure's sides in the 3D view | Depth steps through `edge`, `black` and `painted`, on a sprite that stands as a Prop (unfolded) or a Figure and on any card. `painted` gives each frame a depth picture in its sides' present colors; open it with the Depth thumbnail beside the frames and paint over it. Onion shows the frame under its clear pixels, clicking another frame shows that one's, and Delete drops it. |
 | Outline a figure in the 3D view | Outline steps through `none`, `half` and `full`. On a zombie's or player's `_FRONT` sprite, Depth and Outline cover the figure's other parts too. |
 | Place a player's ready grenade | W, or Grenade, on a player's walking part, then click. The first click sets every frame, a later click sets the frame on show, and Shift-click sets every frame. |
 | Compare a sprite with its family | C, or Compare |

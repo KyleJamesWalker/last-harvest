@@ -74,12 +74,14 @@ impl Grid {
 /// Dark faces for the sprite at `rect`, `d` texture pixels to a game pixel: the line's, front and back, then the
 /// sides along it. With `solid` they are a dark figure's own sides. Without, they are the far sides of a shell around
 /// one that keeps its colors, so the line shows only past the figure's edge and never between its front and sides.
+/// `around` is for a sprite that can also be seen from behind.
 pub(super) fn faces(
     pixels: &[u8],
     rect: [u16; 4],
     d: u8,
     outline: Outline,
     solid: bool,
+    around: bool,
 ) -> Vec<Face> {
     let [rx, ry, w, h] = rect.map(usize::from);
     let d = d.max(1) as usize;
@@ -193,10 +195,12 @@ pub(super) fn faces(
                     // Seen from above, a shell's far side ends in a spike by the foot. This squares it off, and shows
                     // only when that side does.
                     let xi = xf - n * unit;
-                    out.push(dark(
-                        [[xi, y0, 0.0], [xf, y0, 0.0], [xf, y1, 0.0], [xi, y1, 0.0]],
-                        [-n, 0.0, 0.0],
-                    ));
+                    for z in [0.0, 1.0].into_iter().take(1 + around as usize) {
+                        out.push(dark(
+                            [[xi, y0, z], [xf, y0, z], [xf, y1, z], [xi, y1, z]],
+                            [-n, 0.0, 0.0],
+                        ));
+                    }
                 }
             }
         }
@@ -263,7 +267,7 @@ mod tests {
     fn a_line_goes_around_a_sprite_that_fills_its_box_and_stops_at_its_feet() {
         // The neighbor right beside it in the texture is not part of it.
         let px = texture([8, 8], &["##.###", "##.###"]);
-        let all = |o| faces(&px, [8, 8, 2, 2], 1, o, true);
+        let all = |o| faces(&px, [8, 8, 2, 2], 1, o, true, false);
         assert_eq!(bounds(&all(Outline::None)), [0.0, 0.0, 2.0, 2.0]);
         assert_eq!(bounds(&all(Outline::Half)), [-0.5, -0.5, 2.5, 2.0]);
         assert_eq!(bounds(&all(Outline::Full)), [-1.0, -1.0, 3.0, 2.0]);
@@ -273,10 +277,10 @@ mod tests {
     #[test]
     fn a_shell_around_a_colored_figure_shows_only_its_far_sides_and_no_floor() {
         let px = texture([0, 0], &["##", "##"]);
-        assert!(faces(&px, [0, 0, 2, 2], 1, Outline::None, false).is_empty());
+        assert!(faces(&px, [0, 0, 2, 2], 1, Outline::None, false, false).is_empty());
         for o in [Outline::Half, Outline::Full] {
-            let all = faces(&px, [0, 0, 2, 2], 1, o, false);
-            let line = faces(&px, [0, 0, 2, 2], 1, o, true);
+            let all = faces(&px, [0, 0, 2, 2], 1, o, false, false);
+            let line = faces(&px, [0, 0, 2, 2], 1, o, true, false);
             assert_eq!(bounds(&all), bounds(&line));
             let feet = |f: &&Face| f.normal[0] != 0.0 && f.corners.iter().all(|c| c[2] == 0.0);
             assert_eq!(all.iter().filter(feet).count(), 2, "one beside each foot");
@@ -302,7 +306,7 @@ mod tests {
                 .is_some_and(|(r, x)| r.as_bytes().get(x) == Some(&b'#'))
         };
         for (o, step) in [(Outline::Half, 0.5), (Outline::Full, 1.0)] {
-            let all = faces(&px, [0, 0, 6, 6], 1, o, true);
+            let all = faces(&px, [0, 0, 6, 6], 1, o, true, false);
             let m = (1.0 / step) as i32;
             for y in -2 * m..8 * m {
                 for x in -2 * m..8 * m {
@@ -325,8 +329,8 @@ mod tests {
             for o in [Outline::None, Outline::Half, Outline::Full] {
                 let size = 2 * d as u16;
                 let (a, b) = (
-                    faces(&plain, [0, 0, 2, 2], 1, o, true),
-                    faces(&fine, [0, 0, size, size], d, o, true),
+                    faces(&plain, [0, 0, 2, 2], 1, o, true, false),
+                    faces(&fine, [0, 0, size, size], d, o, true, false),
                 );
                 assert_eq!(bounds(&a).map(|v| v * d as f32), bounds(&b));
                 assert_eq!(a.len(), b.len());
@@ -339,7 +343,7 @@ mod tests {
         let px = texture([0, 0], &["#...", "####", "####", "####"]);
         for o in [Outline::Half, Outline::Full] {
             assert!(
-                line_at(&faces(&px, [0, 0, 4, 4], 2, o, true), [1.5, 0.5]),
+                line_at(&faces(&px, [0, 0, 4, 4], 2, o, true, false), [1.5, 0.5]),
                 "{o:?}"
             );
         }

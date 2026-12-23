@@ -98,7 +98,7 @@ A figure in the 3D view has two settings of its own: `depth` colors its sides an
 
 - An enemy card, a zombie's `enemies.txt` section, a player card and a prop set them with `depth` and `outline` lines, such as `outline half`. They cover all the figure's frames.
 - The game's own sprites take them from `depth.txt` and `outline.txt` beside their frames, and a mod's change to one from the same files in its folder. A zombie's or player's part without one takes its `_FRONT` sprite's. A line in `enemies.txt` wins over both.
-- Zombies, players, drones, and any prop or sprite that stands as a [`figure`](sprite-editor.md#stands) take them. Anything else ignores them. A prop's depth is `edge` or `black`.
+- Zombies, players, drones, the scarecrow, and anything that stands as a [`figure` or an unfolded `prop`](sprite-editor.md#stands) take them. Anything else ignores them. A prop's depth is `edge` or `black`.
 - A sprite's depth pictures are `0_depth.png`, `1_depth.png` and so on beside `0.png`. A frame without one takes the first's. A card keeps its own in [its sheet](#enemy-cards).
 - A painted depth covers a figure's top strip, which still shows where the picture is clear. `black` hides the strip.
 - A corpse lies flat, so it draws the line but has no sides.
@@ -126,8 +126,8 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `hp N` | Hit points before it breaks, 0 to 1000 | It never breaks |
 | `broken yes` | Its last frame shows once it breaks, and the rest animate | It vanishes |
 | `alpha N ...` | How opaque each frame draws. See [Alpha](#alpha). | Opaque |
-| `depth edge` or `black` | What colors a figure's sides in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
-| `outline none`, `half` or `full` | A line around a figure in 3D | `none` |
+| `depth edge` or `black` | What colors the sides of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
+| `outline none`, `half` or `full` | A line around a standing prop or figure in 3D | `none` |
 
 A prop that carves or turns keeps its south and east views under its frames, `views` pixels tall, then any north and west views. A carving's footprint and then its top follow the last frame.
 

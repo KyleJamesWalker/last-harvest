@@ -77,7 +77,7 @@ const VIEW_HINTS: [&str; 8] = [
     "the colors on top in 3D; clear leaves the sprite's",
     "the sprite seen from the north: east on the left; clear leaves the south view's",
     "the sprite seen from the west: north on the left; clear leaves the east view's",
-    "the frame's edge pixels color its sides and tops in 3D; clear leaves the sprite's",
+    "the edge pixels color its sides and tops in 3D; clear leaves the sprite's",
 ];
 const FOOTPRINT: usize = 2;
 /// The view that is a figure's top strip.
@@ -2097,16 +2097,26 @@ impl Editor {
                 false,
             );
         }
-        if let Some(y) = self.style_y() {
+        if let Some([x0, y]) = self.style_at() {
             let shown = self.style_shown();
             let color = format!("Depth {}", shown.depth().name());
             let line = format!("Outline {}", shown.outline().name());
-            for (x, action, label) in [
-                (0.0, Action::DepthColor, color),
-                (118.0, Action::Outline, line),
-            ] {
-                push(SIDE_X + x, y, 114.0, 28.0, action, &label, false);
-            }
+            // Side by side in the side pane, or one over the other beside the frames.
+            let next = if x0 == SIDE_X {
+                [118.0, 0.0]
+            } else {
+                [0.0, 32.0]
+            };
+            push(x0, y, 114.0, 28.0, Action::DepthColor, &color, false);
+            push(
+                x0 + next[0],
+                y + next[1],
+                114.0,
+                28.0,
+                Action::Outline,
+                &line,
+                false,
+            );
         }
         if self.wears_grenade() {
             push(
@@ -2165,15 +2175,7 @@ impl Editor {
             self.compare,
         );
         let carving = self.stand == CARVE && self.sprite.views.is_some();
-        let room = if carving {
-            2
-        } else if self.paints_depth() && !self.is_card() {
-            5
-        } else if self.by_views() || self.paints_depth() {
-            6
-        } else {
-            7
-        };
+        let room = self.frames_shown();
         let shown = self.sprite.frames.len().min(room);
         let first = self
             .frame
@@ -2214,7 +2216,11 @@ impl Editor {
             } else {
                 Action::AddView(DEPTH)
             };
-            let past = if self.is_card() { 0.0 } else { THUMB + 6.0 };
+            let past = if self.stand == FIGURE && !self.is_card() {
+                THUMB + 6.0
+            } else {
+                0.0
+            };
             push(
                 after + 56.0 + past,
                 622.0,
@@ -4041,18 +4047,45 @@ impl Editor {
         matches!(self.stand, 1 | 2) && !self.is_card() && !self.wears_grenade()
     }
 
-    /// The row that sets the open figure's style, if it takes one with its frames on show: free under a card's
-    /// detail, where a prop sets its depth, or where the player would float.
-    fn style_y(&self) -> Option<f32> {
-        (self.takes_detail() && (self.is_card() || self.stand == FIGURE)).then_some(
-            if self.is_card() {
-                ALPHA_Y
-            } else if self.wears_grenade() {
-                FLOAT_Y
-            } else {
-                GRENADE_Y
-            },
-        )
+    /// Whether the open sprite's solid takes a style: a card's, a figure's, or a prop's that isn't folded.
+    fn stands_whole(&self) -> bool {
+        self.is_card() || self.stand == FIGURE || self.stand == 0 && self.fold == 0.0
+    }
+
+    /// Where the buttons for the open sprite's style go, if it takes one with its frames on show: free under a card's
+    /// detail, under a figure's stands, where the player would float, or beside a standing prop's frames.
+    fn style_at(&self) -> Option<[f32; 2]> {
+        if !self.takes_detail() || !self.stands_whole() {
+            return None;
+        }
+        Some(if self.is_card() {
+            [SIDE_X, ALPHA_Y]
+        } else if self.stand != FIGURE {
+            let depth = self.paints_depth() as u8 as f32;
+            let frames = self.sprite.frames.len().min(self.frames_shown()) as f32;
+            [CANVAS.x + (frames + depth) * (THUMB + 6.0) + 56.0, 622.0]
+        } else if self.wears_grenade() {
+            [SIDE_X, FLOAT_Y]
+        } else {
+            [SIDE_X, GRENADE_Y]
+        })
+    }
+
+    /// How many frames fit under the canvas beside what else the sprite shows there.
+    fn frames_shown(&self) -> usize {
+        let carving = self.stand == CARVE && self.sprite.views.is_some();
+        let depth = self.paints_depth();
+        if carving {
+            2
+        } else if self.stand == 0 && !self.is_card() {
+            7 - 2 * self.stands_whole() as usize - depth as usize
+        } else if depth && !self.is_card() {
+            5
+        } else if self.by_views() || depth || self.stand == FIGURE {
+            6
+        } else {
+            7
+        }
     }
 
     /// The open sprite's own style: its card's or prop's lines, else its files.
@@ -4078,7 +4111,8 @@ impl Editor {
 
     /// Whether the open sprite's sides take their colors from its depth pictures.
     fn paints_depth(&self) -> bool {
-        (self.is_card() || self.stand == FIGURE && !self.is_prop())
+        self.stands_whole()
+            && !self.is_prop()
             && self.map.is_none()
             && self.data.is_none()
             && self.style_shown().depth() == Depth::Painted
@@ -4155,10 +4189,12 @@ impl Editor {
             return;
         }
         self.remember();
+        let deep = self.stand == 0 && !self.is_card();
         let s = &mut self.sprite;
         s.depths.resize(n, None);
+        let strip = s.top.as_ref().filter(|_| !deep);
         for (f, d) in s.frames.iter().zip(&mut s.depths) {
-            d.get_or_insert_with(|| sprite::depth_start(f, s.top.as_ref(), s.detail as usize));
+            d.get_or_insert_with(|| sprite::depth_start(f, strip, s.detail as usize, deep));
         }
         self.changed = true;
     }
@@ -10903,8 +10939,17 @@ mod tests {
         assert_eq!(e.style(), Style::default());
         e.act(Action::Save, false);
         assert!(!folder.join("outline.txt").exists() && !folder.join("depth.txt").exists());
+        e.act(Action::Stand(3), false);
+        assert_eq!(steps(&e), 0, "nothing flat takes one");
         e.act(Action::Stand(0), false);
-        assert_eq!(steps(&e), 0, "only a figure takes one");
+        while e.sprite.frames.len() < 8 {
+            e.act(Action::AddFrame, false);
+        }
+        for _ in 0..3 {
+            assert_eq!(steps(&e), 2, "a prop does, beside its frames");
+            buttons_fit(&e);
+            e.act(Action::DepthColor, false);
+        }
         for name in ["PLAYER_FRONT", "PLAYER_HURT", "PLAYER_CARD_JO_FRONT"] {
             e.switch_to(name.into());
             e.act(Action::Stand(FIGURE), false);

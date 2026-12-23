@@ -117,7 +117,7 @@ fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<
         let (top, picture) = (top.map(Art::rect), picture.map(Art::rect));
         let mut all = extrude(pixels, rect, reach, top, picture, d);
         let black = depth == Depth::Black;
-        let line = rim::faces(pixels, rect, d, outline, black);
+        let line = rim::faces(pixels, rect, d, outline, black, reach == Reach::Deep);
         // The faces that show from the front or the back come first.
         let flat = line.partition_point(|f| f.normal[2] != 0.0);
         let sides = all.split_off(2);
@@ -131,7 +131,7 @@ fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<
     if art.is_live() {
         return art::with_pixels(art, make).into();
     }
-    STYLED.of((art, top, depth, outline), || make(&art::pixels()))
+    STYLED.of((art, reach, top, depth, outline), || make(&art::pixels()))
 }
 
 /// A shape worked out once for each key, for the data set in use.
@@ -151,8 +151,8 @@ impl<K: Eq + Hash, T> Shapes<K, T> {
 
 /// Whole sprites' faces by `Reach`, for a host's data.
 static SHAPES: [Shapes<Art, Face>; 2] = [Shapes::new(), Shapes::new()];
-/// Whole figures' faces by style, with their strips.
-static STYLED: Shapes<(Art, Option<Art>, Depth, Outline), Face> = Shapes::new();
+/// Whole sprites' faces by style, with their strips.
+static STYLED: Shapes<(Art, Reach, Option<Art>, Depth, Outline), Face> = Shapes::new();
 static PARTS: Shapes<(Art, [u16; 2]), Face> = Shapes::new();
 static CARVED: Shapes<Carving, carve::Quad> = Shapes::new();
 static ENDS: Shapes<Art, f32> = Shapes::new();
@@ -225,7 +225,7 @@ fn clear_ends(a: Art) -> [f32; 2] {
 }
 
 /// How far inside the outline an extrusion's sides look for their color.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Reach {
     /// One pixel on top, so a character's top stays its hair rather than reaching the shirt or face below, and
     /// none on its sides, which take the outline rather than the shirt just inside a thin one.
@@ -577,6 +577,7 @@ fn fixed(out: &mut Vec<Card>, eye: Vec3, a: Art, how: Stand, left: f32, base: f3
             false,
             Pose {
                 tint,
+                style: a.style(),
                 ..Pose::upright(
                     Vec3::new(left * PX, 0.0, base * PX),
                     Vec3::X,
@@ -1608,7 +1609,7 @@ pub fn scene(h: &Harvest) -> CardScene {
     }
     for d in &h.decoys {
         // It shudders harder as it gets ready to burst.
-        let mut b = Board::new(art::SCARECROW, false, d.pos, 0.0, CHARACTER_DEPTH);
+        let mut b = Board::figure(art::SCARECROW, false, d.pos, 0.0);
         let k = d.age / d.life;
         b.lean = right * ((d.age * (10.0 + 30.0 * k)).sin() * 0.08 * k);
         board(&mut cards, b);

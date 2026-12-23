@@ -394,22 +394,28 @@ pub fn top_strip(f: &Frame) -> Frame {
 
 /// A depth picture to start painting from, in the colors the 3D view gives a figure's sides and tops without one:
 /// each pixel its own, but one with nothing over it takes the strip's color, or a brighter one from just below when it
-/// is outline-dark. `d` is the sprite's detail.
-pub fn depth_start(f: &Frame, strip: Option<&Frame>, d: usize) -> Frame {
+/// is outline-dark. `d` is the sprite's detail. A `deep` sprite's sides and tops look farther past a dark outline.
+pub fn depth_start(f: &Frame, strip: Option<&Frame>, d: usize, deep: bool) -> Frame {
+    let far = d as i32 * if deep { 4 } else { 2 };
     let dark = |p: Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
     let at = |x: i32, y: i32| f.get(x, y).filter(|p| p[3] > 0);
     let mut out = f.clone();
     for y in 0..f.h as i32 {
         for x in 0..f.w as i32 {
             let Some(own) = at(x, y) else { continue };
-            let side = at(x - 1, y).is_none() || at(x + 1, y).is_none();
-            if at(x, y - 1).is_some() || side && !dark(own) {
+            let in_from = [1, -1].into_iter().find(|&dx| at(x - dx, y).is_none());
+            if let Some(dx) = in_from.filter(|_| deep && dark(own)) {
+                let lit = (0..far)
+                    .map_while(|k| at(x + dx * k, y))
+                    .find(|&p| !dark(p));
+                out.set(x, y, lit.unwrap_or(own));
+                continue;
+            }
+            if at(x, y - 1).is_some() || in_from.is_some() && !dark(own) {
                 continue;
             }
             let capped = strip.and_then(|s| s.get(x, 0)).filter(|p| p[3] > 0);
-            let lit = (y..y + 2 * d as i32)
-                .map_while(|y| at(x, y))
-                .find(|&p| !dark(p));
+            let lit = (y..y + far).map_while(|y| at(x, y)).find(|&p| !dark(p));
             if let Some(c) = capped.or(lit) {
                 out.set(x, y, c);
             }
