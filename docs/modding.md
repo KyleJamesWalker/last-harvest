@@ -185,7 +185,7 @@ The game synthesizes every sound at runtime. A recorded Ogg Vorbis or WAV file r
 |---|---|
 | `shot`, `blast`, `slash` | The pistol, shotgun or knife fires |
 | `thud`, `crit` | A hit lands, or a critical hit |
-| `kill-skinny`, `kill-kid`, `kill-big` | A zombie dies |
+| `kill-skinny`, `kill-kid`, `kill-big` | A Skinny, Little zombie or Big dies |
 | `throw`, `boom` | A grenade leaves the player's hand, or anything explodes |
 | `pickup` | The player collects a heart. Quick pickups play it higher, up a scale. |
 | `heal`, `hurt`, `heartbeat` | The player picks up health, takes a hit, or runs low on health |

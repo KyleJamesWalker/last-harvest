@@ -284,7 +284,7 @@ The mix of zombies shifts minute by minute, and some kinds arrive only after a s
 | Zombie | Health | Speed | Bite | Hearts | Comes from minute | What to expect |
 |---|---|---|---|---|---|---|
 | Big | 90 | 12 | 32 | 5 | 2 | Slow and huge; it bites hard, shrugs off knockback and leads the hordes. |
-| Kid | 10 | 32 | 10 | 1 | 1 | Small and quick; it falls to a slap, but it reaches you first. |
+| Little zombie | 10 | 32 | 10 | 1 | 1 | Small and quick; one good hit drops it, but it reaches you first. |
 | Skinny | 20 | 20 | 15 | 1 | 0 | The common dead: slow, frail, and never alone for long. |
 
 <!-- /items -->
