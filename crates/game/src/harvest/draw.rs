@@ -543,7 +543,7 @@ impl Harvest {
                 .filter(|&(i, _)| !self.lies_dead(i))
                 .map(|(_, z)| z)
                 .chain(self.burrowed.iter().filter(|z| z.rise > 0.0));
-            live.map(|z| (Mark::of(z), 1.0)).collect()
+            live.map(|z| (Mark::of(self, z), 1.0)).collect()
         };
         for (m, fade) in shown.iter().filter(|(m, _)| m.leader || m.boss) {
             let (sx, sy) = at(m.pos[0], m.pos[1]);
@@ -863,7 +863,8 @@ impl Harvest {
                 }
             }
         }
-        for p in self.juice.particles.iter().filter(|_| !fog) {
+        let bits = self.juice.particles.iter().chain(&self.juice.flung);
+        for p in bits.filter(|_| !fog) {
             let s = p.size_now() * scale;
             let (sx, sy) = at(p.pos[0], p.pos[1] - p.z);
             match p.frame() {
@@ -1020,6 +1021,18 @@ impl Harvest {
                     [1.0, 1.0, 1.0, a],
                     Align::Center,
                 );
+                if self.daily.is_some() && crate::daily::off_the_board() {
+                    crate::menu::fit_label(
+                        c,
+                        tr("daily.not_posted"),
+                        SCREEN_W / 2.0,
+                        line_y + 46.0,
+                        26.0,
+                        SCREEN_W - 48.0,
+                        [GOLD[0], GOLD[1], GOLD[2], a],
+                        Align::Center,
+                    );
+                }
                 let (keys_y, keys_size) = if self.views > 1 {
                     (line_y + 52.0, 28.0)
                 } else {

@@ -736,7 +736,7 @@ impl Editor {
         self.reveal();
         self.say(format!(
             "Made card {id}: its parts are {}",
-            sprite::CARD_PARTS.join(", ")
+            sprite::card_parts(card).join(", ")
         ));
     }
 
@@ -744,7 +744,9 @@ impl Editor {
     pub(super) fn frame_limits(&self) -> Option<(usize, usize)> {
         let player = sprite::card_kind(&self.sprite.name) == Some(sprite::CardKind::Player);
         match sprite::card_part(&self.sprite.name) {
-            Some((_, row)) if row < 3 && !player => Some((1, last_harvest_game::MAX_WALK)),
+            Some((_, row)) if !(3..sprite::CARD_ATTACK).contains(&row) && !player => {
+                Some((1, last_harvest_game::MAX_WALK))
+            }
             Some(_) => Some((sprite::CARD_PART_FRAMES, sprite::CARD_PART_FRAMES)),
             None => last_harvest_game::frame_limits(&self.sprite.name),
         }
@@ -774,12 +776,12 @@ impl Editor {
             Action::AddFrame if n >= hi => Some(if lo == hi {
                 fixed()
             } else {
-                format!("A walk has at most {hi} frames")
+                format!("{} has at most {hi} frames", self.sprite.name)
             }),
             Action::DeleteFrame if n <= lo => Some(if lo == hi {
                 fixed()
             } else {
-                "A walk keeps at least one frame".into()
+                format!("{} keeps at least one frame", self.sprite.name)
             }),
             Action::MoveFrame(_) if stills => Some(format!(
                 "{}'s frames go front, side, back",
@@ -1121,7 +1123,7 @@ impl Editor {
             .map(|r| r.first().cloned())
             .collect::<Option<_>>()?;
         let mut out = stand.clone();
-        for (row, frames) in rows.iter().enumerate().skip(3) {
+        for (row, frames) in rows.iter().enumerate().take(sprite::CARD_ATTACK).skip(3) {
             for (facing, s) in stand.iter().enumerate() {
                 let f = frames
                     .get(facing)
@@ -1138,7 +1140,7 @@ impl Editor {
     pub(super) fn still_row(&self) -> Option<usize> {
         sprite::card_part(&self.sprite.name)
             .map(|(_, row)| row)
-            .filter(|&r| r >= 3)
+            .filter(|r| (3..sprite::CARD_ATTACK).contains(r))
     }
 
     /// The row a game sprite's name gives it when it is a figure's flash, hurt or dead frames beside walking

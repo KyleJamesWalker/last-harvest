@@ -474,6 +474,12 @@ impl Harvest {
             };
             z.leader = s.flags & Z_LEADER != 0;
             z.boss = s.flags & Z_BOSS != 0;
+            if rising && s.flags & Z_BURROWED != 0 {
+                if z.rise == 0.0 {
+                    self.juice.clods(pos, CLODS_OUT);
+                }
+                self.juice.dig(pos, dt);
+            }
             z.rise = if tunneling {
                 0.0
             } else if rising {
