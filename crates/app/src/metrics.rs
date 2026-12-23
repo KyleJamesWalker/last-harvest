@@ -674,6 +674,10 @@ pub fn crash_report(panic: &str, backtrace: &str) -> String {
         device(),
         launch_id()
     );
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        report = crate::user_folder::hide_player(report);
+    }
     if report.len() > CRASH_MAX {
         let mut cut = CRASH_MAX;
         while !report.is_char_boundary(cut) {

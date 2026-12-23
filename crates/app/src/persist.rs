@@ -1,4 +1,4 @@
-//! Save file and crash log, kept in `last_harvest::home()`. `LAST_HARVEST_SAVE` moves the save, and the replays and screenshots with it.
+//! The save, replays and screenshots, kept in `last_harvest::player_home()`, and the crash log, in `last_harvest::home()`. `LAST_HARVEST_SAVE` moves the save, and the replays and screenshots with it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -17,13 +17,18 @@ fn home() -> PathBuf {
     last_harvest::home().unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The folder one player's files go in.
+fn player_home() -> PathBuf {
+    last_harvest::player_home().unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// The folder replays and screenshots go in: the save's, else the game's own.
 fn dir() -> PathBuf {
     folder_of(
         std::env::var_os("LAST_HARVEST_SAVE")
             .as_deref()
             .map(Path::new),
-        home(),
+        player_home(),
     )
 }
 
@@ -75,7 +80,8 @@ pub struct Saver {
 }
 
 fn save_path() -> PathBuf {
-    std::env::var_os("LAST_HARVEST_SAVE").map_or_else(|| home().join("save.txt"), PathBuf::from)
+    std::env::var_os("LAST_HARVEST_SAVE")
+        .map_or_else(|| player_home().join("save.txt"), PathBuf::from)
 }
 
 /// The keys of the mod packs the save turns off.
@@ -196,6 +202,7 @@ pub fn install_crash_log() {
             log::unix_now(),
             std::backtrace::Backtrace::force_capture()
         );
+        let report = last_harvest::user_folder::hide_player(report);
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
             f.write_all(report.as_bytes()).ok();
             f.sync_all().ok();
