@@ -8,6 +8,7 @@ fn identity() -> Identity {
     Identity {
         game_version: "v0.2.0".into(),
         pak: fingerprint(b"game_data.pak"),
+        base: fingerprint(b"game_data.pak"),
         mods: vec![ModPack {
             name: "owls".into(),
             fingerprint: 7,
@@ -19,6 +20,7 @@ fn hello(cards: &[&str]) -> Hello {
     Hello {
         identity: identity(),
         cards: cards.iter().map(|c| c.to_string()).collect(),
+        content: true,
     }
 }
 
@@ -46,7 +48,12 @@ impl Room {
             cards: vec!["farmer".into()],
             seats,
             drop_in,
+            layer: None,
         };
+        Room::of(config)
+    }
+
+    fn of(config: HostConfig) -> Room {
         Room {
             host: Host::new(RoomCode::from_random(7), config, HOST),
             clients: Vec::new(),
@@ -79,6 +86,7 @@ impl Room {
     fn pump(&mut self) {
         loop {
             let mut moved = false;
+            self.host.tick(0.02);
             for (to, bytes) in self.host.take_outgoing() {
                 moved = true;
                 if let Some((_, client)) = self.clients.iter_mut().find(|(p, _)| *p == to) {
@@ -242,6 +250,7 @@ fn mismatches_are_refused_with_a_reason() {
 
     let mut pak = hello(&["witch"]);
     pak.identity.pak ^= 1;
+    pak.identity.base ^= 1;
     assert_eq!(refusal(&mut room, 11, pak), Refusal::Pak);
 
     let mut mods = hello(&["witch"]);
@@ -457,4 +466,227 @@ fn a_second_host_in_the_room_is_noticed() {
         room.host.receive(99, &welcome),
         vec![HostEvent::CodeTaken { peer: 99 }]
     );
+}
+
+const FULL: u64 = 0xF011;
+
+fn layer(len: usize) -> Layer {
+    use sha2::Digest;
+    let bytes: Vec<u8> = (0..len).map(|i| (i * 7 + i / 251) as u8).collect();
+    Layer {
+        hash: sha2::Sha256::digest(&bytes).into(),
+        bytes: bytes.into(),
+    }
+}
+
+fn with_content(layer: Option<Layer>) -> HostConfig {
+    HostConfig {
+        identity: Identity {
+            pak: FULL,
+            ..identity()
+        },
+        cards: vec!["farmer".into()],
+        seats: 4,
+        drop_in: true,
+        layer,
+    }
+}
+
+fn whole() -> Identity {
+    with_content(None).identity
+}
+
+#[test]
+fn a_client_that_lacks_only_the_content_agrees_fetches_it_and_is_seated() {
+    for (len, running) in [
+        (1, false),
+        (15 << 10, false),
+        (700_001, false),
+        (700_001, true),
+    ] {
+        let mut room = Room::of(with_content(Some(layer(len))));
+        if running {
+            room.host.set_ready(true);
+            room.host.start(settings()).unwrap();
+        }
+        assert_eq!(
+            *room.join(2, hello(&["witch"])).state(),
+            ClientState::Offered
+        );
+        assert_eq!(room.host.members().len(), 1, "not seated yet");
+        assert_eq!(room.host.fetching(), 1);
+        let (offer, got) = room.client(2).content().unwrap();
+        assert_eq!((offer.size as usize, offer.pak, got), (len, FULL, 0));
+        room.pump();
+        assert_eq!(room.client(2).content().unwrap().1, 0, "it hasn't agreed");
+
+        room.client_mut(2).accept();
+        for _ in 0..200 {
+            room.pump();
+        }
+        let got = room.client_events.iter().find_map(|(_, e)| match e {
+            ClientEvent::Content { bytes, pak } => Some((bytes.clone(), *pak)),
+            _ => None,
+        });
+        assert_eq!(got, Some((layer(len).bytes.to_vec(), FULL)));
+        assert_eq!(*room.client(2).state(), ClientState::Loading);
+
+        room.client_mut(2).loaded(whole());
+        room.pump();
+        let state = room.client(2).state().clone();
+        if running {
+            assert_eq!(state, ClientState::Running);
+            assert!(matches!(
+                room.host_events[..],
+                [HostEvent::DropIn { peer: 2, .. }]
+            ));
+        } else {
+            assert_eq!(state, ClientState::Lobby);
+        }
+        assert_eq!(room.host.members().len(), 2);
+        assert_eq!(room.host.fetching(), 0);
+    }
+}
+
+#[test]
+fn content_goes_out_slowly_while_a_night_is_on() {
+    let sent = |running: bool| {
+        let mut host = Host::new(
+            RoomCode::from_random(7),
+            with_content(Some(layer(4_000_000))),
+            HOST,
+        );
+        if running {
+            host.set_ready(true);
+            host.start(settings()).unwrap();
+        }
+        let mut client = Client::new(hello(&["witch"]));
+        client.connected(HOST);
+        let mut bytes = 0;
+        for frame in 0..120 {
+            for (_, b) in client.take_outgoing() {
+                host.receive(2, &b);
+            }
+            host.tick(1.0 / 60.0);
+            for (_, b) in host.take_outgoing() {
+                bytes += b.len();
+                client.receive(HOST, &b);
+            }
+            if frame == 2 {
+                client.accept();
+            }
+        }
+        bytes
+    };
+    assert!((900_000..1_200_000).contains(&sent(true)), "{}", sent(true));
+    assert!(sent(false) > 3_900_000, "{}", sent(false));
+}
+
+#[test]
+fn a_client_that_cant_match_even_with_the_content_is_told_why() {
+    let refused = |config: HostConfig, change: &dyn Fn(&mut Hello)| {
+        let mut hello = hello(&["witch"]);
+        change(&mut hello);
+        refusal(&mut Room::of(config), 2, hello)
+    };
+    let shares = || with_content(Some(layer(9)));
+    assert_eq!(refused(shares(), &|h| h.content = false), Refusal::Content);
+    assert_eq!(
+        refused(shares(), &|h| (h.identity.pak, h.identity.base) = (5, 5)),
+        Refusal::Pak,
+        "another base game"
+    );
+    let plain = HostConfig {
+        identity: identity(),
+        ..with_content(None)
+    };
+    assert_eq!(
+        refused(plain, &|h| h.identity.pak = FULL),
+        Refusal::HostLacksContent
+    );
+    assert_eq!(refused(with_content(None), &|_| {}), Refusal::Pak);
+    let full = HostConfig {
+        seats: 1,
+        ..shares()
+    };
+    assert_eq!(
+        refused(full, &|_| {}),
+        Refusal::Full { free: 0, asked: 1 },
+        "before it fetches anything"
+    );
+    assert!(matches!(
+        refused(shares(), &|h| h.identity.mods.clear()),
+        Refusal::Mods { .. }
+    ));
+}
+
+#[test]
+fn content_that_isnt_what_was_offered_ends_the_join() {
+    let good = layer(40_000);
+    let chunk = |offset: u32, bytes: &[u8]| {
+        encode(&Message::Chunk {
+            offset,
+            bytes: bytes.to_vec(),
+        })
+    };
+    let offer = |size: u32, hash| encode(&Message::Offer(Offer { hash, size, pak: 1 }));
+    let at = |n: usize| &good.bytes[n..(n + 15_360).min(40_000)];
+    let mut bent = good.bytes[..15_360].to_vec();
+    bent[9] ^= 1;
+    let bad: [Vec<Vec<u8>>; 5] = [
+        vec![chunk(0, &good.bytes[..100])],
+        vec![chunk(15_360, at(15_360))],
+        vec![chunk(0, &good.bytes[..16_000])],
+        vec![chunk(0, at(0)), chunk(0, at(0))],
+        vec![
+            chunk(0, &bent),
+            chunk(15_360, at(15_360)),
+            chunk(30_720, at(30_720)),
+        ],
+    ];
+    for messages in bad {
+        let mut c = Client::new(hello(&["witch"]));
+        c.connected(HOST);
+        c.receive(HOST, &offer(40_000, good.hash));
+        assert!(c.receive(HOST, &messages[0]).is_empty(), "not agreed yet");
+        c.accept();
+        let last = messages
+            .iter()
+            .flat_map(|m| c.receive(HOST, m))
+            .last()
+            .unwrap();
+        assert_eq!(last, ClientEvent::Ended(EndReason::BadContent));
+        assert_eq!(c.content(), None, "nothing of it is kept");
+    }
+    for size in [0, CONTENT_MAX + 1, u32::MAX] {
+        let mut c = Client::new(hello(&["witch"]));
+        assert_eq!(
+            c.receive(HOST, &offer(size, good.hash)),
+            [ClientEvent::Ended(EndReason::BadContent)]
+        );
+    }
+}
+
+#[test]
+fn a_client_can_say_no_and_a_host_that_goes_ends_a_fetch() {
+    let mut room = Room::of(with_content(Some(layer(900_000))));
+    room.join(2, hello(&["witch"]));
+    assert_eq!(
+        room.client_mut(2).leave(),
+        [ClientEvent::Ended(EndReason::Left)]
+    );
+    room.pump();
+    assert_eq!(room.host.fetching(), 0);
+
+    room.join(3, hello(&["witch"]));
+    room.client_mut(3).accept();
+    room.host.close();
+    room.pump();
+    let left = ClientState::Ended(EndReason::HostLeft);
+    assert_eq!(*room.client(3).state(), left);
+
+    let mut room = Room::of(with_content(Some(layer(900_000))));
+    room.join(4, hello(&["witch"]));
+    let lost = room.client_mut(4).disconnected(HOST);
+    assert_eq!(lost, [ClientEvent::Ended(EndReason::HostLost)]);
 }

@@ -33,8 +33,11 @@ The image holds the frames in rows. Every frame is the same size, up to 64 pixel
 | 4 | A flash frame for each facing |
 | 5 | A hurt frame for each facing |
 | 6, optional | A dead frame for each facing. An uncompressed `last-harvest-rows` text chunk of `6` marks it. |
+| 7 to 9, optional | Attacking front, side and back. As many frames as the `attack` line says, 1 to 8. The sheet then has all nine rows, the dead row clear if unused, and a `last-harvest-rows` chunk of `9`. |
 
 The game draws a fully clear flash or hurt frame from that facing's first walking frame. The flash is the figure's shape in one pale color. The hurt frame is the figure in reds, with its outline kept. A corpse tips its dead frame over, or the front hurt frame without one.
+
+A zombie with attack frames raises them as it closes in on a player: the first half of the frames, from 12 pixels outside its bite's reach. The rest swing over up to 0.3 seconds from the moment a bite lands. It also holds the raising frames while it climbs out of the ground. Attack frames only show; when and how hard it bites stays the same. A fully clear attack frame shows the facing's first walking frame. A game from before attack frames leaves such a card out.
 
 PNG chunks hold the rest:
 

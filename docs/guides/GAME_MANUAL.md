@@ -342,7 +342,7 @@ In split-screen there is a player row for each seated player, and each player's 
 
 ### Daily night
 
-The daily night is the same night for every player on a given UTC day: the same random farm, the same waves, the same starting weapons and the same powerups on the level-up cards. A new one starts at midnight UTC. The Daily page shows the date, the weapons the night starts with, your best run today and the day's board.
+The daily night is the same night for every player with the same version of the game on a given UTC day: the same random farm, the same waves, the same starting weapons and the same powerups on the level-up cards. A new one starts at midnight UTC. The Daily page shows the date, the weapons the night starts with, your best run today and the day's board.
 
 - **Opening it:** Daily opens once you have reached dawn on 2 nights, counting every difficulty. Until then its page says how many dawns you have.
 - **The night:** Normal difficulty, as the farmer, alone. You start with the pistol and knife plus one weapon the day picks. The cards deal from 11 powerups: your three starting weapons and 8 the day draws from every powerup in the game, whether or not you have unlocked it. Nothing is found during a daily night.
@@ -396,6 +396,8 @@ Each player plays on their own device, and one of them hosts the night. Online i
 4. B leaves the lobby. On the host, B closes the room.
 
 Every device needs the same release, from the same place where its game data differs, and the same mod packs turned on; a pack turned off in Settings > Mod packs doesn't count. The host turns away a player whose game differs and names the packs to install, turn on or off, or copy from the host. A player can also join a night already under way: they drop in beside the others.
+
+**A host with extra content:** some copies of the game have content that others don't. When you join a host with more than your copy, the game asks whether to get it, with its size. A gets it and joins; B leaves. You then play with everything the host has while you're in the room. It isn't saved on your device, and it's gone once you leave, though what you did that night stays in your stats. If you rejoin the same host before closing the game, it loads again without asking. Replays of such a night play only on a copy with that content.
 
 Settings &gt; Online relay, or Online &gt; Relay, sets the relay that connects the players:
 
@@ -521,7 +523,7 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 ### Make a card
 
 - Press **New** and type the card's id: letters, digits and `_`.
-- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them.
+- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them. Draw the three `ATK` parts to give an enemy an attack, or leave them clear for a plain bite.
 - Press **T** for the Stats page, and set the name and numbers.
 - Press **Save**, then **Export**.
 - Copy the PNG into the game's `data/enemies` or `data/players` folder and start the game. Settings > Enemies or Play's page shows it.

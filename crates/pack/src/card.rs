@@ -1,6 +1,6 @@
 //! Cards: a PNG of a figure's frames, five rows down, with its text in a compressed `iTXt` chunk, so one image file
 //! shares the art and the numbers together. The rows walk front, side and back, then flash and hurt with one frame
-//! per facing; a `last-harvest-rows` chunk of 6 adds a dead row. An enemy card's text is its `enemies.txt` section, whose `walk` sets how many frames its walking rows
+//! per facing; a `last-harvest-rows` chunk of 6 adds a dead row, and one of 9 attack rows under that. An enemy card's text is its `enemies.txt` section, whose `walk` sets how many frames its walking rows
 //! have (3 when left out), and the sheet is as wide as its longest row; a player card's is its id, name and `about`,
 //! and it always walks three frames.
 
@@ -8,11 +8,11 @@ use last_harvest_game::data::Card;
 use last_harvest_game::{CARD_MAX_FRAME as MAX_FRAME, MAX_WALK};
 
 pub const KEYWORD: &str = "last-harvest-enemy";
-/// The biggest sheet a card can have: eight walking frames across and six rows down, of 64-pixel frames. Checked
+/// The biggest sheet a card can have: eight frames across and nine rows down, of 64-pixel frames. Checked
 /// before decoding, since a card may come from anyone.
 const MAX_SHEET: [u32; 2] = [
     MAX_WALK as u32 * MAX_FRAME * MAX_DETAIL,
-    6 * MAX_FRAME * MAX_DETAIL,
+    9 * MAX_FRAME * MAX_DETAIL,
 ];
 const MAX_DETAIL: u32 = 4;
 /// How many of a card's pixels make one game pixel, when more than one. Its own chunk, so a game from before it reads
@@ -261,21 +261,22 @@ pub fn read_as(kind: Kind, name: &str, bytes: &[u8]) -> Result<Card, String> {
         detail,
     } = decode(kind.keyword(), kind.noun(), name, bytes, MAX_SHEET)?;
     let detail = detail_of(detail.as_deref()).map_err(|e| fail(&e))?;
+    let fields = (kind == Kind::Enemy)
+        .then(|| last_harvest_game::card_fields(&text).ok())
+        .flatten();
+    let attacks = fields.as_ref().is_some_and(|f| f.attack > 0);
     let rows = match rows.as_deref() {
-        None => 5,
-        Some("6") => 6,
-        Some(t) => {
+        None if !attacks => 5,
+        Some("6") if !attacks => 6,
+        Some("9") if attacks => 9,
+        t => {
             return Err(fail(&format!(
-                "{ROWS_KEYWORD} is {t:?}, but a card has 5 or 6 rows"
+                "{ROWS_KEYWORD} is {}, but a card has 5 or 6 rows, or 9 with an attack line",
+                t.unwrap_or("missing")
             )));
         }
     };
-    let cols = match kind {
-        Kind::Enemy => last_harvest_game::card_fields(&text)
-            .map_or(3, |f| f.walk)
-            .max(3) as u32,
-        Kind::Player => 3,
-    };
+    let cols = fields.map_or(3, |f| f.cols()) as u32;
     if w % cols != 0 || h % rows != 0 {
         return Err(fail(&format!(
             "{w}x{h} doesn't split into {cols} frames across and {rows} down"
@@ -309,7 +310,7 @@ pub fn write(text: &str, w: u32, h: u32, sheet: &[u8]) -> Result<Vec<u8>, String
 }
 
 /// Writes a card of `kind` from its text, its worn chunk (none when empty), its detail and an RGBA sheet `w` by `h`
-/// pixels, `rows` (5, or 6 with a dead row) down.
+/// pixels, `rows` (5, 6 with a dead row, or 9 with attack rows) down.
 #[allow(clippy::too_many_arguments)]
 pub fn write_as(
     kind: Kind,
@@ -326,7 +327,7 @@ pub fn write_as(
         text,
         w,
         h,
-        (rows == 6).then_some("6"),
+        (rows > 5).then(|| rows.to_string()).as_deref(),
         worn,
         detail,
         sheet,
@@ -626,6 +627,35 @@ mod tests {
             read("b.enemy.png", &five).is_err(),
             "48 tall with no chunk is five rows, which doesn't split"
         );
+    }
+
+    #[test]
+    fn nine_rows_and_an_attack_line_go_together() {
+        let sheet = vec![9u8; 4 * 8 * 9 * 8 * 4];
+        let made = |kind, text: &str, rows| {
+            write_as(
+                kind,
+                text,
+                "",
+                1,
+                32,
+                rows * 8,
+                rows,
+                &sheet[..(32 * rows * 8 * 4) as usize],
+            )
+            .unwrap()
+        };
+        let card = read("a", &made(Kind::Enemy, "[a]\nattack 4", 9)).unwrap();
+        assert_eq!((card.frame, card.sheet.len()), ([8, 8], sheet.len()));
+        for (text, rows) in [
+            ("[a]\nattack 4", 5),
+            ("[a]\nattack 4", 6),
+            ("[a]\nwalk 4", 9),
+        ] {
+            let e = read("a", &made(Kind::Enemy, text, rows)).err().unwrap();
+            assert!(e.contains("9 with an attack line"), "{e}");
+        }
+        assert!(read_as(Kind::Player, "a", &made(Kind::Player, "[a]", 9)).is_err());
     }
 
     #[test]

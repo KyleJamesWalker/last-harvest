@@ -441,6 +441,7 @@ impl App {
         let sounds = self.game.take_sounds();
         if let Some(audio) = self.audio.playing(Instant::now()) {
             let outputs = self.game.outputs();
+            audio.follow_data();
             audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);

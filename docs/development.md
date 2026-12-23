@@ -41,7 +41,7 @@ cargo run -p sprite-editor      # the sprite editor; see sprite-editor.md
 
 The default `embed` feature builds the game data into the binary. The binary still reads a pack when one is present. A build with `--no-default-features` reads its data only from `data/game_data.pak` beside the binary. If that pack is missing or built for a different atlas, the game starts with no sprites. The title then names the release whose pack to copy, and the log says why.
 
-The `store` feature, for store builds, builds `game_data.pak` into the binary and turns off every download from GitHub releases. Build the pack first; the binary reads it from `target/game_data.pak`, or from `LAST_HARVEST_STORE_PAK` at build time. On Android, the APK's `game_data.pak` asset is the pack, so build the APK without `LAST_HARVEST_NO_PAK`. The feature never builds for the web.
+The `store` feature, for store builds, builds `game_data.pak` into the binary and turns off every download from GitHub releases. Build the pack first; the binary reads it from `target/game_data.pak`, or from `LAST_HARVEST_STORE_PAK` at build time. `LAST_HARVEST_STORE_CONTENT` names a second pack to build in at build time: content laid over the first, which the game [shares with guests](online.md#content-a-host-shares) when it hosts. On Android, the APK's `game_data.pak` asset is the pack, so build the APK without `LAST_HARVEST_NO_PAK`. The feature never builds for the web.
 
 ```sh
 cargo run -p last-harvest-pack
@@ -151,7 +151,7 @@ target/release/last-harvest-sandbox --replay night-1795237918-00.lhr --watch dog
 target/release/last-harvest-sandbox pistol:3,dog:3 --seed 7 --pick held --walk avoid --record dog.lhr
 ```
 
-A replay plays exactly only with the same build and data: its header names the game's version, a fingerprint of the data, the pack, the mods and the device, and the sandbox flags any that differ here. The device may differ: a night recorded on the Mac replays on the RG DS, muOS, Windows or the web build. That holds only while the game crate's float functions come from `crates/game/src/fmath.rs` (the pure-Rust `libm`) rather than std's `sin`, `cos`, `atan2` or `powi`, which call each platform's own libm and round differently; `crates/game/clippy.toml` makes CI refuse them outside the drawing-only modules. `sqrt`, `rem_euclid`, `to_radians` and arithmetic are exact everywhere and stay on std. A change that moves the simulation's results bumps `replay::FORMAT`, so older replays say so instead of drifting. A change only to how a replay is written bumps it too, and `Replay::read` keeps reading the format before it (`OLDEST`). Pull replays from a handheld over SSH:
+A replay made with [extra content](online.md#content-a-host-shares) names it, and a game without that content refuses it. A replay plays exactly only with the same build and data: its header names the game's version, a fingerprint of the data, the pack, the mods and the device, and the sandbox flags any that differ here. The device may differ: a night recorded on the Mac replays on the RG DS, muOS, Windows or the web build. That holds only while the game crate's float functions come from `crates/game/src/fmath.rs` (the pure-Rust `libm`) rather than std's `sin`, `cos`, `atan2` or `powi`, which call each platform's own libm and round differently; `crates/game/clippy.toml` makes CI refuse them outside the drawing-only modules. `sqrt`, `rem_euclid`, `to_radians` and arithmetic are exact everywhere and stay on std. A change that moves the simulation's results bumps `replay::FORMAT`, so older replays say so instead of drifting. A change only to how a replay is written bumps it too, and `Replay::read` keeps reading the format before it (`OLDEST`). Pull replays from a handheld over SSH:
 
 ```sh
 scp 'root@anbernic.local:/userdata/last-harvest/replays/*.lhr' .          # RG DS, deploy.sh
@@ -239,6 +239,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_SAVE` | The save file. `replays/` and `screenshots/` go in its folder; `crash.log` stays beside the binary. A store's launcher moves [all of them](platforms.md#where-files-go). |
 | `LAST_HARVEST_FFMPEG` | The `ffmpeg` that `--export-replay` runs. Default: `ffmpeg` on the `PATH`. |
 | `LAST_HARVEST_PAK` | The data pack. Default: `data/game_data.pak` beside the binary. |
+| `LAST_HARVEST_CONTENT` | A pack of extra content to play with and [share as a host](online.md#content-a-host-shares). Native builds only. |
 | `LAST_HARVEST_SOUNDS` | A folder of recorded sounds, over the pack's. Without a pack, the default is `sounds` beside the binary, then `assets/private/sounds`. |
 | `LAST_HARVEST_ENEMIES` | Enemy cards. Default: `data/enemies` beside the binary. |
 | `LAST_HARVEST_PLAYERS` | Player cards. Default: `data/players`. |
