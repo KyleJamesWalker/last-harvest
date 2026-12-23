@@ -1,6 +1,7 @@
 //! Finds `game_data.pak` and any enemy cards, hands their data to the game, and gathers the sound files.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use last_harvest_game::art;
@@ -75,13 +76,12 @@ fn find() -> Option<PathBuf> {
 
 /// A fetch that failed this session isn't tried again.
 #[cfg(not(any(target_arch = "wasm32", feature = "store")))]
-static FETCH_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FETCH_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// Downloads this release's `game_data.pak` into `data/` with the system's `curl`, keeping it only when it matches
 /// the sha256 the release gives and reads. A dev build, or a run with `LAST_HARVEST_PAK` set, does not fetch one.
 #[cfg(not(any(target_arch = "wasm32", feature = "store")))]
 fn fetch_release_pack() -> Option<(Pak, PathBuf)> {
-    use std::sync::atomic::Ordering;
     if cfg!(feature = "embed")
         || std::env::var_os("LAST_HARVEST_PAK").is_some()
         || FETCH_FAILED.load(Ordering::Relaxed)
@@ -723,33 +723,54 @@ pub fn hash_of(bytes: &[u8]) -> [u8; 32] {
     sha2::Sha256::digest(bytes).into()
 }
 
+/// Reading a host's content, whose words a panic's message may hold.
+static READING: AtomicBool = AtomicBool::new(false);
+
+/// What to report of a panic with a host's content about: only where it was, as its message may quote the content.
+pub fn guarded_words(info: &std::panic::PanicHookInfo<'_>) -> Option<String> {
+    if !READING.load(Ordering::Relaxed) && !data::is_shared() {
+        return None;
+    }
+    let at = info.location().map(|l| l.to_string()).unwrap_or_default();
+    Some(format!("panicked at {at} with a host's content in use"))
+}
+
 /// Plays with the content a host shared, laid under this player's own mods, until `data::drop_shared`. `print` is what
 /// the host's rules come to with it. Nothing in it is logged, and an error names nothing in it.
 pub fn share(bytes: &[u8], print: u64) -> Result<(), &'static str> {
-    let source = SOURCE.get().ok_or("this game can't take shared content")?;
-    let content = pack::read_layer(bytes)?;
-    let shared = std::panic::catch_unwind(|| {
-        let laid = lay_out(
-            Some(source.base.clone()),
-            Some(content),
-            false,
-            source.more.clone(),
-            &source.off,
-            Vec::new(),
-        )
-        .map_err(|_| "its tables won't read")?;
-        if data::print_of(&laid.data) != print {
-            return Err("it doesn't make the host's rules");
-        }
-        let mut sounds = laid.sounds;
-        sounds.retain(|(_, bytes)| !bytes.is_empty());
-        data::share(laid.data, sounds).map_err(|_| "its data won't read")?;
-        Ok(())
-    });
+    READING.store(true, Ordering::Relaxed);
+    let shared = std::panic::catch_unwind(|| lay_shared(bytes, Some(print)));
+    READING.store(false, Ordering::Relaxed);
     shared.unwrap_or_else(|_| {
         data::drop_shared();
         Err("its data won't read")
     })
+}
+
+/// `share` with whatever rules the content makes, and any panic let through, for a test of damaged content.
+#[doc(hidden)]
+pub fn share_any(bytes: &[u8]) -> Result<(), &'static str> {
+    lay_shared(bytes, None)
+}
+
+fn lay_shared(bytes: &[u8], print: Option<u64>) -> Result<(), &'static str> {
+    let source = SOURCE.get().ok_or("this game can't take shared content")?;
+    let laid = lay_out(
+        Some(source.base.clone()),
+        Some(pack::read_layer(bytes)?),
+        false,
+        source.more.clone(),
+        &source.off,
+        Vec::new(),
+    )
+    .map_err(|_| "its tables won't read")?;
+    if print.is_some_and(|p| p != data::print_of(&laid.data)) {
+        return Err("it doesn't make the host's rules");
+    }
+    let mut sounds = laid.sounds;
+    sounds.retain(|(_, bytes)| !bytes.is_empty());
+    data::share(laid.data, sounds).map_err(|_| "its data won't read")?;
+    Ok(())
 }
 
 /// Packs and loose files laid over each other, ready to install.
@@ -798,7 +819,10 @@ fn lay_out(
         .iter()
         .map(|(n, p)| (n.clone(), fingerprint(p)))
         .collect();
+    let mut built_in_cards = pak.names(pack::ENEMY_CARDS);
     for (name, m) in mods {
+        let brought = m.names(pack::ENEMY_CARDS);
+        built_in_cards.retain(|c| !brought.contains(c));
         if let Err(e) = pak.overlay(m) {
             problems.push(format!("{name}: {e}"));
         }
@@ -888,6 +912,7 @@ fn lay_out(
         strings,
         farms,
         cards,
+        built_in_cards,
         players,
         props,
         maps,
@@ -917,12 +942,15 @@ fn lay_out(
         }
     }
     if let Some(dir) = cards_folder() {
-        data.cards.extend(read_cards(
+        let added = read_cards(
             enemy,
             samples::read_files(&dir, &[enemy.extension()]),
             &mut problems,
             &mut own,
-        ));
+        );
+        data.built_in_cards
+            .retain(|c| !added.iter().any(|a| a.name == *c));
+        data.cards.extend(added);
     }
     if let Some(dir) = players_folder() {
         data.players.extend(read_cards(

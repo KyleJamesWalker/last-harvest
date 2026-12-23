@@ -28,6 +28,8 @@ pub struct Data {
     /// A pack's own farms, which a player card picks.
     pub farms: Vec<FarmFile>,
     pub cards: Vec<Card>,
+    /// The names of the enemy cards that come with the game, not from a mod or the player.
+    pub built_in_cards: Vec<String>,
     /// Player cards, the same sheet as an enemy's with three walking frames, and an id and name for text.
     pub players: Vec<Card>,
     /// Players' own props for maps, a sheet of frames one row high with an id and how they stand for text.
@@ -362,8 +364,14 @@ fn lay(mut data: Data) -> Result<Vec<String>, String> {
                     .as_deref()
                     .or(built_in::ENEMIES)
                     .unwrap_or_else(|| missing("enemies.txt"));
-                notes =
-                    crate::harvest::install_cards(&cards, &players, &props, &sprites, base, atlas);
+                notes = crate::harvest::install_cards(
+                    &cards,
+                    &players,
+                    &props,
+                    &sprites,
+                    (base, &data.built_in_cards),
+                    atlas,
+                );
                 data.atlas = Some(shared);
             }
             None => {
