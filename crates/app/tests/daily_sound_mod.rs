@@ -37,7 +37,12 @@ fn a_daily_run_with_only_a_sound_mod_and_the_builds_content_is_posted() {
     pak::install(Some(common::read(&common::base())), None).unwrap();
     assert_eq!(data::load_report().mods, ["loud.pak"]);
     assert!(data::load_report().layer.is_some());
-    assert!(!data::load_report().changed_by_player);
+    // A store build carries its content, so content the environment names there is the player's own change.
+    let store = cfg!(feature = "store");
+    assert_eq!(data::load_report().changed_by_player, store);
+    if store {
+        return std::fs::remove_dir_all(dir).unwrap();
+    }
 
     let seen = Recorder::new();
     let mut hooks = Hooks::new(Box::new(seen.clone()), None);
