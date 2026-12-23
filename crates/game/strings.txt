@@ -576,6 +576,8 @@ kind_sounds.en Sounds
 kind_sounds.es Sonidos
 licenses.en Last Harvest is built with these Rust crates, each under the license named above it. The desktop, RG DS and web downloads carry the full texts in THIRD_PARTY_LICENSES.txt.
 licenses.es Last Harvest está hecho con estos crates de Rust, cada uno bajo la licencia que figura encima. Las descargas de escritorio, RG DS y web llevan los textos completos en THIRD_PARTY_LICENSES.txt.
+licenses_beside.en Last Harvest is built with these Rust crates, each under the license named above it. The full texts are in THIRD_PARTY_LICENSES.txt, in the folder the game is installed in.
+licenses_beside.es Last Harvest está hecho con estos crates de Rust, cada uno bajo la licencia que figura encima. Los textos completos están en THIRD_PARTY_LICENSES.txt, en la carpeta donde está instalado el juego.
 
 [credit]
 line.en From {0} tonight: {1}
