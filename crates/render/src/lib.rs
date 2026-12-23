@@ -186,6 +186,8 @@ pub struct Renderer {
     atlas: atlas::Atlas,
     texture: glow::Texture,
     art: glow::Texture,
+    /// The data set the art texture was loaded from.
+    art_set: u32,
     /// The card shader by [tinted][flash]: most cards are neither, and the device's GPU is short on fill rate,
     /// so the plain variant skips the per-pixel tint and the flash lighting.
     card_programs: [[CardProgram; 2]; 2],
@@ -498,7 +500,7 @@ impl Renderer {
                 0,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(art::pixels())),
+                glow::PixelUnpackData::Slice(Some(&art::pixels())),
             );
             for (param, value) in [
                 (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
@@ -523,6 +525,7 @@ impl Renderer {
                 atlas,
                 texture,
                 art,
+                art_set: last_harvest_game::data::set_number(),
                 card_programs,
                 card_vao,
                 card_vbo,
@@ -556,6 +559,15 @@ impl Renderer {
         }
     }
 
+    /// Loads the sprites again once another data set is in use.
+    fn follow_data(&mut self, gl: &glow::Context) {
+        let now = last_harvest_game::data::set_number();
+        if now != self.art_set {
+            self.art_set = now;
+            self.set_art(gl, &art::pixels());
+        }
+    }
+
     /// Draws one screen's canvas into `viewport` (x, y, w, h in framebuffer pixels, GL origin).
     pub fn draw(&mut self, gl: &glow::Context, canvas: &Canvas, viewport: [i32; 4]) {
         self.paint(gl, canvas, viewport, viewport, [1.0; 2]);
@@ -584,6 +596,7 @@ impl Renderer {
         flat: [i32; 4],
         widen: [f32; 2],
     ) {
+        self.follow_data(gl);
         self.verts.clear();
         self.clip = None;
         for shape in &canvas.shapes {

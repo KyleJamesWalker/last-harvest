@@ -36,6 +36,7 @@ pub mod photo;
 mod rng;
 mod save;
 pub mod scene3d;
+mod sets;
 mod setup;
 mod sfx;
 mod strings;
@@ -95,6 +96,7 @@ pub use save::{
     Consent, FrameCap, Kept, ModsOff, PastRun, Records, Save, TextSize, TouchControls, mods_off_in,
     pack_key,
 };
+pub use sets::Held;
 pub use sfx::Sfx;
 pub use strings::{Language, Words, languages, set_device_language};
 pub use system::{Ask, Battery, Outputs, System};

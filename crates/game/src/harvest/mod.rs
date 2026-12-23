@@ -98,6 +98,7 @@ pub use props::{
 };
 pub(crate) use props::{alpha_of, stand_of};
 pub use range::{ADDABLE, RangeSetup, effects_with, powerups_with, table_with};
+pub(crate) use view3d::drop_shared_shapes;
 use weapons::{Bolt, Decoy, Kit, Patch, Stake};
 
 /// Screen pixels per art pixel on the bottom screen's map, as `tuning.txt` [map] sets it.
@@ -1486,7 +1487,8 @@ impl Harvest {
     /// A run on the hand-made map `id`, or on a generated farm when no map that reads has that id.
     pub fn on(seed: u64, id: &str) -> Self {
         let mut rng = Rng::new(seed);
-        let Some(file) = crate::data::maps().iter().find(|m| m.id == id) else {
+        let maps = crate::data::maps();
+        let Some(file) = maps.iter().find(|m| m.id == id) else {
             return Self::new(seed);
         };
         match Map::from_text(&file.text, &mut rng) {

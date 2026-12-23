@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::OnceLock;
 
+use crate::sets::PerSet;
+
 const FILE: &str = "strings.txt";
 /// The language every string has, which the rest fall back to.
 const BASE: &str = "en";
@@ -196,9 +198,14 @@ pub(crate) fn check_whole(text: &str) -> Result<(), String> {
 }
 
 fn strings() -> &'static Strings {
-    static ALL: OnceLock<Strings> = OnceLock::new();
-    ALL.get_or_init(|| match crate::data::strings() {
-        Some(text) => parse(text, Some(built_in())).unwrap_or_else(|e| {
+    static ALL: PerSet<Strings> = PerSet::new();
+    let all = if crate::data::has_own_strings() {
+        ALL.own()
+    } else {
+        ALL.cell()
+    };
+    all.get_or_init(|| match crate::data::strings() {
+        Some(text) => parse(&text, Some(built_in())).unwrap_or_else(|e| {
             crate::data::note(format!("{FILE}:{e}"));
             built_in().clone()
         }),
