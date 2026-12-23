@@ -24,6 +24,10 @@ impl Buttons {
     pub const VOL_UP: Self = Self(1 << 16);
     pub const VOL_DOWN: Self = Self(1 << 17);
     pub const POWER: Self = Self(1 << 18);
+    /// The right button of a pad whose bottom one confirms in menus; `Game` turns it into the game's own.
+    pub const EAST: Self = Self(1 << 19);
+    /// The bottom button of such a pad.
+    pub const SOUTH: Self = Self(1 << 20);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0 && other.0 != 0

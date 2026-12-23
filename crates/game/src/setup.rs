@@ -132,14 +132,12 @@ impl Game {
     /// Up and Down choose a row, Left and Right change it, A or Start on Start plays, B goes back. Each other seated
     /// player's Left and Right change their own card.
     pub(crate) fn setup_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
-        let controls = self.save.controls;
         let theirs: Vec<i32> = self
             .others
             .iter()
             .take(self.players.saturating_sub(1))
             .map(|i| {
-                let pressed = controls.apply(i.pressed);
-                pressed.contains(Buttons::RIGHT) as i32 - pressed.contains(Buttons::LEFT) as i32
+                i.pressed.contains(Buttons::RIGHT) as i32 - i.pressed.contains(Buttons::LEFT) as i32
             })
             .collect();
         for (k, by) in theirs.into_iter().enumerate().filter(|(_, by)| *by != 0) {
@@ -319,7 +317,7 @@ impl Game {
         let [x, y, w, h] = BACK;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint(tr("menu.back")),
+            pad::menu_hint(tr("menu.back")),
             x + w / 2.0,
             y + h / 2.0 - 20.0,
             40.0,
@@ -357,7 +355,7 @@ impl Game {
         } else {
             tr("setup.hint")
         };
-        c.hint(hint, SCREEN_W / 2.0, 732.0, 24.0, DIM, Align::Center);
+        c.menu_hint(hint, SCREEN_W / 2.0, 732.0, 24.0, DIM, Align::Center);
     }
 
     /// Seat `seat`'s row: its card walking, its name and about line, and the arrows that change it.

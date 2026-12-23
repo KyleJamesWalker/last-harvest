@@ -90,7 +90,17 @@ On the desktop and in a browser, a gamepad's face buttons map by position, as on
 | Select | Left of center | View | Share |
 | Start | Right of center | Menu | Options |
 
-The d-pad and left stick move you, and the right stick turns. On muOS, the hints keep the RG DS names. On Android, a pad's buttons go by the names printed on them, so A is the button marked A, and the hints name them that way: a handheld's own controls and Nintendo pads show the RG DS names, Sony pads show Cross, Circle, Square and Triangle, and other pads show Xbox names.
+During a run, each button does the job this manual gives its RG DS name. In menus, Xbox and PlayStation pads work the way their players expect:
+
+| In menus | RG DS, Nintendo and 8BitDo | Xbox | PlayStation |
+|---|---|---|---|
+| Choose or confirm (A in this manual) | A, right | A, bottom | Cross, bottom |
+| Go back (B in this manual) | B, bottom | B, right | Circle, right |
+| Take a level-up card | X, top | A, bottom, or Y | Cross, bottom, or Triangle |
+
+If you move Turn right or Turn around to another button in [Controls](#controls), your own choice decides in menus too. On a shared screen, each player's buttons and hints follow their own pad.
+
+The d-pad and left stick move you, and the right stick turns. On muOS, the hints keep the RG DS names. On Android, a pad's buttons go by the names printed on them, so A is the button marked A, and the hints name them that way: a handheld's own controls and Nintendo pads show the RG DS names, Sony pads show Cross, Circle, Square and Triangle, and other pads show Xbox names. There, A or Cross confirms, B or Circle goes back, and X or Square takes a level-up card.
 
 ## The night
 
@@ -385,7 +395,7 @@ Each player plays on their own device, and one of them hosts the night. Online i
 3. In the lobby, A marks you ready. Each player plays the card they last picked on [Play's page](#play), and the host's map plays. The host picks the difficulty with Left and Right, or a tap on it at the top right. Once everyone is ready, the host's Start starts the night.
 4. B leaves the lobby. On the host, B closes the room.
 
-Every device needs the same release and the same mod packs turned on; a pack turned off in Settings > Mod packs doesn't count. The host turns away a player whose game differs and names the packs to install, turn on or off, or copy from the host. A player can also join a night already under way: they drop in beside the others.
+Every device needs the same release, from the same place where its game data differs, and the same mod packs turned on; a pack turned off in Settings > Mod packs doesn't count. The host turns away a player whose game differs and names the packs to install, turn on or off, or copy from the host. A player can also join a night already under way: they drop in beside the others.
 
 Settings &gt; Online relay, or Online &gt; Relay, sets the relay that connects the players:
 

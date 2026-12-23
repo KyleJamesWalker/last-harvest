@@ -29,6 +29,8 @@ pub mod netsync;
 mod online_menu;
 mod osd;
 pub mod pad;
+#[cfg(test)]
+mod pad_menu_tests;
 pub mod paint;
 pub mod photo;
 mod rng;
@@ -46,6 +48,7 @@ pub mod worn;
 
 pub use art::Stand;
 pub use controls::Controls;
+use controls::Scope;
 pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
@@ -64,6 +67,10 @@ pub use harvest::{
     set_player_start, spawn_mix, use_player_farm, weapon_slots, weapons,
 };
 pub use harvest::{
+    ADDABLE, Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, table_with,
+    teammate,
+};
+pub use harvest::{
     CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource,
     PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_effect_names,
     check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_table,
@@ -78,9 +85,6 @@ pub use harvest::{
 pub use harvest::{
     NamedProp, PROP_MAX_FRAME, PROP_MAX_FRAMES, PROP_PREFIX, PropByViews, PropFields,
     load_props_for_checks, named_props, prop_fields, prop_text, set_props, turned_depth,
-};
-pub use harvest::{
-    Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, teammate,
 };
 pub use harvest::{SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
 pub use harvest::{SwingShow, swing_shown};
@@ -285,8 +289,12 @@ pub struct Game {
     split: usize,
     /// Where each view sits in the window while a run is split, as x, y, width and height, player 1's first.
     view_rects: Vec<[f32; 4]>,
-    /// What players 2 onward press this frame, by seat.
+    /// What players 2 onward press this frame, by seat, in game buttons.
     others: Vec<Input>,
+    /// The labels on the pads of players 2 onward, by seat; player 1's are `pad::active`.
+    seat_pads: [Option<PadFamily>; SEATS],
+    /// What each seat's EAST and SOUTH send until they lift, settled as they went down.
+    marked: [[Buttons; 2]; SEATS],
     net: Option<Box<netplay::Net>>,
     online: online_menu::Online,
     /// Every night is recorded, each replay headed by these lines; none records nothing.
@@ -394,6 +402,8 @@ impl Game {
             split: 1,
             view_rects: Vec::new(),
             others: Vec::new(),
+            seat_pads: [None; SEATS],
+            marked: [[Buttons::NONE; 2]; SEATS],
             net: None,
             online: online_menu::Online::default(),
             replay_info: None,
@@ -608,6 +618,18 @@ impl Game {
         self.keyboard |= family == PadFamily::Keyboard;
     }
 
+    /// The labels on the pad of the player in `seat`, from 0, which hints in their own view use.
+    pub fn set_seat_family(&mut self, seat: usize, family: PadFamily) {
+        match seat {
+            0 => self.set_pad_family(family),
+            _ => {
+                if let Some(f) = self.seat_pads.get_mut(seat) {
+                    *f = Some(family);
+                }
+            }
+        }
+    }
+
     /// A mouse button was pressed: hints name the keyboard's keys, and the mouse for throwing.
     pub fn mouse_used(&mut self) {
         pad::set_mouse(true);
@@ -786,8 +808,51 @@ impl Game {
         let Some((first, others)) = inputs.split_first() else {
             return;
         };
-        self.others = others.to_vec();
+        self.others = others
+            .iter()
+            .take(SEATS - 1)
+            .enumerate()
+            .map(|(i, input)| self.game_buttons(i + 1, input))
+            .collect();
         self.update(first, dt);
+    }
+
+    fn scope(&self) -> Scope {
+        match &self.state {
+            State::Title | State::Watch(_) => Scope::Menu,
+            State::Harvest(_) if self.page == Page::Settings => Scope::Menu,
+            State::Harvest(h) => h.scope(),
+            State::Gallery(_) | State::Hardware(_) | State::Icon(_) => Scope::Run,
+        }
+    }
+
+    /// `seat`'s input in game buttons, through the Controls page's table. A press that opens or closes a menu keeps
+    /// its job until it lifts.
+    fn game_buttons(&mut self, seat: usize, input: &Input) -> Input {
+        let scope = self.scope();
+        let controls = if matches!(self.state, State::Hardware(_)) {
+            Controls::default()
+        } else {
+            self.save.controls
+        };
+        let mut out = Input {
+            held: controls.apply(input.held),
+            pressed: controls.apply(input.pressed),
+            ..*input
+        };
+        let marks = [(Buttons::EAST, Buttons::A), (Buttons::SOUTH, Buttons::B)];
+        for ((mark, pad), sends) in marks.into_iter().zip(&mut self.marked[seat]) {
+            let (held, pressed) = (input.held.contains(mark), input.pressed.contains(mark));
+            if pressed || !held {
+                *sends = controls.sends(pad, scope);
+            }
+            out.held.set(mark, false);
+            out.pressed.set(mark, false);
+            out.held.set(*sends, out.held.contains(*sends) || held);
+            out.pressed
+                .set(*sends, out.pressed.contains(*sends) || pressed);
+        }
+        out
     }
 
     pub fn record_replays(&mut self, info: Vec<(String, String)>) {
@@ -1117,16 +1182,10 @@ impl Game {
         comfort::set(comfort::Comfort::of(&self.save));
         strings::speak(self.save.language);
         self.raw_pressed = input.pressed;
-        let controls = if matches!(self.state, State::Hardware(_)) {
-            Controls::default()
-        } else {
-            self.save.controls
-        };
-        let mapped = Input {
-            held: controls.apply(input.held),
-            pressed: controls.apply(input.pressed),
-            ..*input
-        };
+        for (mark, pad) in [(Buttons::EAST, Buttons::A), (Buttons::SOUTH, Buttons::B)] {
+            self.raw_pressed.set(pad, input.pressed.any(mark | pad));
+        }
+        let mapped = self.game_buttons(0, input);
         let input = &mapped;
         let rebinding = self.rebind.as_mut().map(|r| {
             r.tick(dt);
@@ -1206,17 +1265,11 @@ impl Game {
                 return;
             }
             State::Harvest(mut h) if self.page == Page::Settings => {
-                let owner = h
+                let theirs = h
                     .menu_player()
                     .checked_sub(1)
-                    .and_then(|o| self.others.get(o))
+                    .and_then(|o| self.others.get(o).copied())
                     .filter(|_| h.views() > 1);
-                let controls = self.save.controls;
-                let theirs = owner.map(|i| Input {
-                    held: controls.apply(i.held),
-                    pressed: controls.apply(i.pressed),
-                    ..*i
-                });
                 let input = theirs.as_ref().unwrap_or(input);
                 if self.settings(input, input.touch.filter(|_| input.touch_started)) {
                     self.page = Page::Main;
@@ -1236,16 +1289,7 @@ impl Game {
                 h.set_saves_photos(self.captures);
                 h.set_taps(self.phone.is_none() || self.touch_screen());
                 h.set_takes_highlights(true);
-                let controls = self.save.controls;
-                let others: Vec<Input> = self
-                    .others
-                    .iter()
-                    .map(|i| Input {
-                        held: controls.apply(i.held),
-                        pressed: controls.apply(i.pressed),
-                        ..*i
-                    })
-                    .collect();
+                let others = self.others.clone();
                 h.set_inputs(&others);
                 let flow = match self.step_online(&mut h, input, &others, dt) {
                     Some(flow) => flow,
@@ -1414,7 +1458,8 @@ impl Game {
                 .map(|v| {
                     let mut f = Frame::default();
                     h.set_canvas(fitted(v));
-                    h.draw_view(v, &mut f, clean);
+                    let family = self.seat_pads.get(v).copied().flatten();
+                    pad::as_seat(family, || h.draw_view(v, &mut f, clean));
                     f.top
                 })
                 .collect();
@@ -1432,7 +1477,8 @@ impl Game {
                     .nth(owner)
             {
                 c.anchor([0.5, 0.5]);
-                self.draw_settings(c);
+                let family = self.seat_pads.get(owner).copied().flatten();
+                pad::as_seat(family, || self.draw_settings(c));
             }
             for (canvas, &[.., w, h]) in std::iter::once(&mut frame.top)
                 .chain(&mut frame.views)
@@ -4715,7 +4761,7 @@ mod tests {
         let page = texts(&game.draw().bottom).join(" ");
         assert!(page.contains("X / B: turn"), "{page}");
         assert!(page.contains("LB: banish"), "{page}");
-        assert!(page.contains("B: Play"), "{page}");
+        assert!(page.contains("A: Play"), "{page}");
         assert!(!page.contains("L1"), "{page}");
         game.set_pad_family(PadFamily::Nintendo);
         let page = texts(&game.draw().bottom).join(" ");

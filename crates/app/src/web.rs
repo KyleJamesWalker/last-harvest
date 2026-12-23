@@ -98,8 +98,8 @@ struct Web {
     lost: bool,
     /// A gamepad without the standard layout has been logged.
     odd_pad: bool,
-    /// A pad had a button down or a stick pushed last frame.
-    pad_busy: bool,
+    /// The pads, by index, with a button down or a stick pushed last frame.
+    pad_busy: Vec<usize>,
     online: crate::online::Online,
     seats: Seats,
     motors: Motors,
@@ -122,12 +122,12 @@ fn key_button(code: &str) -> Option<Buttons> {
     last_harvest_game::key_button(code)
 }
 
-/// Each standard-layout pad by its index, and the labels of a pad with a button down or a stick pushed; the first
-/// pad without the standard layout is logged once, and `warned` remembers that.
-fn gamepads(warned: &mut bool) -> (Vec<Pad>, Option<PadFamily>) {
-    let (mut out, mut busy) = (Vec::new(), None);
+/// Each standard-layout pad by its index, `used` as it first has a button down or a stick pushed, which `busy` keeps
+/// by index; the first pad without the standard layout is logged once, and `warned` remembers that.
+fn gamepads(warned: &mut bool, busy: &mut Vec<usize>) -> Vec<Pad> {
+    let mut out = Vec::new();
     let Some(pads) = web_sys::window().and_then(|w| w.navigator().get_gamepads().ok()) else {
-        return (out, busy);
+        return out;
     };
     for pad in pads.iter().filter_map(|p| p.dyn_into::<Gamepad>().ok()) {
         if js_sys::Reflect::get(&pad, &"mapping".into())
@@ -158,6 +158,7 @@ fn gamepads(warned: &mut bool) -> (Vec<Pad>, Option<PadFamily>) {
             id: pad.index() as usize,
             stick: [live(0), live(1)],
             look: live(2),
+            family: PadFamily::detect(None, &pad.id()),
             ..Default::default()
         };
         for (i, b) in PAD {
@@ -170,11 +171,17 @@ fn gamepads(warned: &mut bool) -> (Vec<Pad>, Option<PadFamily>) {
             }
         }
         if state.held != Buttons::NONE || state.stick != [0.0; 2] || state.look != 0.0 {
-            busy = Some(PadFamily::detect(None, &pad.id()));
+            state.used = !busy.contains(&state.id);
+            if state.used {
+                busy.push(state.id);
+            }
+        } else {
+            busy.retain(|&id| id != state.id);
         }
+        state.held = state.family.mark(state.held);
         out.push(state);
     }
-    (out, busy)
+    out
 }
 
 /// Starts or stops the gamepad at `index` buzzing, where the browser gives it a vibration actuator.
@@ -537,17 +544,14 @@ impl Web {
         self.last = t;
         self.measure(frame_ms);
         self.fit();
-        let (pads, busy) = gamepads(&mut self.odd_pad);
+        let pads = gamepads(&mut self.odd_pad, &mut self.pad_busy);
         self.seats
             .update(&pads, self.splits && self.game.at_title());
         self.game.set_players(self.seats.players());
         let seated = self.seats.inputs(&pads);
         let others = crate::seated_others(&seated, &mut self.trackers);
         let (pad, stick, look) = seated[0];
-        if let Some(family) = busy.filter(|_| !self.pad_busy) {
-            self.game.set_pad_family(family);
-        }
-        self.pad_busy = busy.is_some();
+        self.seats.name_buttons(&pads, &mut self.game);
         if self.locked && !self.game.mouse_look() {
             self.document.exit_pointer_lock();
         }
@@ -827,7 +831,7 @@ fn start(
         refused: false,
         lost: false,
         odd_pad: false,
-        pad_busy: false,
+        pad_busy: Vec::new(),
         online: Default::default(),
         seats: Seats::default(),
         motors: Motors::default(),

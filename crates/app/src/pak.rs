@@ -617,8 +617,10 @@ fn install_noting(
             mods.iter().map(|(n, _)| n).collect::<Vec<_>>()
         );
     }
-    for (_, m) in mods {
-        pak.overlay(m);
+    for (name, m) in mods {
+        if let Err(e) = pak.overlay(m) {
+            problems.push(format!("{name}: {e}"));
+        }
     }
     let mut text = |file: &str| {
         pak.take(file)
@@ -896,7 +898,9 @@ mod tests {
             )])
         };
         let mut bad = named("bad");
-        bad.overlay(Pak::from_files(vec![(pack::ATLAS.into(), vec![0; 4])]));
+        bad.overlay(Pak::from_files(vec![(pack::ATLAS.into(), vec![0; 4])]))
+            .unwrap();
+
         let mut problems = Vec::new();
         let (on, all) = choose_mods(
             vec![

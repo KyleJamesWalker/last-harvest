@@ -5,6 +5,8 @@ use std::io::{Read, Seek, Write};
 use std::path::Path;
 
 use last_harvest_game::art;
+
+use crate::card::Kind;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
@@ -32,6 +34,8 @@ pub const PLAYER_CARDS: &str = "players/";
 pub const SPRITES: &str = "sprites/";
 pub const STAND_FILE: &str = "stand.txt";
 pub const CLEAR_FILE: &str = "clear.txt";
+/// Sections a mod adds to the table of the same name, such as `add/powerups.txt`.
+pub const ADD: &str = "add/";
 
 /// The manifest of a mod pack named `id`.
 pub fn mod_manifest(id: &str) -> String {
@@ -164,10 +168,66 @@ impl Pak {
         }
     }
 
-    /// Lays a mod over this pack: each of its files replaces the one at the same path, all but its manifest.
-    pub fn overlay(&mut self, mut top: Pak) {
+    /// Lays a mod over this pack, all but its manifest; on an error only its `add/` sections are left out.
+    pub fn overlay(&mut self, mut top: Pak) -> Result<(), String> {
         top.files.remove(MANIFEST);
-        self.files.extend(top.files);
+        let (add, files) = top.files.into_iter().partition(|(p, _)| p.starts_with(ADD));
+        self.files.extend(files);
+        self.add_sections(add)
+    }
+
+    fn add_sections(&mut self, add: HashMap<String, Vec<u8>>) -> Result<(), String> {
+        let mut add: Vec<(String, Vec<u8>)> = add.into_iter().collect();
+        sort_by_name(&mut add);
+        let mut tables = HashMap::new();
+        for (path, sections) in &add {
+            let file = &path[ADD.len()..];
+            let own = self.get(file).map_or(Ok(None), |b| {
+                std::str::from_utf8(b)
+                    .map(Some)
+                    .map_err(|_| format!("{file} is not UTF-8"))
+            })?;
+            let base = own
+                .or(last_harvest_game::built_in_table(file))
+                .unwrap_or_default();
+            let sections =
+                std::str::from_utf8(sections).map_err(|_| format!("{path} is not UTF-8"))?;
+            let whole = last_harvest_game::table_with(file, base, sections)
+                .map_err(|e| format!("{path}: {e}"))?;
+            tables.insert(file.to_string(), whole.into_bytes());
+        }
+        if tables.contains_key(POWERUPS) || tables.contains_key(EFFECTS) {
+            let table = |file: &str| {
+                let own = tables.get(file).map(Vec::as_slice).or(self.get(file));
+                own.and_then(|b| std::str::from_utf8(b).ok())
+                    .or(last_harvest_game::built_in_table(file))
+                    .unwrap_or_default()
+            };
+            last_harvest_game::check_effect_names(table(POWERUPS), table(EFFECTS))?;
+        }
+        self.files.extend(tables);
+        Ok(())
+    }
+
+    /// The paths the game reads nothing from, such as a card with a misspelt ending.
+    pub fn unread(&self) -> Vec<&str> {
+        let read = |path: &str| {
+            let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
+            let ends = |exts: &[&str]| exts.iter().any(|e| name.ends_with(e));
+            match dir {
+                "" => path == MANIFEST || last_harvest_game::TABLES.contains(&path),
+                "art" | "fonts" => [ATLAS, FONT].contains(&path),
+                "add" => last_harvest_game::ADDABLE.contains(&name),
+                "enemies" => ends(&[Kind::Enemy.extension()]),
+                "players" => ends(&[Kind::Player.extension()]),
+                "props" => ends(&[crate::prop::EXTENSION]),
+                "maps" => ends(&[last_harvest_game::MAP_EXTENSION]),
+                "sounds" => ends(&[".ogg", ".wav"]),
+                "farms" => last_harvest_game::farm_of_file(path).is_some(),
+                _ => path.starts_with(SPRITES),
+            }
+        };
+        self.paths().into_iter().filter(|p| !read(p)).collect()
     }
 
     /// Whether a mod's files that replace the game's own would read: its atlas the right size, its tables UTF-8 that
@@ -182,6 +242,13 @@ impl Pak {
         if let Some((_, e)) = self.table_problems().into_iter().next() {
             return Err(e);
         }
+        let mut tables = Pak::empty();
+        for (path, bytes) in &self.files {
+            if path.starts_with(ADD) || last_harvest_game::ADDABLE.contains(&path.as_str()) {
+                tables.files.insert(path.clone(), bytes.clone());
+            }
+        }
+        Pak::empty().overlay(tables)?;
         self.farms()
             .into_iter()
             .find_map(Result::err)
@@ -444,7 +511,8 @@ mod tests {
             ("sprites/CAR_H/stand.txt", b"slab 2\n"),
             ("sprites/CAR_H/clear.txt", b"#5A6E3C\n"),
         ]);
-        base.overlay(Pak::read(Cursor::new(later)).unwrap());
+        base.overlay(Pak::read(Cursor::new(later)).unwrap())
+            .unwrap();
         let car = base.sprites().remove(0).unwrap();
         assert_eq!(car.frames.len(), 1, "the first pack's frame stays");
         assert_eq!(
@@ -569,7 +637,7 @@ mod tests {
             ("sounds/kill-ghoul.ogg", b"new"),
         ]);
         let mut pak = Pak::read(Cursor::new(base)).unwrap();
-        pak.overlay(Pak::read(Cursor::new(top)).unwrap());
+        pak.overlay(Pak::read(Cursor::new(top)).unwrap()).unwrap();
         assert_eq!(pak.take(POWERUPS), Some(b"base".to_vec()));
         assert_eq!(
             pak.take_dir(SOUNDS),
@@ -582,6 +650,104 @@ mod tests {
             pak.version(),
             Some(VERSION),
             "the base keeps its own manifest"
+        );
+    }
+
+    #[test]
+    fn a_mods_added_sections_join_the_tables_under_it() {
+        let gun =
+            "[test_gun]\nname Test gun\nkind weapon\nicon WHITE\ndoes gun\nbullet test_shot\n";
+        let mut pak = Pak::from_files(vec![(
+            POWERUPS.into(),
+            include_bytes!("../../game/powerups.txt").to_vec(),
+        )]);
+        let first = Pak::from_files(vec![
+            ("add/powerups.txt".into(), gun.into()),
+            (
+                "add/effects.txt".into(),
+                b"[test_shot]\nlength 9\n".to_vec(),
+            ),
+        ]);
+        assert_eq!(first.check_mod(), Ok(()));
+        pak.overlay(first).unwrap();
+        pak.overlay(Pak::from_files(vec![(
+            "add/powerups.txt".into(),
+            b"# A comment may come first.\n[test_hat]\nname Hat\nkind passive\nicon WHITE\narmor 1\n".to_vec(),
+        )]))
+        .unwrap();
+        let text = |file| std::str::from_utf8(pak.get(file).unwrap()).unwrap();
+        for id in ["[pistol]", "[test_gun]", "[test_hat]"] {
+            assert_eq!(text(POWERUPS).matches(id).count(), 1, "{id}");
+        }
+        assert!(text(EFFECTS).contains("[test_shot]") && text(EFFECTS).contains("[bullet]"));
+        assert!(pak.paths().iter().all(|p| !p.starts_with(ADD)));
+        assert_eq!(pak.table_problems(), []);
+    }
+
+    #[test]
+    fn added_sections_that_wont_read_name_their_own_line_and_change_nothing() {
+        for (file, text, says) in [
+            (
+                "add/powerups.txt",
+                "\n[test_hat]\nkind passive\nicon WHITE\nmax none\n",
+                "add/powerups.txt: 5: ",
+            ),
+            (
+                "add/powerups.txt",
+                "slots weapons 9\n[test_hat]\nkind passive\n",
+                "add/powerups.txt: 1: only sections",
+            ),
+            (
+                "add/effects.txt",
+                "# none\n",
+                "add/effects.txt: no [section]",
+            ),
+            (
+                "add/effects.txt",
+                "[a]\nart WHITE\n[a]\nart WHITE\n",
+                "add/effects.txt: 3: [a] appears twice",
+            ),
+            (
+                "add/powerups.txt",
+                "[test_gun]\nkind weapon\nicon WHITE\ndoes gun\nbullet nowhere\n",
+                "no [nowhere] in effects.txt",
+            ),
+            ("add/enemies.txt", "[x]\n", "add/enemies.txt: only "),
+        ] {
+            let top = || Pak::from_files(vec![(file.into(), text.into())]);
+            let e = top().check_mod().unwrap_err();
+            assert!(e.contains(says), "{file}: {e}");
+            let mut pak = Pak::empty();
+            assert_eq!(pak.overlay(top()), Err(e));
+            assert!(pak.paths().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_file_the_game_reads_nothing_from_is_named() {
+        let files = [
+            MANIFEST,
+            POWERUPS,
+            "add/powerups.txt",
+            "enemies/ghoul.enemy.png",
+            "farms/kd.ground.txt",
+            "sprites/CAR_H/0.png",
+            "README.md",
+            "add/tuning.txt",
+            "enemies/ghoul.png",
+            "enemies/more/ghoul.enemy.png",
+            "enemy/ghoul.enemy.png",
+        ];
+        let pak = Pak::from_files(files.map(|p| (p.to_string(), Vec::new())).to_vec());
+        assert_eq!(
+            pak.unread(),
+            [
+                "README.md",
+                "add/tuning.txt",
+                "enemies/ghoul.png",
+                "enemies/more/ghoul.enemy.png",
+                "enemy/ghoul.enemy.png",
+            ]
         );
     }
 

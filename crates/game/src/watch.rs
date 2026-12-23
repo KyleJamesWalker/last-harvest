@@ -651,21 +651,21 @@ impl Watching {
                 || (control == Control::Faster && self.viewer.ended());
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.12 }]);
             let text = match (control, hints) {
-                (Control::Leave, true) => pad::hint(tr("watch.leave_key")),
+                (Control::Leave, true) => pad::menu_hint(tr("watch.leave_key")),
                 (Control::Leave, false) => tr("watch.leave").into(),
                 (Control::Slower, true) if stepping => tr("watch.back_key").into(),
                 (Control::Slower, true) => tr("watch.slower_key").into(),
                 (Control::Slower, false) if stepping => tr("watch.back").into(),
                 (Control::Slower, false) => tr("watch.slower").into(),
-                (Control::Play, true) => pad::hint(&trf("watch.play_key", &[&play])),
+                (Control::Play, true) => pad::menu_hint(&trf("watch.play_key", &[&play])),
                 (Control::Play, false) => play.into(),
                 (Control::Faster, true) if stepping => tr("watch.step_key").into(),
                 (Control::Faster, true) => tr("watch.faster_key").into(),
                 (Control::Faster, false) if stepping => tr("watch.step").into(),
                 (Control::Faster, false) => tr("watch.faster").into(),
-                (Control::Player, true) => pad::hint(tr("watch.player_key")),
+                (Control::Player, true) => pad::menu_hint(tr("watch.player_key")),
                 (Control::Player, false) => tr("watch.player").into(),
-                (Control::Photo, true) => pad::hint(tr("watch.photo_key")),
+                (Control::Photo, true) => pad::menu_hint(tr("watch.photo_key")),
                 (Control::Photo, false) => tr("watch.photo").into(),
             };
             crate::menu::fit_label(
@@ -703,7 +703,7 @@ impl Watching {
         }
         if hints && self.paused && !self.viewer.ended() {
             c.label(
-                pad::hint(tr("watch.step_tick")),
+                pad::menu_hint(tr("watch.step_tick")),
                 bx + bw,
                 top + STRIP_H - 4.0,
                 20.0,
@@ -725,7 +725,7 @@ impl Watching {
             let c = &mut f.top;
             c.anchor([0.5, 0.0]);
             c.rect(0.0, 0.0, SCREEN_W, 48.0, [0.0, 0.0, 0.0, 0.55]);
-            let text = pad::hint(tr("watch.highlight"));
+            let text = pad::menu_hint(tr("watch.highlight"));
             c.label(text, SCREEN_W / 2.0, 10.0, 26.0, WHITE, Align::Center);
             return;
         }
@@ -737,7 +737,7 @@ impl Watching {
             c.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.6]);
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, if off { 0.04 } else { 0.14 }]);
             let label = if hints {
-                pad::hint(tr(["watch.photo_left", "watch.photo_right"][i]))
+                pad::menu_hint(tr(["watch.photo_left", "watch.photo_right"][i]))
             } else {
                 name.to_string()
             };

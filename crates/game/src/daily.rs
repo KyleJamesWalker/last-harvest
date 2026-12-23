@@ -280,7 +280,7 @@ impl Game {
         let [x, y, w, h] = BACK;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint(tr("menu.back")),
+            pad::menu_hint(tr("menu.back")),
             x + w / 2.0,
             y + h / 2.0 - 20.0,
             40.0,

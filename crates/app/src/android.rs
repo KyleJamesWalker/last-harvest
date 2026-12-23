@@ -81,6 +81,7 @@ struct PadState {
     /// The right stick's sideways push, which turns.
     look: f32,
     hat: [f32; 2],
+    used: bool,
 }
 
 impl PadState {
@@ -102,6 +103,8 @@ impl PadState {
             held,
             stick: self.stick,
             look: self.look,
+            family: self.family,
+            used: std::mem::take(&mut self.used),
         }
     }
 }
@@ -864,7 +867,7 @@ impl App {
                 let pad = pad_state(&mut self.pads, &self.android, k.device_id());
                 match k.action() {
                     KeyAction::Down => {
-                        self.game.set_pad_family(pad.family);
+                        pad.used = true;
                         pad.keys |= b;
                         pad.struck |= b;
                     }
@@ -883,7 +886,7 @@ impl App {
                 pad.look = if z.abs() < STICK_DEAD { 0.0 } else { z };
                 if pad.stick != [0.0; 2] || pad.look != 0.0 || pad.hat.iter().any(|v| v.abs() > 0.5)
                 {
-                    self.game.set_pad_family(pad.family);
+                    pad.used = true;
                 }
                 InputStatus::Handled
             }
@@ -1048,6 +1051,7 @@ impl App {
         // As on the desktop, split-screen is for one screen; two screens seat one player.
         let splits = g.bottom.is_none();
         self.seats.update(&pads, splits && self.game.at_title());
+        self.seats.name_buttons(&pads, &mut self.game);
         self.game.set_players(self.seats.players());
         let seated = self.seats.inputs(&pads);
         let others = crate::seated_others(&seated, &mut self.trackers);

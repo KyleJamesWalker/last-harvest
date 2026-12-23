@@ -1174,7 +1174,8 @@ mod modding {
     /// The cards in a mod pack, the sounds beside them, its maps with any data files it changes, and its props, by
     /// file name, then its changes to the game's own sprites by path, for Import.
     pub fn cards_in(bytes: &[u8]) -> Result<(Files, Files, Files, Files, Files), String> {
-        let mut pak = Pak::read(std::io::Cursor::new(bytes))?;
+        let mut pak = Pak::empty();
+        pak.overlay(Pak::read(std::io::Cursor::new(bytes))?)?;
         let mut cards = pak.take_dir(last_harvest_pack::ENEMY_CARDS);
         cards.extend(pak.take_dir(last_harvest_pack::PLAYER_CARDS));
         let mut maps = pak.take_dir(last_harvest_pack::MAPS);

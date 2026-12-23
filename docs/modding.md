@@ -13,12 +13,13 @@ cargo run -p last-harvest-pack -- card sheet.png ghoul.txt ghoul.enemy.png     #
 cargo run -p last-harvest-pack -- player sheet.png jo.txt jo.player.png        # a player card
 cargo run -p last-harvest-pack -- prop sheet.png tank.txt rusty_tank.prop.png  # a prop
 cargo run -p last-harvest-pack -- mod <folder> ghoul.pak                       # a mod pack from a folder
+cargo run -p last-harvest-pack -- lay game_data.pak <folder> out.pak            # game_data.pak with a folder laid over it
 cargo run -p last-harvest-pack -- show ghoul.enemy.png                         # a card's frames, text and spawn mix
 cargo run -p last-harvest-pack -- show ghoul.pak                               # a pack's files, and whether the game takes it
 cargo run -p last-harvest-pack -- show old_farm.map.txt                        # whether a map reads, or its first mistake
 ```
 
-`card`, `player` and `prop` take an optional last argument, `2` or `4`, for the [detail](#detail). The packer refuses a mod pack whose tables the game would refuse.
+`card`, `player` and `prop` take an optional last argument, `2` or `4`, for the [detail](#detail). The packer refuses a mod pack whose tables the game would refuse. `lay` takes a mod pack's folder, writes a whole base pack that needs no mod beside it, and also refuses a file the game reads nothing from.
 
 ## Enemy cards
 
@@ -131,6 +132,7 @@ A mod pack is a `.pak` file: a ZIP in the same layout as `game_data.pak`. The ga
 - a card in `enemies/` or `players/`
 - a prop in `props/` or a map in `maps/`
 - a [data file](#data-files), or a [farm](#a-players-own-farm) in `farms/`
+- [sections to add](#adding-to-a-data-file) to a data file, in `add/`
 - a file of a [change to the game's own sprite](#the-games-own-sprites) in `sprites/<NAME>/`
 
 A card in `data/enemies/` or `data/players/` replaces a pack's card with the same file name. A pack with an atlas works only with the game version it came from. The game leaves out a pack that would break it, and Stats counts the cards and packs that loaded.
@@ -194,7 +196,7 @@ The recorded sounds in the private submodule carry their own licenses. Check eac
 
 ## Data files
 
-The game reads its rules from eight text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt` and `strings.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file.
+The game reads its rules from eight text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt` and `strings.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file, unless the pack [adds to them](#adding-to-a-data-file).
 
 | File | Sets |
 |---|---|
@@ -206,6 +208,27 @@ The game reads its rules from eight text files in `crates/game/`. The packer put
 | [`powerups.txt`](#powerupstxt) | Every weapon and passive |
 | [`enemies.txt`](#enemiestxt) | Every kind of zombie |
 | [`strings.txt`](#stringstxt) | The game's words in each language |
+
+### Adding to a data file
+
+A pack's `add/powerups.txt`, `add/effects.txt`, `add/ground.txt` or `add/props.txt` holds only the `[section]`s it brings, so the pack keeps up with the game's own file and works beside other packs. Each section joins the file under it, from the game or an earlier pack. A section with a name already there replaces it, and a new one goes at the end.
+
+```
+# add/powerups.txt
+[long_rake]
+name Long rake
+kind weapon
+does scythe
+icon ICON_SCYTHE
+max 1
+damage 20
+```
+
+- The lines before a file's first section, such as `slots`, can't be added. Put them in a whole file.
+- The game leaves out all of a pack's added sections if a data file won't read with them, keeps the rest of the pack, and the title screen says why.
+- The card editor imports a pack's added sections as the whole files they make, and exports whole files.
+- A game from before `add/` ignores the folder.
+- A new zombie needs no `add/enemies.txt`: an [enemy card](#enemy-cards) adds it.
 
 ### tuning.txt
 
@@ -507,7 +530,7 @@ play.es Jugar
 - A pack needs only the lines it changes. To add a language, add its `language CODE NAME` line and its lines for each key; Settings then lists it. A key the language lacks shows in English.
 - A line that changes a key's English drops the game's own translations of it, so your English shows in every language you don't translate it to, wherever the lines stand.
 - Like every data file, the last pack's `strings.txt` replaces an earlier pack's whole: two packs' words don't combine.
-- The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. Each language needs the same marks as English.
+- The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. In menus, `{A}` and `{B}` name the buttons that confirm and go back on that pad. Each language needs the same marks as English.
 - The fonts draw Latin letters, accents included; the big pixel titles draw only Spanish's accents. A label too long for its place shrinks.
 - It changes no rules: a replay plays in any language, and players in different languages can play online together. Online players still need the same mod packs, even one that changes only words.
 

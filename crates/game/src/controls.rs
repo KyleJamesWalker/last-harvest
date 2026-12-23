@@ -42,6 +42,15 @@ fn all() -> Buttons {
     BINDABLE.into_iter().fold(Buttons::NONE, |a, b| a | b)
 }
 
+/// What a press works, which decides what the bottom and right buttons of a pad whose bottom one confirms send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Run,
+    Menu,
+    /// The level-up cards, where X takes one.
+    Cards,
+}
+
 /// For each game button in `BINDABLE` order, the index of the pad button that sends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Controls([u8; 10]);
@@ -67,6 +76,29 @@ impl Controls {
             }
         }
         out
+    }
+
+    /// The game button that `pad`, the right button (A) or the bottom one (B) of a pad whose bottom one confirms,
+    /// sends in `scope`. Once the player moves either job to another button, their table alone decides.
+    pub(crate) fn sends(self, pad: Buttons, scope: Scope) -> Buttons {
+        let moved = [Buttons::A, Buttons::B]
+            .iter()
+            .any(|&b| self.physical(b) != b);
+        match scope {
+            _ if moved => self.apply(pad),
+            Scope::Run => pad,
+            _ if pad == Buttons::A => Buttons::B,
+            Scope::Menu => Buttons::A,
+            Scope::Cards => Buttons::X,
+        }
+    }
+
+    /// The button of such a pad that hints in `scope` name for game button `game`.
+    pub(crate) fn named(self, game: Buttons, scope: Scope) -> Buttons {
+        [Buttons::A, Buttons::B]
+            .into_iter()
+            .find(|&pad| self.sends(pad, scope) == game)
+            .unwrap_or_else(|| self.physical(game))
     }
 
     /// Makes pad button `pad` send game button `game`. The game button that `pad` sent before takes `game`'s old pad

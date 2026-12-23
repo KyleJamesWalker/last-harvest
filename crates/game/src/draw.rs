@@ -346,6 +346,20 @@ impl Canvas {
         self.label(text, x, y + (size - fits) / 2.0, fits, color, align);
     }
 
+    /// A `pad::menu_hint`, shrunk as `hint` is.
+    pub(crate) fn menu_hint(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        align: Align,
+    ) {
+        let (text, fits) = crate::pad::menu_hint_sized(text, size);
+        self.label(text, x, y + (size - fits) / 2.0, fits, color, align);
+    }
+
     pub fn text(&mut self, x: f32, y: f32, scale: f32, color: Color, s: &str) {
         let mut cx = x;
         for ch in s.chars() {

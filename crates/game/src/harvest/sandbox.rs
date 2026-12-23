@@ -599,17 +599,24 @@ const AVOID_EDGE: f32 = 4.0 * TILE;
 const AVOID_KEEP: f32 = 0.5;
 
 /// The turn, -1 to 1, toward the open way that passes furthest from the zombies on the map as a player reads it:
-/// each where the view ahead last saw it, fading as it's forgotten, the nearer the stronger. It never stops walking,
-/// would rather veer than turn back, and keeps off the farm's edge.
+/// each where the view ahead last saw it, fading as it's forgotten, and the mounds in sight, the nearer the stronger.
+/// It never stops walking, would rather veer than turn back, and keeps off the farm's edge.
 pub(super) fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
     let me = &h.players[p];
+    let mounds = h
+        .burrowed
+        .iter()
+        .filter(|z| z.rise == 0.0 && h.in_sight_of(p, z.pos))
+        .map(|z| (z.pos, 1.0));
     let near: Vec<([f32; 2], f32)> = me
         .marks
         .iter()
-        .filter_map(|m| {
-            let d = sub(m.pos, me.pos);
+        .map(|m| (m.pos, m.fade()))
+        .chain(mounds)
+        .filter_map(|(pos, fade)| {
+            let d = sub(pos, me.pos);
             let r = len(d);
-            (r < AVOID_REACH).then(|| (d, m.fade() * (1.0 - r / AVOID_REACH)))
+            (r < AVOID_REACH).then(|| (d, fade * (1.0 - r / AVOID_REACH)))
         })
         .collect();
     let half = crate::tuning::tuning().player_half();
@@ -1042,6 +1049,13 @@ mod tests {
             "a zombie ahead and to the right turns it left"
         );
         h.me_mut().marks.clear();
+        h.burrowed = std::mem::take(&mut h.zombies);
+        h.burrowed[0].rise = 0.0;
+        h.remember(1.0 / 60.0);
+        assert!(
+            h.me().marks.is_empty() && avoid(&h, ME, 0.0) < 0.0,
+            "a tunneling one's mound turns it as well"
+        );
         h.me_mut().view_yaw = PI;
         h.remember(1.0 / 60.0);
         assert!(

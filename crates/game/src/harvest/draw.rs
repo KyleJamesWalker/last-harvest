@@ -121,8 +121,8 @@ impl Harvest {
             let how = match (self.banishing, self.favoring, self.taps) {
                 (true, ..) => tr("cards.banish_one"),
                 (_, true, _) => tr("cards.favor_one"),
-                (.., true) => &pad::hint(tr("cards.offer_tap")),
-                (.., false) => &pad::hint(tr("cards.offer")),
+                (.., true) => &pad::card_hint(tr("cards.offer_tap")),
+                (.., false) => &pad::card_hint(tr("cards.offer")),
             };
             c.label(
                 how,
@@ -1028,7 +1028,7 @@ impl Harvest {
                 let keys = tr("over.keys");
                 crate::menu::fit_label(
                     c,
-                    &pad::hint(keys),
+                    &pad::menu_hint(keys),
                     SCREEN_W / 2.0,
                     keys_y,
                     keys_size,
@@ -1475,7 +1475,7 @@ impl Harvest {
             );
             return;
         }
-        let how = pad::hint(if self.taps {
+        let how = pad::menu_hint(if self.taps {
             tr("run.resume_tap")
         } else {
             tr("run.resume_key")

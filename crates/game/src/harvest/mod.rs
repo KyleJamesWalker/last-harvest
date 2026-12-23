@@ -47,6 +47,7 @@ mod single;
 mod view3d;
 mod weapons;
 
+use crate::controls::Scope;
 use crate::fmath as fm;
 use crate::strings::{Words, tr, trf};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
@@ -96,7 +97,7 @@ pub use props::{
     set_props, turned_depth,
 };
 pub(crate) use props::{alpha_of, stand_of};
-pub use range::{RangeSetup, effects_with, powerups_with};
+pub use range::{ADDABLE, RangeSetup, effects_with, powerups_with, table_with};
 use weapons::{Bolt, Decoy, Kit, Patch, Stake};
 
 /// Screen pixels per art pixel on the bottom screen's map, as `tuning.txt` [map] sets it.
@@ -1412,6 +1413,16 @@ impl Harvest {
             Buttons::START
         } else {
             Buttons::B
+        }
+    }
+
+    /// What a local player's press works just now.
+    pub(crate) fn scope(&self) -> Scope {
+        match self.phase {
+            _ if self.menu.is_some() || self.photo.is_some() => Scope::Menu,
+            Phase::Over { .. } => Scope::Menu,
+            Phase::LevelUp { .. } => Scope::Cards,
+            Phase::Playing => Scope::Run,
         }
     }
 
