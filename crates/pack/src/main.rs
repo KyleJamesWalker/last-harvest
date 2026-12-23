@@ -7,13 +7,15 @@
 //!     detail: 2 or 4 when that many of the sheet's pixels make one game pixel across and down
 //!   cargo run -p last-harvest-pack -- show <a card, prop, map or pak>
 //!   cargo run -p last-harvest-pack -- mod <folder> <name.pak>       a mod: the folder's files at their paths in it
+//!   cargo run -p last-harvest-pack -- lay <base.pak> <folder> <out.pak>
+//!     the base with the folder laid over it as the game lays a mod; refuses a file the game wouldn't read
 
 use std::path::{Path, PathBuf};
 
 use last_harvest_game::art;
 use last_harvest_pack::{
-    ATLAS, EFFECTS, ENEMIES, FARM, FARMS, FONT, GROUND, MANIFEST, POWERUPS, PROPS_TABLE, SOUNDS,
-    STRINGS, TUNING, card, manifest, mod_manifest, write,
+    ATLAS, EFFECTS, ENEMIES, FARM, FARMS, FONT, GROUND, MANIFEST, POWERUPS, PROPS_TABLE, Pak,
+    SOUNDS, STRINGS, TUNING, card, manifest, mod_manifest, write,
 };
 
 /// Files by path or name, with their bytes.
@@ -192,28 +194,26 @@ fn tree(dir: &Path, under: &str, out: &mut Files) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Packs a folder as a mod: its files at their paths, with its own manifest.toml or one named after the folder.
-fn make_mod(dir: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+/// A mod folder's files, checked as the game will read them, over `base`'s tables.
+fn mod_files(dir: &Path, base: &Pak) -> Result<Files, Box<dyn std::error::Error>> {
     let mut files = Files::new();
     tree(dir, "", &mut files)?;
     if !files.iter().any(|(p, _)| p == MANIFEST) {
         let id = dir.file_name().and_then(|n| n.to_str()).unwrap_or("mod");
         files.push((MANIFEST.to_string(), mod_manifest(id).into_bytes()));
     }
-    let farms = last_harvest_pack::Pak::from_files(files.clone())
-        .farms()
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
+    let pak = Pak::from_files(files.clone());
+    pak.check_mod()?;
+    let farms = pak.farms().into_iter().collect::<Result<Vec<_>, _>>()?;
     load_props(files.iter().map(|(p, b)| (p.as_str(), b.as_slice())))?;
-    install_tables(
-        |name| {
-            files
-                .iter()
-                .find(|(p, _)| p == name)
-                .map(|(_, b)| b.as_slice())
-        },
-        farms,
-    )?;
+    let mut laid = Pak::empty();
+    for file in last_harvest_game::ADDABLE {
+        if let Some(table) = base.get(file) {
+            laid.overlay(Pak::from_files(vec![(file.into(), table.to_vec())]))?;
+        }
+    }
+    laid.overlay(Pak::from_files(files.clone()))?;
+    install_tables(|name| laid.get(name), farms)?;
     for (path, bytes) in &files {
         if let Some(kind) = card::Kind::of(path) {
             card::read_as(kind, path, bytes)?;
@@ -228,7 +228,7 @@ fn make_mod(dir: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
     }
-    if let Some(e) = last_harvest_pack::Pak::from_files(files.clone())
+    if let Some(e) = Pak::from_files(files.clone())
         .sprites()
         .into_iter()
         .find_map(Result::err)
@@ -236,11 +236,47 @@ fn make_mod(dir: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         return Err(e.into());
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    write(std::fs::File::create(out)?, &files)?;
-    last_harvest_pack::Pak::open(out)?
-        .check_mod()
-        .inspect_err(|_| _ = std::fs::remove_file(out))?;
+    Ok(files)
+}
+
+/// Writes a pack, or nothing when the game wouldn't open it.
+fn write_checked(out: &Path, files: &Files) -> Result<(), Box<dyn std::error::Error>> {
+    write(std::fs::File::create(out)?, files)?;
+    Pak::open(out).inspect_err(|_| _ = std::fs::remove_file(out))?;
+    Ok(())
+}
+
+/// Packs a folder as a mod: its files at their paths, with its own manifest.toml or one named after the folder.
+fn make_mod(dir: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let files = mod_files(dir, &Pak::empty())?;
+    write_checked(out, &files)?;
     println!("{}: {} files", out.display(), files.len());
+    Ok(())
+}
+
+/// Writes `base` with a mod folder laid over it as one pack, keeping the base's manifest.
+fn lay(base: &Path, dir: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut pak = Pak::open(base).map_err(|e| format!("{}: {e}", base.display()))?;
+    let files = mod_files(dir, &pak)?;
+    let count = files.len();
+    let top = Pak::from_files(files);
+    let unread = top.unread();
+    if !unread.is_empty() {
+        return Err(format!("the game reads nothing from {}", unread.join(", ")).into());
+    }
+    pak.overlay(top)?;
+    let laid: Files = pak
+        .paths()
+        .into_iter()
+        .map(|p| (p.to_string(), pak.get(p).unwrap_or_default().to_vec()))
+        .collect();
+    write_checked(out, &laid)?;
+    println!(
+        "{}: {} files, {count} laid over {}",
+        out.display(),
+        laid.len(),
+        base.display()
+    );
     Ok(())
 }
 
@@ -287,7 +323,7 @@ fn load_props<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<()
 
 /// Lists a pack's files and whether the game would take it as a mod, reading each card in it.
 fn show_pak(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let pak = last_harvest_pack::Pak::open(path)?;
+    let pak = Pak::open(path)?;
     if let Err(e) = load_props(
         pak.paths()
             .into_iter()
@@ -300,7 +336,15 @@ fn show_pak(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .into_iter()
         .filter_map(|f| f.map_err(|e| println!("{e}\n")).ok())
         .collect();
-    if let Err(e) = install_tables(|name| pak.get(name), farms) {
+    let mut laid = Pak::empty();
+    let sections = pak
+        .paths()
+        .into_iter()
+        .filter_map(|p| Some((p.to_string(), pak.get(p)?.to_vec())));
+    if let Err(e) = laid.overlay(Pak::from_files(sections.collect())) {
+        println!("{e}\n");
+    }
+    if let Err(e) = install_tables(|name| laid.get(name), farms) {
         println!(
             "Its ground, props table or a farm won't read, so its maps are checked against the game's: {e}\n"
         );
@@ -538,10 +582,15 @@ fn run(args: &[PathBuf], words: &[&str]) -> Result<(), Box<dyn std::error::Error
         }
         ["show", _] => return show(&args[1]),
         ["mod", _, _] => return make_mod(&args[1], &args[2]),
-        [word @ ("card" | "player" | "prop" | "show" | "mod"), ..] => {
+        ["lay", _, _, _] => return lay(&args[1], &args[2], &args[3]),
+        [
+            word @ ("card" | "player" | "prop" | "show" | "mod" | "lay"),
+            ..,
+        ] => {
             let paths = match *word {
                 "show" => "one path",
                 "mod" => "a folder and a .pak",
+                "lay" => "a base .pak, a folder and the .pak to write",
                 _ => "a sheet, its text and the file to write",
             };
             return Err(Usage(format!("{word} takes {paths}")).into());

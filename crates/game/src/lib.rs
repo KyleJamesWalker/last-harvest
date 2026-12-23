@@ -64,6 +64,10 @@ pub use harvest::{
     set_player_start, spawn_mix, use_player_farm, weapon_slots, weapons,
 };
 pub use harvest::{
+    ADDABLE, Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, table_with,
+    teammate,
+};
+pub use harvest::{
     CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource,
     PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_effect_names,
     check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_table,
@@ -78,9 +82,6 @@ pub use harvest::{
 pub use harvest::{
     NamedProp, PROP_MAX_FRAME, PROP_MAX_FRAMES, PROP_PREFIX, PropByViews, PropFields,
     load_props_for_checks, named_props, prop_fields, prop_text, set_props, turned_depth,
-};
-pub use harvest::{
-    Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, teammate,
 };
 pub use harvest::{SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
 pub use harvest::{SwingShow, swing_shown};

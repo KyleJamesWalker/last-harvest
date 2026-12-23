@@ -96,7 +96,7 @@ pub use props::{
     set_props, turned_depth,
 };
 pub(crate) use props::{alpha_of, stand_of};
-pub use range::{RangeSetup, effects_with, powerups_with};
+pub use range::{ADDABLE, RangeSetup, effects_with, powerups_with, table_with};
 use weapons::{Bolt, Decoy, Kit, Patch, Stake};
 
 /// Screen pixels per art pixel on the bottom screen's map, as `tuning.txt` [map] sets it.
