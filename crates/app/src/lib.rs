@@ -22,6 +22,8 @@ pub mod log;
 mod loops;
 pub mod metrics;
 pub mod online;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod output;
 pub mod pak;
 pub mod platform;
 pub mod replays;
