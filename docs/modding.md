@@ -498,7 +498,7 @@ Each `[id]` section is one kind of zombie:
 | `gibs` | Blood specks when it dies |
 | `sound` | Its death sound. Default `kill-<id>`. |
 | `after` | The earliest minute it arrives |
-| `chance` | Its share of arrivals. Default 1. |
+| `chance` | It arrives on a roll under this, from 0 to 1, that no kind above it takes. Default 1. |
 | `per_minute` | Added to `chance` each minute |
 | `charge` | Its speed multiple within `tuning.txt`'s `charge_reach`. Default 1. |
 | `ranged` | How near it stops to spit, up to 160. Default 0, a biter. |
@@ -509,7 +509,7 @@ Each `[id]` section is one kind of zombie:
 | `leader` | A horde's leader, which carries the chest, is one of these |
 | `harvester` | Dawn's Harvester wears its sprites |
 
-Each arriving zombie rolls a number from 0 to 1 and becomes the first kind, top to bottom, whose chance is above the roll. Put the rarest kinds first, and end on one with no chance. A fallen player rises as the last kind.
+Each arriving zombie rolls a number from 0 to 1 and becomes the first kind, top to bottom, whose chance is above the roll. So a kind's share of arrivals is what its chance adds past the highest chance above it: under a `[big]` of 0.15, a `chance` of 0.2 is 5% of them. The Enemies page shows each kind's share over the night. Put the rarest kinds first, and end on one with no chance. A fallen player rises as the last kind.
 
 - A `ranged` zombie walks in until it is that near with a clear shot, then stands and spits. Each spit does its `damage`, flies slower than the player walks, and splashes on cover. `effects.txt`'s `[spit]` sets its look.
 - A `burrow` zombie tunnels as a moving dirt mound that nothing can hit, chewing through fences in its way. Within `burrow_reach` of the player, it breaks out and climbs out over `rise` seconds, biting as its `rise_bite` allows. `[mound]` and `[mound_breaks]` in `effects.txt` set its look.
