@@ -489,7 +489,7 @@ Each `[id]` section is one kind of zombie:
 Each arriving zombie rolls a number from 0 to 1 and becomes the first kind, top to bottom, whose chance is above the roll. Put the rarest kinds first, and end on one with no chance. A fallen player rises as the last kind.
 
 - A `ranged` zombie walks in until it is that near with a clear shot, then stands and spits. Each spit does its `damage`, flies slower than the player walks, and splashes on cover. `effects.txt`'s `[spit]` sets its look.
-- A `burrow` zombie tunnels as a moving dirt mound that nothing can hit. Within `burrow_reach` of the player, it breaks out and climbs out over `rise` seconds, biting as its `rise_bite` allows. `[mound]` and `[mound_breaks]` in `effects.txt` set its look.
+- A `burrow` zombie tunnels as a moving dirt mound that nothing can hit, chewing through fences in its way. Within `burrow_reach` of the player, it breaks out and climbs out over `rise` seconds, biting as its `rise_bite` allows. `[mound]` and `[mound_breaks]` in `effects.txt` set its look.
 
 ### strings.txt
 

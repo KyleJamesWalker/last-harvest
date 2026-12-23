@@ -410,12 +410,13 @@ impl Harvest {
             let kind = Kind(s.kind);
             let full = kind.stats().hp;
             let rising = s.flags & Z_RISING != 0;
+            let tunneling = s.flags & Z_BURROWED != 0 && !rising;
             let mut z = old.remove(&s.id).unwrap_or_else(|| {
                 let mut z = Zombie::new(
                     kind,
                     pos,
                     full,
-                    if rising { 0.0 } else { 1.0 },
+                    if rising || tunneling { 0.0 } else { 1.0 },
                     s.id as f32 * 0.37,
                 );
                 z.id = s.id;
@@ -449,7 +450,13 @@ impl Harvest {
             };
             z.leader = s.flags & Z_LEADER != 0;
             z.boss = s.flags & Z_BOSS != 0;
-            z.rise = if rising { (z.rise + dt).min(0.95) } else { 1.0 };
+            z.rise = if tunneling {
+                0.0
+            } else if rising {
+                (z.rise + dt).min(0.95)
+            } else {
+                1.0
+            };
             if s.flags & Z_BURROWED != 0 {
                 self.burrowed.push(z);
             } else {
