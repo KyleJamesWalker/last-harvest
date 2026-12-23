@@ -276,8 +276,8 @@ pub struct Game {
     how_to_then_play: bool,
     /// The Controls page, open over Settings.
     rebind: Option<menu::Rebind>,
-    /// The pad buttons pressed this frame before the controls table turned them into game buttons.
-    raw_pressed: Buttons,
+    /// Each seat's pad buttons pressed this frame before the controls table turned them into game buttons.
+    raw_pressed: [Buttons; SEATS],
     /// The platform has a keyboard, so the Controls page shows each job's key.
     keyboard: bool,
     /// The platform has a mouse, so Settings offers its speed.
@@ -395,7 +395,7 @@ impl Game {
             how_to_due: false,
             how_to_then_play: false,
             rebind: None,
-            raw_pressed: Buttons::NONE,
+            raw_pressed: [Buttons::NONE; SEATS],
             keyboard: false,
             mouse: false,
             hover_at: None,
@@ -842,12 +842,14 @@ impl Game {
             pressed: controls.apply(input.pressed),
             ..*input
         };
+        self.raw_pressed[seat] = input.pressed;
         let marks = [(Buttons::EAST, Buttons::A), (Buttons::SOUTH, Buttons::B)];
         for ((mark, pad), sends) in marks.into_iter().zip(&mut self.marked[seat]) {
             let (held, pressed) = (input.held.contains(mark), input.pressed.contains(mark));
             if pressed || !held {
                 *sends = controls.sends(pad, scope);
             }
+            self.raw_pressed[seat].set(pad, input.pressed.any(mark | pad));
             out.held.set(mark, false);
             out.pressed.set(mark, false);
             out.held.set(*sends, out.held.contains(*sends) || held);
@@ -1183,10 +1185,6 @@ impl Game {
         pad::set_controls(self.save.controls);
         comfort::set(comfort::Comfort::of(&self.save));
         strings::speak(self.save.language);
-        self.raw_pressed = input.pressed;
-        for (mark, pad) in [(Buttons::EAST, Buttons::A), (Buttons::SOUTH, Buttons::B)] {
-            self.raw_pressed.set(pad, input.pressed.any(mark | pad));
-        }
         let mapped = self.game_buttons(0, input);
         let input = &mapped;
         let rebinding = self.rebind.as_mut().map(|r| {
@@ -1267,13 +1265,13 @@ impl Game {
                 return;
             }
             State::Harvest(mut h) if self.page == Page::Settings => {
-                let theirs = h
-                    .menu_player()
+                let seat = h.menu_player();
+                let theirs = seat
                     .checked_sub(1)
                     .and_then(|o| self.others.get(o).copied())
                     .filter(|_| h.views() > 1);
-                let input = theirs.as_ref().unwrap_or(input);
-                if self.settings(input, input.touch.filter(|_| input.touch_started)) {
+                let (seat, input) = theirs.as_ref().map_or((0, input), |i| (seat, i));
+                if self.settings(seat, input, input.touch.filter(|_| input.touch_started)) {
                     self.page = Page::Main;
                 }
                 self.hold_online(&h);

@@ -361,7 +361,7 @@ impl Game {
         match self.page {
             Page::Main => self.main_page(input, tapped),
             Page::Settings => {
-                if self.settings(input, tapped) {
+                if self.settings(0, input, tapped) {
                     self.page = Page::Main;
                 }
             }
@@ -589,9 +589,15 @@ impl Game {
     }
 
     /// Up and Down choose, Left and Right (or the arrows) change, A toggles; returns true once B leaves.
-    pub(crate) fn settings(&mut self, input: &Input, tapped: Option<[f32; 2]>) -> bool {
+    /// `input` is the pad of the player in `seat`.
+    pub(crate) fn settings(
+        &mut self,
+        seat: usize,
+        input: &Input,
+        tapped: Option<[f32; 2]>,
+    ) -> bool {
         if self.rebind.is_some() {
-            if self.controls_page(input, tapped) {
+            if self.controls_page(seat, input, tapped) {
                 self.rebind = None;
             }
             return false;
@@ -740,22 +746,31 @@ impl Game {
 
     /// Up and Down choose a game button's job, then A or a tap waits for the pad button or key to send it, which
     /// swaps with the job that had it; the last row restores them all. Returns true once B leaves.
-    fn controls_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) -> bool {
+    fn controls_page(&mut self, seat: usize, input: &Input, tapped: Option<[f32; 2]>) -> bool {
         let Some(mut r) = self.rebind.take() else {
             return true;
         };
-        let leave = self.rebind_input(&mut r, input, tapped);
+        let leave = self.rebind_input(&mut r, seat, input, tapped);
         self.rebind = Some(r);
         leave
     }
 
-    fn rebind_input(&mut self, r: &mut Rebind, input: &Input, tapped: Option<[f32; 2]>) -> bool {
+    fn rebind_input(
+        &mut self,
+        r: &mut Rebind,
+        seat: usize,
+        input: &Input,
+        tapped: Option<[f32; 2]>,
+    ) -> bool {
         let rows = ACTIONS.len() + 1;
         if r.waiting() {
             if tapped.is_some() {
                 r.waiting = 0.0;
                 self.sounds.push(Sfx::Tick(0));
-            } else if let Some(&pad) = BINDABLE.iter().find(|&&b| self.raw_pressed.contains(b)) {
+            } else if let Some(&pad) = BINDABLE
+                .iter()
+                .find(|&&b| self.raw_pressed[seat].contains(b))
+            {
                 let (game, name) = ACTIONS[r.row];
                 match self.save.controls.bind(game, pad) {
                     Some(other) => r.say(trf("controls.swapped", &[&action_name(other)])),
