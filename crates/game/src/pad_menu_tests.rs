@@ -290,6 +290,54 @@ fn the_controls_page_binds_the_button_pressed_where_it_sits() {
 }
 
 #[test]
+fn the_controls_page_waits_for_the_player_who_opened_it() {
+    let pads = [PadFamily::Nintendo, PadFamily::Xbox, PadFamily::PlayStation];
+    for seat in 0..pads.len() {
+        let mut p = Player::new(&pads);
+        p.game.set_phone(Some([1600.0, 1200.0]));
+        p.game.open(Scene::Harvest);
+        p.game
+            .set_view_rects(vec![[0.0, 0.0, 800.0, 600.0]; pads.len()]);
+        let tap = |p: &mut Player, who: usize, b: Buttons| {
+            let mut held = [Buttons::NONE; 3];
+            held[who] = b;
+            p.hold(&held);
+            p.hold(&[]);
+        };
+        let [confirm, _] = confirm_and_back(pads[seat]);
+        for b in [Buttons::START, Buttons::DOWN, confirm] {
+            tap(&mut p, seat, b);
+        }
+        assert_eq!((p.game.page, p.game.menu_view()), (Page::Settings, seat));
+        p.game.setting = p
+            .game
+            .settings_list()
+            .iter()
+            .position(|&s| s == crate::menu::Setting::Controls)
+            .expect("Settings has Controls");
+        tap(&mut p, seat, confirm);
+        tap(&mut p, seat, confirm);
+        for other in (0..pads.len()).filter(|&o| o != seat) {
+            tap(&mut p, other, Buttons::R1);
+        }
+        assert!(
+            p.game.save.controls.is_default(),
+            "player {}'s page leaves the others' presses alone",
+            seat + 1
+        );
+        tap(&mut p, seat, BOTTOM);
+        assert_eq!(
+            p.game.save.controls.physical(Buttons::Y),
+            BOTTOM,
+            "player {}'s press is the one bound",
+            seat + 1
+        );
+    }
+    pad::set_controls(Controls::default());
+    pad::set_active(PadFamily::Nintendo);
+}
+
+#[test]
 fn the_on_screen_keys_type_and_delete_with_the_menu_buttons() {
     for family in FAMILIES {
         let [confirm, back] = confirm_and_back(family);
