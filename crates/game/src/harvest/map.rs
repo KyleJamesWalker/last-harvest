@@ -175,7 +175,8 @@ pub struct Steps {
 pub const MAX_HP: f32 = 1000.0;
 const NO_OWNER: u32 = u32::MAX;
 
-/// The pieces of one fence style: top row left, middle, right; side posts left, right; bottom row likewise.
+/// The pieces of one fence style: top row left, middle, right, and any more such threes; side posts left, right; bottom
+/// row as the top.
 #[derive(Clone, Copy, Debug)]
 struct Fence {
     top: &'static [Art],
@@ -197,6 +198,12 @@ const PICKET: Fence = Fence {
     bottom: &art::PICKET_BOTTOM,
     gate_post: Some(&art::SKULL_FENCE),
 };
+
+/// Piece `k` of a fence's row, 0 left, 1 middle, 2 right, from the three that the cell at `at` picks.
+fn row_piece(row: &'static [Art], k: usize, at: [usize; 2]) -> &'static [Art] {
+    let k = k + 3 * (ground::scramble(at) % (row.len() / 3));
+    &row[k..k + 1]
+}
 
 /// How a placed prop stands in the way: whether it stops shots, its hit points, 0 if it doesn't break, and what
 /// shows once it does.
@@ -936,7 +943,7 @@ impl Map {
         let Some(g) = ground::ground().iter().find(|g| g.code == code) else {
             return;
         };
-        let Some((top, middle, bottom)) = g.crop else {
+        let Some(crop) = g.crop else {
             return;
         };
         let ([ax, ay], [w, h]) = (at, [self.w, self.h]);
@@ -957,7 +964,7 @@ impl Map {
             let (up, down) = (y > 0 && sown(x, y - 1), sown(x, y + 1));
             let i = self.i(x, y);
             self.ground[i] = g.tile(x, y, up, down);
-            self.overlay[i] = Some(crop_piece(top, middle, bottom, x, y, up, down));
+            self.overlay[i] = Some(crop_piece(crop, [x, y], up, down));
             self.standing[i] = g.stalk(x, y, up, down);
         }
     }
@@ -1299,22 +1306,16 @@ impl Map {
                     } else {
                         under
                     };
-                    let Some((g, (top, middle, bottom))) = crop else {
+                    let Some((g, pieces)) = crop else {
                         continue;
                     };
-                    let (flat, pick) = match yy {
-                        _ if yy == y => {
-                            let k = rng.below(top.len());
-                            (top[k], k)
-                        }
-                        _ if yy == y + fh - 1 => (bottom, xx * 7 + yy * 13),
-                        _ => (middle, xx * 7 + yy * 13),
-                    };
                     let (up, down) = (yy > y, yy + 1 < y + fh);
-                    self.overlay[i] = Some(flat);
-                    self.standing[i] = g
-                        .standing()
-                        .map(|p| Stalk::of(p, pick, up, down, g.tall, g.sway));
+                    if !up {
+                        // Nothing reads this draw, but without it every seed's farm would change.
+                        rng.next_u32();
+                    }
+                    self.overlay[i] = Some(crop_piece(pieces, [xx, yy], up, down));
+                    self.standing[i] = g.stalk(xx, yy, up, down);
                 }
             }
             self.claim(x, y, fw, fh, Cell::Taken);
@@ -1357,7 +1358,7 @@ impl Map {
             } else {
                 1
             };
-            self.prop_as(&style.top[k..k + 1], 0.0, xx, y, 0, tough);
+            self.prop_as(row_piece(style.top, k, [xx, y]), 0.0, xx, y, 0, tough);
             let post = gate.is_some_and(|g| xx + 1 == g || xx == g + 2) && k == 1;
             match style.gate_post {
                 Some(posts) if post => {
@@ -1365,7 +1366,8 @@ impl Map {
                     self.prop_as(&posts[p..p + 1], 0.0, xx, y + h - 1, 0, tough);
                 }
                 _ if !gate.is_some_and(|g| xx == g || xx == g + 1) => {
-                    self.prop_as(&style.bottom[k..k + 1], 0.0, xx, y + h - 1, 0, tough);
+                    let piece = row_piece(style.bottom, k, [xx, y + h - 1]);
+                    self.prop_as(piece, 0.0, xx, y + h - 1, 0, tough);
                 }
                 _ => {}
             }
@@ -1582,8 +1584,7 @@ mod tests {
         for part in parts {
             let (n, rest) = part.split_once(')').unwrap();
             let a = Art(n.parse().unwrap());
-            let (name, _) = art::ALL.iter().find(|(_, f)| f.contains(&a)).unwrap();
-            out += name;
+            out += art::name(a);
             out += rest;
         }
         out
@@ -1599,13 +1600,34 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x38d00c83ca6db0f3,
-                0xf2140f2f97dead4f,
-                0x948f87078b74e696,
-                0x8bab45384cd48470
+                0xe13b02d401ae5629,
+                0x26fdc4d3d3bfb79b,
+                0xb8ffd155e8f95270,
+                0xcadf8b45a7dfbf08
             ],
             "{hashes:#x?}"
         );
+    }
+
+    #[test]
+    fn a_fences_row_mixes_its_threes_and_blocks_the_same_whichever_it_lays() {
+        let three = [art::PICKET_TOP[0], art::PICKET_TOP[1], art::PICKET_TOP[2]];
+        let row: &'static [Art] = Vec::leak([three, [art::BARRIER; 3]].concat());
+        let laid: Vec<Art> = (0..64).map(|x| row_piece(row, 1, [x, 4])[0]).collect();
+        let plain = laid.iter().filter(|a| **a == three[1]).count();
+        assert!((16..48).contains(&plain), "{plain} of 64 the first middle");
+        assert!((0..64).all(|x| row_piece(&row[..3], 2, [x, 4]) == [three[2]]));
+        for f in [&RAIL, &PICKET] {
+            for row in [f.top, f.bottom] {
+                for (k, a) in row.iter().enumerate() {
+                    assert_eq!(
+                        opaque_bounds(*a),
+                        opaque_bounds(row[k % 3]),
+                        "which one a cell lays must not change where anyone walks"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

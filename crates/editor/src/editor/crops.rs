@@ -23,7 +23,7 @@ pub(super) struct Crop {
     pub sway: CropSway,
     /// Cards each cell's crop stands one above another in 3D.
     pub tall: u8,
-    /// Every other sprite of the crop with its saved frames, as many as the previews need, in packing order.
+    /// Every other sprite of the crop with its saved frames, in packing order.
     pub others: Vec<(String, Vec<Frame>)>,
 }
 
@@ -80,20 +80,12 @@ impl Crop {
         })
     }
 
-    /// The crop's sprites but `sprite`, each once, with whether a top names it: a top packs every frame, which a
-    /// map picks between, and the others their first.
-    fn other_names(&self, sprite: &str) -> Vec<(String, bool)> {
-        let mut out: Vec<(String, bool)> = Vec::new();
-        for (i, p) in self
-            .flat
-            .iter()
-            .chain(&self.standing)
-            .enumerate()
-            .filter(|(_, p)| *p != sprite)
-        {
-            match out.iter_mut().find(|(n, _)| n == p) {
-                Some((_, top)) => *top |= i % 3 == 0,
-                None => out.push((p.clone(), i % 3 == 0)),
+    /// The crop's sprites but `sprite`, each once.
+    fn other_names(&self, sprite: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in self.flat.iter().chain(&self.standing) {
+            if p != sprite && !out.contains(p) {
+                out.push(p.clone());
             }
         }
         out
@@ -133,14 +125,9 @@ impl Editor {
             c.others = c
                 .other_names(&self.sprite.name)
                 .into_iter()
-                .map(|(p, top)| {
+                .map(|p| {
                     let frames = self.store.load(&p).map(|s| s.frames).unwrap_or_default();
-                    let n = if top {
-                        frames.len()
-                    } else {
-                        frames.len().min(1)
-                    };
-                    (p, frames.into_iter().take(n).collect())
+                    (p, frames)
                 })
                 .collect();
             c
@@ -183,7 +170,13 @@ impl Editor {
                 .map(|(_, a)| *a)
                 .filter(|a| !a.is_empty())
         };
-        let pieces = |p: &[String; 3]| Some((of(&p[0])?.to_vec(), of(&p[1])?[0], of(&p[2])?[0]));
+        let pieces = |p: &[String; 3]| {
+            Some((
+                of(&p[0])?.to_vec(),
+                of(&p[1])?.to_vec(),
+                of(&p[2])?.to_vec(),
+            ))
+        };
         Some(CropShow {
             flat: pieces(&c.flat)?,
             standing: pieces(&c.standing)?,
@@ -248,10 +241,7 @@ mod tests {
                 3
             )
         );
-        assert_eq!(
-            c.other_names("CANOPY"),
-            [("TOP".to_string(), true), ("STALK".to_string(), false)]
-        );
+        assert_eq!(c.other_names("CANOPY"), ["TOP", "STALK"]);
         let d = Crop::find(ground, "D").unwrap();
         assert_eq!(
             (d.role("D"), d.sway, d.tall),

@@ -35,6 +35,7 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
         .collect();
     let grass = frames("GRASS").len();
     let grass_rect = frames("GRASS")[0].rect();
+    let leaf = [BODY; 16 * 16].concat();
     let notes = data::install(Data {
         atlas: Some(vec![0; (ATLAS_W * ATLAS_H * 4) as usize].into()),
         sprites: vec![
@@ -57,6 +58,11 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
             SpriteFiles {
                 name: "GRASS".into(),
                 frames: vec![([16, 16], vec![255; 16 * 16 * 4]); grass + 1],
+                ..SpriteFiles::default()
+            },
+            SpriteFiles {
+                name: "CORN".into(),
+                frames: vec![([16, 16], leaf.clone())],
                 ..SpriteFiles::default()
             },
             SpriteFiles {
@@ -90,6 +96,11 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
         (house.rect(), house.solid()),
         (house_rect, house_solid),
         "a stand alone keeps the game's frames"
+    );
+
+    assert!(
+        frames("CORN").iter().all(|&a| pixels(a) == [BODY; 256]),
+        "a pack's one frame stands for however many the game picks between"
     );
 
     let said = |what: &str| notes.iter().any(|n| n.starts_with(what));

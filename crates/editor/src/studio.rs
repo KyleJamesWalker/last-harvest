@@ -532,14 +532,17 @@ mod tests {
         s.tick(0.1);
         let crop = s.editor.crop_preview().expect("packed");
         let (top, middle, bottom) = crop.flat.clone();
-        assert_eq!(
-            top.len(),
-            2,
-            "every frame of the top, which picks between them"
-        );
+        for (frames, name) in [
+            (&top, "CORN_TOP"),
+            (&middle, "CORN"),
+            (&bottom, "CORN_BOTTOM"),
+        ] {
+            let packed = art::ALL.iter().find(|(n, _)| *n == name).unwrap().1;
+            assert_eq!(frames.len(), packed.len(), "every frame of {name}");
+        }
         assert_eq!(
             crop.standing,
-            (top.clone(), bottom, bottom),
+            (top.clone(), bottom.clone(), bottom.clone()),
             "corn stands whole stalks in 3D"
         );
         assert!(
@@ -548,8 +551,9 @@ mod tests {
         );
         assert_eq!(top[0], s.editor.shown()[0], "the open sprite stands live");
         assert!(
-            [middle, bottom]
+            middle
                 .iter()
+                .chain(&bottom)
                 .all(|a| a.0 as usize >= art::count() && !top.contains(a)),
             "the others packed from their saved frames"
         );
@@ -566,9 +570,9 @@ mod tests {
             })
             .collect();
         assert!(
-            top.iter()
-                .chain([&middle, &bottom])
-                .all(|a| drawn.contains(a)),
+            [&top, &middle, &bottom]
+                .iter()
+                .all(|p| p.iter().any(|a| drawn.contains(a))),
             "the map stacks every piece"
         );
         assert!(view.cards.is_some_and(|c| !c.cards.is_empty()));
