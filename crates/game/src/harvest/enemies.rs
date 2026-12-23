@@ -35,8 +35,10 @@ pub struct Enemy {
     /// Its own blood color, else effects.txt's.
     pub blood: Option<[u8; 3]>,
     pub heavy: bool,
-    /// It came from an enemy card rather than the game's own file.
+    /// It came from an enemy card rather than `enemies.txt`.
     pub from_card: bool,
+    /// The game's own pack brought it, not a mod or a card the player added.
+    pub built_in: bool,
 }
 
 impl Enemy {
@@ -44,6 +46,14 @@ impl Enemy {
     pub fn arrives(&self, minutes: f32, roll: f32) -> bool {
         minutes >= self.after && roll < self.chance + self.per_minute * minutes
     }
+}
+
+/// A kind's part in a night, by `Roster::arrivals`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arrivals {
+    pub from: f32,
+    pub least: f32,
+    pub most: f32,
 }
 
 pub struct Roster {
@@ -147,6 +157,27 @@ impl Roster {
             .unwrap_or(self.common());
         out[last] += 1.0 - covered;
         out
+    }
+
+    /// When kind `i` starts to arrive over a night of `night` minutes and its least and most share of spawns from
+    /// then on, or None when it never does.
+    pub fn arrivals(&self, i: usize, night: f32, off: u64) -> Option<Arrivals> {
+        const STEPS: usize = 120;
+        let mut minutes: Vec<f32> = (0..=STEPS)
+            .map(|k| k as f32 * night / STEPS as f32)
+            .chain(self.enemies.iter().map(|e| e.after).filter(|&m| m < night))
+            .collect();
+        minutes.sort_by(f32::total_cmp);
+        let shares: Vec<(f32, f32)> = minutes
+            .into_iter()
+            .map(|m| (m, self.shares(m, off)[i]))
+            .skip_while(|&(_, s)| s <= 0.0)
+            .collect();
+        let &(from, first) = shares.first()?;
+        let (least, most) = shares
+            .iter()
+            .fold((first, first), |(l, m), &(_, s)| (l.min(s), m.max(s)));
+        Some(Arrivals { from, least, most })
     }
 
     /// The last kind, which the list ends on for every roll the others miss.
@@ -267,6 +298,8 @@ struct Entry {
     harvester: bool,
     /// Walk frames per facing on a card's sheet.
     walk: usize,
+    /// The card's file name, empty for a kind in `enemies.txt`.
+    card: String,
 }
 
 fn entries(text: &str) -> Result<Vec<Entry>, String> {
@@ -309,6 +342,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 blood: None,
                 heavy: false,
                 from_card: false,
+                built_in: true,
             };
             entries.push(Entry {
                 enemy,
@@ -316,6 +350,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 leader: false,
                 harvester: false,
                 walk: 3,
+                card: String::new(),
             });
             continue;
         }
@@ -570,17 +605,18 @@ pub(super) fn place(cursor: &mut [u16; 3], [w, h]: [u16; 2]) -> Option<[u16; 2]>
 }
 
 /// Draws each enemy and player card's frames into the free rows of `atlas` and keeps its kind for the roster and
-/// its look for the player; `base` is the enemy file the enemy cards join. Returns a line for each card left out.
+/// its look for the player; `base` is the enemy file the enemy cards join, and `built_in` names the ones that come with
+/// the game. Returns a line for each card left out.
 pub(crate) fn install_cards(
     cards: &[Card],
     players: &[Card],
     props: &[Card],
     sprites: &[crate::data::SpriteFiles],
-    base: &str,
+    (base, built_in): (&str, &[String]),
     atlas: &mut [u8],
 ) -> Vec<String> {
     let mut cursor = start();
-    let (mut notes, mut rects, mut details, kept) = pack(cards, base, atlas, &mut cursor);
+    let (mut notes, mut rects, mut details, mut kept) = pack(cards, base, atlas, &mut cursor);
     let packed = super::players::pack(players, atlas, &mut cursor, art::RECTS.len() + rects.len());
     notes.extend(packed.notes);
     rects.extend(packed.rects);
@@ -600,6 +636,9 @@ pub(crate) fn install_cards(
     details.extend(over_details);
     art::set_over(over);
     art::set_added(rects, details);
+    for entry in &mut kept {
+        entry.enemy.built_in = built_in.contains(&entry.card);
+    }
     CARDS.set(kept);
     super::players::install(packed.looks);
     notes
@@ -774,6 +813,7 @@ fn pack(
         if new {
             ids.push(entry.enemy.id.clone());
         }
+        entry.card = card.name.clone();
         kept.push(entry);
     }
     (notes, rects, details, kept)
@@ -1248,6 +1288,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn arrivals_give_the_shares_a_kind_really_takes_from_its_first_minute() {
+        let text = include_str!("../../enemies.txt").replace(
+            "[skinny]",
+            "[mole]\nlook SKINNY\nafter 3\nchance 0.43\n\n[rat]\nlook SKINNY\nchance 0.2\nafter 4\n\n[skinny]",
+        );
+        let r = parse(&text).unwrap();
+        let close = |i: usize, off: u64, want: [f32; 3]| {
+            let a = r.arrivals(i, 10.0, off).expect("it arrives");
+            for (got, want) in [a.from, a.least, a.most].iter().zip(want) {
+                assert!((got - want).abs() < 1e-4, "{i}: {a:?}");
+            }
+        };
+        close(0, 0, [2.0, 0.08, 0.16]);
+        close(1, 0, [1.0, 0.19, 0.35]);
+        close(2, 0, [3.0, 0.08, 0.08]);
+        assert_eq!(
+            r.arrivals(3, 10.0, 0),
+            None,
+            "the kinds above take its rolls"
+        );
+        close(4, 0, [0.0, 0.57, 1.0]);
+        close(2, 0b10, [3.0, 0.27, 0.34]);
+        assert_eq!(r.arrivals(2, 10.0, 0b100), None, "turned off");
     }
 
     #[test]

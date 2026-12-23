@@ -176,14 +176,14 @@ dusk.en dusk
 dusk.es ocaso
 dawn.en dawn
 dawn.es alba
-minute.en 1 minute
-minute.es 1 minuto
-minutes.en {0} minutes
-minutes.es {0} minutos
-whenever.en Whenever no other kind does
-whenever.es Cuando no sale ningún otro
-after.en After {0}
-after.es A partir de {0}
+share.en {0}% of zombies
+share.es {0}% de los zombis
+share_range.en {0}-{1}% of zombies
+share_range.es {0}-{1}% de los zombis
+share_under.en Under 1% of zombies
+share_under.es Menos del 1% de los zombis
+share_from.en {0}, from minute {1}
+share_from.es {0} desde el min {1}
 health.en Health
 health.es Salud
 speed.en Speed
@@ -202,12 +202,6 @@ rises.en Rises at dawn as the Harvester
 rises.es Al alba vuelve como el Segador
 from_card.en From an enemy card
 from_card.es De una carta de enemigo
-chance.en Chance {0}%
-chance.es Prob. {0}%
-growing.en {0} +{1}%/min
-growing.es {0} +{1}%/min
-after_minute.en {0} after {1} min
-after_minute.es {0} desde el min {1}
 
 [mods]
 id.en {0}   id {1}

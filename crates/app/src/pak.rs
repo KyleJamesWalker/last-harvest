@@ -798,7 +798,10 @@ fn lay_out(
         .iter()
         .map(|(n, p)| (n.clone(), fingerprint(p)))
         .collect();
+    let mut built_in_cards = pak.names(pack::ENEMY_CARDS);
     for (name, m) in mods {
+        let brought = m.names(pack::ENEMY_CARDS);
+        built_in_cards.retain(|c| !brought.contains(c));
         if let Err(e) = pak.overlay(m) {
             problems.push(format!("{name}: {e}"));
         }
@@ -888,6 +891,7 @@ fn lay_out(
         strings,
         farms,
         cards,
+        built_in_cards,
         players,
         props,
         maps,
@@ -917,12 +921,15 @@ fn lay_out(
         }
     }
     if let Some(dir) = cards_folder() {
-        data.cards.extend(read_cards(
+        let added = read_cards(
             enemy,
             samples::read_files(&dir, &[enemy.extension()]),
             &mut problems,
             &mut own,
-        ));
+        );
+        data.built_in_cards
+            .retain(|c| !added.iter().any(|a| a.name == *c));
+        data.cards.extend(added);
     }
     if let Some(dir) = players_folder() {
         data.players.extend(read_cards(

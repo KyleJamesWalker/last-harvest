@@ -1599,7 +1599,7 @@ impl Game {
                 if on { HOT } else { DIM },
                 Align::Center,
             );
-            if e.from_card {
+            if !e.built_in {
                 c.label(
                     tr("enemies.card"),
                     x + w - 24.0,
@@ -1896,26 +1896,24 @@ impl Game {
             HOT,
             Align::Left,
         );
-        let minutes = |m: f32| {
-            if m == 1.0 {
-                tr("enemies.minute").to_string()
-            } else {
-                trf("enemies.minutes", &[&m])
-            }
-        };
-        let arrives = match (e.chance >= 1.0 && e.per_minute == 0.0, e.after > 0.0) {
-            (true, false) => tr("enemies.whenever").to_string(),
-            (true, true) => trf("enemies.after", &[&minutes(e.after)]),
-            (false, after) => {
-                let percent = |p: f32| (p * 1000.0).round() / 10.0;
-                let mut line = trf("enemies.chance", &[&percent(e.chance)]);
-                if e.per_minute > 0.0 {
-                    line = trf("enemies.growing", &[&line, &percent(e.per_minute)]);
+        let night = crate::harvest::night_minutes();
+        let arrives = match r.arrivals(self.enemy, night, self.save.enemies_off) {
+            None => trf("enemies.share", &[&0]),
+            Some(a) => {
+                let percent = |share: f32| (share * 100.0).round();
+                let share = match (percent(a.least), percent(a.most)) {
+                    (_, 0.0) => tr("enemies.share_under").to_string(),
+                    (least, most) if least == most => trf("enemies.share", &[&most]),
+                    (least, most) => trf("enemies.share_range", &[&least, &most]),
+                };
+                if a.from > 0.0 {
+                    trf(
+                        "enemies.share_from",
+                        &[&share, &((a.from * 10.0).round() / 10.0)],
+                    )
+                } else {
+                    share
                 }
-                if after {
-                    line = trf("enemies.after_minute", &[&line, &e.after]);
-                }
-                line
             }
         };
         let rows = [
@@ -1930,12 +1928,21 @@ impl Game {
             c.label(*name, 560.0, y, 36.0, DIM, Align::Left);
             c.label(value.clone(), 900.0, y, 36.0, WHITE, Align::Right);
         }
-        c.label(arrives, 560.0, 450.0, 28.0, DIM, Align::Left);
+        fit_label(
+            c,
+            &arrives,
+            560.0,
+            450.0,
+            28.0,
+            SCREEN_W - 560.0 - 24.0,
+            DIM,
+            Align::Left,
+        );
         let traits = [
             (e.heavy, tr("enemies.staggers")),
             (r.leader == self.enemy, tr("enemies.leads")),
             (r.harvester == self.enemy, tr("enemies.rises")),
-            (e.from_card, tr("enemies.from_card")),
+            (!e.built_in, tr("enemies.from_card")),
         ];
         for (i, (_, line)) in traits.iter().filter(|t| t.0).enumerate() {
             c.label(
