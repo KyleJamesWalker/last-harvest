@@ -418,6 +418,16 @@ impl Pak {
         self.files.remove(path)
     }
 
+    /// The names of the files right inside `dir`.
+    pub fn names(&self, dir: &str) -> Vec<String> {
+        let inside = |p: &String| Some(p.strip_prefix(dir)?.to_string());
+        self.files
+            .keys()
+            .filter_map(inside)
+            .filter(|n| !n.is_empty() && !n.contains('/'))
+            .collect()
+    }
+
     /// Takes every file directly under `dir`, by its name within it, sorted by name.
     pub fn take_dir(&mut self, dir: &str) -> Vec<(String, Vec<u8>)> {
         let names: Vec<String> = self

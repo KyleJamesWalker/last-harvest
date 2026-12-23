@@ -541,7 +541,7 @@ The palette is PICO-8's 32 colors. **Palette file** loads a `.hex` palette, such
 Rename and About set the name and the one-sentence about line; **EN** switches them to another language, to translate the card. For an enemy card, - and + step each number, ten times as far with Shift:
 
 - Health, Speed, Bite, Hearts, Weight and Gibs.
-- Arrives after (minutes), Chance and Chance per minute.
+- Arrives after (minutes), Arrival roll and Arrival roll added a minute. Each zombie rolls a number from 0 to 1 and becomes the first kind in the list whose arrival roll is above it, so a kind's share is only what the kinds above it leave. The chart shows the shares.
 - Charge: its speed near you, as a multiple.
 - Spits from (pixels) and Burrows after (seconds). 0 turns either off.
 - Heavy, Leads hordes and Harvester toggles.
