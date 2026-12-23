@@ -197,9 +197,11 @@ pub fn install_crash_log() {
     let path = home().join("crash.log");
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let words = last_harvest::pak::guarded_words(info);
         let report = format!(
-            "--- crash at unix {}\n{info}\n{}\n",
+            "--- crash at unix {}\n{}\n{}\n",
             log::unix_now(),
+            words.as_deref().unwrap_or(&info.to_string()),
             std::backtrace::Backtrace::force_capture()
         );
         let report = last_harvest::user_folder::hide_player(report);
@@ -207,7 +209,10 @@ pub fn install_crash_log() {
             f.write_all(report.as_bytes()).ok();
             f.sync_all().ok();
         }
-        default(info);
+        match words {
+            Some(words) => eprintln!("{words}"),
+            None => default(info),
+        }
     }));
 }
 
