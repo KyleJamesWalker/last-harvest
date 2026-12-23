@@ -4704,6 +4704,22 @@ mod tests {
     }
 
     #[test]
+    fn how_to_play_names_the_buttons_of_the_pad_in_hand() {
+        let mut game = Game::new(1);
+        game.set_pad_family(PadFamily::Xbox);
+        game.page = Page::HowTo;
+        game.how_to_then_play = true;
+        let page = texts(&game.draw().bottom).join(" ");
+        assert!(page.contains("X / B: turn"), "{page}");
+        assert!(page.contains("LB: banish"), "{page}");
+        assert!(page.contains("B: Play"), "{page}");
+        assert!(!page.contains("L1"), "{page}");
+        game.set_pad_family(PadFamily::Nintendo);
+        let page = texts(&game.draw().bottom).join(" ");
+        assert!(page.contains("Y / A: turn") && page.contains("A: Play"));
+    }
+
+    #[test]
     fn how_to_play_fits_every_layout_and_names_its_keys() {
         let layouts: [(&str, Option<[f32; 2]>, bool, bool); 5] = [
             ("two screens", None, false, true),
@@ -4723,7 +4739,7 @@ mod tests {
                 ..Save::default()
             });
             game.page = Page::HowTo;
-            let lines: Vec<&str> = game.how_to_lines().iter().map(|l| l.1).collect();
+            let lines = game.how_to_lines().map(|l| l.1);
             let all = lines.join(" ");
             for line in &lines {
                 let wrapped = menu::wrapped(line, menu::HOW_TO_SIZE, menu::HOW_TO_ROOM, 2);

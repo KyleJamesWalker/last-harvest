@@ -2032,7 +2032,7 @@ impl Game {
     }
 
     /// The how-to page's rows, each an icon and a line or two, worded for touch, one screen or two.
-    pub(crate) fn how_to_lines(&self) -> [(Option<crate::art::Art>, &'static str); 6] {
+    pub(crate) fn how_to_lines(&self) -> [(Option<crate::art::Art>, String); 6] {
         use crate::art;
         let touch = self.how_to_by_touch();
         let r = roster();
@@ -2071,6 +2071,7 @@ impl Game {
             (Some(art::TOUCH_MAP), map),
             (harvester, tr("how_to.dawn")),
         ]
+        .map(|(icon, text)| (icon, pad::hint(text)))
     }
 
     /// The on-screen controls are up, so the how-to page names them rather than the pad's buttons.
@@ -2088,7 +2089,7 @@ impl Game {
             WHITE,
             Align::Center,
         );
-        for (i, (icon, text)) in self.how_to_lines().into_iter().enumerate() {
+        for (i, (icon, text)) in self.how_to_lines().iter().enumerate() {
             let y = HOW_TO_TOP + i as f32 * HOW_TO_H;
             c.rect(
                 40.0,
@@ -2097,7 +2098,7 @@ impl Game {
                 HOW_TO_H - 12.0,
                 [1.0, 1.0, 1.0, 0.06],
             );
-            if let Some(icon) = icon {
+            if let Some(icon) = *icon {
                 let scale = (HOW_TO_ICON - 16.0) / icon.w().max(icon.h());
                 c.art(
                     icon,
@@ -2130,9 +2131,9 @@ impl Game {
         c.rect(x, y, w, h, [1.0, 0.85, 0.3, 0.3]);
         c.label(
             if self.how_to_by_touch() {
-                tr("menu.play")
+                tr("menu.play").to_string()
             } else {
-                tr("how_to.play")
+                pad::hint(tr("how_to.play"))
             },
             x + w / 2.0,
             y + h / 2.0 - 22.0,

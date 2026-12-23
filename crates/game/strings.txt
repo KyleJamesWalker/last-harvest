@@ -264,24 +264,24 @@ pad_grenades.en Hold Grenade to throw ahead; longer goes further. Hold Map to ai
 pad_grenades.es Mantén Granada para lanzar al frente; cuanto más, más lejos. Mantén Mapa para apuntar a cámara lenta.
 touch_map.en The map shows where zombies were last seen. Out of sight, they fade where they stood.
 touch_map.es El mapa muestra dónde se vio a los zombis. Fuera de la vista, se desvanecen donde estaban.
-walk.en D-pad: walk and strafe.   Y / A: turn; the view turns with you.   B: turn around.
-walk.es Cruceta: andar.   Y / A: girar; la vista gira contigo.   B: dar media vuelta.
-cards.en Kills drop zombie hearts. Gather them to level up and pick a card.   L1: banish.   R1: reroll.   Y: favor.
-cards.es Los zombis sueltan corazones: junta para subir de nivel y elegir.   L1: descartar.   R1: cambiar.   Y: preferir.
-one_grenades.en Hold L2: aim a grenade, let go to throw.   Hold R1: throw one ahead.
-one_grenades.es Mantén L2: apunta una granada, suelta para lanzar.   Mantén R1: lanza al frente.
-one_map.en Hold L1: the map. It shows where zombies were last seen.
-one_map.es Mantén L1: el mapa. Muestra dónde se vio a los zombis por última vez.
-two_grenades.en Tap the map: throw a grenade there.   Hold R1: throw one ahead.
-two_grenades.es Toca el mapa: lanza ahí una granada.   Mantén R1: lanza al frente.
+walk.en D-pad: walk and strafe.   {Y} / {A}: turn; the view turns with you.   {B}: turn around.
+walk.es Cruceta: andar.   {Y} / {A}: girar; la vista gira contigo.   {B}: dar media vuelta.
+cards.en Kills drop zombie hearts. Gather them to level up and pick a card.   {L1}: banish.   {R1}: reroll.   {Y}: favor.
+cards.es Los zombis sueltan corazones: junta para subir de nivel y elegir.   {L1}: descartar.   {R1}: cambiar.   {Y}: preferir.
+one_grenades.en Hold {L2}: aim a grenade, let go to throw.   Hold {R1}: throw one ahead.
+one_grenades.es Mantén {L2}: apunta una granada, suelta para lanzar.   Mantén {R1}: lanza al frente.
+one_map.en Hold {L1}: the map. It shows where zombies were last seen.
+one_map.es Mantén {L1}: el mapa. Muestra dónde se vio a los zombis por última vez.
+two_grenades.en Tap the map: throw a grenade there.   Hold {R1}: throw one ahead.
+two_grenades.es Toca el mapa: lanza ahí una granada.   Mantén {R1}: lanza al frente.
 two_map.en The map below shows where zombies were last seen.
 two_map.es El mapa de abajo muestra dónde se vio a los zombis por última vez.
 weapons.en Your weapons fire on their own. You choose where to face.
 weapons.es Tus armas disparan solas. Tú eliges hacia dónde mirar.
 dawn.en Survive the night. At dawn the Harvester rises: run home to the farmhouse before it catches you.
 dawn.es Sobrevive a la noche. Al alba se alza el Segador: corre a casa antes de que te atrape.
-play.en A: Play
-play.es A: Jugar
+play.en {A}: Play
+play.es {A}: Jugar
 
 [replays]
 title.en Replays
@@ -396,8 +396,8 @@ through_relay.en Through relay {0}
 through_relay.es Por el servidor {0}
 change.en {0}   {Y}: change
 change.es {0}   {Y}: cambiar
-type.en {A}: type.   {B}: delete.   {START}: join.
-type.es {A}: escribir.   {B}: borrar.   {START}: unirse.
+type.en {A}: type.   {B}: delete.   {Start}: join.
+type.es {A}: escribir.   {B}: borrar.   {Start}: unirse.
 empty.en Empty: {0}
 empty.es Vacío: {0}
 env.en LAST_HARVEST_RELAY is set and wins over this
@@ -420,8 +420,8 @@ leave.en Leave
 leave.es Salir
 start.en Start
 start.es Empezar
-hint_host.en {A}: ready.   Left / Right: difficulty.   {START}: start once all are ready.   {B}: close.
-hint_host.es {A}: listo.   Izq. / Der.: dificultad.   {START}: empezar con todos listos.   {B}: cerrar.
+hint_host.en {A}: ready.   Left / Right: difficulty.   {Start}: start once all are ready.   {B}: close.
+hint_host.es {A}: listo.   Izq. / Der.: dificultad.   {Start}: empezar con todos listos.   {B}: cerrar.
 hint_guest.en {A}: ready.   {B}: leave.
 hint_guest.es {A}: listo.   {B}: salir.
 no_seats.en The host's start named no seats this game can play.
