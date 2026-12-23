@@ -9,7 +9,7 @@ use super::sandbox::{Bot, Walk, build_text, parse_build};
 use super::weapons::Kit;
 use super::{Choice, Flow, Harvest, Phase};
 use crate::strings::{tr, trf};
-use crate::{Difficulty, Input, MAX_TOUCHES, Sfx};
+use crate::{Difficulty, Input, Sfx};
 
 pub const FORMAT: u32 = 4;
 /// The oldest format this build plays: 3 differs only in writing `Op::As` as a toggle.
@@ -1066,8 +1066,8 @@ impl Reader<'_> {
         }
         if mask & 32 != 0 {
             let some = self.u16()?;
-            for t in 0..MAX_TOUCHES {
-                i.touches[t] = if some & 1 << t != 0 {
+            for (t, touch) in i.touches.iter_mut().enumerate() {
+                *touch = if some & 1 << t != 0 {
                     Some(self.pair()?)
                 } else {
                     None
@@ -1979,8 +1979,8 @@ pub fn watcher(name: &str) -> Option<Box<dyn Watch>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Buttons;
     use crate::harvest::sandbox::{Pick, Plan, night};
+    use crate::{Buttons, MAX_TOUCHES};
 
     fn info() -> Vec<(String, String)> {
         vec![("game".into(), "test".into())]

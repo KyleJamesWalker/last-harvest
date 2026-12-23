@@ -109,7 +109,9 @@ pub(crate) fn decode_plain(
     let rgba = match frame.color_type {
         png::ColorType::Rgba => buf,
         png::ColorType::GrayscaleAlpha => buf
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         other => return Err(fail(&format!("unexpected color type {other:?}"))),
@@ -150,7 +152,9 @@ pub(crate) fn decode(
     let sheet = match frame.color_type {
         png::ColorType::Rgba => buf,
         png::ColorType::GrayscaleAlpha => buf
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         other => return Err(fail(&format!("unexpected color type {other:?}"))),
