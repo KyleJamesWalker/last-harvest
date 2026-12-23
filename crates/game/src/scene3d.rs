@@ -7,6 +7,9 @@ pub use glam::{Mat4, Vec3};
 /// Short-lived lights on top of the lantern, such as muzzle flashes and explosions.
 pub const MAX_FLASHES: usize = 4;
 
+/// A `Card::glow` that lights only the texture's eye-colored pixels, palette color B5863D.
+pub const EYES_GLOW: f32 = 2.0;
+
 /// Textured quads from the art texture, lit by a lantern and a few flashes, and faded into fog.
 #[derive(Clone, Debug)]
 pub struct CardScene {
@@ -62,7 +65,7 @@ pub struct Card {
     pub normal: Vec3,
     /// Multiplies the texture color.
     pub tint: [f32; 3],
-    /// 0 is lit and fogged like everything else; 1 shines at full color through the dark.
+    /// 0 is lit and fogged like everything else; 1 shines at full color through the dark; `EYES_GLOW` lights only the eyes.
     pub glow: f32,
     /// Below 1, it blends over what is behind it, drawn after every opaque card.
     pub alpha: f32,

@@ -18,7 +18,7 @@ use super::{
 };
 use crate::art::Stand;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
-use crate::scene3d::{Card, CardScene, Flash};
+use crate::scene3d::{Card, CardScene, EYES_GLOW, Flash};
 use crate::sets::{ForSet, Held};
 use crate::{SCREEN_H, SCREEN_W};
 
@@ -1406,7 +1406,11 @@ pub fn scene(h: &Harvest) -> CardScene {
         }
         b.scale = [size * (1.0 + 0.3 * s), size * (1.0 - 0.2 * s)];
         b.lean = Vec3::new(z.knock[0], 0.0, z.knock[1]) * (0.35 * s);
+        let from = cards.len();
         board(&mut cards, b);
+        for card in &mut cards[from..] {
+            card.glow = EYES_GLOW;
+        }
     }
     for (pn, pl) in h.players.iter().enumerate() {
         if pl.lead.is_some()
@@ -2580,6 +2584,26 @@ mod tests {
             );
             last = alpha;
         }
+    }
+
+    #[test]
+    fn only_a_zombie_has_eyes_that_glow() {
+        use crate::harvest::{Kind, Zombie};
+        let mut h = Harvest::calm(7);
+        h.me_mut().view_yaw = 0.0;
+        let eyes = |h: &Harvest| {
+            let cards = &scene(h).cards;
+            cards.iter().filter(|c| c.glow == EYES_GLOW).count()
+        };
+        assert_eq!(eyes(&h), 0, "with no zombie in view");
+        let at = [h.me().pos[0] + 3.0 * TILE, h.me().pos[1]];
+        let before = scene(&h).cards.len();
+        h.zombies
+            .push(Zombie::new(Kind::named("skinny"), at, 10.0, 0.0, 0.0));
+        h.zombies[0].rise = 1.0;
+        let after = scene(&h).cards.len();
+        assert!(after > before);
+        assert_eq!(eyes(&h), after - before, "every card of the zombie");
     }
 
     #[test]

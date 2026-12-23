@@ -139,6 +139,8 @@ void main() {
 #ifdef TINT
     vec3 base = t.rgb * v_tint.rgb;
     float glow = v_tint.a;
+    // Above 1 is `EYES_GLOW`.
+    if (glow > 1.5) glow = distance(t.rgb, vec3(181.0, 134.0, 61.0) / 255.0) < 0.01 ? 1.0 : 0.0;
 #else
     vec3 base = t.rgb;
     float glow = 0.0;
