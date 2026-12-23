@@ -445,6 +445,11 @@ mod tests {
             assert_eq!(Score::from_packed(x.packed()), x);
             assert_eq!(Score::from_text(&x.to_text()), Some(x));
         }
+        assert_eq!(
+            s(true, 12, 600).packed(),
+            1 << 56 | 12 << 32 | 600,
+            "the layout the platform hook documents"
+        );
         assert_eq!(s(true, 12, 600).text(), "Dawn, 12 kills");
         assert_eq!(s(false, 3, 125).text(), "2:05, 3 kills");
     }

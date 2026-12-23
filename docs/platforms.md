@@ -61,4 +61,16 @@ The game is a NativeActivity library (`crates/app/src/android.rs`) with `game_da
 
 `cargo run -p last-harvest` builds the desktop game for macOS, Windows or Linux. It opens one resizable window and plays as on a phone. `LAST_HARVEST_WINDOWS=2` opens a window per screen instead, as on the device. `LAST_HARVEST_WINDOW` and `LAST_HARVEST_TOUCH` emulate a handheld's screen. See [environment variables](development.md#environment-variables). Online play works on all three, as does [hosting on one network](online.md#playing-on-one-network); see there for the macOS and Windows firewall prompts.
 
+### Where files go
+
+The game keeps the save (settings included), `replays/`, `screenshots/`, `crash.log`, unsent play stats and `data/` (mods, maps, cards and props) in one folder: the binary's, or on macOS the one holding the app. A store's install folder may be read-only or replaced on an update, so a store's launcher calls `user_folder::keep_files_in(user_folder::default_folder())` before `desktop::run`, and the same files go in the player's data folder:
+
+| System | Folder |
+|---|---|
+| Linux | `$XDG_DATA_HOME/last-harvest`, or `~/.local/share/last-harvest` |
+| Windows | `%LOCALAPPDATA%\Last Harvest` |
+| macOS | `~/Library/Application Support/Last Harvest` |
+
+Mods for a store build therefore go in `data/mods/` and maps in `data/maps/` under that folder. The `store` feature alone does not move anything.
+
 Gamepads go through [gilrs](https://gitlab.com/gilrs-project/gilrs) on all three. On Linux it links libudev, which the RG DS build must not, so it sits behind the `gamepads` feature: `cargo run -p last-harvest --features gamepads` needs `libudev-dev`, and the Linux release packages build with it. The pad is read from `/dev/input/event*`, which desktop sessions open to the logged-in user. Under Steam Input, a pad that Steam lists in `SDL_GAMECONTROLLER_IGNORE_DEVICES` is skipped while Steam's virtual pad stands in for it. CI checks that the device build stays free of libudev.

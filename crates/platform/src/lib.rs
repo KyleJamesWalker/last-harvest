@@ -91,6 +91,7 @@ pub trait StoreOverlay {
 /// The daily night's board, one per UTC day, keyed by the date as `YYYY-MM-DD`.
 pub trait Leaderboards {
     /// Posts a finished daily run's score to `day`'s board; higher is better, and the board keeps a player's best.
+    /// Bit 56 is reaching dawn, bits 32 to 55 are the kills and the low 32 the seconds survived.
     fn submit_daily(&mut self, _day: &str, _score: u64) {}
     /// Starts fetching `day`'s board; the answer comes from `poll_board`.
     fn fetch_daily(&mut self, _day: &str) {}

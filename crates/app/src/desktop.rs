@@ -804,6 +804,8 @@ Environment:
   LAST_HARVEST_CLOCK       seconds into the night every run starts
   LAST_HARVEST_BOTS        scripted co-op teammates every run starts with beside you, 1 to 3
   LAST_HARVEST_SPLIT       2 to 4: at least that many split-screen views, LAST_HARVEST_BOTS's players in the unseated ones
+
+A store build keeps its data/, save and the rest in your user data folder, not beside the binary.
 ";
 
 /// Runs the desktop and device game with `platform` as its backend, from the command line to exit.
