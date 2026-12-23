@@ -38,6 +38,7 @@ const QUICK_PULSE: f32 = 4.0;
 const SIGHTLINE: f32 = 0.5;
 const BEHIND: f32 = 0.3;
 const CHARACTER_DEPTH: f32 = 3.0 * PX;
+const ZOMBIE_DEPTH: f32 = 1.5 * PX;
 /// How far back from straight up a smash starts, in radians, and how high the hands hold it, in pixels.
 const SMASH_RAISED: f32 = 0.25;
 const SMASH_HAND: f32 = 8.0;
@@ -1386,13 +1387,7 @@ pub fn scene(h: &Harvest) -> CardScene {
         let a = h.zombie_art(z, facing);
         let s = z.squash;
         // A rising zombie starts below the ground plane, which hides the part still buried.
-        let mut b = Board::new(
-            a,
-            flip,
-            z.pos,
-            -(1.0 - z.rise) * a.h() * PX,
-            CHARACTER_DEPTH,
-        );
+        let mut b = Board::new(a, flip, z.pos, -(1.0 - z.rise) * a.h() * PX, ZOMBIE_DEPTH);
         if z.leader {
             b.tint = LEADER_TINT;
         }
