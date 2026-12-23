@@ -1329,6 +1329,7 @@ impl Game {
             }
         }
         let all = !members.is_empty() && members.iter().all(|m| m.ready);
+        let unseated = !net.is_host() && members.is_empty();
         let labels = [
             tr("online.leave"),
             if ready {
@@ -1339,7 +1340,7 @@ impl Game {
             tr("online.start"),
         ];
         for (i, r) in BUTTONS.iter().enumerate() {
-            if i == 2 && !net.is_host() {
+            if i == 2 && !net.is_host() || i == 1 && unseated {
                 continue;
             }
             let lit = i == 1 || (i == 2 && all);
@@ -1366,6 +1367,8 @@ impl Game {
         if self.online.message.is_empty() {
             let hint = if net.is_host() {
                 tr("online.hint_host")
+            } else if unseated {
+                tr("watch.leave_key")
             } else {
                 tr("online.hint_guest")
             };
