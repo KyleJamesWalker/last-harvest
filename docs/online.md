@@ -61,7 +61,10 @@ Every message starts with `LH`, the protocol version (`PROTOCOL`) and a kind byt
 |---|---|---|
 | `Hello` | client to every peer | game version, `game_data.pak` fingerprint, mod packs by name and fingerprint, one player card per local player (1 or 2) |
 | `Welcome` | host | the room code, this device's seats, whether a run is under way |
-| `Refuse` | host | a reason: protocol, version, pak, mods (missing, extra, different), full, running, bad hello |
+| `Refuse` | host | a reason: protocol, version, pak, mods (missing, extra, different), content, full, running, bad hello |
+| `Offer` | host | the content this client lacks: its SHA-256, its size and the host's fingerprint with it |
+| `Want` | client | the offset of the next chunk it asks for |
+| `Chunk` | host | 15 KB of the content |
 | `Roster` | host | every device, its seats and cards, its ready mark; the host first |
 | `Ready`, `Cards` | client | a ready mark; new player cards |
 | `Start` | host | seed, map, difficulty, every player by seat, the unlocked powerup pool, other options |
@@ -78,6 +81,27 @@ The flow:
 4. Players mark themselves ready. `Host::start` fails until every device is ready, then sends `Start` to every client.
 5. A client that connects during a run gets `Welcome` and `Start`, and the other clients get `Joined`: everyone spawns its players. A device that leaves or disconnects empties its seats (`Left`).
 6. `Host::close` sends `Closed`, and every client ends. A client whose transport loses the host ends too.
+
+### Content a host shares
+
+A host may play with content its guests lack: a pack laid straight over `game_data.pak`, under everyone's own mod packs. A build carries it with `LAST_HARVEST_STORE_CONTENT`, and `LAST_HARVEST_CONTENT` tries a pack in any native build ([environment variables](development.md#environment-variables)). A guest plays with it while in the room, and only then.
+
+1. `Hello` carries the fingerprint of the data with and without the content. When only the content differs, the host answers with `Offer`; any other difference is refused as before.
+2. The guest's player agrees, on a page that names the size. The client asks for chunks 16 at a time, checks the SHA-256, and says hello again with the host's fingerprint. A night under way goes on meanwhile, and the guest drops in once it has loaded.
+3. The guest lays the content in memory over its own base pack and swaps data, sprites and sounds at the same moment. Leaving the room, by any way, swaps back. The game's own set is never changed, so its fingerprint is the same as before.
+
+The host sends at most 8 MB/s over every guest together, or 512 KB/s while a night is on, to at most 8 guests at once, and no guest more than twice the content's size.
+
+Content is data only, and a guest treats it as hostile. `read_layer` (`crates/pack/src/layer.rs`) refuses a pack over 16 MB, 32 MB unpacked, 512 files, or its limits on one file, picture or sound, and any path the game doesn't read. `LAST_HARVEST_FUZZ=600 cargo test --release -p last-harvest --test damaged_content` damages a pack that many ways. The game writes none of it to disk, and a crash report made while it is in use gives only the place in the code. This keeps an unmodified game honest; a modified one could keep what it is sent.
+
+A game with content of its own neither gets nor needs another's: it joins a host with the same content, and is refused by any other. Every build can be a guest, the web build included.
+
+To try it on one machine, `last-harvest-bot` accepts what a host offers:
+
+```sh
+LAST_HARVEST_CONTENT=content.pak last-harvest-bot --host HJKMN --lan --wait 1
+last-harvest-bot --join HJKMN --relay 127.0.0.1:12525
+```
 
 Seats run from 0 to 3 over every device. A client seats one or two players for split-screen in an online game. A host that hears `Welcome` or `Roster` from another peer has picked a code already in use (`HostEvent::CodeTaken`) and should pick another.
 
@@ -157,7 +181,7 @@ A page served over https, such as the published web game, can open only `wss://`
 
 A browser against a relay on this Mac: run the relay with `LAST_HARVEST_RELAY_ALLOWED_ORIGINS=http://localhost:8095` (the default), `scripts/web-game.sh --serve`, and open `http://localhost:8095/?relay=127.0.0.1:8080&host=HJKMN`; the start overlay's click joins or hosts.
 
-The join check compares `game_data.pak` fingerprints. A release's web, desktop, handheld and Android builds load the same shared pack and agree. A dev build with the `embed` feature (`cargo run -p last-harvest`) prints the same as `target/game_data.pak` of its commit, so it plays the web build of that commit.
+The join check compares `game_data.pak` fingerprints, apart from [content the host shares](#content-a-host-shares). A release's web, desktop, handheld and Android builds load the same shared pack and agree. A dev build with the `embed` feature (`cargo run -p last-harvest`) prints the same as `target/game_data.pak` of its commit, so it plays the web build of that commit.
 
 A browser runs the game only while its tab shows: a hidden tab draws no frames, so a web host stalls the night for every client, and a hidden web client stops sending input and turns after 10 seconds. Keep the game's tab in front.
 

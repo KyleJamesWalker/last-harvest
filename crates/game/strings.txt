@@ -532,8 +532,8 @@ title.en Daily night
 title.es Noche diaria
 no_clock.en No clock to tell the day
 no_clock.es Sin reloj para saber el día
-same.en Everyone plays the same farm, waves and powerups today. You start with {0}.
-same.es Hoy todos juegan la misma granja, oleadas y mejoras. Empiezas con {0}.
+same.en Everyone with this version of the game plays the same farm, waves and powerups today. You start with {0}.
+same.es Hoy todos los que tienen esta versión del juego juegan la misma granja, oleadas y mejoras. Empiezas con {0}.
 locked.en Opens once you reach dawn on {0} nights, on any difficulty. Dawns so far: {1}.
 locked.es Se abre al llegar al alba {0} noches, en cualquier dificultad. Llevas {1}.
 best.en Your best today: {0}
@@ -574,6 +574,8 @@ licenses.en Last Harvest is built with these Rust crates, each under the license
 licenses.es Last Harvest está hecho con estos crates de Rust, cada uno bajo la licencia que figura encima. Las descargas de escritorio, RG DS y web llevan los textos completos en THIRD_PARTY_LICENSES.txt.
 
 [watch]
+content.en Made with content this copy of the game doesn't have
+content.es Hecha con contenido que esta copia del juego no tiene
 drift.en Recorded with other game data or mods: it may drift
 drift.es Grabada con otros datos o mods: puede desviarse
 watching.en WATCHING P{0}

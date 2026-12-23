@@ -17,7 +17,7 @@ pub fn info() -> Vec<(String, String)> {
     let report = last_harvest_game::data::load_report();
     let data = last_harvest_game::data::fingerprint()
         .map_or_else(|| "built-in".to_string(), |d| format!("{d:016x}"));
-    vec![
+    let mut info = vec![
         ("game".into(), crate::VERSION.into()),
         ("data".into(), data),
         (
@@ -29,7 +29,9 @@ pub fn info() -> Vec<(String, String)> {
             "device".into(),
             format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
         ),
-    ]
+    ];
+    info.extend(last_harvest_game::data::content_name().map(|c| ("content".into(), c)));
+    info
 }
 
 pub fn pack(raw: &[u8]) -> Vec<u8> {

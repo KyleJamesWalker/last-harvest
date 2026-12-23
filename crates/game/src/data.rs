@@ -111,6 +111,12 @@ pub struct Layer {
     pub base: u64,
 }
 
+/// The start of this game's own content's hash, if it has any: a replay made with it names it.
+pub fn content_name() -> Option<String> {
+    let hash = &load_report().layer.as_ref()?.hash;
+    Some(hash[..8].iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// What loaded beside the game's own data, and what couldn't, for players who can't read the log.
 #[derive(Default)]
 pub struct LoadReport {

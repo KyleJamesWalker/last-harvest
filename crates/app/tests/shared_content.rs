@@ -3,7 +3,7 @@
 mod common;
 
 use last_harvest::pak;
-use last_harvest_game::data;
+use last_harvest_game::{Save, data, powerup_id};
 use last_harvest_pack as pack;
 
 const HAT: &[u8] = b"[test_hat]\nname Test hat\nkind passive\nicon WHITE\narmor 1\n";
@@ -91,7 +91,20 @@ fn a_guest_plays_with_the_hosts_rules_and_then_its_own() {
         assert_eq!(named("test-stalk.wav"), Some(1));
         assert_eq!(named("shot.ogg"), Some(3), "the player's mod stays on top");
         assert_eq!(named("boom.ogg"), None, "the game has its own already");
+        let mut save = Save::parse("nights=2\nfound=rifle\n");
+        let hat = index("test_hat").expect("the content's powerup");
+        let found = |s: &mut Save| s.records_mut(Default::default()).unwrap().found |= 1 << hat;
+        found(&mut save);
+        let night = save.to_text();
         data::drop_shared();
+        let home = Save::parse(&night);
+        assert_ne!(home, save, "a save read again is written again");
+        assert_eq!(
+            home.to_text(),
+            night,
+            "what it found with the host stays in the save"
+        );
+        assert_eq!(index("test_hat"), None);
         assert!(data::shared_sounds().is_none());
         assert_eq!((data::fingerprint(), data::atlas().to_vec()), own);
         assert!(!data::powerups().contains("[test_hat]"));
@@ -101,6 +114,10 @@ fn a_guest_plays_with_the_hosts_rules_and_then_its_own() {
     let home = std::env::temp_dir().join(format!("lh-shared-content-guest-{}", std::process::id()));
     let written: Vec<_> = walk(&home);
     assert_eq!(written, [home.join("mods").join("t.pak")]);
+}
+
+fn index(powerup: &str) -> Option<usize> {
+    (0..64).find(|i| powerup_id(*i) == Some(powerup))
 }
 
 fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

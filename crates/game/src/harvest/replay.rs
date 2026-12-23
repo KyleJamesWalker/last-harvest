@@ -1232,6 +1232,16 @@ impl Replay {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Refuses a replay made with content this game doesn't have.
+    pub fn check_content(&self) -> Result<(), String> {
+        match self.info("content") {
+            Some(c) if crate::data::content_name().as_deref() != Some(c) => {
+                Err(tr("watch.content").into())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The checkpoints, by the tick after which each was taken.
     pub fn checks(&self) -> impl Iterator<Item = (u64, &Check)> {
         self.events.iter().filter_map(|(t, e)| match e {
@@ -1992,6 +2002,14 @@ mod tests {
             ..plan
         });
         Replay::read(&n.replay.expect("a recording")).unwrap()
+    }
+
+    #[test]
+    fn a_replay_made_with_content_this_game_lacks_is_refused() {
+        let mut r = recorded(short());
+        assert_eq!(r.check_content(), Ok(()));
+        r.info.push(("content".into(), "0123456789abcdef".into()));
+        assert!(r.check_content().is_err());
     }
 
     /// Where the night stands after each tick of a straight replay: the whole checksum and the next event.
