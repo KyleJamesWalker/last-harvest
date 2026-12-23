@@ -3317,7 +3317,11 @@ impl Harvest {
 
     /// The end screen shows the credit with its store page's key.
     pub fn credit_link(&self) -> bool {
-        self.credit_link && self.credit.is_some() && matches!(self.phase, Phase::Over { .. })
+        let shown = match self.phase {
+            Phase::Over { t, won } => won || t > TURNED,
+            _ => false,
+        };
+        shown && self.credit_link && self.credit.is_some()
     }
 
     /// How the run stands, as its record would keep it.
