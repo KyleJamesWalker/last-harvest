@@ -1327,7 +1327,8 @@ impl Editor {
                 _ => m.paint(at),
             },
             MapTool::Erase => {
-                if m.erase(at) {
+                let erased = m.erase(at);
+                if erased {
                     m.edited();
                 }
             }

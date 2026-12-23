@@ -1,4 +1,4 @@
-FROM mirror.gcr.io/library/rust:1.94-slim-bookworm AS build
+FROM mirror.gcr.io/library/rust:1.100-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # Cargo needs every workspace member's manifest; only the relay is built.
