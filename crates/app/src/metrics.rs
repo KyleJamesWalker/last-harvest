@@ -16,8 +16,8 @@
 //! | `build_pick` | as a run ends, one per powerup it ended with | `powerup`, `level`, `difficulty`, `won`, `secs` |
 //!
 //! `launches` counts this install's launches since it began sharing, and `lifetime_secs` its play since then. Play
-//! time is kept to the second on the device but always sent rounded to the nearest minute (`ROUND_SECS`), both
-//! `lifetime_secs` and an exit's `secs`, so no sent time is precise enough to tell one player from another. A phone
+//! time is kept to the second on the device but always sent rounded to the nearest minute (`ROUND_SECS`), every
+//! `lifetime_secs` and `secs`, so no sent time is precise enough to tell one player from another. A phone
 //! or page that puts the game away more than once sends one `exit` each time, the latest with the most. Both counts live
 //! only in the outbox, so they say how long one install has played without any id: turning sharing off deletes them,
 //! and they start again from zero. A browser keeps no outbox, so there they count one visit. At an exit the outbox
@@ -638,7 +638,7 @@ pub fn run_end(run: &Run) -> Event {
         vec![
             ("difficulty", Field::Text(run.difficulty.key().into())),
             ("won", number(u8::from(run.won))),
-            ("secs", number(run.secs)),
+            ("secs", rounded(run.secs.into())),
             ("kills", number(run.kills)),
             ("level", number(run.level)),
             ("dps", number(run.dps)),
@@ -659,7 +659,7 @@ pub fn build_picks(run: &Run) -> Vec<Event> {
                     ("level", number(level)),
                     ("difficulty", Field::Text(run.difficulty.key().into())),
                     ("won", number(u8::from(run.won))),
-                    ("secs", number(run.secs)),
+                    ("secs", rounded(run.secs.into())),
                 ],
             )
         })
