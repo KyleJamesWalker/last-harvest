@@ -432,6 +432,16 @@ no_answer.en No host answered in room {0}.
 no_answer.es Ningún anfitrión respondió en la sala {0}.
 reaching.en Reaching the relay...
 reaching.es Conectando con el servidor...
+offer.en This host plays with extra content. Get it ({0} MB) to join? You have it only while you're in this room, and it isn't saved on this device.
+offer.es Este anfitrión juega con contenido adicional. ¿Descargarlo ({0} MB) para unirte? Solo lo tienes mientras estás en esta sala, y no se guarda en este dispositivo.
+get.en Get it
+get.es Descargar
+hint_offer.en {A}: get it and join.   {B}: leave.
+hint_offer.es {A}: descargar y unirse.   {B}: salir.
+getting.en Getting the host's content: {0}%
+getting.es Descargando el contenido del anfitrión: {0} %
+bad_content.en The host's content didn't arrive whole, or can't load here.
+bad_content.es El contenido del anfitrión no llegó entero o no se puede cargar aquí.
 looking.en Looking for the host...
 looking.es Buscando al anfitrión...
 only_host.en Only the host starts the night.
@@ -522,8 +532,8 @@ title.en Daily night
 title.es Noche diaria
 no_clock.en No clock to tell the day
 no_clock.es Sin reloj para saber el día
-same.en Everyone plays the same farm, waves and powerups today. You start with {0}.
-same.es Hoy todos juegan la misma granja, oleadas y mejoras. Empiezas con {0}.
+same.en Everyone with this version of the game plays the same farm, waves and powerups today. You start with {0}.
+same.es Hoy todos los que tienen esta versión del juego juegan la misma granja, oleadas y mejoras. Empiezas con {0}.
 locked.en Opens once you reach dawn on {0} nights, on any difficulty. Dawns so far: {1}.
 locked.es Se abre al llegar al alba {0} noches, en cualquier dificultad. Llevas {1}.
 best.en Your best today: {0}
@@ -536,6 +546,10 @@ no_scores.en No scores yet
 no_scores.es Aún no hay puntuaciones
 offline.en No board offline
 offline.es Sin clasificación sin conexión
+modded.en With mods or your own cards on, scores aren't posted, but your best still counts here. You start with {0}.
+modded.es Con mods o cartas propias no se publican puntuaciones, pero tu mejor marca cuenta aquí. Empiezas con {0}.
+not_posted.en Not posted to the board: played with mods or your own cards
+not_posted.es No se publica en la clasificación: jugaste con mods o cartas propias
 
 [credits]
 programming.en Programming
@@ -564,6 +578,8 @@ licenses.en Last Harvest is built with these Rust crates, each under the license
 licenses.es Last Harvest está hecho con estos crates de Rust, cada uno bajo la licencia que figura encima. Las descargas de escritorio, RG DS y web llevan los textos completos en THIRD_PARTY_LICENSES.txt.
 
 [watch]
+content.en Made with content this copy of the game doesn't have
+content.es Hecha con contenido que esta copia del juego no tiene
 drift.en Recorded with other game data or mods: it may drift
 drift.es Grabada con otros datos o mods: puede desviarse
 watching.en WATCHING P{0}
@@ -1120,6 +1136,10 @@ version.en The host runs version {0}, this game {1}: update both to the same rel
 version.es El anfitrión tiene la versión {0} y este juego la {1}: actualiza ambos a la misma versión.
 pak.en The host's game data differs from this game's: both need the same release from the same place, and the same cards, maps and farms.
 pak.es Los datos del anfitrión no son los de este juego: ambos necesitan la misma versión del mismo sitio y las mismas cartas, mapas y granjas.
+content.en The host plays with extra content, which this game can't take on.
+content.es El anfitrión juega con contenido adicional que este juego no puede usar.
+host_lacks_content.en This game has extra content the host's lacks. Host from this game instead, and it shares it.
+host_lacks_content.es Este juego tiene contenido adicional que al del anfitrión le falta. Haz de anfitrión con este juego y lo compartirá.
 missing.en install or turn on {0}
 missing.es instala o activa {0}
 extra.en remove or turn off {0}

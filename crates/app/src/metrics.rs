@@ -674,6 +674,10 @@ pub fn crash_report(panic: &str, backtrace: &str) -> String {
         device(),
         launch_id()
     );
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        report = crate::user_folder::hide_player(report);
+    }
     if report.len() > CRASH_MAX {
         let mut cut = CRASH_MAX;
         while !report.is_char_boundary(cut) {
@@ -723,7 +727,7 @@ pub fn install_crash_hook(store: PathBuf) {
         std::panic::set_hook(Box::new(move |info| {
             if SHARING.load(Ordering::Relaxed) {
                 let report = crash_report(
-                    &info.to_string(),
+                    &crate::pak::guarded_words(info).unwrap_or_else(|| info.to_string()),
                     &std::backtrace::Backtrace::force_capture().to_string(),
                 );
                 stage_crash(&store, &report, crate::log::unix_now()).ok();

@@ -22,6 +22,8 @@ pub mod log;
 mod loops;
 pub mod metrics;
 pub mod online;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod output;
 pub mod pak;
 pub mod platform;
 pub mod replays;
@@ -73,6 +75,16 @@ pub fn home() -> Option<std::path::PathBuf> {
             .unwrap_or(dir)
             .to_path_buf(),
     )
+}
+
+/// The folder one player's save, replays, screenshots and unsent play stats go in: the one
+/// `user_folder::keep_player_in` named, else `home`.
+pub fn player_home() -> Option<std::path::PathBuf> {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if let Some(dir) = user_folder::player() {
+        return Some(dir);
+    }
+    home()
 }
 
 /// The release this binary was built for, or `dev` and its commit.

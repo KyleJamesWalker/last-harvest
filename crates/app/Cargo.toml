@@ -74,9 +74,15 @@ gilrs = "0.11"
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The one cpal links, to keep its messages out of the log.
+alsa = "0.11"
 evdev = "0.13"
 gilrs = { version = "0.11", optional = true }
 sdl2 = { version = "0.39", optional = true }
+
+# The handhelds are aarch64 and keep to ALSA.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 last-harvest-relay = { path = "../relay" }

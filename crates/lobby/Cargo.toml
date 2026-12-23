@@ -6,6 +6,9 @@ rust-version.workspace = true
 version.workspace = true
 publish.workspace = true
 
+[dependencies]
+sha2 = "0.11"
+
 [dev-dependencies]
 last-harvest-net = { path = "../net" }
 last-harvest-relay = { path = "../relay" }

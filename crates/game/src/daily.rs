@@ -133,6 +133,11 @@ fn kit_names(day: Day) -> Vec<String> {
     names
 }
 
+/// Whether daily runs stay off the board, as the player's own mods or files may change the night.
+pub(crate) fn off_the_board() -> bool {
+    crate::data::load_report().changed_by_player
+}
+
 impl Game {
     /// The platform's clock, in seconds from the Unix epoch; every shell sets it each frame. The day's best is kept
     /// only for its own day.
@@ -186,7 +191,8 @@ impl Game {
         self.sounds.push(Sfx::Tick(9));
     }
 
-    /// A daily run ended: keeps it if it's the best on its day, and posts it to its day's board.
+    /// A daily run ended: keeps it if it's the best on its day, and posts it to its day's board unless the player's own
+    /// mods or files may have changed the night. The data can't change during a run, so its state now is the run's.
     pub(crate) fn daily_ended(&mut self, day: u32, run: &Run) {
         let (day, score) = (Day(day), Score::of(run));
         if self
@@ -196,7 +202,9 @@ impl Game {
         {
             self.save.daily = Some((day, score));
         }
-        self.asks.push(crate::Ask::DailyScore(day, score));
+        if !off_the_board() {
+            self.asks.push(crate::Ask::DailyScore(day, score));
+        }
         self.asks.push(crate::Ask::DailyBoard(day));
     }
 
@@ -234,8 +242,10 @@ impl Game {
             Align::Center,
         );
         let open = self.daily_open();
+        let modded = off_the_board();
         let about = if open {
-            trf("daily.same", &[&kit_names(today).join(", ")])
+            let key = if modded { "daily.modded" } else { "daily.same" };
+            trf(key, &[&kit_names(today).join(", ")])
         } else {
             let (dawns, need) = self.daily_dawns();
             trf("daily.locked", &[&need, &dawns])
@@ -248,7 +258,7 @@ impl Game {
             30.0,
             SCREEN_W - 120.0,
             3,
-            WHITE,
+            if modded && open { HOT } else { WHITE },
             Align::Center,
         );
         let best = match self.daily_best() {

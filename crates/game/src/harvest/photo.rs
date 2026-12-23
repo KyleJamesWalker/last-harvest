@@ -219,6 +219,11 @@ fn push_of(v: f32) -> i8 {
 }
 
 impl Photo {
+    /// Whether the player has posed zombie `id`, so its pose shows and not what it was doing.
+    pub(super) fn has_posed(&self, id: u32) -> bool {
+        self.posed.iter().any(|(_, z)| z.id == id)
+    }
+
     fn new(heading: f32) -> Self {
         Self {
             heading,

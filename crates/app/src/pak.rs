@@ -1,7 +1,8 @@
 //! Finds `game_data.pak` and any enemy cards, hands their data to the game, and gathers the sound files.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use last_harvest_game::art;
 use last_harvest_game::data::{self, Card, Data, MapFile};
@@ -75,13 +76,12 @@ fn find() -> Option<PathBuf> {
 
 /// A fetch that failed this session isn't tried again.
 #[cfg(not(any(target_arch = "wasm32", feature = "store")))]
-static FETCH_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FETCH_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// Downloads this release's `game_data.pak` into `data/` with the system's `curl`, keeping it only when it matches
 /// the sha256 the release gives and reads. A dev build, or a run with `LAST_HARVEST_PAK` set, does not fetch one.
 #[cfg(not(any(target_arch = "wasm32", feature = "store")))]
 fn fetch_release_pack() -> Option<(Pak, PathBuf)> {
-    use std::sync::atomic::Ordering;
     if cfg!(feature = "embed")
         || std::env::var_os("LAST_HARVEST_PAK").is_some()
         || FETCH_FAILED.load(Ordering::Relaxed)
@@ -586,37 +586,250 @@ fn install_noting(
     base: Option<Pak>,
     missing_pack: Option<String>,
     more: Vec<(String, Pak)>,
-    mut problems: Vec<String>,
+    problems: Vec<String>,
     off: &[String],
 ) -> Result<Files, String> {
     let pack_version = base.as_ref().and_then(Pak::version).map(String::from);
-    let had_base = base.is_some();
-    let mut pak = base.unwrap_or_else(Pak::empty);
-    drop_refused_tables(&mut pak, &mut problems);
-    let mut found = read_mods(&mut problems);
-    found.extend(more);
-    let (mods, packs) = choose_mods(found, off, &mut problems);
-    if packs.iter().any(|p| !p.on) {
+    let content = missing_pack.is_none().then(own_content).flatten();
+    let keep = match &base {
+        Some(b) => Some(b.clone().without_sounds()),
+        None => missing_pack.is_none().then(Pak::empty),
+    };
+    let laid = lay_out(
+        base,
+        content.as_ref().map(|c| c.pak.clone()),
+        missing_pack.is_some(),
+        more.clone(),
+        off,
+        problems,
+    )?;
+    let layer = match (content, &keep) {
+        (Some(c), Some(base)) => {
+            let base = lay_out(
+                Some(base.clone()),
+                None,
+                false,
+                more.clone(),
+                off,
+                Vec::new(),
+            )?;
+            Some(data::Layer {
+                base: data::print_of(&base.data),
+                hash: hash_of(&c.bytes),
+                bytes: c.bytes.into(),
+            })
+        }
+        _ => None,
+    };
+    if laid.packs.iter().any(|p| !p.on) {
         log!(
             "mods off: {:?}",
-            packs
+            laid.packs
                 .iter()
                 .filter(|p| !p.on)
                 .map(|p| &p.file)
                 .collect::<Vec<_>>()
         );
     }
-    let mod_names: Vec<String> = mods.iter().map(|(n, _)| n.clone()).collect();
+    let mods: Vec<String> = laid.mods.iter().map(|(n, _)| n.clone()).collect();
+    if !mods.is_empty() {
+        log!("mods: {mods:?}");
+    }
+    let cards = laid.card_names();
+    let mut problems = laid.problems;
+    let left_out = data::install(laid.data)?;
+    if !cards.is_empty() {
+        log!("cards: {cards:?}");
+    }
+    let loaded = cards
+        .iter()
+        .filter(|c| {
+            !left_out.iter().any(|l| {
+                l.strip_prefix(c.as_str())
+                    .is_some_and(|r| r.starts_with(": "))
+            })
+        })
+        .count();
+    problems.extend(left_out);
+    for problem in &problems {
+        log!("left out: {problem}");
+    }
+    if let Some(base) = keep.filter(|_| layer.is_none()) {
+        SOURCE
+            .set(Source {
+                base,
+                more,
+                off: off.to_vec(),
+            })
+            .ok();
+        data::set_taker(share);
+    }
+    data::report(data::LoadReport {
+        cards: loaded,
+        mods,
+        problems,
+        version: crate::VERSION.into(),
+        pack_version,
+        missing_pack,
+        mod_packs: laid.mods,
+        packs: laid.packs,
+        layer,
+        changed_by_player: laid.changed,
+    });
+    log!("audio: {} sound files", laid.sounds.len());
+    Ok(laid.sounds)
+}
+
+/// What the game's own data was laid from, kept so a host's content can go under the player's mods in it.
+struct Source {
+    base: Pak,
+    more: Vec<(String, Pak)>,
+    off: Vec<String>,
+}
+
+static SOURCE: OnceLock<Source> = OnceLock::new();
+
+const _: () = assert!(pack::LAYER_MAX == data::CONTENT_MAX as usize);
+
+/// Content laid between the base pack and the mods, which a host shares with its guests.
+struct Content {
+    pak: Pak,
+    bytes: Vec<u8>,
+}
+
+/// The content this build carries, or the pack `LAST_HARVEST_CONTENT` names; one a guest would refuse is left out.
+fn own_content() -> Option<Content> {
+    #[cfg(store_content)]
+    let built_in = std::env::var_os("LAST_HARVEST_PAK")
+        .is_none()
+        .then(|| include_bytes!(env!("LAST_HARVEST_BUNDLED_CONTENT")).to_vec());
+    #[cfg(not(store_content))]
+    let built_in = None;
+    let named = || {
+        let path = std::env::var_os("LAST_HARVEST_CONTENT")?;
+        std::fs::read(path)
+            .inspect_err(|e| log!("data: LAST_HARVEST_CONTENT: {e}"))
+            .ok()
+    };
+    let bytes = built_in.or_else(named)?;
+    match pack::read_layer(&bytes) {
+        Ok(pak) => Some(Content { pak, bytes }),
+        Err(e) => {
+            log!("data: content left out: {e}");
+            None
+        }
+    }
+}
+
+pub fn hash_of(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).into()
+}
+
+/// Reading a host's content, whose words a panic's message may hold.
+static READING: AtomicBool = AtomicBool::new(false);
+
+/// What to report of a panic with a host's content about: only where it was, as its message may quote the content.
+pub fn guarded_words(info: &std::panic::PanicHookInfo<'_>) -> Option<String> {
+    if !READING.load(Ordering::Relaxed) && !data::is_shared() {
+        return None;
+    }
+    let at = info.location().map(|l| l.to_string()).unwrap_or_default();
+    Some(format!("panicked at {at} with a host's content in use"))
+}
+
+/// Plays with the content a host shared, laid under this player's own mods, until `data::drop_shared`. `print` is what
+/// the host's rules come to with it. Nothing in it is logged, and an error names nothing in it.
+pub fn share(bytes: &[u8], print: u64) -> Result<(), &'static str> {
+    READING.store(true, Ordering::Relaxed);
+    let shared = std::panic::catch_unwind(|| lay_shared(bytes, Some(print)));
+    READING.store(false, Ordering::Relaxed);
+    shared.unwrap_or_else(|_| {
+        data::drop_shared();
+        Err("its data won't read")
+    })
+}
+
+/// `share` with whatever rules the content makes, and any panic let through, for a test of damaged content.
+#[doc(hidden)]
+pub fn share_any(bytes: &[u8]) -> Result<(), &'static str> {
+    lay_shared(bytes, None)
+}
+
+fn lay_shared(bytes: &[u8], print: Option<u64>) -> Result<(), &'static str> {
+    let source = SOURCE.get().ok_or("this game can't take shared content")?;
+    let laid = lay_out(
+        Some(source.base.clone()),
+        Some(pack::read_layer(bytes)?),
+        false,
+        source.more.clone(),
+        &source.off,
+        Vec::new(),
+    )
+    .map_err(|_| "its tables won't read")?;
+    if print.is_some_and(|p| p != data::print_of(&laid.data)) {
+        return Err("it doesn't make the host's rules");
+    }
+    let mut sounds = laid.sounds;
+    sounds.retain(|(_, bytes)| !bytes.is_empty());
+    data::share(laid.data, sounds).map_err(|_| "its data won't read")?;
+    Ok(())
+}
+
+/// Packs and loose files laid over each other, ready to install.
+struct Laid {
+    data: Data,
+    sounds: Files,
+    /// Each mod pack laid, with its fingerprint, and every one found, on or off.
+    mods: Vec<(String, u64)>,
+    packs: Vec<data::FoundPack>,
+    /// The mods or loose files may change what a night plays.
+    changed: bool,
+    problems: Vec<String>,
+}
+
+impl Laid {
+    fn card_names(&self) -> Vec<String> {
+        self.data
+            .cards
+            .iter()
+            .chain(&self.data.players)
+            .map(|c| c.name.clone())
+            .collect()
+    }
+}
+
+/// Lays `content` over `base`, then the mods and the loose files.
+fn lay_out(
+    base: Option<Pak>,
+    content: Option<Pak>,
+    blank_atlas: bool,
+    more: Vec<(String, Pak)>,
+    off: &[String],
+    mut problems: Vec<String>,
+) -> Result<Laid, String> {
+    let had_base = base.is_some();
+    let mut pak = base.unwrap_or_else(Pak::empty);
+    drop_refused_tables(&mut pak, &mut problems);
+    if let Some(content) = content {
+        pak.overlay(content)?;
+        if let Some((_, e)) = pak.table_problems().into_iter().next() {
+            return Err(e);
+        }
+    }
+    let mut found = read_mods(&mut problems);
+    found.extend(more);
+    let (mods, packs) = choose_mods(found, off, &mut problems);
+    let named = ["LAST_HARVEST_PAK", "LAST_HARVEST_CONTENT"];
+    let mut changed = mods.iter().any(|(_, m)| m.changes_play())
+        || [&TRIED, &TRIED_EFFECTS]
+            .iter()
+            .any(|t| t.lock().is_ok_and(|t| t.is_some()))
+        || (cfg!(feature = "store") && named.iter().any(|v| std::env::var_os(v).is_some()));
     let mod_packs: Vec<(String, u64)> = mods
         .iter()
         .map(|(n, p)| (n.clone(), fingerprint(p)))
         .collect();
-    if !mods.is_empty() {
-        log!(
-            "mods: {:?}",
-            mods.iter().map(|(n, _)| n).collect::<Vec<_>>()
-        );
-    }
     let mut built_in_cards = pak.names(pack::ENEMY_CARDS);
     for (name, m) in mods {
         let brought = m.names(pack::ENEMY_CARDS);
@@ -698,7 +911,7 @@ fn install_noting(
         .filter_map(|s| s.map_err(|e| problems.push(e)).ok())
         .collect();
     let mut data = Data {
-        atlas: pak.take(pack::ATLAS),
+        atlas: pak.take(pack::ATLAS).map(Into::into),
         font: pak.take(pack::FONT),
         powerups,
         enemies,
@@ -716,25 +929,30 @@ fn install_noting(
         maps,
         sprites,
     };
-    if missing_pack.is_some() && data.atlas.is_none() {
-        data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize]);
+    if blank_atlas && data.atlas.is_none() {
+        data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize].into());
     }
     if let Some(dir) = props_folder() {
-        data.props.extend(read_props(
+        let own_props = read_props(
             samples::read_files(&dir, &[pack::prop::EXTENSION]),
             &mut problems,
-        ));
+        );
+        changed |= !own_props.is_empty();
+        data.props.extend(own_props);
     }
     keep_last_of_each_name(&mut data.props);
     if let Some(dir) = maps_folder() {
-        data.maps.extend(read_maps(
+        let own_maps = read_maps(
             samples::read_files(&dir, &[last_harvest_game::MAP_EXTENSION]),
             &mut problems,
-        ));
+        );
+        changed |= !own_maps.is_empty();
+        data.maps.extend(own_maps);
     }
     if let Some(dir) = farms_folder() {
         // A loose farm stands in for a pack's of the same id.
         for f in read_farms(samples::read_files(&dir, &[".txt"]), &mut problems) {
+            changed = true;
             data.farms.retain(|p| p.id != f.id);
             data.farms.push(f);
         }
@@ -746,53 +964,23 @@ fn install_noting(
             &mut problems,
             &mut own,
         );
+        changed |= !added.is_empty();
         data.built_in_cards
             .retain(|c| !added.iter().any(|a| a.name == *c));
         data.cards.extend(added);
     }
     if let Some(dir) = players_folder() {
-        data.players.extend(read_cards(
+        let own_players = read_cards(
             player,
             samples::read_files(&dir, &[player.extension()]),
             &mut problems,
             &mut Vec::new(),
-        ));
+        );
+        changed |= !own_players.is_empty();
+        data.players.extend(own_players);
     }
     keep_last_of_each_name(&mut data.cards);
     keep_last_of_each_name(&mut data.players);
-    let cards: Vec<String> = data
-        .cards
-        .iter()
-        .chain(&data.players)
-        .map(|c| c.name.clone())
-        .collect();
-    let left_out = data::install(data)?;
-    if !cards.is_empty() {
-        log!("cards: {cards:?}");
-    }
-    let loaded = cards
-        .iter()
-        .filter(|c| {
-            !left_out.iter().any(|l| {
-                l.strip_prefix(c.as_str())
-                    .is_some_and(|r| r.starts_with(": "))
-            })
-        })
-        .count();
-    problems.extend(left_out);
-    for problem in &problems {
-        log!("left out: {problem}");
-    }
-    data::report(data::LoadReport {
-        cards: loaded,
-        mods: mod_names,
-        problems,
-        version: crate::VERSION.into(),
-        pack_version,
-        missing_pack,
-        mod_packs,
-        packs,
-    });
     let mut sounds = pak.take_dir(pack::SOUNDS);
     let forced = std::env::var_os("LAST_HARVEST_SOUNDS").is_some();
     if (forced || !had_base)
@@ -806,9 +994,14 @@ fn install_noting(
             overlay_sounds(folder, sounds)
         };
     }
-    let sounds = with_own_sounds(sounds, own);
-    log!("audio: {} sound files", sounds.len());
-    Ok(sounds)
+    Ok(Laid {
+        data,
+        sounds: with_own_sounds(sounds, own),
+        mods: mod_packs,
+        packs,
+        changed,
+        problems,
+    })
 }
 
 /// A pack's files by name and bytes, in name order, as one fingerprint.

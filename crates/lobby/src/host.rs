@@ -1,9 +1,10 @@
 //! The host's side: it seats clients, keeps the roster, starts the run and closes the room.
 
 use crate::codec::{DecodeError, Message, decode, encode};
+use crate::content::Sender;
 use crate::{
-    Hello, Identity, MAX_LOCAL_PLAYERS, MAX_SEATS, Member, PROTOCOL, PeerKey, Player, Refusal,
-    RoomCode, Seat, Settings, Start,
+    Hello, Identity, Layer, MAX_LOCAL_PLAYERS, MAX_SEATS, Member, Offer, PROTOCOL, PeerKey, Player,
+    Refusal, RoomCode, Seat, Settings, Start,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub struct HostConfig {
     pub seats: u8,
     /// Seat players who join a run in progress.
     pub drop_in: bool,
+    /// The content the host plays with, for clients that lack only that.
+    pub layer: Option<Layer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +70,7 @@ pub struct Host {
     members: Vec<Member>,
     phase: Phase,
     outgoing: Vec<(PeerKey, Vec<u8>)>,
+    sender: Sender,
 }
 
 impl Host {
@@ -97,6 +101,7 @@ impl Host {
             members: vec![host],
             phase: Phase::Lobby,
             outgoing: Vec::new(),
+            sender: Sender::default(),
         }
     }
 
@@ -175,12 +180,35 @@ impl Host {
     pub fn close(&mut self) {
         if self.phase != Phase::Closed {
             self.broadcast(&Message::Closed, None);
+            for peer in self.sender.peers().collect::<Vec<_>>() {
+                self.send(peer, &Message::Closed);
+            }
+            self.sender = Sender::default();
             self.phase = Phase::Closed;
         }
     }
 
+    /// Sends clients the content they asked for, at a pace that leaves room for a night in progress.
+    pub fn tick(&mut self, dt: f32) {
+        let Some(layer) = self.config.layer.clone() else {
+            return;
+        };
+        let running = matches!(self.phase, Phase::Running(_));
+        for (peer, offset, len) in self.sender.due(dt, running, layer.bytes.len()) {
+            let at = offset as usize;
+            let bytes = layer.bytes[at..at + len].to_vec();
+            self.send(peer, &Message::Chunk { offset, bytes });
+        }
+    }
+
+    /// Clients still fetching the content.
+    pub fn fetching(&self) -> usize {
+        self.sender.peers().count()
+    }
+
     /// The transport lost `peer`.
     pub fn disconnected(&mut self, peer: PeerKey) -> Vec<HostEvent> {
+        self.sender.remove(peer);
         self.remove(peer)
     }
 
@@ -214,8 +242,21 @@ impl Host {
             Message::Cards(cards) if self.phase == Phase::Lobby => {
                 self.update(peer, |m| set_cards(m, &cards))
             }
-            Message::Leave => self.remove(peer),
-            Message::Welcome { .. } | Message::Roster(_) | Message::Start(_) | Message::Closed => {
+            Message::Leave => {
+                self.sender.remove(peer);
+                self.remove(peer)
+            }
+            Message::Want(offset) => {
+                if let Some(layer) = &self.config.layer {
+                    self.sender.want(peer, offset, layer.bytes.len());
+                }
+                Vec::new()
+            }
+            Message::Welcome { .. }
+            | Message::Offer(_)
+            | Message::Roster(_)
+            | Message::Start(_)
+            | Message::Closed => {
                 vec![HostEvent::CodeTaken { peer }]
             }
             _ => Vec::new(),
@@ -228,8 +269,13 @@ impl Host {
 
     fn hello(&mut self, peer: PeerKey, hello: Hello) -> Vec<HostEvent> {
         if let Some(refusal) = self.check(&hello) {
+            self.sender.remove(peer);
             return self.refuse(peer, refusal);
         }
+        if hello.identity.pak != self.config.identity.pak {
+            return self.offer(peer, hello.cards.len());
+        }
+        self.sender.remove(peer);
         let taken: Vec<u8> = self
             .members
             .iter()
@@ -277,6 +323,24 @@ impl Host {
         vec![HostEvent::Joined { peer, seats }]
     }
 
+    fn offer(&mut self, peer: PeerKey, asked: usize) -> Vec<HostEvent> {
+        let Some(layer) = &self.config.layer else {
+            return self.refuse(peer, Refusal::Pak);
+        };
+        let offer = Offer {
+            hash: layer.hash,
+            size: layer.bytes.len() as u32,
+            pak: self.config.identity.pak,
+        };
+        if !self.sender.add(peer, layer.bytes.len()) {
+            let asked = asked as u8;
+            return self.refuse(peer, Refusal::Full { free: 0, asked });
+        }
+        self.send(peer, &Message::Offer(offer));
+        Vec::new()
+    }
+
+    /// Why `hello` can't join, leaving only a client that needs the content and can have it.
     fn check(&self, hello: &Hello) -> Option<Refusal> {
         let (host, yours) = (&self.config.identity, &hello.identity);
         if hello.cards.is_empty() || hello.cards.len() > MAX_LOCAL_PLAYERS {
@@ -320,7 +384,15 @@ impl Host {
             });
         }
         if host.pak != yours.pak {
-            return Some(Refusal::Pak);
+            if host.base != yours.base {
+                return Some(Refusal::Pak);
+            }
+            if host.pak == host.base {
+                return Some(Refusal::HostLacksContent);
+            }
+            if !hello.content {
+                return Some(Refusal::Content);
+            }
         }
         if matches!(self.phase, Phase::Running(_)) && !self.config.drop_in {
             return Some(Refusal::Running);

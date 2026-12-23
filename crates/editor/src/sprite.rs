@@ -216,8 +216,8 @@ pub const DETAIL_FILE: &str = "detail.txt";
 pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
 
-/// A card lists as six sprites, like the game's own zombies: `CARD_<ID>_FRONT` and so on for an enemy card, or
-/// `PLAYER_CARD_<ID>_FRONT` for a player card, each a row of the card's sheet.
+/// An enemy card lists as nine sprites and a player card as the first six: `CARD_<ID>_FRONT` and so on, or
+/// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
 pub const CARD_PREFIX: &str = "CARD_";
 pub const PLAYER_CARD_PREFIX: &str = "PLAYER_CARD_";
 pub const PLAYER_SECTION: &str = "Player cards";
@@ -233,9 +233,12 @@ pub fn redetailed_worn(worn: &[Worn], from: u8, to: u8) -> Vec<Worn> {
         .collect()
 }
 
-pub const CARD_PARTS: [&str; 6] = ["FRONT", "SIDE", "BACK", "FLASH", "HURT", "DEAD"];
+pub const CARD_PARTS: [&str; 9] = [
+    "FRONT", "SIDE", "BACK", "FLASH", "HURT", "DEAD", "ATKFRONT", "ATKSIDE", "ATKBACK",
+];
+/// The first attack row, and how many rows a card without attacks has.
+pub const CARD_ATTACK: usize = 6;
 pub const CARD_PART_FRAMES: usize = 3;
-pub const CARD_FRAMES: usize = CARD_PARTS.len() * CARD_PART_FRAMES;
 pub const CARD_SECTION: &str = "Enemy cards";
 /// The biggest frame a card can have, as the game reads cards.
 pub const CARD_MAX_FRAME: usize = 64;
@@ -253,11 +256,19 @@ fn split_kind(name: &str) -> Option<(CardKind, &str)> {
     rest(CardKind::Player).or_else(|| rest(CardKind::Enemy))
 }
 
+/// The parts a card of `kind` has: a player bites nobody, so has no attack.
+pub fn card_parts(kind: CardKind) -> &'static [&'static str] {
+    match kind {
+        CardKind::Enemy => &CARD_PARTS,
+        CardKind::Player => &CARD_PARTS[..CARD_ATTACK],
+    }
+}
+
 /// The card a sprite name is a part of and the part's row, such as `ghoul` and 1 for `CARD_GHOUL_SIDE`.
 pub fn card_part(name: &str) -> Option<(String, usize)> {
-    let (_, rest) = split_kind(name)?;
+    let (kind, rest) = split_kind(name)?;
     let (id, part) = rest.rsplit_once('_')?;
-    let row = CARD_PARTS.iter().position(|p| *p == part)?;
+    let row = card_parts(kind).iter().position(|p| *p == part)?;
     (!id.is_empty()).then(|| (id.to_ascii_lowercase(), row))
 }
 
@@ -281,13 +292,16 @@ pub fn card_wanted(name: &str) -> Option<(CardKind, String)> {
 }
 
 /// The part names an enemy card id lists under, when the id is one a sprite name can carry.
-pub fn card_names(id: &str) -> Option<[String; 6]> {
+pub fn card_names(id: &str) -> Option<Vec<String>> {
     card_names_of(CardKind::Enemy, id)
 }
 
 /// The part names a card of `kind` lists under, when the id is one a sprite name can carry.
-pub fn card_names_of(kind: CardKind, id: &str) -> Option<[String; 6]> {
-    let names = CARD_PARTS.map(|p| format!("{}{}_{p}", prefix(kind), id.to_ascii_uppercase()));
+pub fn card_names_of(kind: CardKind, id: &str) -> Option<Vec<String>> {
+    let names: Vec<String> = card_parts(kind)
+        .iter()
+        .map(|p| format!("{}{}_{p}", prefix(kind), id.to_ascii_uppercase()))
+        .collect();
     (!id.is_empty()
         && id
             .bytes()
@@ -342,6 +356,8 @@ pub fn card_frame_name(row: usize, i: usize) -> String {
     let facing = ["Facing front", "Facing side", "Facing back"];
     if row < 3 {
         format!("Walking, step {}", i + 1)
+    } else if row >= CARD_ATTACK {
+        format!("Attacking, frame {}", i + 1)
     } else {
         facing.get(i).unwrap_or(&"").to_string()
     }

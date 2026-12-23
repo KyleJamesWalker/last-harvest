@@ -41,13 +41,17 @@ pub(crate) struct Saved {
 
 impl Saved {
     pub fn new(name: String, raw: Vec<u8>) -> Self {
-        let line = Replay::read(&raw).map(|r| describe(&r, &name));
+        let line = Replay::read(&raw).and_then(|r| {
+            r.check_content()?;
+            Ok(describe(&r, &name))
+        });
         Self { name, raw, line }
     }
 
     /// The replay, ready to watch, and a word on anything that may keep it from playing exactly here.
     pub fn open(&self) -> Result<(Replay, Option<String>), String> {
         let r = Replay::read(&self.raw)?;
+        r.check_content()?;
         let here = crate::data::fingerprint()
             .map_or_else(|| "built-in".to_string(), |d| format!("{d:016x}"));
         let warn = r
@@ -62,7 +66,8 @@ impl Saved {
 fn describe(r: &Replay, name: &str) -> String {
     let s = &r.setup;
     let secs = r.ticks / 60;
-    let map = crate::data::maps()
+    let maps = crate::data::maps();
+    let map = maps
         .iter()
         .find(|m| m.id == s.map)
         .map_or(tr("setup.random_farm"), |m| m.name.as_str());

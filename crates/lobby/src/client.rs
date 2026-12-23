@@ -2,7 +2,8 @@
 //! any other peer counts after that.
 
 use crate::codec::{DecodeError, Message, decode, encode};
-use crate::{Hello, Member, PROTOCOL, PeerKey, Refusal, Start};
+use crate::content::{CONTENT_MAX, Fetch, Offer};
+use crate::{Hello, Identity, Member, PROTOCOL, PeerKey, Refusal, Start};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EndReason {
@@ -12,11 +13,17 @@ pub enum EndReason {
     HostLost,
     /// This client left.
     Left,
+    /// The host's content didn't come as offered, or wouldn't load.
+    BadContent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClientState {
     Joining,
+    /// The host has content this game lacks: `accept` it or `leave`.
+    Offered,
+    /// The content is on its way, or in and being loaded until `loaded`.
+    Loading,
     Lobby,
     Running,
     Refused(Refusal),
@@ -29,6 +36,12 @@ pub enum ClientEvent {
         seats: Vec<u8>,
     },
     Refused(Refusal),
+    Offered(Offer),
+    /// All of the host's content, as offered: load it, then call `loaded` or `not_loaded`.
+    Content {
+        bytes: Vec<u8>,
+        pak: u64,
+    },
     /// The lobby list or its ready marks changed.
     Roster,
     /// The run starts, or this client joined one in progress.
@@ -51,6 +64,7 @@ pub struct Client {
     roster: Vec<Member>,
     start: Option<Start>,
     greeted: Vec<PeerKey>,
+    fetch: Option<Fetch>,
     outgoing: Vec<(PeerKey, Vec<u8>)>,
 }
 
@@ -64,6 +78,7 @@ impl Client {
             roster: Vec::new(),
             start: None,
             greeted: Vec::new(),
+            fetch: None,
             outgoing: Vec::new(),
         }
     }
@@ -113,6 +128,61 @@ impl Client {
         Vec::new()
     }
 
+    /// The content the host offered, and how many bytes of it are in.
+    pub fn content(&self) -> Option<(&Offer, u32)> {
+        self.fetch.as_ref().map(|f| (&f.offer, f.got()))
+    }
+
+    /// Fetches the content the host offered.
+    pub fn accept(&mut self) {
+        if self.state == ClientState::Offered {
+            self.state = ClientState::Loading;
+            self.ask();
+        }
+    }
+
+    fn ask(&mut self) {
+        let wants = self.fetch.as_mut().map(Fetch::wants).unwrap_or_default();
+        for offset in wants {
+            self.send_host(&Message::Want(offset));
+        }
+    }
+
+    /// The content is loaded, and this game is now `identity`: says hello again.
+    pub fn loaded(&mut self, identity: Identity) {
+        if self.state == ClientState::Loading {
+            self.state = ClientState::Joining;
+            self.hello.identity = identity;
+            self.send_host(&Message::Hello(self.hello.clone()));
+        }
+    }
+
+    pub fn not_loaded(&mut self) -> Vec<ClientEvent> {
+        if self.state != ClientState::Loading {
+            return Vec::new();
+        }
+        self.send_host(&Message::Leave);
+        self.end(EndReason::BadContent)
+    }
+
+    fn chunk(&mut self, offset: u32, bytes: &[u8]) -> Vec<ClientEvent> {
+        let Some(fetch) = &mut self.fetch else {
+            return Vec::new();
+        };
+        if !fetch.take(offset, bytes) {
+            return self.not_loaded();
+        }
+        if !fetch.is_whole() {
+            self.ask();
+            return Vec::new();
+        }
+        let pak = fetch.offer.pak;
+        match fetch.finish() {
+            Some(bytes) => vec![ClientEvent::Content { bytes, pak }],
+            None => self.not_loaded(),
+        }
+    }
+
     pub fn set_ready(&mut self, ready: bool) {
         if self.state == ClientState::Lobby {
             self.send_host(&Message::Ready(ready));
@@ -158,6 +228,17 @@ impl Client {
                 }
                 vec![ClientEvent::Welcomed { seats }]
             }
+            (ClientState::Joining, Message::Offer(offer)) => {
+                self.host = Some(peer);
+                if self.fetch.is_some() || offer.size == 0 || offer.size > CONTENT_MAX {
+                    self.send_host(&Message::Leave);
+                    return self.end(EndReason::BadContent);
+                }
+                self.fetch = Some(Fetch::new(offer.clone()));
+                self.state = ClientState::Offered;
+                vec![ClientEvent::Offered(offer)]
+            }
+            (ClientState::Loading, Message::Chunk { offset, bytes }) => self.chunk(offset, &bytes),
             (ClientState::Joining, Message::Refuse(reason)) => {
                 self.state = ClientState::Refused(reason.clone());
                 vec![ClientEvent::Refused(reason)]
@@ -192,9 +273,13 @@ impl Client {
                 }
                 vec![ClientEvent::Left { peer, seats }]
             }
-            (ClientState::Lobby | ClientState::Running, Message::Closed) => {
-                self.end(EndReason::HostLeft)
-            }
+            (
+                ClientState::Offered
+                | ClientState::Loading
+                | ClientState::Lobby
+                | ClientState::Running,
+                Message::Closed,
+            ) => self.end(EndReason::HostLeft),
             _ => Vec::new(),
         }
     }
@@ -203,11 +288,16 @@ impl Client {
         self.host.is_some()
             && matches!(
                 self.state,
-                ClientState::Joining | ClientState::Lobby | ClientState::Running
+                ClientState::Joining
+                    | ClientState::Offered
+                    | ClientState::Loading
+                    | ClientState::Lobby
+                    | ClientState::Running
             )
     }
 
     fn end(&mut self, reason: EndReason) -> Vec<ClientEvent> {
+        self.fetch = None;
         self.state = ClientState::Ended(reason.clone());
         vec![ClientEvent::Ended(reason)]
     }
@@ -230,9 +320,11 @@ mod tests {
             identity: Identity {
                 game_version: "v1".into(),
                 pak: 1,
+                base: 1,
                 mods: vec![],
             },
             cards: vec![String::new()],
+            content: false,
         };
         let mut c = Client::new(hello);
         c.connected(1);

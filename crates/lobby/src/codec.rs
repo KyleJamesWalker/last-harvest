@@ -1,7 +1,9 @@
 //! The wire form: `LH`, the protocol version, a kind byte, then the fields. Integers are little-endian; strings and
 //! lists have a u16 length. A refusal starts with its text in every version, so any client can show it.
 
-use crate::{Hello, Identity, Member, ModPack, PROTOCOL, PeerKey, Player, Refusal, Seat, Start};
+use crate::{
+    Hello, Identity, Member, ModPack, Offer, PROTOCOL, PeerKey, Player, Refusal, Seat, Start,
+};
 
 const MAGIC: [u8; 2] = *b"LH";
 /// The longest string or list a message may carry.
@@ -11,12 +13,15 @@ const HELLO: u8 = 1;
 const READY: u8 = 2;
 const CARDS: u8 = 3;
 const LEAVE: u8 = 4;
+const WANT: u8 = 5;
 const WELCOME: u8 = 20;
 const ROSTER: u8 = 21;
 const START: u8 = 22;
 const JOINED: u8 = 23;
 const LEFT: u8 = 24;
 const CLOSED: u8 = 25;
+const OFFER: u8 = 26;
+const CHUNK: u8 = 27;
 /// Never renumbered: every version reads a refusal.
 const REFUSE: u8 = 255;
 
@@ -28,6 +33,8 @@ pub enum Message {
     /// New player cards, one per local player.
     Cards(Vec<String>),
     Leave,
+    /// The chunk of the host's content at this offset.
+    Want(u32),
     /// Host to client: seated, with these seats; `running` when a run is under way and a `Start` follows.
     Welcome {
         room: String,
@@ -46,6 +53,12 @@ pub enum Message {
     },
     /// The host closed the room.
     Closed,
+    /// This game would match but for the host's content, which it can have.
+    Offer(Offer),
+    Chunk {
+        offset: u32,
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,11 +88,13 @@ pub fn encode(message: &Message) -> Vec<u8> {
             w.u8(HELLO);
             w.str(&hello.identity.game_version);
             w.u64(hello.identity.pak);
+            w.u64(hello.identity.base);
             w.list(&hello.identity.mods, |w, m| {
                 w.str(&m.name);
                 w.u64(m.fingerprint);
             });
             w.list(&hello.cards, |w, c| w.str(c));
+            w.u8(hello.content as u8);
         }
         Message::Ready(ready) => {
             w.u8(READY);
@@ -90,6 +105,10 @@ pub fn encode(message: &Message) -> Vec<u8> {
             w.list(cards, |w, c| w.str(c));
         }
         Message::Leave => w.u8(LEAVE),
+        Message::Want(offset) => {
+            w.u8(WANT);
+            w.u32(*offset);
+        }
         Message::Welcome {
             room,
             seats,
@@ -135,6 +154,17 @@ pub fn encode(message: &Message) -> Vec<u8> {
             w.list(seats, |w, s| w.u8(*s));
         }
         Message::Closed => w.u8(CLOSED),
+        Message::Offer(offer) => {
+            w.u8(OFFER);
+            w.0.extend_from_slice(&offer.hash);
+            w.u32(offer.size);
+            w.u64(offer.pak);
+        }
+        Message::Chunk { offset, bytes } => {
+            w.u8(CHUNK);
+            w.u32(*offset);
+            w.0.extend_from_slice(bytes);
+        }
     }
     w.0
 }
@@ -181,6 +211,8 @@ fn refusal_fields(w: &mut Writer, refusal: &Refusal) {
             w.u8(7);
             w.str(why);
         }
+        Refusal::Content => w.u8(8),
+        Refusal::HostLacksContent => w.u8(9),
         Refusal::Other(_) => w.u8(0),
     }
 }
@@ -207,6 +239,7 @@ pub fn decode(bytes: &[u8]) -> Result<Message, DecodeError> {
         HELLO => {
             let game_version = r.str()?;
             let pak = r.u64()?;
+            let base = r.u64()?;
             let mods = r.list(|r| {
                 Ok(ModPack {
                     name: r.str()?,
@@ -218,14 +251,17 @@ pub fn decode(bytes: &[u8]) -> Result<Message, DecodeError> {
                 identity: Identity {
                     game_version,
                     pak,
+                    base,
                     mods,
                 },
                 cards,
+                content: r.u8()? != 0,
             })
         }
         READY => Message::Ready(r.u8()? != 0),
         CARDS => Message::Cards(r.list(Reader::str)?),
         LEAVE => Message::Leave,
+        WANT => Message::Want(r.u32()?),
         WELCOME => Message::Welcome {
             room: r.str()?,
             seats: r.list(Reader::u8)?,
@@ -252,6 +288,16 @@ pub fn decode(bytes: &[u8]) -> Result<Message, DecodeError> {
             seats: r.list(Reader::u8)?,
         },
         CLOSED => Message::Closed,
+        OFFER => Message::Offer(Offer {
+            hash: r.take(32)?.try_into().unwrap(),
+            size: r.u32()?,
+            pak: r.u64()?,
+        }),
+        CHUNK => {
+            let offset = r.u32()?;
+            let bytes = r.take(r.0.len())?.to_vec();
+            Message::Chunk { offset, bytes }
+        }
         other => return Err(DecodeError::Kind(other)),
     };
     r.end()?;
@@ -297,6 +343,8 @@ fn read_refusal(r: &mut Reader, text: String) -> Result<Refusal, DecodeError> {
         },
         6 => Refusal::Running,
         7 => Refusal::BadHello(r.str()?),
+        8 => Refusal::Content,
+        9 => Refusal::HostLacksContent,
         _ => Refusal::Other(text),
     })
 }
@@ -308,6 +356,9 @@ impl Writer {
         self.0.push(v);
     }
     fn u16(&mut self, v: u16) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn u32(&mut self, v: u32) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn u64(&mut self, v: u64) {
@@ -349,6 +400,9 @@ impl Reader<'_> {
     }
     fn u16(&mut self) -> Result<u16, DecodeError> {
         Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
+    fn u32(&mut self) -> Result<u32, DecodeError> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
     fn u64(&mut self) -> Result<u64, DecodeError> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
@@ -392,12 +446,14 @@ mod tests {
             identity: Identity {
                 game_version: "v0.2.0".into(),
                 pak: 0xfeed,
+                base: 0xbeef,
                 mods: vec![ModPack {
                     name: "night-owls".into(),
                     fingerprint: 7,
                 }],
             },
             cards: vec!["farmer".into(), "witch".into()],
+            content: true,
         }
     }
 
@@ -417,6 +473,12 @@ mod tests {
             Message::Ready(false),
             Message::Cards(vec!["farmer".into()]),
             Message::Leave,
+            Message::Want(0x0102_0304),
+            Message::Offer(Offer {
+                hash: [7; 32],
+                size: 99,
+                pak: 5,
+            }),
             Message::Welcome {
                 room: "AC3JK".into(),
                 seats: vec![1, 2],
@@ -460,6 +522,8 @@ mod tests {
                 yours: "v2".into(),
             }),
             Message::Refuse(Refusal::Pak),
+            Message::Refuse(Refusal::Content),
+            Message::Refuse(Refusal::HostLacksContent),
             Message::Refuse(Refusal::Mods {
                 missing: vec!["a".into()],
                 extra: vec![],
@@ -478,6 +542,17 @@ mod tests {
             assert!(is_lobby_message(&bytes));
             assert_eq!(bytes[2], PROTOCOL, "{message:?}");
             assert_eq!(decode(&bytes), Ok(message));
+        }
+    }
+
+    #[test]
+    fn a_chunk_reads_back_whatever_its_length() {
+        for n in [0, 1, 15 << 10] {
+            let chunk = Message::Chunk {
+                offset: 9,
+                bytes: vec![3; n],
+            };
+            assert_eq!(decode(&encode(&chunk)), Ok(chunk));
         }
     }
 

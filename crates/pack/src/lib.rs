@@ -4,9 +4,13 @@
 pub mod browser;
 pub mod card;
 #[cfg(feature = "pak")]
+mod layer;
+#[cfg(feature = "pak")]
 mod pak;
 pub mod prop;
 
+#[cfg(feature = "pak")]
+pub use layer::{LAYER_MAX, read_layer};
 #[cfg(feature = "pak")]
 pub use pak::*;
 

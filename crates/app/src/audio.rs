@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -30,6 +31,9 @@ const BEDS: [(&str, f32); 3] = [
 ];
 /// Cues waiting for the audio callback; a frame queues a handful.
 const QUEUED_CUES: usize = 64;
+const QUEUED_SWAPS: usize = 2;
+/// How many times a second PulseAudio asks for sound; it holds two of them.
+const PULSE_PERIODS: u32 = 50;
 /// A level under this is silence: the music, beds and drone stop, and their decoders wait.
 const SILENT: f32 = 0.001;
 
@@ -360,8 +364,28 @@ fn placement(sfx: Sfx) -> (f32, f32) {
     }
 }
 
+/// The loops `BEDS` names that a pack has.
+type Beds = [Option<Loop>; BEDS.len()];
+
+/// A host's sounds, in place of the game's own while its data is in use.
+struct Shared {
+    bank: Bank,
+    music: Option<Loop>,
+    beds: Beds,
+}
+
+/// The file a loop named `name` plays.
+fn track_file<'a>(sounds: &'a Files, name: &str) -> Option<&'a (String, Vec<u8>)> {
+    sounds
+        .iter()
+        .find(|(file, _)| file.strip_suffix(".ogg") == Some(name))
+}
+
 struct Synth {
     rx: Receiver<Sfx>,
+    /// Word of a host's sounds to play, or none to go back to the game's own.
+    swaps: Option<Receiver<Option<Box<Shared>>>>,
+    shared: Option<Box<Shared>>,
     voices: Vec<Voice>,
     bank: Bank,
     plays: Vec<Play>,
@@ -373,7 +397,7 @@ struct Synth {
     /// Recorded music, which takes the drone's place, and how loud it is now.
     music: Option<Loop>,
     music_level: f32,
-    beds: Vec<(Loop, f32)>,
+    beds: Beds,
     /// 0 or 1 for whether the beds should play, and their level easing toward it.
     beds_on: Arc<AtomicU32>,
     beds_level: f32,
@@ -387,6 +411,8 @@ impl Synth {
     fn new(rx: Receiver<Sfx>, bank: Bank, rate: f32) -> Self {
         Synth {
             rx,
+            swaps: None,
+            shared: None,
             voices: Vec::with_capacity(MAX_VOICES + MAX_NOTES),
             bank,
             plays: Vec::with_capacity(MAX_VOICES + 1),
@@ -400,7 +426,7 @@ impl Synth {
             },
             music: None,
             music_level: 0.0,
-            beds: Vec::new(),
+            beds: Beds::default(),
             beds_on: Arc::new(AtomicU32::new(1f32.to_bits())),
             beds_level: 0.0,
             dt: 1.0 / rate,
@@ -413,9 +439,7 @@ impl Synth {
     fn with_tracks(rx: Receiver<Sfx>, sounds: &Files, rate: f32, wait: bool) -> Self {
         let mut synth = Synth::new(rx, Bank::load(sounds, rate), rate);
         let track = |name: &str| {
-            let (file, bytes) = sounds
-                .iter()
-                .find(|(file, _)| *file == format!("{name}.ogg"))?;
+            let (file, bytes) = track_file(sounds, name)?;
             let track = Loop::open(bytes.clone(), rate);
             if track.is_none() {
                 log!("audio: {file} won't play");
@@ -424,10 +448,7 @@ impl Synth {
             track.map(|t| if wait { t.waiting() } else { t })
         };
         synth.music = track("music");
-        synth.beds = BEDS
-            .iter()
-            .filter_map(|&(name, level)| Some((track(name)?, level)))
-            .collect();
+        synth.beds = BEDS.map(|(name, _)| track(name));
         log!(
             "audio: music {}, {} ambience beds",
             if synth.music.is_some() {
@@ -435,7 +456,7 @@ impl Synth {
             } else {
                 "synth"
             },
-            synth.beds.len()
+            synth.beds.iter().flatten().count()
         );
         synth
     }
@@ -509,7 +530,8 @@ impl Synth {
         let ease = (self.dt * 0.5).min(1.0);
         let dread = f32::from_bits(self.dread.load(Ordering::Relaxed));
         let on = f32::from_bits(self.beds_on.load(Ordering::Relaxed));
-        let mut out = match &mut self.music {
+        let shared = self.shared.as_mut().and_then(|s| s.music.as_mut());
+        let mut out = match shared.or(self.music.as_mut()) {
             Some(music) => {
                 let target = if dread > 0.0 {
                     MUSIC_GAIN * (0.33 + 0.67 * dread)
@@ -530,10 +552,14 @@ impl Synth {
         if self.beds_level < SILENT {
             return out;
         }
-        for (bed, level) in &mut self.beds {
+        for (i, (_, level)) in BEDS.into_iter().enumerate() {
+            let shared = self.shared.as_mut().and_then(|s| s.beds[i].as_mut());
+            let Some(bed) = shared.or(self.beds[i].as_mut()) else {
+                continue;
+            };
             let f = bed.next();
-            out[0] += f[0] * *level * self.beds_level;
-            out[1] += f[1] * *level * self.beds_level;
+            out[0] += f[0] * level * self.beds_level;
+            out[1] += f[1] * level * self.beds_level;
         }
         out
     }
@@ -564,11 +590,15 @@ impl Synth {
     }
 
     fn fill<T: SizedSample + cpal::FromSample<f32>>(&mut self, data: &mut [T], channels: usize) {
+        while let Some(swap) = self.swaps.as_ref().and_then(|s| s.try_recv().ok()) {
+            self.shared = swap;
+        }
         while let Ok(sfx) = self.rx.try_recv() {
             let k = 1.0 + self.random() * JITTER;
             let (name, rate) = samples::cue(sfx);
             let pick = self.random() * 0.5 + 0.5;
-            if let Some(clip) = self.bank.get(name, pick) {
+            let bank = self.shared.as_ref().map_or(&self.bank, |s| &s.bank);
+            if let Some(clip) = bank.get(name, pick) {
                 let (pan, gain) = placement(sfx);
                 self.plays.push(Play {
                     clip,
@@ -630,24 +660,55 @@ pub struct Audio {
     dread: Arc<AtomicU32>,
     beds_on: Arc<AtomicU32>,
     failed: Arc<AtomicBool>,
+    swaps: SyncSender<Option<Box<Shared>>>,
+    /// The game's own cues, and the output's rate, to lay a host's sounds over.
+    bank: Bank,
+    rate: f32,
+    /// The data set whose sounds are playing.
+    set: Cell<u32>,
 }
 
 impl Audio {
     pub fn open(sounds: &Files) -> Result<Self, Box<dyn Error>> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or("no output device")?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let host = |id| cpal::host_from_id(id).map_err(Box::<dyn Error>::from);
+            let pulse = host(cpal::HostId::PulseAudio).and_then(|h| Self::open_on(&h, sounds));
+            let why = match pulse {
+                Ok(audio) => return Ok(audio),
+                Err(e) => e,
+            };
+            let audio = host(cpal::HostId::Alsa)
+                .and_then(|h| Self::open_on(&h, sounds))
+                .map_err(|e| format!("PulseAudio: {why}; ALSA: {e}"))?;
+            log!("audio: playing through ALSA; PulseAudio: {why}");
+            Ok(audio)
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        Self::open_on(&cpal::default_host(), sounds)
+    }
+
+    fn open_on(host: &cpal::Host, sounds: &Files) -> Result<Self, Box<dyn Error>> {
+        let device = host.default_output_device().ok_or("no output device")?;
         let supported = device.default_output_config()?;
         log!(
-            "audio: {:?} {:?}",
+            "audio: {} {:?} {:?}",
+            host.id(),
             device.description().map(|d| d.name().to_string()),
             supported
         );
-        let config = supported.config();
+        let mut config = supported.config();
+        // PulseAudio's own default holds two seconds, which every cue would lag by.
+        if host.id().name() == "PulseAudio" {
+            config.buffer_size = cpal::BufferSize::Fixed(config.sample_rate / PULSE_PERIODS);
+        }
         let channels = config.channels as usize;
         let (tx, rx) = sync_channel(QUEUED_CUES);
         let rate = config.sample_rate as f32;
         let mut synth = Synth::with_tracks(rx, sounds, rate, false);
+        let (swaps, swapped) = sync_channel(QUEUED_SWAPS);
+        synth.swaps = Some(swapped);
+        let bank = synth.bank.clone();
         let (music_volume, effects_volume, dread, beds_on) = (
             synth.music_volume.clone(),
             synth.effects_volume.clone(),
@@ -657,27 +718,37 @@ impl Audio {
         let failed = Arc::new(AtomicBool::new(false));
         let on_error = {
             let failed = failed.clone();
+            let mut said = String::new();
             move |e: cpal::Error| {
-                log!("audio: {e}");
-                if e.kind() == cpal::ErrorKind::DeviceNotAvailable {
+                let why = e.to_string();
+                if why != said {
+                    log!("audio: {why}");
+                    said = why;
+                }
+                if matches!(
+                    e.kind(),
+                    cpal::ErrorKind::DeviceNotAvailable
+                        | cpal::ErrorKind::HostUnavailable
+                        | cpal::ErrorKind::StreamInvalidated
+                ) {
                     failed.store(true, Ordering::Relaxed);
                 }
             }
         };
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => device.build_output_stream(
-                config,
-                move |d: &mut [f32], _: &_| synth.fill(d, channels),
-                on_error,
-                None,
-            )?,
             SampleFormat::I16 => device.build_output_stream(
                 config,
                 move |d: &mut [i16], _: &_| synth.fill(d, channels),
                 on_error,
                 None,
             )?,
-            f => return Err(format!("unsupported output format {f:?}").into()),
+            // The rest don't have to match the device's own: PulseAudio takes floats for any of them.
+            _ => device.build_output_stream(
+                config,
+                move |d: &mut [f32], _: &_| synth.fill(d, channels),
+                on_error,
+                None,
+            )?,
         };
         stream.play()?;
         Ok(Self {
@@ -688,12 +759,38 @@ impl Audio {
             dread,
             beds_on,
             failed,
+            swaps,
+            bank,
+            rate,
+            set: Cell::new(0),
         })
     }
 
     /// Whether the output went away, so this has stopped playing and should be opened again.
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Relaxed)
+    }
+
+    /// Plays the sounds of the data set in use: a host's while the game has its content, else the game's own.
+    pub fn follow_data(&self) {
+        let now = last_harvest_game::data::set_number();
+        if now == self.set.get() {
+            return;
+        }
+        let shared = last_harvest_game::data::shared_sounds().map(|files| {
+            let track = |name: &str| {
+                let (_, bytes) = track_file(&files, name)?;
+                Loop::open(bytes.clone(), self.rate)
+            };
+            Box::new(Shared {
+                bank: self.bank.over(&files, self.rate),
+                music: track("music"),
+                beds: BEDS.map(|(name, _)| track(name)),
+            })
+        });
+        if self.swaps.try_send(shared).is_ok() {
+            self.set.set(now);
+        }
     }
 
     /// Queues a cue, or drops it when the callback is that far behind.
@@ -963,5 +1060,41 @@ mod tests {
         assert_eq!(first.len(), 60 * 800 * 2);
         assert!(first.iter().any(|s| s.abs() > 0.01), "it makes a sound");
         assert_eq!(first, run());
+    }
+
+    #[test]
+    fn a_hosts_sounds_play_in_place_of_the_games_until_word_to_go_back() {
+        let wav = |level: i16| {
+            let data: Vec<u8> = [level; 480].iter().flat_map(|s| s.to_le_bytes()).collect();
+            let mut out = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+            out.extend(48_000u32.to_le_bytes());
+            out.extend(96_000u32.to_le_bytes());
+            out.extend(b"\x02\0\x10\0data");
+            out.extend((data.len() as u32).to_le_bytes());
+            out.extend(data);
+            out
+        };
+        let (mut s, tx) = synth();
+        s.bank = Bank::load(&[("shot.wav".into(), wav(8_000))], RATE);
+        let (swaps, swapped) = sync_channel(QUEUED_SWAPS);
+        s.swaps = Some(swapped);
+        let shot = |s: &mut Synth| {
+            tx.send(Sfx::Shot).unwrap();
+            render(s, 0.1)
+        };
+        let own = shot(&mut s);
+        let files = [
+            ("shot.wav".into(), wav(32_000)),
+            ("miss.wav".into(), vec![0; 9]),
+        ];
+        let shared = Shared {
+            bank: s.bank.over(&files, RATE),
+            music: None,
+            beds: Beds::default(),
+        };
+        swaps.send(Some(Box::new(shared))).unwrap();
+        assert!(shot(&mut s) > own * 3.0);
+        swaps.send(None).unwrap();
+        assert_eq!(shot(&mut s), own);
     }
 }

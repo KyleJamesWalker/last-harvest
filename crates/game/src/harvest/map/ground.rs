@@ -3,6 +3,8 @@
 use crate::fmath as fm;
 use std::sync::RwLock;
 
+use crate::sets::PerSet;
+
 use super::Cell;
 use crate::art::{self, Art};
 
@@ -340,7 +342,7 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
     Ok((out, missing))
 }
 
-static GROUND: RwLock<Option<&'static [Ground]>> = RwLock::new(None);
+static GROUND: PerSet<RwLock<Option<&'static [Ground]>>> = PerSet::new();
 
 /// The ground a map can paint: the farm in use's, else as an editor last set it, else `ground.txt`, read the first
 /// time it's asked for.
@@ -348,17 +350,22 @@ pub fn ground() -> &'static [Ground] {
     if let Some(g) = super::farms::active_ground() {
         return g;
     }
-    if let Some(g) = *GROUND.read().unwrap_or_else(|e| e.into_inner()) {
+    if let Some(g) = *GROUND
+        .get_or_default()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+    {
         return g;
     }
     let (g, missing) =
-        parse_noting(crate::data::ground()).unwrap_or_else(|e| panic!("ground.txt:{e}"));
+        parse_noting(&crate::data::ground()).unwrap_or_else(|e| panic!("ground.txt:{e}"));
     for name in missing {
         crate::data::note(format!(
             "ground.txt: no prop called {name}, so its crop is left off"
         ));
     }
     GROUND
+        .get_or_default()
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert(g.leak())
@@ -368,7 +375,10 @@ pub fn ground() -> &'static [Ground] {
 /// names load.
 pub fn set(text: &str) -> Result<(), String> {
     let g = parse(text)?;
-    *GROUND.write().unwrap_or_else(|e| e.into_inner()) = Some(g.leak());
+    *GROUND
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some(g.leak());
     Ok(())
 }
 

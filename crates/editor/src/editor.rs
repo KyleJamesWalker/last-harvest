@@ -5887,7 +5887,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_card_lists_as_six_parts_that_save_into_one_png() {
+    fn a_new_card_lists_as_nine_parts_that_save_into_one_png() {
         let dir = tmp().join("cards");
         let _ = std::fs::remove_dir_all(&dir);
         let store = || FsStore {
@@ -5918,7 +5918,10 @@ mod tests {
                 "CARD_GHOUL_BACK",
                 "CARD_GHOUL_FLASH",
                 "CARD_GHOUL_HURT",
-                "CARD_GHOUL_DEAD"
+                "CARD_GHOUL_DEAD",
+                "CARD_GHOUL_ATKFRONT",
+                "CARD_GHOUL_ATKSIDE",
+                "CARD_GHOUL_ATKBACK"
             ]
         );
         assert_eq!(e.sprite.frames.len(), 3);
@@ -5945,7 +5948,7 @@ mod tests {
         assert_eq!(
             e.family.len(),
             6,
-            "Compare lays out the card's parts like a built-in zombie's"
+            "Compare lays out the first of the card's parts like a built-in zombie's"
         );
         e.act(Action::Compare, false);
         e.switch_to("CARD_GHOUL_SIDE".into());

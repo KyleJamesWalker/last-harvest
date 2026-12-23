@@ -621,6 +621,7 @@ impl Web {
         let sounds = self.game.take_sounds();
         if let Some(audio) = &self.audio {
             let outputs = self.game.outputs();
+            audio.follow_data();
             audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);
@@ -1024,7 +1025,9 @@ const EDITOR_MOD: &str = "card editor";
 /// editor's saved work goes over the added packs.
 #[wasm_bindgen]
 pub fn run(pak: Vec<u8>, mods: js_sys::Array, sounds: js_sys::Array) -> Result<(), String> {
-    std::panic::set_hook(Box::new(|info| fail(&info.to_string())));
+    std::panic::set_hook(Box::new(|info| {
+        fail(&pak::guarded_words(info).unwrap_or_else(|| info.to_string()));
+    }));
     let base = Pak::read(std::io::Cursor::new(pak)).map_err(|e| format!("game_data.pak: {e}"))?;
     let mut problems = Vec::new();
     let mut packs = Vec::new();

@@ -1,13 +1,12 @@
 //! How the player looks: the game's own farmer, or a player card's figure.
 
-use std::sync::OnceLock;
-
 use super::Look;
 use super::enemies::{draw_cell, place};
 use super::powerups::{Kind, book};
 use crate::Tier;
 use crate::art::Art;
 use crate::data::Card;
+use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
 use crate::worn::Worn;
 
@@ -134,7 +133,7 @@ pub fn use_player_farm(id: &str) {
     super::use_farm(look(id).farm.as_deref());
 }
 
-static LOOKS: OnceLock<Vec<PlayerLook>> = OnceLock::new();
+static LOOKS: PerSet<Vec<PlayerLook>> = PerSet::new();
 
 fn farmer() -> PlayerLook {
     PlayerLook {
@@ -188,9 +187,7 @@ impl PlayerLook {
 }
 
 pub(super) fn install(cards: Vec<PlayerLook>) {
-    LOOKS
-        .set(std::iter::once(farmer()).chain(cards).collect())
-        .ok();
+    LOOKS.set(std::iter::once(farmer()).chain(cards).collect());
 }
 
 /// A player card's settings, from its text: an `[id]` line, `name` and `about` lines, a `start DIFFICULTY
@@ -358,7 +355,7 @@ pub(super) fn pack(
             }
         };
         let [fw, fh] = card.frame;
-        let Some(rows) = super::enemies::rows(card, 3) else {
+        let Some(rows) = super::enemies::rows(card, 3).filter(|&r| r < 9) else {
             notes.push(format!(
                 "{}: frames are 1 to 64 game pixels, 3 across and five or six down",
                 card.name
@@ -399,6 +396,7 @@ pub(super) fn pack(
             flash: [art(9), art(10), art(11)],
             hurt: [art(12), art(13), art(14)],
             dead: (rows == 6).then(|| [art(15), art(16), art(17)]),
+            attack: Default::default(),
         };
         // The card format checked the chunk on reading.
         let facings = crate::worn::parse_card(&card.worn).unwrap_or_default();

@@ -1,13 +1,15 @@
 //! Data read at startup: from a data pack the app installs, else the copies built in with the `embed` feature.
 
-use std::sync::{Mutex, OnceLock};
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::art::{ATLAS_H, ATLAS_W};
+use crate::sets::{self, ForSet, Held, PerSet};
 
 /// Files a data pack supplies; any it leaves out fall back to the built-in copy.
 #[derive(Default)]
 pub struct Data {
-    pub atlas: Option<Vec<u8>>,
+    pub atlas: Option<Arc<[u8]>>,
     pub font: Option<Vec<u8>>,
     pub powerups: Option<String>,
     pub enemies: Option<String>,
@@ -89,8 +91,34 @@ pub struct Card {
     pub detail: u8,
 }
 
-static DATA: OnceLock<Data> = OnceLock::new();
-static MAPS: OnceLock<Vec<LoadedMap>> = OnceLock::new();
+/// The game's own data, and a host's while this device plays with it.
+static OWN: OnceLock<Data> = OnceLock::new();
+static SHARED: ForSet<Data> = ForSet::new();
+/// Sound files by name, with their bytes.
+pub type Sounds = Vec<(String, Vec<u8>)>;
+
+/// The sounds that came with `SHARED` and differ from the game's own.
+static SHARED_SOUNDS: ForSet<Sounds> = ForSet::new();
+static OWN_MAPS: OnceLock<Vec<LoadedMap>> = OnceLock::new();
+static SHARED_MAPS: ForSet<Vec<LoadedMap>> = ForSet::new();
+
+/// The most bytes of content a host can send.
+pub use last_harvest_lobby::CONTENT_MAX;
+
+/// Content a host shares with guests who lack it.
+pub struct Layer {
+    /// The pack as sent, and its SHA-256.
+    pub bytes: Arc<[u8]>,
+    pub hash: [u8; 32],
+    /// The fingerprint of this game's data without it, which a guest's must match.
+    pub base: u64,
+}
+
+/// The start of this game's own content's hash, if it has any: a replay made with it names it.
+pub fn content_name() -> Option<String> {
+    let hash = &load_report().layer.as_ref()?.hash;
+    Some(hash[..8].iter().map(|b| format!("{b:02x}")).collect())
+}
 
 /// What loaded beside the game's own data, and what couldn't, for players who can't read the log.
 #[derive(Default)]
@@ -108,6 +136,11 @@ pub struct LoadReport {
     pub mod_packs: Vec<(String, u64)>,
     /// Every mod pack found, on or off, in the order they layer.
     pub packs: Vec<FoundPack>,
+    /// The player's own mods, cards or other files may change what a night plays. Data that came with the build, or
+    /// that a host shares, doesn't count.
+    pub changed_by_player: bool,
+    /// The content this game plays with and shares with guests, when it has any.
+    pub layer: Option<Layer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -131,14 +164,46 @@ impl LoadReport {
 }
 
 static REPORT: OnceLock<LoadReport> = OnceLock::new();
-static PRINT: OnceLock<u64> = OnceLock::new();
+static PRINT: PerSet<u64> = PerSet::new();
 
 /// A hash of the installed data the rules read, or none for the data built in.
 pub fn fingerprint() -> Option<u64> {
     PRINT.get().copied()
 }
 
-fn print_of(data: &Data) -> u64 {
+/// The hash of the game's own data, whatever is in use.
+pub fn own_fingerprint() -> Option<u64> {
+    PRINT.own().get().copied()
+}
+
+/// Reads a host's content, lays it with this game's data and calls `share`; its numbers are the content's bytes and
+/// the fingerprint the result must have.
+pub type Taker = fn(&[u8], u64) -> Result<(), &'static str>;
+
+static TAKER: OnceLock<Taker> = OnceLock::new();
+
+/// The app can take a host's content, with `f`.
+pub fn set_taker(f: Taker) {
+    TAKER.set(f).ok();
+}
+
+pub(crate) fn taker() -> Option<Taker> {
+    TAKER.get().copied()
+}
+
+/// The sound files that came with a host's data, while it's in use.
+pub fn shared_sounds() -> Option<Arc<Sounds>> {
+    SHARED_SOUNDS.get()
+}
+
+/// The number of the data set in use: 0 for the game's own, and a new one for each a host shares, so the renderer and
+/// the sounds know to load theirs again.
+pub fn set_number() -> u32 {
+    sets::current()
+}
+
+/// The hash `install` gives `data`.
+pub fn print_of(data: &Data) -> u64 {
     fn text(t: &Option<String>) -> &[u8] {
         t.as_deref().unwrap_or("").as_bytes()
     }
@@ -211,8 +276,11 @@ pub fn load_report() -> &'static LoadReport {
 /// Problems found after the data loaded, such as a mod's sound that won't play.
 static LATER: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Adds a problem found after the report was made.
+/// Adds a problem found after the report was made; one in a host's data is the host's to report.
 pub fn note(problem: String) {
+    if !sets::is_own() {
+        return;
+    }
     LATER
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -253,7 +321,38 @@ mod built_in {
 
 /// Installs a pack's data and draws its cards' sprites into the atlas. It must come before anything reads the
 /// data, which then can't change. Returns a line for each card left out, and why.
-pub fn install(mut data: Data) -> Result<Vec<String>, String> {
+pub fn install(data: Data) -> Result<Vec<String>, String> {
+    if OWN.get().is_some() {
+        return Err("the game data was already read".into());
+    }
+    lay(data)
+}
+
+/// Plays with a host's `data` until `drop_shared`, in place of the game's own, which stays as it is. Nothing built from
+/// the set in use before may be played on. Its tables must already read, as `check_tables` checks them.
+pub fn share(data: Data, sounds: Sounds) -> Result<Vec<String>, String> {
+    drop_shared();
+    data_of_own();
+    sets::begin();
+    SHARED_SOUNDS.set(sounds);
+    lay(data).inspect_err(|_| drop_shared())
+}
+
+/// Goes back to the game's own data and frees what a host shared.
+pub fn drop_shared() {
+    sets::back_to_own();
+    SHARED.clear();
+    SHARED_MAPS.clear();
+    SHARED_SOUNDS.clear();
+    crate::harvest::drop_shared_shapes();
+}
+
+/// Whether a host's data is in use.
+pub fn is_shared() -> bool {
+    !sets::is_own()
+}
+
+fn lay(mut data: Data) -> Result<Vec<String>, String> {
     if let Some(atlas) = &data.atlas
         && atlas.len() != (ATLAS_W * ATLAS_H * 4) as usize
     {
@@ -262,18 +361,16 @@ pub fn install(mut data: Data) -> Result<Vec<String>, String> {
             atlas.len()
         ));
     }
-    if DATA.get().is_some() {
-        return Err("the game data was already read".into());
-    }
-    PRINT.set(print_of(&data)).ok();
+    PRINT.set(print_of(&data));
     let mut notes = Vec::new();
     let cards = std::mem::take(&mut data.cards);
     let players = std::mem::take(&mut data.players);
     let props = std::mem::take(&mut data.props);
     let sprites = std::mem::take(&mut data.sprites);
     if !cards.is_empty() || !players.is_empty() || !props.is_empty() || !sprites.is_empty() {
-        match data.atlas.take().or(built_in::ATLAS.map(<[u8]>::to_vec)) {
-            Some(mut atlas) => {
+        match data.atlas.take().or(built_in::ATLAS.map(Arc::from)) {
+            Some(mut shared) => {
+                let atlas = Arc::make_mut(&mut shared);
                 let base = data
                     .enemies
                     .as_deref()
@@ -285,9 +382,9 @@ pub fn install(mut data: Data) -> Result<Vec<String>, String> {
                     &props,
                     &sprites,
                     (base, &data.built_in_cards),
-                    &mut atlas,
+                    atlas,
                 );
-                data.atlas = Some(atlas);
+                data.atlas = Some(shared);
             }
             None => {
                 notes = cards
@@ -310,8 +407,12 @@ pub fn install(mut data: Data) -> Result<Vec<String>, String> {
             .unwrap_or_default(),
     );
     // Maps are checked against the data being installed, its ground and props, so that comes first.
-    DATA.set(data)
-        .map_err(|_| "the game data was already read".to_string())?;
+    if sets::is_own() {
+        OWN.set(data)
+            .map_err(|_| "the game data was already read".to_string())?;
+    } else {
+        SHARED.set(data);
+    }
     notes.extend(crate::harvest::install_farms(&farms));
     let known = crate::harvest::farm_ids();
     for look in crate::harvest::player_looks() {
@@ -337,15 +438,40 @@ pub fn install(mut data: Data) -> Result<Vec<String>, String> {
                 maps.retain(|m| m.id != map.id);
                 maps.push(map);
             }
-            Err(e) => note(e),
+            Err(e) if sets::is_own() => note(e),
+            Err(e) => notes.push(e),
         }
     }
-    MAPS.set(maps).ok();
+    if sets::is_own() {
+        OWN_MAPS.set(maps).ok();
+    } else {
+        SHARED_MAPS.set(maps);
+    }
     Ok(notes)
 }
 
-fn data() -> &'static Data {
-    DATA.get_or_init(Data::default)
+fn data_of_own() -> &'static Data {
+    OWN.get_or_init(Data::default)
+}
+
+/// One of the data's texts, from the set in use.
+fn text(of: impl Fn(&Data) -> &Option<String>) -> Option<Cow<'static, str>> {
+    if sets::is_own() {
+        return of(data_of_own()).as_deref().map(Cow::Borrowed);
+    }
+    let shared = SHARED.get()?;
+    of(&shared).clone().map(Cow::Owned)
+}
+
+/// The set in use's text, else the one built in.
+fn table(
+    of: impl Fn(&Data) -> &Option<String>,
+    own: Option<&'static str>,
+    name: &str,
+) -> Cow<'static, str> {
+    text(of)
+        .or(own.map(Cow::Borrowed))
+        .unwrap_or_else(|| missing(name))
 }
 
 fn missing(what: &str) -> ! {
@@ -353,16 +479,22 @@ fn missing(what: &str) -> ! {
 }
 
 /// The sprite texture, `ATLAS_W` by `ATLAS_H` RGBA.
-pub fn atlas() -> &'static [u8] {
-    data()
-        .atlas
-        .as_deref()
-        .or(built_in::ATLAS)
-        .unwrap_or_else(|| missing("sprite atlas"))
+pub fn atlas() -> Held<u8> {
+    if let Some(atlas) = SHARED.get().and_then(|d| d.atlas.clone()) {
+        return Held::Shared(atlas);
+    }
+    Held::Own(
+        data_of_own()
+            .atlas
+            .as_deref()
+            .or(built_in::ATLAS)
+            .unwrap_or_else(|| missing("sprite atlas")),
+    )
 }
 
+/// The font of the game's own data: a host's is never used.
 pub fn font() -> &'static [u8] {
-    data()
+    data_of_own()
         .font
         .as_deref()
         .or(built_in::FONT)
@@ -375,70 +507,74 @@ pub fn built_in_font() -> &'static [u8] {
 }
 
 /// The hand-made maps that read, in the order found; a later one replaces an earlier with the same id.
-pub fn maps() -> &'static [LoadedMap] {
-    MAPS.get().map_or(&[], Vec::as_slice)
+pub fn maps() -> Maps {
+    if sets::is_own() {
+        Maps::Own(OWN_MAPS.get().map_or(&[], Vec::as_slice))
+    } else {
+        Maps::Shared(SHARED_MAPS.get().unwrap_or_default())
+    }
 }
 
-pub fn powerups() -> &'static str {
-    data()
-        .powerups
-        .as_deref()
-        .or(built_in::POWERUPS)
-        .unwrap_or_else(|| missing("powerups.txt"))
+/// The maps of the set in use.
+pub enum Maps {
+    Own(&'static [LoadedMap]),
+    Shared(Arc<Vec<LoadedMap>>),
+}
+
+impl std::ops::Deref for Maps {
+    type Target = [LoadedMap];
+
+    fn deref(&self) -> &[LoadedMap] {
+        match self {
+            Maps::Own(m) => m,
+            Maps::Shared(m) => m,
+        }
+    }
+}
+
+pub fn powerups() -> Cow<'static, str> {
+    table(|d| &d.powerups, built_in::POWERUPS, "powerups.txt")
 }
 
 /// The game's own props, as `props.txt` lists them.
-pub fn props() -> &'static str {
-    data()
-        .props_table
-        .as_deref()
-        .or(built_in::PROPS)
-        .unwrap_or_else(|| missing("props.txt"))
+pub fn props() -> Cow<'static, str> {
+    table(|d| &d.props_table, built_in::PROPS, "props.txt")
 }
 
 /// How the random farm lays itself out, as `farm.txt` says.
-pub fn farm() -> &'static str {
-    data()
-        .farm
-        .as_deref()
-        .or(built_in::FARM)
-        .unwrap_or_else(|| missing("farm.txt"))
+pub fn farm() -> Cow<'static, str> {
+    table(|d| &d.farm, built_in::FARM, "farm.txt")
 }
 
 /// The ground a map paints, as `ground.txt` says.
-pub fn ground() -> &'static str {
-    data()
-        .ground
-        .as_deref()
-        .or(built_in::GROUND)
-        .unwrap_or_else(|| missing("ground.txt"))
+pub fn ground() -> Cow<'static, str> {
+    table(|d| &d.ground, built_in::GROUND, "ground.txt")
 }
 
 /// What each effect, swing and animal plays, as `effects.txt` says.
-pub fn effects() -> &'static str {
-    data()
-        .effects
-        .as_deref()
-        .or(built_in::EFFECTS)
-        .unwrap_or_else(|| missing("effects.txt"))
+pub fn effects() -> Cow<'static, str> {
+    table(|d| &d.effects, built_in::EFFECTS, "effects.txt")
 }
 
 /// A pack's `tuning.txt`, if it has one; the game's own numbers are built in.
-pub fn tuning() -> Option<&'static str> {
-    data().tuning.as_deref()
+pub fn tuning() -> Option<Cow<'static, str>> {
+    text(|d| &d.tuning)
 }
 
 /// A pack's `strings.txt`, if it has one; the game's own words are built in.
-pub fn strings() -> Option<&'static str> {
-    data().strings.as_deref()
+pub fn strings() -> Option<Cow<'static, str>> {
+    text(|d| &d.strings)
 }
 
-pub fn enemies() -> &'static str {
-    data()
-        .enemies
-        .as_deref()
-        .or(built_in::ENEMIES)
-        .unwrap_or_else(|| missing("enemies.txt"))
+/// Whether the set in use has the game's own `strings.txt`, so its words needn't be read again.
+pub(crate) fn has_own_strings() -> bool {
+    SHARED
+        .get()
+        .is_none_or(|d| d.strings == data_of_own().strings)
+}
+
+pub fn enemies() -> Cow<'static, str> {
+    table(|d| &d.enemies, built_in::ENEMIES, "enemies.txt")
 }
 
 #[cfg(test)]

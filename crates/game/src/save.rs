@@ -85,6 +85,8 @@ pub struct Save {
     pub language: Option<Language>,
     /// The best daily run, and its day.
     pub daily: Option<(Day, Score)>,
+    /// The data its powerups' and enemies' places are in, so saves of two sets of data never compare equal.
+    pub set: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -605,6 +607,7 @@ impl Default for Save {
             frame_cap: FrameCap::Sixty,
             language: None,
             daily: None,
+            set: crate::data::set_number(),
         }
     }
 }
