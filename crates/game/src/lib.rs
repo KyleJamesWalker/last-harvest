@@ -1338,7 +1338,9 @@ impl Game {
                         );
                     }
                     self.save.record(run);
-                    self.asks.push(Ask::RunEnded(run));
+                    if !h.is_client() {
+                        self.asks.push(Ask::RunEnded(run));
+                    }
                     if let Some(day) = h.daily_day() {
                         self.daily_ended(day, &run);
                     }

@@ -450,6 +450,30 @@ fn back_on_the_host_closes_the_room_and_back_on_a_client_leaves_it() {
 }
 
 #[test]
+fn a_client_keeps_the_night_in_its_own_save_once() {
+    let mut pair = Pair::started();
+    pair.idle(3.0);
+    pair.press(1, Buttons::UP);
+    let nights = |p: &Pair| {
+        [0, 1].map(|i| {
+            let save = &p.games[i].save;
+            save.records(save.difficulty).nights
+        })
+    };
+    assert_eq!(nights(&pair), [0, 0]);
+    let host = host_harvest(&mut pair);
+    host.fall_for_test(0);
+    host.fall_for_test(1);
+    pair.idle(6.0);
+    assert_eq!(nights(&pair), [1, 1]);
+    let kept = pair.games[1].save.records(pair.games[1].save.difficulty);
+    assert!(kept.best >= 3, "{}", kept.best);
+    assert!(pair.games[1].save.history[0].is_some());
+    pair.idle(3.0);
+    assert_eq!(nights(&pair)[1], 1);
+}
+
+#[test]
 fn a_client_picks_its_level_up_card_with_a_tap() {
     let mut pair = Pair::started();
     pair.idle(1.0);
