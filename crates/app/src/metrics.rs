@@ -925,7 +925,8 @@ mod tests {
         t.frame(Consent::Yes, &[], &mut backend, 0.0);
         t.frame(Consent::Yes, &[], &mut backend, 90.0);
         t.exiting();
-        t.send_before_exit(&mut backend, EXIT_WAIT);
+        // Ends once the outbox is empty; the long limit only lets a slow disk finish.
+        t.send_before_exit(&mut backend, std::time::Duration::from_secs(60));
         let names: Vec<String> = seen.delivered().into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["install", "launch", "exit"]);
         assert!(t.items.is_empty());
