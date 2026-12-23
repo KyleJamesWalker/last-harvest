@@ -832,7 +832,7 @@ mod tests {
 
     #[test]
     fn a_batch_id_outlasts_a_power_off_so_the_next_start_never_reuses_it() {
-        let dir = temp("ids");
+        let dir = temp("batch-ids");
         let seen = Recorder::new();
         seen.set_online(false);
         let mut backend = seen.clone();
