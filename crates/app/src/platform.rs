@@ -96,6 +96,7 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
     if frame.is_multiple_of(GLYPH_EVERY) {
         glyphs(game, platform);
     }
+    game.set_opens_links(crate::links::can_open());
     game.set_metrics_offered(platform.collects());
     game.set_metrics_on_by_default(platform.on_by_default());
     let asks = game.take_asks();
@@ -143,6 +144,7 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
             Ask::RunEnded(_) => {}
             Ask::DailyScore(day, score) => platform.submit_daily(&day.key(), score.packed()),
             Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
+            Ask::StorePage(app) => crate::links::open_steam_page(app),
         }
     }
 }

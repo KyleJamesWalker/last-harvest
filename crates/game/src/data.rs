@@ -99,6 +99,21 @@ pub type Sounds = Vec<(String, Vec<u8>)>;
 
 /// The sounds that came with `SHARED` and differ from the game's own.
 static SHARED_SOUNDS: ForSet<Sounds> = ForSet::new();
+static SHARED_ORIGIN: ForSet<Origin> = ForSet::new();
+
+/// Where a host's content comes from, by its own word.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Origin {
+    /// As it reads after "from", such as "the shop's version".
+    pub from: crate::Words,
+    /// The game's number on Steam's store.
+    pub steam_app: Option<u32>,
+}
+
+/// Where the host's content in use comes from, if it says.
+pub(crate) fn origin() -> Option<Arc<Origin>> {
+    SHARED_ORIGIN.get()
+}
 static OWN_MAPS: OnceLock<Vec<LoadedMap>> = OnceLock::new();
 static SHARED_MAPS: ForSet<Vec<LoadedMap>> = ForSet::new();
 
@@ -327,11 +342,14 @@ pub fn install(data: Data) -> Result<Vec<String>, String> {
 
 /// Plays with a host's `data` until `drop_shared`, in place of the game's own, which stays as it is. Nothing built from
 /// the set in use before may be played on. Its tables must already read, as `check_tables` checks them.
-pub fn share(data: Data, sounds: Sounds) -> Result<Vec<String>, String> {
+pub fn share(data: Data, sounds: Sounds, origin: Option<Origin>) -> Result<Vec<String>, String> {
     drop_shared();
     data_of_own();
     sets::begin();
     SHARED_SOUNDS.set(sounds);
+    if let Some(origin) = origin {
+        SHARED_ORIGIN.set(origin);
+    }
     lay(data).inspect_err(|_| drop_shared())
 }
 
@@ -341,6 +359,7 @@ pub fn drop_shared() {
     SHARED.clear();
     SHARED_MAPS.clear();
     SHARED_SOUNDS.clear();
+    SHARED_ORIGIN.clear();
     crate::harvest::drop_shared_shapes();
 }
 

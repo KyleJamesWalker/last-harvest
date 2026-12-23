@@ -48,6 +48,8 @@ pub enum Ask {
     DailyScore(crate::Day, crate::DailyScore),
     /// Fetch the day's board, for `Game::set_daily_board`.
     DailyBoard(crate::Day),
+    /// Open the store page of the app with this number on Steam.
+    StorePage(u32),
 }
 
 const PANEL: [f32; 4] = [0.0, 0.0, 0.0, 0.6];

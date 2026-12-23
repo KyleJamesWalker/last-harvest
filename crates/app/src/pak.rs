@@ -757,9 +757,11 @@ pub fn share_any(bytes: &[u8]) -> Result<(), &'static str> {
 
 fn lay_shared(bytes: &[u8], print: Option<u64>) -> Result<(), &'static str> {
     let source = SOURCE.get().ok_or("this game can't take shared content")?;
+    let content = pack::read_layer(bytes)?;
+    let origin = content.origin();
     let laid = lay_out(
         Some(source.base.clone()),
-        Some(pack::read_layer(bytes)?),
+        Some(content),
         false,
         source.more.clone(),
         &source.off,
@@ -771,7 +773,7 @@ fn lay_shared(bytes: &[u8], print: Option<u64>) -> Result<(), &'static str> {
     }
     let mut sounds = laid.sounds;
     sounds.retain(|(_, bytes)| !bytes.is_empty());
-    data::share(laid.data, sounds).map_err(|_| "its data won't read")?;
+    data::share(laid.data, sounds, origin).map_err(|_| "its data won't read")?;
     Ok(())
 }
 

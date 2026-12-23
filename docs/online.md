@@ -96,6 +96,16 @@ Content is data only, and a guest treats it as hostile. `read_layer` (`crates/pa
 
 A game with content of its own neither gets nor needs another's: it joins a host with the same content, and is refused by any other. Every build can be a guest, the web build included.
 
+When a night with a host's content ends, a guest's end screen counts the kinds of zombie it met, the powerups it ended with and the farm, if they came from there. The content's `manifest.toml` says what to call its source, and without `from` there is no line:
+
+```toml
+from = "the shop's version"        # follows "From", at most 40 characters
+from_es = "la versión de la tienda"
+steam_app = 480                    # optional: the store page's number
+```
+
+With `steam_app`, Y opens that app's page on `store.steampowered.com`; the game opens no other address. The key shows only where a page can open: on a desktop outside Steam's Gaming Mode, and in a browser played with the keyboard. Elsewhere the line stands alone.
+
 To try it on one machine, `last-harvest-bot` accepts what a host offers:
 
 ```sh
