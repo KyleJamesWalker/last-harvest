@@ -41,7 +41,7 @@ cargo run -p sprite-editor      # the sprite editor; see sprite-editor.md
 
 The default `embed` feature builds the game data into the binary. The binary still reads a pack when one is present. A build with `--no-default-features` reads its data only from `data/game_data.pak` beside the binary. If that pack is missing or built for a different atlas, the game starts with no sprites. The title then names the release whose pack to copy, and the log says why.
 
-The `store` feature, for store builds, builds `game_data.pak` into the binary and turns off every download from GitHub releases. Build the pack first; the binary reads it from `target/game_data.pak`, or from `LAST_HARVEST_STORE_PAK` at build time. `LAST_HARVEST_STORE_CONTENT` names a second pack to build in at build time: content laid over the first, which the game [shares with guests](online.md#content-a-host-shares) when it hosts. On Android, the APK's `game_data.pak` asset is the pack, so build the APK without `LAST_HARVEST_NO_PAK`. The feature never builds for the web.
+The `store` feature, for store builds, builds `game_data.pak` into the binary and turns off every download from GitHub releases. Build the pack first; the binary reads it from `target/game_data.pak`, or from `LAST_HARVEST_STORE_PAK` at build time. `LAST_HARVEST_STORE_CONTENT` names a second pack to build in at build time: content laid over the first, which the game [shares with guests](online.md#content-a-host-shares) when it hosts. An empty file stands for no content. On Android, the APK's `game_data.pak` asset is the pack, so build the APK without `LAST_HARVEST_NO_PAK`. The feature never builds for the web.
 
 ```sh
 cargo run -p last-harvest-pack
