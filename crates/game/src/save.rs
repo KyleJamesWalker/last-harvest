@@ -769,6 +769,24 @@ impl Save {
         out
     }
 
+    /// This save with the progress of one kept apart on the same device folded in as `with_progress_of` does, except
+    /// that how often each was reset doesn't matter: the two were never copies of each other.
+    pub fn with_separate(&self, other: &Save) -> Self {
+        self.with_progress_of(&Self {
+            reset: self.reset,
+            ..other.clone()
+        })
+    }
+
+    /// The records and runs alone, over default settings.
+    pub fn progress(&self) -> Self {
+        Self {
+            records: self.records.clone(),
+            history: self.history.clone(),
+            ..Self::default()
+        }
+    }
+
     /// What `d`'s nights have earned so far.
     pub fn records(&self, d: Difficulty) -> Records {
         self.records

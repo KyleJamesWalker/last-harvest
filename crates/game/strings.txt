@@ -337,6 +337,22 @@ policy.es Política de privacidad: {0}
 ok.en OK
 ok.es Aceptar
 
+[separate]
+title.en Copy your other progress?
+title.es ¿Copiar tu otro progreso?
+why.en Someone played before the game knew which account was playing. That progress is in a separate save.
+why.es Alguien jugó sin que el juego supiera con qué cuenta. Ese progreso está en una partida aparte.
+found.en Nights: {0}   Kills: {1}
+found.es Noches: {0}   Bajas: {1}
+ask.en Copy it to {0}?
+ask.es ¿Copiarlo a {0}?
+how.en Nothing this account has is lost. Records and totals keep the higher number. The separate save stays too.
+how.es Esta cuenta no pierde nada. Los récords y totales se quedan con el número más alto. La otra partida no se borra.
+yes.en {A} Copy
+yes.es {A} Copiar
+no.en {B} Don't copy
+no.es {B} No copiar
+
 [action]
 turn_left.en Turn left, favor
 turn_left.es Girar a la izquierda, preferir

@@ -32,6 +32,8 @@ pub(crate) enum Page {
     /// The first launch's question, share play stats and crash reports or not; or, where they are on by default, the
     /// notice that says so.
     Share,
+    /// Whether to copy progress made while no account was known into this account's save.
+    Separate,
     /// The daily night: its lock or its start, today's best and the day's board.
     Daily,
 }
@@ -358,6 +360,10 @@ impl Game {
             self.page = Page::Share;
             return;
         }
+        if self.page == Page::Main && self.separate.is_some() {
+            self.page = Page::Separate;
+            return;
+        }
         match self.page {
             Page::Main => self.main_page(input, tapped),
             Page::Settings => {
@@ -433,6 +439,7 @@ impl Game {
             Page::HowTo => {}
             Page::Setup => self.setup_page(input, tapped),
             Page::Share => self.share_page(input, tapped),
+            Page::Separate => self.separate_page(input, tapped),
             Page::Daily => self.daily_page(input, tapped),
         }
     }
@@ -452,6 +459,25 @@ impl Game {
         } else if hit(Buttons::B, SHARE_NO) {
             self.share(false);
         }
+    }
+
+    /// A or Copy folds the separate save's progress into this one, B or Don't copy leaves both as they are.
+    fn separate_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
+        let hit = |button, rect| {
+            input.pressed.contains(button) || tapped.is_some_and(|p| inside(p, rect))
+        };
+        let copy = hit(Buttons::A, SHARE_YES);
+        if !copy && !hit(Buttons::B, SHARE_NO) {
+            return;
+        }
+        if let Some((_, other)) = self.separate.take().filter(|_| copy) {
+            self.save = self.save.with_separate(&other);
+            self.how_to_due &= !self.save.how_to_seen;
+            self.ask_achievements();
+        }
+        self.separate_answer = Some(copy);
+        self.page = Page::Main;
+        self.sounds.push(Sfx::Tick(if copy { 9 } else { 0 }));
     }
 
     /// The notice that stats are on: OK, in focus, keeps what the checkbox above it says, which starts checked. The
@@ -968,6 +994,7 @@ impl Game {
             Page::Replays => self.draw_replays(c),
             Page::Setup => self.draw_setup(c),
             Page::Share => self.draw_share(c),
+            Page::Separate => self.draw_separate(c),
             Page::Daily => self.draw_daily(c),
         }
     }
@@ -998,22 +1025,6 @@ impl Game {
             WHITE,
             Align::Center,
         );
-        let button = |c: &mut Canvas, [x, y, w, h]: [f32; 4], text, on| {
-            let back = if on {
-                [0.36, 0.31, 0.14, 1.0]
-            } else {
-                [0.2, 0.2, 0.23, 1.0]
-            };
-            c.rect(x, y, w, h, back);
-            c.menu_hint(
-                text,
-                x + w / 2.0,
-                y + h / 2.0 - 21.0,
-                42.0,
-                if on { HOT } else { WHITE },
-                Align::Center,
-            );
-        };
         if !notice {
             button(c, SHARE_YES, tr("share.yes"), true);
             button(c, SHARE_NO, tr("share.no"), false);
@@ -1054,6 +1065,67 @@ impl Game {
             Align::Left,
         );
         button(c, NOTICE_OK, tr("share.ok"), !on_box);
+    }
+
+    fn draw_separate(&self, c: &mut Canvas) {
+        let Some((account, other)) = &self.separate else {
+            return;
+        };
+        let mid = SCREEN_W / 2.0;
+        c.clear = [0.06, 0.07, 0.11, 1.0];
+        self.draw_night(c, [924.0, 84.0], 1.0, 620.0, false);
+        let [x, y, w, _] = SHARE_PANEL;
+        c.rect(x, y, w, 480.0, [0.08, 0.08, 0.1, 0.8]);
+        c.label(tr("separate.title"), mid, 48.0, 52.0, WHITE, Align::Center);
+        let sum = |of: fn(&crate::save::Records) -> u32| {
+            let all = other.records.iter().map(|(_, r)| of(r));
+            all.fold(0, u32::saturating_add)
+        };
+        let found = trf("separate.found", &[&sum(|r| r.nights), &sum(|r| r.kills)]);
+        wrap_label(
+            c,
+            tr("separate.why"),
+            mid,
+            y + 16.0,
+            32.0,
+            w - 60.0,
+            3,
+            WHITE,
+            Align::Center,
+        );
+        fit_label(
+            c,
+            &found,
+            mid,
+            y + 176.0,
+            32.0,
+            w - 60.0,
+            DIM,
+            Align::Center,
+        );
+        fit_label(
+            c,
+            &trf("separate.ask", &[account]),
+            mid,
+            y + 226.0,
+            36.0,
+            w - 60.0,
+            HOT,
+            Align::Center,
+        );
+        wrap_label(
+            c,
+            tr("separate.how"),
+            mid,
+            y + 284.0,
+            30.0,
+            w - 60.0,
+            4,
+            WHITE,
+            Align::Center,
+        );
+        button(c, SHARE_YES, tr("separate.yes"), true);
+        button(c, SHARE_NO, tr("separate.no"), false);
     }
 
     fn draw_main(&self, c: &mut Canvas) {
@@ -2437,6 +2509,24 @@ pub(crate) fn wrap_label(
             align,
         );
     }
+}
+
+/// A question's or a notice's button, lit when it's the one in focus.
+fn button(c: &mut Canvas, [x, y, w, h]: [f32; 4], text: &str, on: bool) {
+    let back = if on {
+        [0.36, 0.31, 0.14, 1.0]
+    } else {
+        [0.2, 0.2, 0.23, 1.0]
+    };
+    c.rect(x, y, w, h, back);
+    c.menu_hint(
+        text,
+        x + w / 2.0,
+        y + h / 2.0 - 21.0,
+        42.0,
+        if on { HOT } else { WHITE },
+        Align::Center,
+    );
 }
 
 /// `text` split between words into at most `lines` lines that each fit `room` pixels at `size`; the last takes

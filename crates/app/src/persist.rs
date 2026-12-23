@@ -115,11 +115,13 @@ impl Saver {
         self.cloud.fetch(cloud);
     }
 
-    /// Merges the cloud copy into `game` the frame it arrives, and writes the result.
-    pub fn sync(&mut self, game: &mut Game, cloud: &mut dyn CloudSaves) {
-        if self.cloud.poll(game, cloud) {
+    /// Merges the cloud copy into `game` the frame it arrives, and writes the result; true on that frame.
+    pub fn sync(&mut self, game: &mut Game, cloud: &mut dyn CloudSaves) -> bool {
+        let arrived = self.cloud.poll(game, cloud);
+        if arrived {
             self.write(game.save());
         }
+        arrived
     }
 
     /// Writes `save` once it has stopped changing, or right away with `now`, and stores it in the cloud.
@@ -135,6 +137,11 @@ impl Saver {
             }
             self.changed_at = None;
         }
+    }
+
+    /// Whether `save` is on disk.
+    pub fn holds(&self, save: &Save) -> bool {
+        *save == self.written
     }
 
     fn write(&mut self, save: &Save) -> bool {
