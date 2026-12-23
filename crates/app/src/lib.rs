@@ -29,6 +29,8 @@ pub mod pak;
 pub mod platform;
 pub mod replays;
 pub mod samples;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod separate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shot;
 pub mod sink;

@@ -458,7 +458,7 @@ impl Telemetry {
 }
 
 /// The SD card is vfat and may lose power at any moment, so sync a temp file, rename it, then sync the folder.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
     let mut f = fs::File::create(&tmp)?;
