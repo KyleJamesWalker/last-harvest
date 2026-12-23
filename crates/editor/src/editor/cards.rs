@@ -1045,7 +1045,7 @@ impl Editor {
             let y = m.y + i as f32 * 18.0;
             let total = mix.shares.iter().map(|s| s[i]).sum::<f32>() / mix.shares.len() as f32;
             c.rect(lx, y + 3.0, 10.0, 10.0, color(i));
-            let label: String = name.chars().take(10).collect();
+            let label: String = name.chars().take(13).collect();
             c.label(
                 label,
                 lx + 14.0,

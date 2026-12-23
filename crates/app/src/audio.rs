@@ -166,7 +166,7 @@ fn notes(sfx: Sfx, out: &mut Vec<Note>) {
             }
         }
         Sfx::Kill(kind) => {
-            // Kids pop high; big ones go down with a heavy, wet thump. A card's own sound, when it has no
+            // Small ones pop high; big ones go down with a heavy, wet thump. A card's own sound, when it has no
             // recording, takes the voice nearest its weight.
             let voice = match last_harvest_game::kill_sound(kind) {
                 "kill-kid" => KillVoice::Small,

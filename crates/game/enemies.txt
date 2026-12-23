@@ -55,11 +55,12 @@ heavy
 leader
 harvester
 
+# Its id and sprites stay kid: saves, mods and replays name it so.
 [kid]
-name        Kid
-name.es     Crío
-about       Small and quick; it falls to a slap, but it reaches you first.
-about.es    Pequeño y rápido; cae de un manotazo, pero te alcanza primero.
+name        Little zombie
+name.es     Zombi pequeño
+about       Small and quick; one good hit drops it, but it reaches you first.
+about.es    Pequeño y rápido; cae de un buen golpe, pero te alcanza primero.
 look        KID
 hp          10
 speed       32

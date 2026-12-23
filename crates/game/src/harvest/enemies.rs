@@ -1360,7 +1360,7 @@ mod tests {
         assert!(close(&at(1.5), &[0.0, 0.35, 0.65]));
         assert!(
             close(&at(5.0), &[0.11, 0.24, 0.65]),
-            "bigs take 0.06 + 0.01 a minute out of the kids' share"
+            "bigs take 0.06 + 0.01 a minute out of the little zombies' share"
         );
         for m in [0.0, 3.0, 9.9] {
             assert!((at(m).iter().sum::<f32>() - 1.0).abs() < 1e-5);
@@ -1424,7 +1424,7 @@ mod tests {
         assert_eq!(mix.replaced, ["kid"]);
         assert!(
             (mix.shares[0][1] - 0.0).abs() < 1e-5,
-            "a kid below the bigs' chance is crowded out"
+            "a little zombie below the bigs' chance is crowded out"
         );
         assert!(spawn_mix(&["[a]\nwings 2"], &[0.0]).is_err());
     }
