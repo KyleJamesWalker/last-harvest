@@ -102,6 +102,9 @@ static SHARED_SOUNDS: ForSet<Sounds> = ForSet::new();
 static OWN_MAPS: OnceLock<Vec<LoadedMap>> = OnceLock::new();
 static SHARED_MAPS: ForSet<Vec<LoadedMap>> = ForSet::new();
 
+/// The most bytes of content a host can send.
+pub use last_harvest_lobby::CONTENT_MAX;
+
 /// Content a host shares with guests who lack it.
 pub struct Layer {
     /// The pack as sent, and its SHA-256.

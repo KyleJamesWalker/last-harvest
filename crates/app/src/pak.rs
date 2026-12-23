@@ -688,7 +688,7 @@ struct Source {
 
 static SOURCE: OnceLock<Source> = OnceLock::new();
 
-const _: () = assert!(pack::LAYER_MAX == last_harvest_lobby::CONTENT_MAX as usize);
+const _: () = assert!(pack::LAYER_MAX == data::CONTENT_MAX as usize);
 
 /// Content laid between the base pack and the mods, which a host shares with its guests.
 struct Content {
