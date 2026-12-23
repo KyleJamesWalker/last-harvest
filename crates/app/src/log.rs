@@ -29,7 +29,8 @@ pub fn line(args: Arguments) {
         .get_or_init(std::time::Instant::now)
         .elapsed()
         .as_secs_f32();
-    eprintln!("{secs:9.3} {args}");
+    let text = crate::user_folder::hide_player(args.to_string());
+    eprintln!("{secs:9.3} {text}");
 }
 
 #[cfg(target_arch = "wasm32")]

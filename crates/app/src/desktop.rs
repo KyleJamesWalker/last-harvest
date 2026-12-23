@@ -115,7 +115,8 @@ impl App {
         last_harvest::use_device_language();
         let mut game = Game::new(seed);
         let (mut saver, save) = persist::Saver::load();
-        let mut platform = last_harvest::platform::Hooks::new(platform, last_harvest::home());
+        let mut platform =
+            last_harvest::platform::Hooks::new(platform, last_harvest::player_home());
         saver.fetch(platform.backend.as_mut());
         game.load(save);
         game.record_replays(last_harvest::replays::info());
@@ -833,8 +834,8 @@ mod stop {
 
 fn play(platform: Box<dyn Platform>) -> Result<(), Box<dyn std::error::Error>> {
     persist::install_crash_log();
-    if let Some(home) = last_harvest::home() {
-        last_harvest::metrics::install_crash_hook(home);
+    if let Some(dir) = last_harvest::player_home() {
+        last_harvest::metrics::install_crash_hook(dir);
     }
     stop::install();
     log!(
