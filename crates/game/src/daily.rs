@@ -144,12 +144,16 @@ impl Game {
         }
     }
 
-    /// Today's board as the platform fetched it, best first; a board for any other day is ignored.
+    /// Today's board as the platform fetched it, best first; a board for any other day is ignored. A letter the font
+    /// lacks shows as `?`, as a platform's names may be in any script.
     pub fn set_daily_board(&mut self, day: &str, entries: Vec<(String, u64)>) {
         if self.today.is_some_and(|t| t.key() == day) {
             let scores = entries
                 .into_iter()
-                .map(|(name, v)| (name, Score::from_packed(v)))
+                .map(|(name, v)| {
+                    let shown = |c| if crate::font::drawable(c) { c } else { '?' };
+                    (name.chars().map(shown).collect(), Score::from_packed(v))
+                })
                 .collect();
             self.daily_board = Some((day.to_string(), scores));
         }
@@ -402,6 +406,8 @@ mod tests {
         assert_eq!(game.daily_board, None, "another day's board");
         game.set_daily_board("2026-12-02", vec![("ana".into(), best.packed())]);
         assert_eq!(game.daily_board.as_ref().unwrap().1, [("ana".into(), best)]);
+        game.set_daily_board("2026-12-02", vec![("Zoë 李".into(), 9)]);
+        assert_eq!(game.daily_board.as_ref().unwrap().1[0].0, "Zoë ?");
         game.set_clock(NOON + 86_400);
         assert_eq!((game.daily_best(), game.save.daily), (None, None));
     }
