@@ -36,7 +36,7 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     let grass = frames("GRASS").len();
     let grass_rect = frames("GRASS")[0].rect();
     let notes = data::install(Data {
-        atlas: Some(vec![0; (ATLAS_W * ATLAS_H * 4) as usize]),
+        atlas: Some(vec![0; (ATLAS_W * ATLAS_H * 4) as usize].into()),
         sprites: vec![
             SpriteFiles {
                 name: "CAR_H".into(),

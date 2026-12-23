@@ -1,7 +1,6 @@
 //! The numbers the game plays by that no card, prop or powerup sets, read from `tuning.txt`.
 
 use std::cell::Cell;
-use std::sync::OnceLock;
 
 use crate::difficulty::Tier;
 use crate::strings::{Words, language_line};
@@ -468,9 +467,9 @@ impl Tuning {
 
 /// The base numbers and every difficulty, read the first time they're asked for.
 pub fn rules() -> &'static Rules {
-    static R: OnceLock<Rules> = OnceLock::new();
+    static R: crate::sets::PerSet<Rules> = crate::sets::PerSet::new();
     R.get_or_init(|| match crate::data::tuning() {
-        Some(text) => parse(text, Some(&built_in())).unwrap_or_else(|e| panic!("tuning.txt:{e}")),
+        Some(text) => parse(&text, Some(&built_in())).unwrap_or_else(|e| panic!("tuning.txt:{e}")),
         None => built_in(),
     })
 }

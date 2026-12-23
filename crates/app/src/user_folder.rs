@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static CHOSEN: OnceLock<PathBuf> = OnceLock::new();
+static PLAYER: OnceLock<PathBuf> = OnceLock::new();
 
 /// Keeps every file the game reads or writes (save, replays, screenshots, crash log, unsent play stats and `data/`)
 /// in `dir` instead of beside the binary, creating it. Call once, before `desktop::run`; a later call does nothing.
@@ -16,6 +17,29 @@ pub fn keep_files_in(dir: PathBuf) {
     if let Err(dir) = CHOSEN.set(dir) {
         crate::log!("files: already chosen, not {}", dir.display());
     }
+}
+
+/// Keeps what belongs to one player (save, replays, screenshots and unsent play stats) in `dir`, creating it, while
+/// `data/` and the crash log stay in the shared folder. For a store whose accounts may share a computer; call it once,
+/// before `desktop::run`. The folder's path is left out of logs and crash reports, as it may name the account.
+pub fn keep_player_in(dir: PathBuf) {
+    if PLAYER.set(dir.clone()).is_err() {
+        crate::log!("files: a player's folder is already chosen");
+    } else if let Err(e) = std::fs::create_dir_all(&dir) {
+        crate::log!("files: {}: {e}", dir.display());
+    }
+}
+
+/// `text` without the player's folder, which may name their store account.
+pub fn hide_player(text: String) -> String {
+    match PLAYER.get().map(|dir| dir.display().to_string()) {
+        Some(dir) if !dir.is_empty() => text.replace(&dir, "<player>"),
+        _ => text,
+    }
+}
+
+pub(crate) fn player() -> Option<PathBuf> {
+    PLAYER.get().cloned()
 }
 
 pub(crate) fn chosen() -> Option<PathBuf> {

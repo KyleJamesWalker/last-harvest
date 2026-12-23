@@ -2,6 +2,8 @@
 
 use std::sync::RwLock;
 
+use crate::sets::PerSet;
+
 use super::Fence;
 use crate::art::{self, Art};
 
@@ -703,7 +705,7 @@ pub fn check_codes(f: &Farm, ground: &[super::ground::Ground]) -> Result<(), Str
     }
 }
 
-static FARM: RwLock<Option<&'static Farm>> = RwLock::new(None);
+static FARM: PerSet<RwLock<Option<&'static Farm>>> = PerSet::new();
 
 /// How the random farm lays itself out: the farm in use's, else as an editor last set it, else `farm.txt`, read the
 /// first time it's asked for.
@@ -711,11 +713,16 @@ pub fn farm() -> &'static Farm {
     if let Some(f) = super::farms::active_farm() {
         return f;
     }
-    if let Some(f) = *FARM.read().unwrap_or_else(|e| e.into_inner()) {
+    if let Some(f) = *FARM
+        .get_or_default()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+    {
         return f;
     }
-    let f = parse(crate::data::farm()).unwrap_or_else(|e| panic!("farm.txt:{e}"));
-    FARM.write()
+    let f = parse(&crate::data::farm()).unwrap_or_else(|e| panic!("farm.txt:{e}"));
+    FARM.get_or_default()
+        .write()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert(Box::leak(Box::new(f)))
 }
@@ -723,7 +730,10 @@ pub fn farm() -> &'static Farm {
 /// Replaces the random farm's rules with `text`, as an editor does once a mod's `farm.txt` changes.
 pub fn set(text: &str) -> Result<(), String> {
     let f = parse(text)?;
-    *FARM.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::leak(Box::new(f)));
+    *FARM
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Box::leak(Box::new(f)));
     Ok(())
 }
 

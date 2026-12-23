@@ -2,6 +2,8 @@
 
 use std::sync::OnceLock;
 
+use crate::sets::PerSet;
+
 use crate::draw::{Align, Canvas, Color};
 use crate::input::{Buttons, Input};
 use crate::menu::{BACK, back_button, fit_label, inside, wrapped};
@@ -98,7 +100,7 @@ impl Line {
 
 /// Every page after the first, which names the people; each section starts a page and a heading never ends one.
 fn pages() -> &'static [Vec<Line>] {
-    static PAGES: OnceLock<Vec<OnceLock<Vec<Vec<Line>>>>> = OnceLock::new();
+    static PAGES: PerSet<Vec<OnceLock<Vec<Vec<Line>>>>> = PerSet::new();
     let (now, all) = crate::strings::place_of_language();
     PAGES.get_or_init(|| vec![OnceLock::new(); all])[now].get_or_init(|| paginate(&flow()))
 }

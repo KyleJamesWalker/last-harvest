@@ -698,7 +698,7 @@ fn install_noting(
         .filter_map(|s| s.map_err(|e| problems.push(e)).ok())
         .collect();
     let mut data = Data {
-        atlas: pak.take(pack::ATLAS),
+        atlas: pak.take(pack::ATLAS).map(Into::into),
         font: pak.take(pack::FONT),
         powerups,
         enemies,
@@ -717,7 +717,7 @@ fn install_noting(
         sprites,
     };
     if missing_pack.is_some() && data.atlas.is_none() {
-        data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize]);
+        data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize].into());
     }
     if let Some(dir) = props_folder() {
         data.props.extend(read_props(

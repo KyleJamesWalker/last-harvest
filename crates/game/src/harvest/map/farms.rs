@@ -1,10 +1,11 @@
 //! A pack's own farms, `farms/<id>.txt` and `farms/<id>.ground.txt`, which a player card picks, and the one in use.
 
-use std::sync::{OnceLock, RwLock};
+use std::sync::RwLock;
 
 use super::farm::{self, Farm};
 use super::ground::{self, Ground};
 use crate::data::FarmFile;
+use crate::sets::PerSet;
 
 /// The most a farm's id can be, so a player card names it inline.
 pub const ID_MAX: usize = 24;
@@ -34,13 +35,14 @@ struct Named {
     ground: &'static [Ground],
 }
 
-static FARMS: OnceLock<Vec<Named>> = OnceLock::new();
+static FARMS: PerSet<Vec<Named>> = PerSet::new();
 
 /// The game's ground with every farm's laid over it, so a hand-made map may paint any of their codes.
-static ALL: OnceLock<&'static [Ground]> = OnceLock::new();
+static ALL: PerSet<&'static [Ground]> = PerSet::new();
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum Active {
+    #[default]
     Game,
     Named(usize),
     All,
@@ -50,7 +52,7 @@ enum Active {
 /// A farm an editor reads from its text, in use while `Active::Edited` is.
 static EDITED: RwLock<Option<(&'static Farm, &'static [Ground])>> = RwLock::new(None);
 
-static ACTIVE: RwLock<Active> = RwLock::new(Active::Game);
+static ACTIVE: PerSet<RwLock<Active>> = PerSet::new();
 
 /// Whether `id` can name a farm.
 pub fn valid_id(id: &str) -> bool {
@@ -75,7 +77,10 @@ pub fn lay_over(base: &[Ground], top: Vec<Ground>) -> Vec<Ground> {
 /// Lays out and paints with a farm read from its text, over the game's farm and ground as they are now, until told
 /// otherwise, as an editor does with a mod's farm `id`; with neither text, the game's.
 pub fn use_farm_text(id: &str, farm: Option<&str>, ground: Option<&str>) -> Result<(), String> {
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Active::Game;
+    *ACTIVE
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Active::Game;
     if farm.is_none() && ground.is_none() {
         return Ok(());
     }
@@ -87,7 +92,10 @@ pub fn use_farm_text(id: &str, farm: Option<&str>, ground: Option<&str>) -> Resu
     let (rules, kinds) = read(&f)?;
     *EDITED.write().unwrap_or_else(|e| e.into_inner()) =
         Some((Box::leak(Box::new(rules)), kinds.leak()));
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Active::Edited;
+    *ACTIVE
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Active::Edited;
     Ok(())
 }
 
@@ -140,8 +148,8 @@ pub fn install(files: &[FarmFile]) -> Vec<String> {
     let all = named.iter().fold(ground::ground().to_vec(), |all, n| {
         lay_over(&all, n.ground.to_vec())
     });
-    ALL.set(all.leak()).ok();
-    FARMS.set(named).ok();
+    ALL.set(all.leak());
+    FARMS.set(named);
     notes
 }
 
@@ -155,22 +163,34 @@ pub fn ids() -> Vec<String> {
 /// Lays out and paints with the farm `id` until told otherwise; the game's own for None, or an id no pack brings.
 pub fn use_farm(id: Option<&str>) {
     let at = id.and_then(|id| FARMS.get()?.iter().position(|n| n.id == id));
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = at.map_or(Active::Game, Active::Named);
+    *ACTIVE
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = at.map_or(Active::Game, Active::Named);
 }
 
 /// Runs `f` with every farm's ground at once, as a hand-made map is checked, then goes back to the farm in use.
 pub(crate) fn with_every_ground<T>(f: impl FnOnce() -> T) -> T {
     let was = std::mem::replace(
-        &mut *ACTIVE.write().unwrap_or_else(|e| e.into_inner()),
+        &mut *ACTIVE
+            .get_or_default()
+            .write()
+            .unwrap_or_else(|e| e.into_inner()),
         Active::All,
     );
     let out = f();
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = was;
+    *ACTIVE
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = was;
     out
 }
 
 fn active() -> Active {
-    *ACTIVE.read().unwrap_or_else(|e| e.into_inner())
+    *ACTIVE
+        .get_or_default()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// The farm in use's rules, where it isn't the game's.

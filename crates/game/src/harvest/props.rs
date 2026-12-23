@@ -29,6 +29,7 @@ use super::map::MAX_HP;
 use crate::art::{ATLAS_W, Art, Stand};
 use crate::data::Card;
 use crate::paint::{Paint, hex};
+use crate::sets::PerSet;
 
 /// What a prop's sprite name starts with, so it never clashes with the game's own.
 pub const PREFIX: &str = "PROP_";
@@ -395,7 +396,7 @@ impl Named {
 pub type Coat = (Vec<Art>, Option<Stand>);
 
 /// Props from packs, set once the game draws them in, and the editor's, set as it packs them.
-static NAMED: RwLock<Vec<Named>> = RwLock::new(Vec::new());
+static NAMED: PerSet<RwLock<Vec<Named>>> = PerSet::new();
 
 /// Sets the props maps can place by name, each with its coats. Leaks each call's frames: call it only when they
 /// change.
@@ -405,7 +406,10 @@ pub fn set_props(props: Vec<(PropFields, Vec<Coat>)>) {
         .filter(|(_, coats)| coats.iter().all(|(arts, _)| !arts.is_empty()) && !coats.is_empty())
         .map(|(f, coats)| named(&f, coats))
         .collect();
-    *NAMED.write().unwrap_or_else(|e| e.into_inner()) = named;
+    *NAMED
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = named;
 }
 
 fn named(f: &PropFields, coats: Vec<Coat>) -> Named {
@@ -434,6 +438,7 @@ fn named(f: &PropFields, coats: Vec<Coat>) -> Named {
 /// A prop by its sprite name, such as `PROP_RUSTY_TANK`.
 pub fn prop(name: &str) -> Option<Named> {
     NAMED
+        .get_or_default()
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
@@ -443,7 +448,11 @@ pub fn prop(name: &str) -> Option<Named> {
 
 /// Every prop maps can place by name, in the order set.
 pub fn props() -> Vec<Named> {
-    NAMED.read().unwrap_or_else(|e| e.into_inner()).clone()
+    NAMED
+        .get_or_default()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 /// How an added sprite stands, if a prop set it.
@@ -453,7 +462,7 @@ pub(crate) fn stand_of(art: Art) -> Option<Stand> {
 
 /// How opaque an added sprite draws, if it is a prop's frame.
 pub(crate) fn alpha_of(art: Art) -> Option<f32> {
-    let named = NAMED.read().ok()?;
+    let named = NAMED.get_or_default().read().ok()?;
     let n = named
         .iter()
         .find(|n| n.frames.contains(&art) || n.broken.is_some_and(|b| b.contains(&art)))?;
@@ -468,6 +477,7 @@ pub(crate) fn alpha_of(art: Art) -> Option<f32> {
 /// The prop an added sprite is a frame of.
 pub(crate) fn named_of(art: Art) -> Option<Named> {
     NAMED
+        .get_or_default()
         .read()
         .ok()?
         .iter()
