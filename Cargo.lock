@@ -1722,6 +1722,7 @@ version = "0.1.0"
 dependencies = [
  "last-harvest-net",
  "last-harvest-relay",
+ "sha2",
 ]
 
 [[package]]

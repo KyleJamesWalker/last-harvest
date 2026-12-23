@@ -314,6 +314,7 @@ fn run() -> Result<(), String> {
         let sounds = game.take_sounds();
         if let Some(audio) = &audio {
             let outputs = game.outputs();
+            audio.follow_data();
             audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);

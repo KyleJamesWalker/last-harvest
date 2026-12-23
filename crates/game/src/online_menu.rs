@@ -2,7 +2,7 @@
 //! relay's address with a pad, a touch screen or a keyboard.
 
 use last_harvest_lobby::{
-    ALPHABET, CODE_LEN, CodeError, Identity, ModPack, RoomCode, Settings, Start,
+    ALPHABET, CODE_LEN, CodeError, Identity, Layer, ModPack, RoomCode, Settings, Start,
 };
 
 use crate::draw::{Align, Canvas};
@@ -273,6 +273,8 @@ pub(crate) struct Online {
     pub through: Option<String>,
     /// The player picked `through`, so a host heard later does not take its place.
     pub through_picked: bool,
+    /// The host's content the player last agreed to, so joining that host again doesn't ask again.
+    pub agreed: Option<[u8; 32]>,
 }
 
 impl Game {
@@ -391,6 +393,11 @@ impl Game {
         } else {
             crate::data::fingerprint().unwrap_or_default()
         };
+        let base = match &crate::data::load_report().layer {
+            Some(layer) => layer.base,
+            None if self.online.pak != 0 => pak,
+            None => crate::data::own_fingerprint().unwrap_or_default(),
+        };
         let mods = crate::data::load_report()
             .mod_packs
             .iter()
@@ -402,6 +409,7 @@ impl Game {
         Identity {
             game_version: version,
             pak,
+            base,
             mods,
         }
     }
@@ -430,6 +438,7 @@ impl Game {
     }
 
     fn host_through(&mut self, code: Option<&str>, relay: (String, String)) {
+        self.drop_content();
         let code = code
             .and_then(|c| RoomCode::parse(c).ok())
             .or(self.online.fixed)
@@ -445,6 +454,10 @@ impl Game {
             code,
             self.identity(),
             self.local_cards(),
+            crate::data::load_report().layer.as_ref().map(|l| Layer {
+                bytes: l.bytes.clone(),
+                hash: l.hash,
+            }),
             relay,
         )));
         self.online.message.clear();
@@ -463,6 +476,7 @@ impl Game {
                         relay
                     }
                 };
+                self.drop_content();
                 self.online.lan_session = false;
                 self.save.joined = Some(code);
                 self.net = Some(Box::new(Net::join(
@@ -492,6 +506,7 @@ impl Game {
         if r == Some(Request::Close) {
             self.pump_net(0.0);
             self.net = None;
+            self.settle_content();
         }
         r
     }
@@ -594,6 +609,18 @@ impl Game {
                     self.start_online(start)
                 }
                 Happening::Start(_) => {}
+                Happening::Offered(hash) => {
+                    if self.online.agreed == Some(hash) {
+                        self.accept_content();
+                    }
+                }
+                Happening::Content(bytes, pak) => {
+                    let taken = self.take_content(&bytes, pak);
+                    let identity = taken.then(|| self.identity());
+                    if let Some(net) = self.net.as_mut() {
+                        net.loaded(identity);
+                    }
+                }
                 Happening::Seat(seat, card) => {
                     if let State::Harvest(h) = &mut self.state {
                         if h.is_host() {
@@ -621,6 +648,58 @@ impl Game {
                     self.online.message = why;
                 }
             }
+        }
+    }
+
+    /// The host has content this game lacks, and the player hasn't answered.
+    pub fn content_offered(&self) -> bool {
+        self.net.as_ref().is_some_and(|n| n.offered().is_some())
+    }
+
+    /// Fetches the host's content, for as long as this game is in its room.
+    pub fn accept_content(&mut self) {
+        if let Some(net) = self.net.as_mut().filter(|n| n.offered().is_some()) {
+            self.online.agreed = net.accept();
+        }
+    }
+
+    /// Plays with a host's content from here on; false when it won't load, and the game's own stays.
+    fn take_content(&mut self, bytes: &[u8], pak: u64) -> bool {
+        let Some(take) = crate::data::taker() else {
+            return false;
+        };
+        let save = self.save.to_text();
+        let taken = take(bytes, pak).is_ok();
+        self.after_swap(&save);
+        taken
+    }
+
+    /// Goes back to the game's own data, if a host's is in use, and ends whatever was built from that.
+    pub(crate) fn drop_content(&mut self) {
+        if !crate::data::is_shared() {
+            return;
+        }
+        let save = self.save.to_text();
+        self.state = State::Title;
+        crate::data::drop_shared();
+        self.after_swap(&save);
+    }
+
+    /// Reads the save again, as it holds powerups and enemies by their place in the data.
+    fn after_swap(&mut self, save: &str) {
+        self.save = crate::Save::parse(save);
+        crate::strings::speak(self.save.language);
+        harvest::use_farm(None);
+    }
+
+    /// Drops a host's content once this game is out of its room.
+    pub(crate) fn settle_content(&mut self) {
+        let in_room = self
+            .net
+            .as_ref()
+            .is_some_and(|n| !n.is_host() && !n.leaving());
+        if !in_room {
+            self.drop_content();
         }
     }
 
@@ -754,9 +833,9 @@ impl Game {
         Some(flow)
     }
 
-    pub(crate) fn hold_online(&mut self, h: &Harvest) {
+    pub(crate) fn hold_online(&mut self, h: &Harvest, dt: f32) {
         if let Some(net) = self.net.as_mut().filter(|n| n.running) {
-            net.hold(h);
+            net.hold(h, dt);
         }
     }
 
@@ -901,6 +980,11 @@ impl Game {
             return;
         };
         let button = tapped.and_then(|p| BUTTONS.iter().position(|r| inside(p, *r)));
+        if net.offered().is_some() && (input.pressed.contains(Buttons::A) || button == Some(1)) {
+            self.accept_content();
+            self.sounds.push(Sfx::Tick(9));
+            return;
+        }
         let (_, ready) = net.roster();
         let by = input.pressed.contains(Buttons::RIGHT) as i32
             - input.pressed.contains(Buttons::LEFT) as i32;
@@ -1166,6 +1250,10 @@ impl Game {
             HOT,
             Align::Center,
         );
+        if let Some(size) = net.offered() {
+            self.draw_offer(c, size);
+            return;
+        }
         let (members, ready) = net.roster();
         if net.is_host() {
             let [x, y, w, _] = LOBBY_DIFFICULTY;
@@ -1285,6 +1373,51 @@ impl Game {
         } else {
             self.draw_message(c, 590.0);
         }
+    }
+}
+
+impl Game {
+    /// The one question before a host's content comes over.
+    fn draw_offer(&self, c: &mut Canvas, size: u32) {
+        let mb = format!("{:.1}", (size as f32 / 1e6).max(0.1));
+        wrap_label(
+            c,
+            &trf("online.offer", &[&mb]),
+            SCREEN_W / 2.0,
+            200.0,
+            40.0,
+            SCREEN_W - 120.0,
+            7,
+            WHITE,
+            Align::Center,
+        );
+        for (i, name) in ["online.leave", "online.get"].into_iter().enumerate() {
+            let [x, y, w, h] = BUTTONS[i];
+            let (back, color) = if i == 1 {
+                ([1.0, 0.85, 0.3, 0.25], HOT)
+            } else {
+                ([1.0, 1.0, 1.0, 0.08], WHITE)
+            };
+            c.rect(x, y, w, h, back);
+            fit_label(
+                c,
+                tr(name),
+                x + w / 2.0,
+                y + 18.0,
+                42.0,
+                w - 20.0,
+                color,
+                Align::Center,
+            );
+        }
+        c.menu_hint(
+            tr("online.hint_offer"),
+            SCREEN_W / 2.0,
+            610.0,
+            26.0,
+            DIM,
+            Align::Center,
+        );
     }
 }
 

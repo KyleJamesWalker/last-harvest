@@ -662,6 +662,7 @@ fn install_noting(
                 off: off.to_vec(),
             })
             .ok();
+        data::set_taker(share);
     }
     data::report(data::LoadReport {
         cards: loaded,
@@ -723,9 +724,8 @@ pub fn hash_of(bytes: &[u8]) -> [u8; 32] {
 }
 
 /// Plays with the content a host shared, laid under this player's own mods, until `data::drop_shared`. `print` is what
-/// the host's rules come to with it. Returns the sounds that differ from the game's own. Nothing is logged but why it
-/// was refused, and that names nothing in it.
-pub fn share(bytes: &[u8], print: u64) -> Result<Files, &'static str> {
+/// the host's rules come to with it. Nothing in it is logged, and an error names nothing in it.
+pub fn share(bytes: &[u8], print: u64) -> Result<(), &'static str> {
     let source = SOURCE.get().ok_or("this game can't take shared content")?;
     let content = pack::read_layer(bytes)?;
     let shared = std::panic::catch_unwind(|| {
@@ -741,15 +741,15 @@ pub fn share(bytes: &[u8], print: u64) -> Result<Files, &'static str> {
         if data::print_of(&laid.data) != print {
             return Err("it doesn't make the host's rules");
         }
-        data::share(laid.data).map_err(|_| "its data won't read")?;
-        Ok(laid.sounds)
+        let mut sounds = laid.sounds;
+        sounds.retain(|(_, bytes)| !bytes.is_empty());
+        data::share(laid.data, sounds).map_err(|_| "its data won't read")?;
+        Ok(())
     });
-    let mut sounds = shared.unwrap_or_else(|_| {
+    shared.unwrap_or_else(|_| {
         data::drop_shared();
         Err("its data won't read")
-    })?;
-    sounds.retain(|(_, bytes)| !bytes.is_empty());
-    Ok(sounds)
+    })
 }
 
 /// Packs and loose files laid over each other, ready to install.

@@ -94,6 +94,7 @@ fn three_peers_create_join_ready_and_start_through_the_relay() {
     let identity = Identity {
         game_version: "test".into(),
         pak: fingerprint(b"pak"),
+        base: fingerprint(b"pak"),
         mods: Vec::new(),
     };
 
@@ -104,6 +105,7 @@ fn three_peers_create_join_ready_and_start_through_the_relay() {
         cards: vec!["farmer".into()],
         seats: 4,
         drop_in: true,
+        layer: None,
     };
     let mut peers = vec![Peer {
         side: Side::Host(Host::new(code, config, me)),
@@ -116,6 +118,7 @@ fn three_peers_create_join_ready_and_start_through_the_relay() {
         let hello = Hello {
             identity: identity.clone(),
             cards,
+            content: false,
         };
         peers.push(Peer {
             socket: connect(&url),

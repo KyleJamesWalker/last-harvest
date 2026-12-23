@@ -92,6 +92,11 @@ pub struct Card {
 /// The game's own data, and a host's while this device plays with it.
 static OWN: OnceLock<Data> = OnceLock::new();
 static SHARED: ForSet<Data> = ForSet::new();
+/// Sound files by name, with their bytes.
+pub type Sounds = Vec<(String, Vec<u8>)>;
+
+/// The sounds that came with `SHARED` and differ from the game's own.
+static SHARED_SOUNDS: ForSet<Sounds> = ForSet::new();
 static OWN_MAPS: OnceLock<Vec<LoadedMap>> = OnceLock::new();
 static SHARED_MAPS: ForSet<Vec<LoadedMap>> = ForSet::new();
 
@@ -150,6 +155,31 @@ static PRINT: PerSet<u64> = PerSet::new();
 /// A hash of the installed data the rules read, or none for the data built in.
 pub fn fingerprint() -> Option<u64> {
     PRINT.get().copied()
+}
+
+/// The hash of the game's own data, whatever is in use.
+pub fn own_fingerprint() -> Option<u64> {
+    PRINT.own().get().copied()
+}
+
+/// Reads a host's content, lays it with this game's data and calls `share`; its numbers are the content's bytes and
+/// the fingerprint the result must have.
+pub type Taker = fn(&[u8], u64) -> Result<(), &'static str>;
+
+static TAKER: OnceLock<Taker> = OnceLock::new();
+
+/// The app can take a host's content, with `f`.
+pub fn set_taker(f: Taker) {
+    TAKER.set(f).ok();
+}
+
+pub(crate) fn taker() -> Option<Taker> {
+    TAKER.get().copied()
+}
+
+/// The sound files that came with a host's data, while it's in use.
+pub fn shared_sounds() -> Option<Arc<Sounds>> {
+    SHARED_SOUNDS.get()
 }
 
 /// The number of the data set in use: 0 for the game's own, and a new one for each a host shares, so the renderer and
@@ -286,10 +316,11 @@ pub fn install(data: Data) -> Result<Vec<String>, String> {
 
 /// Plays with a host's `data` until `drop_shared`, in place of the game's own, which stays as it is. Nothing built from
 /// the set in use before may be played on. Its tables must already read, as `check_tables` checks them.
-pub fn share(data: Data) -> Result<Vec<String>, String> {
+pub fn share(data: Data, sounds: Sounds) -> Result<Vec<String>, String> {
     drop_shared();
     data_of_own();
     sets::begin();
+    SHARED_SOUNDS.set(sounds);
     lay(data).inspect_err(|_| drop_shared())
 }
 
@@ -298,6 +329,7 @@ pub fn drop_shared() {
     sets::back_to_own();
     SHARED.clear();
     SHARED_MAPS.clear();
+    SHARED_SOUNDS.clear();
     crate::harvest::drop_shared_shapes();
 }
 

@@ -82,7 +82,8 @@ fn a_guest_plays_with_the_hosts_rules_and_then_its_own() {
     assert!(pak::share(&content[..content.len() / 2], prints[1]).is_err());
 
     for _ in 0..2 {
-        let sounds = pak::share(&content, prints[1]).expect("the content reads");
+        pak::share(&content, prints[1]).expect("the content reads");
+        let sounds = data::shared_sounds().unwrap();
         assert_eq!(data::fingerprint(), Some(prints[1]));
         assert!(data::powerups().contains("[test_hat]"));
         assert!(data::maps().iter().any(|m| m.name == "Test field"));
@@ -91,6 +92,7 @@ fn a_guest_plays_with_the_hosts_rules_and_then_its_own() {
         assert_eq!(named("shot.ogg"), Some(3), "the player's mod stays on top");
         assert_eq!(named("boom.ogg"), None, "the game has its own already");
         data::drop_shared();
+        assert!(data::shared_sounds().is_none());
         assert_eq!((data::fingerprint(), data::atlas().to_vec()), own);
         assert!(!data::powerups().contains("[test_hat]"));
         assert!(data::maps().is_empty());
