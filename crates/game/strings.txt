@@ -1124,8 +1124,8 @@ protocol.en The host speaks lobby protocol {0}, this game {1}: update both to th
 protocol.es El anfitrión usa el protocolo {0} y este juego el {1}: actualiza ambos a la misma versión.
 version.en The host runs version {0}, this game {1}: update both to the same release.
 version.es El anfitrión tiene la versión {0} y este juego la {1}: actualiza ambos a la misma versión.
-pak.en The host's game data differs from this game's: use the same release's game_data.pak, and the same cards, maps and farms.
-pak.es Los datos del anfitrión no son los de este juego: usa el game_data.pak de la misma versión y las mismas cartas, mapas y granjas.
+pak.en The host's game data differs from this game's: both need the same release from the same place, and the same cards, maps and farms.
+pak.es Los datos del anfitrión no son los de este juego: ambos necesitan la misma versión del mismo sitio y las mismas cartas, mapas y granjas.
 missing.en install or turn on {0}
 missing.es instala o activa {0}
 extra.en remove or turn off {0}

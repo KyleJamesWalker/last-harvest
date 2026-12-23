@@ -142,7 +142,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::Pak => write!(
                 f,
-                "The host's game data differs from this game's: use the same release's game_data.pak, and the same cards, maps and farms."
+                "The host's game data differs from this game's: both need the same release from the same place, and the same cards, maps and farms."
             ),
             Refusal::Mods {
                 missing,
