@@ -110,7 +110,7 @@ A night lasts ten minutes, from dusk to dawn. A bell rings each minute.
 - **Cover:** shots fly past bushes, fences and signs. Buildings, vehicles and trees stop them.
 - **Hearts:** kills drop rotten zombie hearts, which flop out and settle. Offer enough of them and the ritual levels you up. When the ground is carpeted with them, new hearts gather into the nearest one, which grows. Each level-up offers three cards, and pushes nearby zombies back. Some cards are rare and count twice.
 - **Health:** some kills drop health instead of a heart. How often depends on the difficulty.
-- **Grenades:** you start with one, or two on Easy. Each recharges in 12 seconds.
+- **Grenades:** you start with one, or two on Stroll and Easy. Each recharges in 12 seconds.
 - **Barrels:** shooting a red barrel sets it off. Hold X, and your guns go for the barrels in view. A blast close to you hurts you too.
 - **Hordes** arrive during the night, each led by a gold-lit leader. The leader drops a chest.
 - **No outrunning them:** the dead you leave far behind rise again in your path. Once the farm holds all it can, the rest wait, and they climb out a few at a time as you thin the crowd.
@@ -174,7 +174,7 @@ Each difficulty keeps its own records and unlocks: a powerup unlocked on Normal 
 
 Powerups are the weapons and passives on level-up cards. The first level-up takes 2 hearts, and each one after costs more.
 
-- Each level-up offers three cards, drawn from 17 weapons and 17 passives.
+- Each level-up offers three cards, drawn from the [weapons](#weapons) and [passives](#passives) below that you have unlocked.
 - A run carries at most six weapons and six passives. Once both are full, the cards only level what you carry.
 - When nothing remains to level, the cards offer a snack, an ammo crate or a spare heart.
 
@@ -196,7 +196,7 @@ Each weapon covers a zone, shown on its card:
 
 ### Finds and unlocks
 
-Eleven powerups are open from the first night: six weapons, at least one for every zone, and five passives. Each of the rest has a condition: kills, a long enough night, a level, nights played, dawns survived, or a level breaker (a rare card that takes a weapon one level past its top), alone or followed by dawn in the same night. Kills and nights add up over every run on the same difficulty. Night length and level count your best single run on it.
+The weapons and passives marked "From the start" in the tables below are open from the first night, with at least one weapon for every zone. Each of the rest has a condition: kills, a long enough night, a level, nights played, dawns survived, or a level breaker (a rare card that takes a weapon one level past its top), alone or followed by dawn in the same night. Kills and nights add up over every run on the same difficulty. Night length and level count your best single run on it.
 
 Meeting a condition makes the powerup findable. A level-up may then offer it on a green FOUND card, and taking that card unlocks it for good.
 
@@ -347,7 +347,7 @@ The daily night is the same night for every player with the same version of the 
 - **Opening it:** Daily opens once you have reached dawn on 2 nights, counting every difficulty. Until then its page says how many dawns you have.
 - **The night:** Normal difficulty, as the farmer, alone. You start with the pistol and knife plus one weapon the day picks. The cards deal from 11 powerups: your three starting weapons and 8 the day draws from every powerup in the game, whether or not you have unlocked it. Nothing is found during a daily night.
 - **Score:** reaching dawn ranks first, then kills, then how long you lasted. Play as often as you like; your best run of the day counts, and the page forgets it the next day. A daily night also counts in your records like any other night.
-- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline".
+- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline". A run played with your own mods, cards, maps or farms isn't posted, then or later, and the Daily page and the end of the night say so; it still counts as your best on this device. A mod with only sounds, texts, a font or a tileset image doesn't stop a post.
 
 The night follows the device's clock, so a device set to the wrong date plays another day's night. Mod packs that change the rules also change the night.
 
@@ -536,7 +536,7 @@ Other tools:
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
 - **Grenade** (W), on a player card's walking parts, places where you wear a ready grenade. **Hide** leaves it off that facing.
 
-The palette is PICO-8's 32 colors. **Palette file** loads a `.hex` palette, such as one downloaded from [Lospec](https://lospec.com/palette-list).
+The palette starts as the game's own colors. **Palette file** loads a `.hex` palette, such as one downloaded from [Lospec](https://lospec.com/palette-list).
 
 ### The Stats page
 

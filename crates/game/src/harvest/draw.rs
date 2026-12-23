@@ -1021,6 +1021,18 @@ impl Harvest {
                     [1.0, 1.0, 1.0, a],
                     Align::Center,
                 );
+                if self.daily.is_some() && crate::daily::off_the_board() {
+                    crate::menu::fit_label(
+                        c,
+                        tr("daily.not_posted"),
+                        SCREEN_W / 2.0,
+                        line_y + 46.0,
+                        26.0,
+                        SCREEN_W - 48.0,
+                        [GOLD[0], GOLD[1], GOLD[2], a],
+                        Align::Center,
+                    );
+                }
                 let (keys_y, keys_size) = if self.views > 1 {
                     (line_y + 52.0, 28.0)
                 } else {
