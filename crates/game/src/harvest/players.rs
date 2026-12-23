@@ -358,7 +358,7 @@ pub(super) fn pack(
             }
         };
         let [fw, fh] = card.frame;
-        let Some(rows) = super::enemies::rows(card, 3) else {
+        let Some(rows) = super::enemies::rows(card, 3).filter(|&r| r < 9) else {
             notes.push(format!(
                 "{}: frames are 1 to 64 game pixels, 3 across and five or six down",
                 card.name
@@ -399,6 +399,7 @@ pub(super) fn pack(
             flash: [art(9), art(10), art(11)],
             hurt: [art(12), art(13), art(14)],
             dead: (rows == 6).then(|| [art(15), art(16), art(17)]),
+            attack: Default::default(),
         };
         // The card format checked the chunk on reading.
         let facings = crate::worn::parse_card(&card.worn).unwrap_or_default();

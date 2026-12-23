@@ -67,6 +67,8 @@ pub struct Roster {
 const MAX_KINDS: usize = 64;
 /// The most frames a walk cycle can have.
 pub const MAX_WALK: usize = 8;
+/// What a sprite of each facing's attack frames is called, after its zombie's name.
+pub const ATTACK_PARTS: [&str; 3] = ["ATKFRONT", "ATKSIDE", "ATKBACK"];
 /// The most pixels a side of a card's frame can be.
 pub const MAX_FRAME: u32 = 64;
 /// A card frame's most texture pixels a side, so a detailed card still fits the atlas's card rows.
@@ -269,11 +271,15 @@ fn look(prefix: &str) -> Result<Look, String> {
         flash: frames(&format!("{prefix}_FLASH"))?,
         hurt: frames(&format!("{prefix}_HURT"))?,
         dead: frames(&format!("{prefix}_DEAD")).ok(),
+        attack: match ATTACK_PARTS.map(walk) {
+            [Ok(front), Ok(side), Ok(back)] => [front, side, back],
+            _ => Default::default(),
+        },
     })
 }
 
 /// How many frames the editor should let a sprite have, when the game needs a set number or range: the player's
-/// sprites and each zombie's flash and hurt hold one per facing, and a zombie's walk has 1 to `MAX_WALK`.
+/// sprites and each zombie's flash and hurt hold one per facing, and a zombie's walk and attack have 1 to `MAX_WALK`.
 pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
     let (prefix, part) = name.rsplit_once('_')?;
     let zombie = || {
@@ -286,6 +292,7 @@ pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
         "FLASH" | "HURT" | "DEAD" if prefix == "PLAYER" || zombie().is_some() => Some((3, 3)),
         "FRONT" | "SIDE" | "BACK" if prefix == "PLAYER" => Some((3, 3)),
         "FRONT" | "SIDE" | "BACK" if zombie().is_some() => Some((1, MAX_WALK)),
+        p if ATTACK_PARTS.contains(&p) && zombie().is_some() => Some((1, MAX_WALK)),
         _ => None,
     }
 }
@@ -299,6 +306,8 @@ struct Entry {
     harvester: bool,
     /// Walk frames per facing on a card's sheet.
     walk: usize,
+    /// Attack frames per facing on a card's sheet, 0 for none.
+    attack: usize,
     /// The card's file name, empty for a kind in `enemies.txt`.
     card: String,
 }
@@ -320,6 +329,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 flash: [art::WHITE; 3],
                 hurt: [art::WHITE; 3],
                 dead: None,
+                attack: Default::default(),
             };
             let enemy = Enemy {
                 id: id.to_string(),
@@ -351,6 +361,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 leader: false,
                 harvester: false,
                 walk: 3,
+                attack: 0,
                 card: String::new(),
             });
             continue;
@@ -400,12 +411,17 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                         })?,
                 )
             }
-            "walk" => {
-                entry.walk = rest
+            "walk" | "attack" => {
+                let frames = rest
                     .parse()
                     .ok()
                     .filter(|n| (1..=MAX_WALK).contains(n))
-                    .ok_or_else(|| format!("{n}: walk is 1 to {MAX_WALK} frames, not {rest:?}"))?;
+                    .ok_or_else(|| format!("{n}: {key} is 1 to {MAX_WALK} frames, not {rest:?}"))?;
+                if key == "walk" {
+                    entry.walk = frames;
+                } else {
+                    entry.attack = frames;
+                }
             }
             "heavy" if rest.is_empty() => e.heavy = true,
             "leader" if rest.is_empty() => entry.leader = true,
@@ -505,6 +521,15 @@ pub struct CardFields {
     pub flags: Vec<(&'static str, bool)>,
     /// Walk frames per facing.
     pub walk: usize,
+    /// Attack frames per facing, 0 for none.
+    pub attack: usize,
+}
+
+impl CardFields {
+    /// How many frames across the card's sheet is: its longest row.
+    pub fn cols(&self) -> usize {
+        self.walk.max(self.attack).max(3)
+    }
 }
 
 pub const NUMBERS: [&str; 13] = [
@@ -555,6 +580,7 @@ pub fn card_fields(text: &str) -> Result<CardFields, String> {
             .zip([e.heavy, entry.leader, entry.harvester])
             .collect(),
         walk: entry.walk,
+        attack: entry.attack,
     })
 }
 
@@ -650,7 +676,8 @@ pub(super) fn start() -> [u16; 3] {
     [PAD, art::free_top() + PAD, 0]
 }
 
-/// How many rows a card's sheet has, five or six with a dead row, if its frames are a size the game draws.
+/// How many rows a card's sheet has, five, six with a dead row or nine with attack rows, if its frames are a size the
+/// game draws.
 pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
     let [fw, fh] = card.frame;
     let row = (fw * cols * fh * 4) as usize;
@@ -660,14 +687,14 @@ pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
         0
     };
     let fits = (1..=most).contains(&fw) && (1..=most).contains(&fh);
-    [5, 6]
+    [5, 6, 9]
         .into_iter()
         .find(|&rows| fits && card.sheet.len() == row * rows as usize)
 }
 
 /// Whether a card draws its own dead frames: a sixth row with something in it.
 pub(super) fn has_dead(card: &Card, cols: u32) -> bool {
-    rows(card, cols) == Some(6) && (0..3).any(|col| !blank(card, cols, col, 5))
+    rows(card, cols).is_some_and(|r| r >= 6) && (0..3).any(|col| !blank(card, cols, col, 5))
 }
 
 fn blank(card: &Card, cols: u32, col: u32, row: u32) -> bool {
@@ -708,7 +735,8 @@ const OUTLINE: u32 = 40;
 
 /// Copies the cell at `col` and `row` of a sheet `cols` frames wide into the atlas at `at`, with nearly clear
 /// pixels made clear so they don't show as faint squares. A blank flash or hurt cell is drawn from that facing's
-/// first walking frame instead, and a blank dead cell beside drawn ones as the hurt frame.
+/// first walking frame instead, a blank dead cell beside drawn ones as the hurt frame, and a blank attack cell as the
+/// first walking frame itself.
 pub(super) fn draw_cell(
     card: &Card,
     cols: u32,
@@ -729,9 +757,13 @@ pub(super) fn draw_cell(
             let d = (((y as u32 + py) * ATLAS_W + x as u32 + px) * 4) as usize;
             let solid = match (blank, row) {
                 (true, 3) => flash_pixel(pixel(0, col, px, py)),
-                (true, _) => hurt_pixel(pixel(0, col, px, py)),
+                (true, 4 | 5) => hurt_pixel(pixel(0, col, px, py)),
                 _ => {
-                    let p = pixel(col, row, px, py);
+                    let p = if blank {
+                        pixel(0, row - 6, px, py)
+                    } else {
+                        pixel(col, row, px, py)
+                    };
                     if p[3] >= 128 {
                         [p[0], p[1], p[2], 255]
                     } else {
@@ -766,18 +798,29 @@ fn pack(
             }
         };
         let [fw, fh] = card.frame;
-        let (walk, cols) = (entry.walk, entry.walk.max(3) as u32);
-        let Some(rows) = rows(card, cols) else {
+        let (walk, attack) = (entry.walk, entry.attack);
+        let cols = walk.max(attack).max(3) as u32;
+        let Some(rows) = rows(card, cols).filter(|&r| (r == 9) == (attack > 0)) else {
+            let down = if attack > 0 { "nine" } else { "five or six" };
             notes.push(format!(
-                "{}: frames are 1 to {MAX_FRAME} game pixels, {cols} across and five or six down",
+                "{}: frames are 1 to {MAX_FRAME} game pixels, {cols} across and {down} down",
                 card.name
             ));
             continue;
         };
-        // Each walking row's frames, then a flash, a hurt and maybe a dead frame per facing, by column and row.
-        let rows = if has_dead(card, cols) { rows } else { 5 };
+        // Each walking row's frames, then a flash, a hurt and maybe a dead frame per facing, then each attack row's, by
+        // column and row.
+        let dead = has_dead(card, cols);
         let cells: Vec<(u32, u32)> = (0..rows)
-            .flat_map(|row| (0..if row < 3 { walk as u32 } else { 3 }).map(move |col| (col, row)))
+            .filter(|&row| row != 5 || dead)
+            .flat_map(|row| {
+                let across = match row {
+                    0..3 => walk,
+                    3..6 => 3,
+                    _ => attack,
+                };
+                (0..across as u32).map(move |col| (col, row))
+            })
             .collect();
         let new = !ids.contains(&entry.enemy.id);
         if new && ids.len() >= MAX_KINDS {
@@ -805,11 +848,17 @@ fn pack(
         }
         let at = |k: usize| Art((first + k) as u16);
         let still = 3 * walk;
+        let swing = still + if dead { 9 } else { 6 };
         entry.enemy.look = Look {
             walk: std::array::from_fn(|f| (f * walk..(f + 1) * walk).map(at).collect()),
             flash: [at(still), at(still + 1), at(still + 2)],
             hurt: [at(still + 3), at(still + 4), at(still + 5)],
-            dead: (rows == 6).then(|| [at(still + 6), at(still + 7), at(still + 8)]),
+            dead: dead.then(|| [at(still + 6), at(still + 7), at(still + 8)]),
+            attack: std::array::from_fn(|f| {
+                (swing + f * attack..swing + (f + 1) * attack)
+                    .map(at)
+                    .collect()
+            }),
         };
         if new {
             ids.push(entry.enemy.id.clone());
@@ -1088,6 +1137,50 @@ mod tests {
             parse(&format!("{base}\n[x]\nlook SKINNY\nwalk 9")).is_err(),
             "a walk is at most {MAX_WALK}"
         );
+    }
+
+    #[test]
+    fn a_card_with_an_attack_line_draws_its_three_attack_rows() {
+        let base = include_str!("../../enemies.txt");
+        let [w, h] = [8u32, 8];
+        let row = (w * 5 * h * 4) as usize;
+        let mut sheet = vec![255u8; row * 9];
+        sheet[row * 5..row * 6].fill(0);
+        sheet[..4].copy_from_slice(&[9, 8, 7, 255]);
+        sheet[row * 6..row * 7].fill(0);
+        let card = |text: &str, rows: usize| Card {
+            detail: 1,
+            worn: String::new(),
+            name: "x.enemy.png".into(),
+            text: text.into(),
+            frame: [w, h],
+            sheet: sheet[..row * rows].to_vec(),
+        };
+        let packed = |c: Card| {
+            let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+            let (notes, rects, _, kept) = pack(&[c], base, &mut atlas, &mut start());
+            (notes, rects, kept, atlas)
+        };
+        let (notes, rects, kept, atlas) = packed(card("[x]\nattack 5", 9));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(rects.len(), 9 + 6 + 15, "a blank dead row packs nothing");
+        let look = &kept[0].enemy.look;
+        assert!(look.dead.is_none() && look.attack.iter().all(|a| a.len() == 5));
+        let first = look.attack[0][0].0 as usize - art::RECTS.len();
+        assert_eq!(first, 15);
+        let [x, y, ..] = rects[first].map(u32::from);
+        let i = ((y * ATLAS_W + x) * 4) as usize;
+        assert_eq!(
+            atlas[i..i + 4],
+            [9, 8, 7, 255],
+            "a blank one stands as the walk does"
+        );
+        assert!(packed(card("[x]\nwalk 5\nattack 5", 5)).0[0].contains("nine down"));
+        assert!(packed(card("[x]\nwalk 5", 9)).0[0].contains("five or six down"));
+        let old = packed(card("[x]\nwalk 5", 5)).2;
+        assert!(old[0].enemy.look.attack.iter().all(Vec::is_empty));
+        assert!(card_fields("[x]\nattack 9").is_err() && card_fields("[x]\nattack 0").is_err());
+        assert_eq!(frame_limits("KID_ATKSIDE"), Some((1, MAX_WALK)));
     }
 
     #[test]

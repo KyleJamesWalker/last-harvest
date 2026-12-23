@@ -1358,7 +1358,7 @@ pub fn scene(h: &Harvest) -> CardScene {
     }
     for z in nearest {
         let (facing, flip) = facing_from(z.dir, forward, right);
-        let a = z.art(facing);
+        let a = h.zombie_art(z, facing);
         let s = z.squash;
         // A rising zombie starts below the ground plane, which hides the part still buried.
         let mut b = Board::new(

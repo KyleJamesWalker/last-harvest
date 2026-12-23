@@ -1419,6 +1419,60 @@ mod tests {
     }
 
     #[test]
+    fn a_client_sees_an_attack_raised_swung_and_the_dirt_of_one_climbing_out() {
+        let mut h = Harvest::calm(3).with_players(2).hosting(1);
+        let kind = super::super::Kind::named("skinny");
+        let at = h.players[0].pos;
+        let mut z = super::super::Zombie::new(kind, [at[0] + 6.0, at[1]], 20.0, 1.0, 0.0);
+        z.id = 77;
+        h.zombies.push(z.clone());
+        (z.id, z.rise) = (78, 0.0);
+        z.pos = [at[0] + 60.0, at[1]];
+        h.burrowed.push(z);
+        let safe = h.difficulty.hurt_time();
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let (mut swing, mut dirt) = (Vec::new(), Vec::new());
+        for tick in 1..=180u32 {
+            h.players[0].hurt = (safe - (tick as f32 - 90.0) * STEP).clamp(0.0, safe)
+                * if tick < 90 { 0.0 } else { 1.0 };
+            h.burrowed[0].rise = if tick < 90 { 0.0 } else { 0.5 };
+            if tick.is_multiple_of(SEND_EVERY) {
+                for p in host.snapshot(extract.world(&h, tick, &[0, 0])) {
+                    if let Some(part) = link.receive(&p) {
+                        mirror.apply(&part);
+                    }
+                }
+                let (s, e) = link.ack();
+                host.ack(s, e);
+            }
+            mirror.advance(STEP);
+            client.client_frame(&mirror, STEP, &mut Vec::new());
+            swing.extend(client.zombies.first().and_then(|z| client.attack_of(z)));
+            dirt.push(client.juice.particles.len());
+        }
+        let first = swing.iter().position(|&k| k >= 1.0).expect("it swings");
+        assert!(
+            swing[..first].iter().all(|&k| k > 0.9),
+            "raised until the bite"
+        );
+        assert!(
+            swing[first..].windows(2).any(|k| k[0] >= 1.0 && k[1] < 0.2),
+            "then ready to raise it again"
+        );
+        assert!(
+            dirt[60..80].iter().all(|&n| n < 9) && dirt.iter().max() >= Some(&9),
+            "{dirt:?}"
+        );
+    }
+
+    #[test]
     fn a_client_draws_a_merged_heart_with_its_hearts() {
         let mut h = Harvest::calm(3).with_players(2);
         let at = [h.players[0].pos[0] + 80.0, h.players[0].pos[1]];

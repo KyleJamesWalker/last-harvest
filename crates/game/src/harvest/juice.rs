@@ -20,6 +20,8 @@ const SMOKE: [f32; 3] = [
     0x53 as f32 / 255.0,
     0x4A as f32 / 255.0,
 ];
+/// Clods of dirt a burrower throws each second while it climbs out.
+const CLODS_A_SECOND: f32 = 14.0;
 const MAX_POPUPS: usize = 40;
 const MAX_CORPSES: usize = 60;
 const MAX_FLASHES: usize = 4;
@@ -506,6 +508,41 @@ impl Juice {
             self.particles.swap_remove(0);
         }
         self.particles.push(p);
+    }
+
+    /// `n` clods of dirt heaved up around `at`, as something breaks out of the ground.
+    pub fn clods(&mut self, at: [f32; 2], n: usize) {
+        for _ in 0..n {
+            let a = self.fx.range(0.0, TAU);
+            let (out, v) = (self.fx.range(3.0, 7.0), self.fx.range(12.0, 42.0));
+            let shade = self.fx.range(0.7, 1.25);
+            let p = Particle {
+                fade: Fade::OPAQUE,
+                pos: [at[0] + fm::cos(a) * out, at[1] + fm::sin(a) * out],
+                z: 1.0,
+                vel: [fm::cos(a) * v, fm::sin(a) * v],
+                vz: self.fx.range(55.0, 120.0),
+                age: 0.0,
+                life: self.fx.range(0.6, 1.0),
+                color: dirt().map(|c| (c * shade).min(1.0)),
+                size: self.fx.range(2.5, 4.5),
+                shrink: false,
+                gravity: 260.0,
+                drag: 0.8,
+                glow: 0.0,
+                wander: false,
+                grow: 0.0,
+                art: None,
+            };
+            self.particle(p);
+        }
+    }
+
+    /// The clods something throws over `dt` seconds of climbing out of the ground at `at`.
+    pub fn dig(&mut self, at: [f32; 2], dt: f32) {
+        if self.fx.range(0.0, 1.0) < dt * CLODS_A_SECOND {
+            self.clods(at, 1);
+        }
     }
 
     /// `n` specks thrown out from `at` at `height`, spraying around `dir` (any way when zero) by up to `spread` radians.

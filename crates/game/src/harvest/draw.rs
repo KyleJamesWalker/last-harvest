@@ -543,7 +543,7 @@ impl Harvest {
                 .filter(|&(i, _)| !self.lies_dead(i))
                 .map(|(_, z)| z)
                 .chain(self.burrowed.iter().filter(|z| z.rise > 0.0));
-            live.map(|z| (Mark::of(z), 1.0)).collect()
+            live.map(|z| (Mark::of(self, z), 1.0)).collect()
         };
         for (m, fade) in shown.iter().filter(|(m, _)| m.leader || m.boss) {
             let (sx, sy) = at(m.pos[0], m.pos[1]);
