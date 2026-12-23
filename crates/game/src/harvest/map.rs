@@ -1570,9 +1570,23 @@ mod tests {
             map.decals, map.barrels, map.barrel_hp, map.spawn, map.home
         )
         .unwrap();
-        s.bytes().fold(0xcbf29ce484222325, |h, b| {
+        by_name(&s).bytes().fold(0xcbf29ce484222325, |h, b| {
             (h ^ b as u64).wrapping_mul(0x100000001b3)
         })
+    }
+
+    /// `s` with each `Art(n)` as its sprite's name, since redrawing any sprite can renumber them all.
+    fn by_name(s: &str) -> String {
+        let mut parts = s.split("Art(");
+        let mut out = parts.next().unwrap().to_string();
+        for part in parts {
+            let (n, rest) = part.split_once(')').unwrap();
+            let a = Art(n.parse().unwrap());
+            let (name, _) = art::ALL.iter().find(|(_, f)| f.contains(&a)).unwrap();
+            out += name;
+            out += rest;
+        }
+        out
     }
 
     #[test]
@@ -1585,10 +1599,10 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x216474493fffbe8,
-                0x624ac506f4a60258,
-                0xea8adc850f90fb5a,
-                0x662b956b01708bac
+                0x38d00c83ca6db0f3,
+                0xf2140f2f97dead4f,
+                0x948f87078b74e696,
+                0x8bab45384cd48470
             ],
             "{hashes:#x?}"
         );
