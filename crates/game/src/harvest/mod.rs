@@ -979,7 +979,7 @@ impl Zombie {
 }
 
 /// Clods of dirt a burrower throws as it breaks ground.
-const CLODS_OUT: usize = 9;
+const CLODS_OUT: usize = 24;
 
 /// How far past its bite's reach a zombie starts to raise its attack, in pixels.
 const ATTACK_RAISE: f32 = 12.0;
@@ -5951,7 +5951,25 @@ mod tests {
         let mole = skinny_but(|e| e.burrow = 5.0);
         let at = [h.me().pos[0] + 10.0, h.me().pos[1]];
         burrowed(&mut h, mole, at);
-        let clods = |h: &Harvest| h.juice.particles.iter().filter(|p| p.drag == 0.8).count();
+        let clods = |h: &Harvest| h.juice.flung.len();
+        let mut before = h.juice.clone();
+        h.juice.clods(at, 1000);
+        assert_eq!(
+            h.juice.particles.len(),
+            before.particles.len(),
+            "it crowds nothing out"
+        );
+        for (now, then) in [
+            (&mut h.juice.rng, &mut before.rng),
+            (&mut h.juice.fx, &mut before.fx),
+        ] {
+            assert_eq!(
+                now.clone().next_u32(),
+                then.next_u32(),
+                "nor changes another roll"
+            );
+        }
+        h.juice.flung.clear();
         h.tunnel(1.0 / 60.0, &mut Vec::new());
         assert_eq!(clods(&h), CLODS_OUT);
         for _ in 0..30 {

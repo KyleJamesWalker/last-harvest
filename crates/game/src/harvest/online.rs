@@ -1080,7 +1080,7 @@ fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::super::powerups::book;
-    use super::super::{Drop, Fetch, len, sub};
+    use super::super::{CLODS_OUT, Drop, Fetch, len, sub};
     use super::*;
 
     #[test]
@@ -1455,7 +1455,7 @@ mod tests {
             mirror.advance(STEP);
             client.client_frame(&mirror, STEP, &mut Vec::new());
             swing.extend(client.zombies.first().and_then(|z| client.attack_of(z)));
-            dirt.push(client.juice.particles.len());
+            dirt.push(client.juice.flung.len());
         }
         let first = swing.iter().position(|&k| k >= 1.0).expect("it swings");
         assert!(
@@ -1467,7 +1467,7 @@ mod tests {
             "then ready to raise it again"
         );
         assert!(
-            dirt[60..80].iter().all(|&n| n < 9) && dirt.iter().max() >= Some(&9),
+            dirt[..80].iter().all(|&n| n == 0) && dirt.iter().max() >= Some(&CLODS_OUT),
             "{dirt:?}"
         );
     }

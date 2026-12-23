@@ -863,7 +863,8 @@ impl Harvest {
                 }
             }
         }
-        for p in self.juice.particles.iter().filter(|_| !fog) {
+        let bits = self.juice.particles.iter().chain(&self.juice.flung);
+        for p in bits.filter(|_| !fog) {
             let s = p.size_now() * scale;
             let (sx, sy) = at(p.pos[0], p.pos[1] - p.z);
             match p.frame() {

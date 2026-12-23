@@ -21,7 +21,7 @@ const SMOKE: [f32; 3] = [
     0x4A as f32 / 255.0,
 ];
 /// Clods of dirt a burrower throws each second while it climbs out.
-const CLODS_A_SECOND: f32 = 14.0;
+const CLODS_A_SECOND: f32 = 30.0;
 const MAX_POPUPS: usize = 40;
 const MAX_CORPSES: usize = 60;
 const MAX_FLASHES: usize = 4;
@@ -313,6 +313,9 @@ pub struct Juice {
     pub fx: Rng,
     pub motes: Vec<Mote>,
     pub particles: Vec<Particle>,
+    /// Dirt thrown by burrowers, with its own random numbers. Kept apart: which `particles` are left steers `rng`.
+    pub flung: Vec<Particle>,
+    soil: Rng,
     pub popups: Vec<Popup>,
     pub corpses: Vec<Corpse>,
     pub rings: Vec<Ring>,
@@ -347,6 +350,8 @@ impl Juice {
             fx: Rng::new(seed ^ 0xF1A5_4E55),
             motes: Vec::new(),
             particles: Vec::new(),
+            flung: Vec::new(),
+            soil: Rng::new(seed ^ 0xD127_4E55),
             popups: Vec::new(),
             corpses: Vec::new(),
             rings: Vec::new(),
@@ -385,7 +390,7 @@ impl Juice {
 
     /// Everything that moves with the world, on world time.
     pub fn tick(&mut self, dt: f32) {
-        for p in &mut self.particles {
+        for p in self.particles.iter_mut().chain(&mut self.flung) {
             p.age += dt;
             if p.wander {
                 let a = fm::sin(p.age * 0.7 + p.pos[1] * 0.05) * TAU;
@@ -408,6 +413,7 @@ impl Juice {
             p.pos = [p.pos[0] + p.vel[0] * dt, p.pos[1] + p.vel[1] * dt];
         }
         self.particles.retain(|p| p.age < p.life);
+        self.flung.retain(|p| p.age < p.life);
         for p in &mut self.popups {
             p.age += dt;
         }
@@ -513,19 +519,19 @@ impl Juice {
     /// `n` clods of dirt heaved up around `at`, as something breaks out of the ground.
     pub fn clods(&mut self, at: [f32; 2], n: usize) {
         for _ in 0..n {
-            let a = self.fx.range(0.0, TAU);
-            let (out, v) = (self.fx.range(3.0, 7.0), self.fx.range(12.0, 42.0));
-            let shade = self.fx.range(0.7, 1.25);
+            let a = self.soil.range(0.0, TAU);
+            let (out, v) = (self.soil.range(3.0, 7.0), self.soil.range(12.0, 42.0));
+            let shade = self.soil.range(0.35, 0.8);
             let p = Particle {
                 fade: Fade::OPAQUE,
                 pos: [at[0] + fm::cos(a) * out, at[1] + fm::sin(a) * out],
                 z: 1.0,
                 vel: [fm::cos(a) * v, fm::sin(a) * v],
-                vz: self.fx.range(55.0, 120.0),
+                vz: self.soil.range(55.0, 120.0),
                 age: 0.0,
-                life: self.fx.range(0.6, 1.0),
+                life: self.soil.range(0.6, 1.0),
                 color: dirt().map(|c| (c * shade).min(1.0)),
-                size: self.fx.range(2.5, 4.5),
+                size: self.soil.range(1.2, 2.8),
                 shrink: false,
                 gravity: 260.0,
                 drag: 0.8,
@@ -534,13 +540,16 @@ impl Juice {
                 grow: 0.0,
                 art: None,
             };
-            self.particle(p);
+            if self.flung.len() >= MAX_PARTICLES {
+                self.flung.swap_remove(0);
+            }
+            self.flung.push(p);
         }
     }
 
     /// The clods something throws over `dt` seconds of climbing out of the ground at `at`.
     pub fn dig(&mut self, at: [f32; 2], dt: f32) {
-        if self.fx.range(0.0, 1.0) < dt * CLODS_A_SECOND {
+        if self.soil.range(0.0, 1.0) < dt * CLODS_A_SECOND {
             self.clods(at, 1);
         }
     }

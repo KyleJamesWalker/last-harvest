@@ -1843,7 +1843,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             });
         }
     }
-    for pt in &h.juice.particles {
+    for pt in h.juice.particles.iter().chain(&h.juice.flung) {
         let q = world(pt.pos) + Vec3::Y * (pt.z * PX);
         if near(q) && (q - p).dot(forward) > 0.0 {
             match pt.frame() {
