@@ -391,11 +391,9 @@ impl App {
         let others = Vec::new();
         #[cfg(pads)]
         let others = {
-            let (pads, used) = self.pads.read();
-            if let Some(family) = used {
-                self.game.set_pad_family(family);
-            }
+            let pads = self.pads.read();
             self.seats.update(&pads, !self.two && self.game.at_title());
+            self.seats.name_buttons(&pads, &mut self.game);
             self.game.set_players(self.seats.players());
             let seated = self.seats.inputs(&pads);
             let (held, stick, look) = seated[0];

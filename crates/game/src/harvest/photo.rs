@@ -886,7 +886,7 @@ impl Harvest {
                 ],
             );
         }
-        let shoot = crate::pad::hint(match (self.saves_photos, self.taps, self.touch_keys) {
+        let shoot = crate::pad::menu_hint(match (self.saves_photos, self.taps, self.touch_keys) {
             (true, _, true) => tr("photo.shoot_tap_picture"),
             (false, _, true) => tr("photo.hide_tap_picture"),
             (true, true, false) => tr("photo.shoot_or_tap"),
@@ -895,7 +895,7 @@ impl Harvest {
             (false, false, false) => tr("photo.hide"),
         });
         let take_back = p.prop == p.choices.len();
-        let keys = crate::pad::hint(match (p.setting, picked, self.touch_keys) {
+        let keys = crate::pad::menu_hint(match (p.setting, picked, self.touch_keys) {
             (Setting::Pose, Some(_), false) => tr("photo.pose_turn"),
             (Setting::Pose, None, false) => tr("photo.pose_pick"),
             (Setting::Props, _, false) if take_back => tr("photo.props_back"),
@@ -916,7 +916,7 @@ impl Harvest {
         let back = if self.touch_keys {
             trf("photo.touch_back", &[&shoot])
         } else {
-            crate::pad::hint(&trf("photo.back", &[&shoot]))
+            crate::pad::menu_hint(&trf("photo.back", &[&shoot]))
         };
         let [settings, more] = p.settings_lines(self.posing(), &self.placing(), &self.walked());
         let lines = [tr("photo.title").to_string(), keys, settings, more, back];

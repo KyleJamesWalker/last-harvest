@@ -1,4 +1,5 @@
-//! Gamepads on the desktop, through gilrs. Face buttons map by position, as the RG DS lays them out.
+//! Gamepads on the desktop, through gilrs. Face buttons map by position, as the RG DS lays them out, and
+//! `PadFamily::mark` tells the game which pads confirm with the bottom one in menus.
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
 use gilrs::{Axis, Button, EventType, Gilrs};
@@ -126,13 +127,12 @@ impl Pads {
         }
     }
 
-    /// Each connected pad by its gilrs id, and the labels of the pad that pressed a button or pushed a stick this
-    /// frame.
-    pub fn read(&mut self) -> (Vec<Pad>, Option<PadFamily>) {
-        let mut used = None;
+    /// Each connected pad by its gilrs id, `used` if it pressed a button or pushed a stick since the last read.
+    pub fn read(&mut self) -> Vec<Pad> {
+        let mut used = Vec::new();
         let mut changed = false;
         let Some(g) = &mut self.gilrs else {
-            return (Vec::new(), used);
+            return Vec::new();
         };
         while let Some(event) = g.next_event() {
             let doubled = self.doubled.contains(&usb_id(&g.gamepad(event.id)));
@@ -152,10 +152,8 @@ impl Pads {
                     self.effects.retain(|(id, _)| *id != usize::from(event.id));
                 }
                 _ if doubled => {}
-                EventType::ButtonPressed(..) => used = Some(family(&g.gamepad(event.id))),
-                EventType::AxisChanged(_, v, _) if v.abs() >= STICK_DEAD => {
-                    used = Some(family(&g.gamepad(event.id)))
-                }
+                EventType::ButtonPressed(..) => used.push(event.id),
+                EventType::AxisChanged(_, v, _) if v.abs() >= STICK_DEAD => used.push(event.id),
                 _ => {}
             }
         }
@@ -163,7 +161,7 @@ impl Pads {
             self.skip_doubled();
         }
         let Some(g) = &self.gilrs else {
-            return (Vec::new(), used);
+            return Vec::new();
         };
         let live = |v: f32| if v.abs() >= STICK_DEAD { v } else { 0.0 };
         let pads = g
@@ -179,16 +177,19 @@ impl Pads {
                     live(pad.value(Axis::LeftStickX)),
                     live(-pad.value(Axis::LeftStickY)),
                 ];
+                let family = family(&pad);
                 Pad {
                     id: usize::from(id),
-                    held,
+                    held: family.mark(held),
                     stick,
                     look: live(pad.value(Axis::RightStickX)),
+                    family,
+                    used: used.contains(&id),
                 }
             })
             .collect::<Vec<Pad>>();
         self.last.clone_from(&pads);
-        (pads, used)
+        pads
     }
 }
 

@@ -1086,7 +1086,7 @@ impl Game {
         if self.online.nearby.is_empty() {
             fit_label(c, &through, x + w / 2.0, y, 26.0, w, color, Align::Center);
         } else {
-            c.hint(
+            c.menu_hint(
                 &trf("online.change", &[&through]),
                 x + w / 2.0,
                 y,
@@ -1097,7 +1097,7 @@ impl Game {
         }
         self.online.code.draw(c, ALPHABET, 7);
         if self.online.message.is_empty() {
-            c.hint(
+            c.menu_hint(
                 tr("online.type"),
                 SCREEN_W / 2.0,
                 720.0,
@@ -1281,7 +1281,7 @@ impl Game {
             } else {
                 tr("online.hint_guest")
             };
-            c.hint(hint, SCREEN_W / 2.0, 610.0, 26.0, DIM, Align::Center);
+            c.menu_hint(hint, SCREEN_W / 2.0, 610.0, 26.0, DIM, Align::Center);
         } else {
             self.draw_message(c, 590.0);
         }

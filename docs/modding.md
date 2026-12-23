@@ -507,7 +507,7 @@ play.es Jugar
 - A pack needs only the lines it changes. To add a language, add its `language CODE NAME` line and its lines for each key; Settings then lists it. A key the language lacks shows in English.
 - A line that changes a key's English drops the game's own translations of it, so your English shows in every language you don't translate it to, wherever the lines stand.
 - Like every data file, the last pack's `strings.txt` replaces an earlier pack's whole: two packs' words don't combine.
-- The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. Each language needs the same marks as English.
+- The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. In menus, `{A}` and `{B}` name the buttons that confirm and go back on that pad. Each language needs the same marks as English.
 - The fonts draw Latin letters, accents included; the big pixel titles draw only Spanish's accents. A label too long for its place shrinks.
 - It changes no rules: a replay plays in any language, and players in different languages can play online together. Online players still need the same mod packs, even one that changes only words.
 

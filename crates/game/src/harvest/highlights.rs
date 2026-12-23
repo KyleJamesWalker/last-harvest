@@ -557,7 +557,7 @@ impl Harvest {
         let keys = if self.single && self.touch_keys {
             trf("reel.tap", &[&save])
         } else {
-            pad::hint(&trf("reel.keys", &[&save]))
+            pad::menu_hint(&trf("reel.keys", &[&save]))
         };
         c.anchor([0.5, 0.0]);
         c.rect(0.0, 0.0, SCREEN_W, 44.0, [0.0, 0.0, 0.0, 0.45 * a]);
