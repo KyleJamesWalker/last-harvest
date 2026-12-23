@@ -1987,7 +1987,7 @@ impl Harvest {
                     dog.vel = [n[0] * pace, n[1] * pace];
                 }
                 dog.pos = [dog.pos[0] + dog.vel[0] * dt, dog.pos[1] + dog.vel[1] * dt];
-                dog.leap = Some(age + dt).filter(|_| !landed);
+                dog.leap = (!landed).then_some(age + dt);
                 if !landed {
                     continue;
                 }
@@ -4326,8 +4326,8 @@ mod tests {
             let mut h = Harvest::calm_on(3, &super::super::map::MapSource::new("Open", [60, 60]))
                 .unwrap()
                 .with_players(2);
-            for p in 0..2 {
-                h.players[p].kit.weapons.clear();
+            for player in &mut h.players {
+                player.kit.weapons.clear();
             }
             h.players[ME].kit.raise(def, 1);
             h.players[ME].kit.weapons[0].cd = 100.0;

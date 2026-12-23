@@ -28,7 +28,11 @@ pub fn read_back(gl: &glow::Context, width: u32, height: u32) -> Shot {
     // GL rows run bottom to top, and the window's alpha channel is not meaningful in a screenshot.
     let row = (width * 4) as usize;
     let mut flipped: Vec<u8> = rgba.chunks_exact(row).rev().flatten().copied().collect();
-    flipped.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+    flipped
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .for_each(|px| px[3] = 255);
     Shot {
         width,
         height,

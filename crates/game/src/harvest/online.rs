@@ -613,7 +613,7 @@ impl Extract {
                 | bit(z.boss, Z_BOSS)
                 | bit(z.hurt > 0.0, Z_HURT)
                 | bit(z.burn > 0.0, Z_BURNING)
-                | bit(z.rise < 1.0, Z_RISING)
+                | bit(z.rise < 1.0 && !(under && z.rise == 0.0), Z_RISING)
                 | bit(z.slow > 0.0, Z_SLOWED)
                 | bit(z.soak > 0.0, Z_SOAKED);
             zombies.push(ZombieState {
@@ -1374,6 +1374,48 @@ mod tests {
         );
         assert!(peak > 30.0, "it climbed on the client: {peak}");
         assert!(worst < 0.1, "drawn {worst} px off the host's height");
+    }
+
+    #[test]
+    fn a_client_draws_a_tunneling_zombie_underground_until_it_climbs_out() {
+        let mut h = Harvest::calm(3).with_players(2).hosting(1);
+        let kind = super::super::Kind::named("skinny");
+        let at = [h.players[0].pos[0] + 60.0, h.players[0].pos[1]];
+        let mut z = super::super::Zombie::new(kind, at, 20.0, 0.0, 0.0);
+        z.id = 77;
+        h.burrowed.push(z);
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let mut shown = Vec::new();
+        for tick in 1..=120u32 {
+            h.burrowed[0].rise = if tick < 60 { 0.0 } else { 0.5 };
+            if tick.is_multiple_of(SEND_EVERY) {
+                for p in host.snapshot(extract.world(&h, tick, &[0, 0])) {
+                    if let Some(part) = link.receive(&p) {
+                        mirror.apply(&part);
+                    }
+                }
+                let (s, e) = link.ack();
+                host.ack(s, e);
+            }
+            mirror.advance(STEP);
+            client.client_frame(&mirror, STEP, &mut Vec::new());
+            shown.push(client.burrowed.first().map(|z| z.rise));
+        }
+        let seen: Vec<f32> = shown.into_iter().flatten().collect();
+        assert!(seen.len() > 60, "the client has it underground");
+        assert!(
+            seen[..30].iter().all(|&r| r == 0.0),
+            "a tunneler shows as its mound"
+        );
+        assert!(*seen.last().unwrap() > 0.0, "then climbs out");
+        assert!(client.zombies.is_empty());
     }
 
     #[test]

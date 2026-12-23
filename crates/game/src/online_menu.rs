@@ -562,10 +562,8 @@ impl Game {
                     self.join_online(&code);
                 }
             }
-            Page::Relay => {
-                if self.online.relay.typed(text, RELAY_KEYS, RELAY_MAX, false) {
-                    self.close_relay();
-                }
+            Page::Relay if self.online.relay.typed(text, RELAY_KEYS, RELAY_MAX, false) => {
+                self.close_relay();
             }
             _ => {}
         }
