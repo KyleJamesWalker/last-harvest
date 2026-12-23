@@ -136,7 +136,10 @@ fn a_hosts_data_plays_in_place_of_the_games_own_and_leaves_no_trace() {
 
     for round in 1..=3 {
         let expected = data::print_of(&shared());
-        assert_eq!(data::share(shared()).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            data::share(shared(), Vec::new()).unwrap(),
+            Vec::<String>::new()
+        );
         assert_eq!(data::fingerprint(), Some(expected), "as the host's");
         assert_eq!((data::is_shared(), data::set_number()), (true, round));
         assert!(kill_sounds().any(|s| s == "kill-test_a"));
@@ -160,7 +163,7 @@ fn a_hosts_data_plays_in_place_of_the_games_own_and_leaves_no_trace() {
         atlas: Some(vec![0; 4].into()),
         ..shared()
     };
-    assert!(data::share(bad).is_err());
+    assert!(data::share(bad, Vec::new()).is_err());
     assert!(!data::is_shared(), "a set that won't go in leaves the own");
     assert_eq!(everything(), before);
     assert_eq!(data::problems(), None, "a host's problems aren't kept");

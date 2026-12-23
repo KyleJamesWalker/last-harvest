@@ -341,6 +341,7 @@ fn title_menu_touch([x, y]: [f32; 2]) -> Option<[f32; 2]> {
 
 impl Game {
     pub fn new(seed: u64) -> Self {
+        data::drop_shared();
         comfort::set(comfort::Comfort::default());
         strings::speak(None);
         Self {
@@ -1179,6 +1180,7 @@ impl Game {
     }
 
     pub fn update(&mut self, input: &Input, dt: f32) {
+        self.settle_content();
         if let State::Harvest(h) = &mut self.state {
             h.hold_still();
         }
@@ -1274,7 +1276,7 @@ impl Game {
                 if self.settings(seat, input, input.touch.filter(|_| input.touch_started)) {
                     self.page = Page::Main;
                 }
-                self.hold_online(&h);
+                self.hold_online(&h, dt);
                 h.set_one_screen(self.one_screen());
                 h.set_corner_map(self.save.corner_map);
                 State::Harvest(h)

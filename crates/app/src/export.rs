@@ -129,6 +129,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     let sounds = pak::load_without(&persist::mods_off())?;
     let bytes = std::fs::read(&o.replay).map_err(|e| format!("{}: {e}", o.replay.display()))?;
     let r = Replay::read(&replays::unpack(&bytes)?)?;
+    r.check_content()?;
     let here = last_harvest_game::data::fingerprint()
         .map_or_else(|| "built-in".to_string(), |d| format!("{d:016x}"));
     if r.info("data").is_some_and(|d| d != here) {

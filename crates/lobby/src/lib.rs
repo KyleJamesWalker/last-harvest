@@ -1,20 +1,22 @@
 //! The online co-op lobby, as messages on the host's reliable channel. The host runs the game: a client says hello
 //! with its version, data pack and mods; the host seats it or refuses it with a reason, keeps the roster with
 //! ready marks, starts the run with what the simulation needs, seats a player who drops in mid-run, and closes the
-//! room when it leaves. No sockets: the caller feeds in what arrives and sends what `take_outgoing` returns.
+//! room when it leaves. A client that lacks only the host's content layer is offered it. No sockets: the caller feeds in what arrives and sends what `take_outgoing` returns.
 
 mod client;
 mod code;
 mod codec;
+mod content;
 mod host;
 
 pub use client::{Client, ClientEvent, ClientState, EndReason};
 pub use code::{ALPHABET, CODE_LEN, CodeError, RoomCode};
 pub use codec::{DecodeError, Message, decode, encode, is_lobby_message};
+pub use content::{CONTENT_MAX, Layer, Offer};
 pub use host::{Host, HostConfig, HostEvent, StartError};
 
 /// The lobby protocol's version; every message carries it.
-pub const PROTOCOL: u8 = 1;
+pub const PROTOCOL: u8 = 2;
 /// Players in one game, over every device.
 pub const MAX_SEATS: u8 = 4;
 /// Players on one device: split-screen on a client.
@@ -42,6 +44,8 @@ pub struct ModPack {
 pub struct Identity {
     pub game_version: String,
     pub pak: u64,
+    /// The data's fingerprint without the content a host shares; `pak` again when there's none.
+    pub base: u64,
     pub mods: Vec<ModPack>,
 }
 
@@ -51,6 +55,8 @@ pub struct Hello {
     pub identity: Identity,
     /// One player card id per local player.
     pub cards: Vec<String>,
+    /// This game can take a host's content for the session.
+    pub content: bool,
 }
 
 /// One player's place in the game.
@@ -113,6 +119,10 @@ pub enum Refusal {
         yours: String,
     },
     Pak,
+    /// The host plays with content this game can't take.
+    Content,
+    /// This game has content the host's lacks.
+    HostLacksContent,
     Mods {
         missing: Vec<String>,
         extra: Vec<String>,
@@ -143,6 +153,14 @@ impl std::fmt::Display for Refusal {
             Refusal::Pak => write!(
                 f,
                 "The host's game data differs from this game's: both need the same release from the same place, and the same cards, maps and farms."
+            ),
+            Refusal::Content => write!(
+                f,
+                "The host plays with extra content, which this game can't take on."
+            ),
+            Refusal::HostLacksContent => write!(
+                f,
+                "This game has extra content the host's lacks: host from this game instead, and it shares it."
             ),
             Refusal::Mods {
                 missing,

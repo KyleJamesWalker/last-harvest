@@ -662,6 +662,7 @@ fn install_noting(
                 off: off.to_vec(),
             })
             .ok();
+        data::set_taker(share);
     }
     data::report(data::LoadReport {
         cards: loaded,
@@ -686,6 +687,8 @@ struct Source {
 }
 
 static SOURCE: OnceLock<Source> = OnceLock::new();
+
+const _: () = assert!(pack::LAYER_MAX == data::CONTENT_MAX as usize);
 
 /// Content laid between the base pack and the mods, which a host shares with its guests.
 struct Content {
@@ -735,9 +738,8 @@ pub fn guarded_words(info: &std::panic::PanicHookInfo<'_>) -> Option<String> {
 }
 
 /// Plays with the content a host shared, laid under this player's own mods, until `data::drop_shared`. `print` is what
-/// the host's rules come to with it. Returns the sounds that differ from the game's own. Nothing in it is logged, and
-/// an error names nothing in it.
-pub fn share(bytes: &[u8], print: u64) -> Result<Files, &'static str> {
+/// the host's rules come to with it. Nothing in it is logged, and an error names nothing in it.
+pub fn share(bytes: &[u8], print: u64) -> Result<(), &'static str> {
     READING.store(true, Ordering::Relaxed);
     let shared = std::panic::catch_unwind(|| lay_shared(bytes, Some(print)));
     READING.store(false, Ordering::Relaxed);
@@ -749,11 +751,11 @@ pub fn share(bytes: &[u8], print: u64) -> Result<Files, &'static str> {
 
 /// `share` with whatever rules the content makes, and any panic let through, for a test of damaged content.
 #[doc(hidden)]
-pub fn share_any(bytes: &[u8]) -> Result<Files, &'static str> {
+pub fn share_any(bytes: &[u8]) -> Result<(), &'static str> {
     lay_shared(bytes, None)
 }
 
-fn lay_shared(bytes: &[u8], print: Option<u64>) -> Result<Files, &'static str> {
+fn lay_shared(bytes: &[u8], print: Option<u64>) -> Result<(), &'static str> {
     let source = SOURCE.get().ok_or("this game can't take shared content")?;
     let laid = lay_out(
         Some(source.base.clone()),
@@ -767,10 +769,10 @@ fn lay_shared(bytes: &[u8], print: Option<u64>) -> Result<Files, &'static str> {
     if print.is_some_and(|p| p != data::print_of(&laid.data)) {
         return Err("it doesn't make the host's rules");
     }
-    data::share(laid.data).map_err(|_| "its data won't read")?;
     let mut sounds = laid.sounds;
     sounds.retain(|(_, bytes)| !bytes.is_empty());
-    Ok(sounds)
+    data::share(laid.data, sounds).map_err(|_| "its data won't read")?;
+    Ok(())
 }
 
 /// Packs and loose files laid over each other, ready to install.

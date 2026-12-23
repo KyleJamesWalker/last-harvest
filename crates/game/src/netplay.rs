@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use last_harvest_lobby::{
     Client, ClientEvent, ClientState, EndReason, Hello, Host, HostConfig, HostEvent, Identity,
-    Member, Refusal, RoomCode, Start,
+    Layer, Member, Refusal, RoomCode, Start,
 };
 
 use crate::harvest::{Flow, Harvest, online::Extract};
@@ -57,6 +57,8 @@ fn refused(r: &Refusal) -> String {
         Refusal::Protocol { host, yours } => trf("refusal.protocol", &[host, yours]),
         Refusal::Version { host, yours } => trf("refusal.version", &[host, yours]),
         Refusal::Pak => tr("refusal.pak").into(),
+        Refusal::Content => tr("refusal.content").into(),
+        Refusal::HostLacksContent => tr("refusal.host_lacks_content").into(),
         Refusal::Mods {
             missing,
             extra,
@@ -136,6 +138,10 @@ pub(crate) enum Happening {
     /// A seat taken mid-run, and its card.
     Seat(usize, String),
     Unseat(Vec<usize>),
+    /// The host has content this game lacks, by its hash.
+    Offered([u8; 32]),
+    /// That content, and the fingerprint the game's data has with it.
+    Content(Vec<u8>, u64),
     End(String),
 }
 
@@ -219,6 +225,7 @@ impl Net {
         code: RoomCode,
         identity: Identity,
         cards: Vec<String>,
+        layer: Option<Layer>,
         relay: (String, String),
     ) -> Self {
         let config = HostConfig {
@@ -226,6 +233,7 @@ impl Net {
             cards,
             seats: last_harvest_lobby::MAX_SEATS,
             drop_in: true,
+            layer,
         };
         let hosting = Hosting {
             lobby: None,
@@ -246,7 +254,11 @@ impl Net {
         relay: (String, String),
     ) -> Self {
         let joining = Joining {
-            lobby: Client::new(Hello { identity, cards }),
+            lobby: Client::new(Hello {
+                identity,
+                cards,
+                content: crate::data::taker().is_some(),
+            }),
             link: ClientLink::default(),
             mirror: Mirror::default(),
             logs: Vec::new(),
@@ -331,7 +343,10 @@ impl Net {
                     .unwrap_or_default();
                 host_events(h, events)
             }
-            Side::Client(c) => client_events(c.lobby.receive(packet.peer, &packet.bytes)),
+            Side::Client(c) => {
+                c.waited = 0.0;
+                client_events(c.lobby.receive(packet.peer, &packet.bytes))
+            }
         };
         self.after(happened);
     }
@@ -346,6 +361,44 @@ impl Net {
             self.happenings.push(h);
         }
         self.flush();
+    }
+
+    /// How big the content the host offers is, until the player answers.
+    pub fn offered(&self) -> Option<u32> {
+        match &self.side {
+            Side::Client(c) if *c.lobby.state() == ClientState::Offered => {
+                c.lobby.content().map(|(offer, _)| offer.size)
+            }
+            _ => None,
+        }
+    }
+
+    /// Fetches the content the host offered.
+    pub fn accept(&mut self) -> Option<[u8; 32]> {
+        let Side::Client(c) = &mut self.side else {
+            return None;
+        };
+        c.lobby.accept();
+        c.waited = 0.0;
+        let hash = c.lobby.content().map(|(offer, _)| offer.hash);
+        self.flush();
+        hash
+    }
+
+    /// The host's content is in use, and this game is now `identity`, or it wouldn't load.
+    pub fn loaded(&mut self, identity: Option<Identity>) {
+        let Side::Client(c) = &mut self.side else {
+            return;
+        };
+        c.waited = 0.0;
+        let events = match identity {
+            Some(identity) => {
+                c.lobby.loaded(identity);
+                Vec::new()
+            }
+            None => client_events(c.lobby.not_loaded()),
+        };
+        self.after(events);
     }
 
     /// Sends what the lobby has queued.
@@ -381,6 +434,7 @@ impl Net {
     /// A client gives up on a room nobody answers in, and a closing host lets go once its last word is out.
     pub fn idle(&mut self, dt: f32) {
         self.traffic.secs += dt;
+        self.share(dt);
         if let Some(left) = &mut self.closing {
             *left = left.saturating_sub(1);
             if *left == 0 {
@@ -389,7 +443,7 @@ impl Net {
             }
         }
         if let Side::Client(c) = &mut self.side
-            && *c.lobby.state() == ClientState::Joining
+            && matches!(c.lobby.state(), ClientState::Joining | ClientState::Loading)
             && self.me.is_some()
         {
             c.waited += dt;
@@ -397,6 +451,17 @@ impl Net {
                 let code = self.code;
                 self.end(trf("online.no_answer", &[&code.as_str()]));
             }
+        }
+    }
+
+    /// The host sends its content to those fetching it.
+    fn share(&mut self, dt: f32) {
+        if let Side::Host(h) = &mut self.side
+            && let Some(lobby) = &mut h.lobby
+            && lobby.fetching() > 0
+        {
+            lobby.tick(dt);
+            self.flush();
         }
     }
 
@@ -429,11 +494,17 @@ impl Net {
     }
 
     /// Words for the lobby page while it waits on the transport or the host.
-    pub fn status(&self) -> Option<&'static str> {
-        match &self.side {
-            _ if self.me.is_none() => Some(tr("online.reaching")),
-            Side::Client(c) if *c.lobby.state() == ClientState::Joining => {
-                Some(tr("online.looking"))
+    pub fn status(&self) -> Option<String> {
+        let Side::Client(c) = &self.side else {
+            return self.me.is_none().then(|| tr("online.reaching").into());
+        };
+        match c.lobby.state() {
+            _ if self.me.is_none() => Some(tr("online.reaching").into()),
+            ClientState::Joining | ClientState::Offered => Some(tr("online.looking").into()),
+            ClientState::Loading => {
+                let (offer, got) = c.lobby.content()?;
+                let percent = got as u64 * 100 / offer.size.max(1) as u64;
+                Some(trf("online.getting", &[&percent]))
             }
             _ => None,
         }
@@ -528,6 +599,7 @@ impl Net {
         away: bool,
     ) -> Flow {
         self.traffic.secs += dt;
+        self.share(dt);
         match &mut self.side {
             Side::Host(s) => {
                 let (flow, gone) = host_step(
@@ -581,7 +653,8 @@ impl Net {
     }
 
     /// Keeps clients drawing while the host's run is held under Settings.
-    pub fn hold(&mut self, h: &Harvest) {
+    pub fn hold(&mut self, h: &Harvest, dt: f32) {
+        self.share(dt);
         if let Side::Host(s) = &mut self.side {
             s.tick += 1;
             if s.tick.is_multiple_of(SEND_EVERY) {
@@ -639,6 +712,11 @@ fn client_events(events: Vec<ClientEvent>) -> Vec<Happening> {
             ClientEvent::Ended(EndReason::HostLost) => {
                 out.push(Happening::End(tr("online.lost_host").into()))
             }
+            ClientEvent::Ended(EndReason::BadContent) => {
+                out.push(Happening::End(tr("online.bad_content").into()))
+            }
+            ClientEvent::Offered(offer) => out.push(Happening::Offered(offer.hash)),
+            ClientEvent::Content { bytes, pak } => out.push(Happening::Content(bytes, pak)),
             ClientEvent::Ended(EndReason::Left) => out.push(Happening::End(String::new())),
             ClientEvent::Welcomed { .. } | ClientEvent::Roster => {}
         }
