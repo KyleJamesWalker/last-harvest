@@ -347,7 +347,7 @@ The daily night is the same night for every player on a given UTC day: the same 
 - **Opening it:** Daily opens once you have reached dawn on 2 nights, counting every difficulty. Until then its page says how many dawns you have.
 - **The night:** Normal difficulty, as the farmer, alone. You start with the pistol and knife plus one weapon the day picks. The cards deal from 11 powerups: your three starting weapons and 8 the day draws from every powerup in the game, whether or not you have unlocked it. Nothing is found during a daily night.
 - **Score:** reaching dawn ranks first, then kills, then how long you lasted. Play as often as you like; your best run of the day counts, and the page forgets it the next day. A daily night also counts in your records like any other night.
-- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline".
+- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline". A run played with your own mods, cards, maps or farms isn't posted, then or later, and the Daily page and the end of the night say so; it still counts as your best on this device. A mod with only sounds, texts, a font or a tileset image doesn't stop a post.
 
 The night follows the device's clock, so a device set to the wrong date plays another day's night. Mod packs that change the rules also change the night.
 

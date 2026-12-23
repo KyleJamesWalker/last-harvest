@@ -113,6 +113,9 @@ pub struct LoadReport {
     pub mod_packs: Vec<(String, u64)>,
     /// Every mod pack found, on or off, in the order they layer.
     pub packs: Vec<FoundPack>,
+    /// The player's own mods, cards or other files may change what a night plays. Data that came with the build, or
+    /// that a host shares, doesn't count.
+    pub changed_by_player: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

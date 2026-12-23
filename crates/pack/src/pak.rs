@@ -230,6 +230,17 @@ impl Pak {
         self.paths().into_iter().filter(|p| !read(p)).collect()
     }
 
+    /// Whether a mod may change what a night plays. Only sounds, texts, the font and the atlas's pixels can't: a sprite
+    /// or a card also sets sizes, and may bring rules.
+    pub fn changes_play(&self) -> bool {
+        let unread = self.unread();
+        self.paths().into_iter().any(|p| {
+            ![MANIFEST, STRINGS, FONT, ATLAS].contains(&p)
+                && !p.starts_with(SOUNDS)
+                && !unread.contains(&p)
+        })
+    }
+
     /// Whether a mod's files that replace the game's own would read: its atlas the right size, its tables UTF-8 that
     /// parse.
     pub fn check_mod(&self) -> Result<(), String> {
@@ -495,6 +506,33 @@ mod tests {
             .write_image_data(rgba)
             .unwrap();
         out
+    }
+
+    #[test]
+    fn a_mod_changes_play_unless_it_holds_only_sounds_texts_the_font_or_the_atlas() {
+        let changes = |paths: &[&str]| {
+            let files = paths.iter().map(|p| (p.to_string(), b"x".to_vec()));
+            Pak::from_files(files.collect()).changes_play()
+        };
+        assert!(!changes(&[
+            MANIFEST,
+            STRINGS,
+            FONT,
+            ATLAS,
+            "sounds/shot.ogg",
+            "read me.md"
+        ]));
+        for path in [
+            TUNING,
+            "add/powerups.txt",
+            "enemies/a.enemy.png",
+            "players/a.player.png",
+            "props/a.prop.png",
+            "maps/a.map.txt",
+            "sprites/fence/0.png",
+        ] {
+            assert!(changes(&[MANIFEST, path]), "{path}");
+        }
     }
 
     #[test]

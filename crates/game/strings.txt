@@ -536,6 +536,10 @@ no_scores.en No scores yet
 no_scores.es Aún no hay puntuaciones
 offline.en No board offline
 offline.es Sin clasificación sin conexión
+modded.en With mods or your own cards on, scores aren't posted, but your best still counts here. You start with {0}.
+modded.es Con mods o cartas propias no se publican puntuaciones, pero tu mejor marca cuenta aquí. Empiezas con {0}.
+not_posted.en Not posted to the board: played with mods or your own cards
+not_posted.es No se publica en la clasificación: jugaste con mods o cartas propias
 
 [credits]
 programming.en Programming

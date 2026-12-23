@@ -606,6 +606,11 @@ fn install_noting(
                 .collect::<Vec<_>>()
         );
     }
+    let mut changed = mods.iter().any(|(_, m)| m.changes_play())
+        || [&TRIED, &TRIED_EFFECTS]
+            .iter()
+            .any(|t| t.lock().is_ok_and(|t| t.is_some()))
+        || (cfg!(feature = "store") && std::env::var_os("LAST_HARVEST_PAK").is_some());
     let mod_names: Vec<String> = mods.iter().map(|(n, _)| n.clone()).collect();
     let mod_packs: Vec<(String, u64)> = mods
         .iter()
@@ -720,21 +725,26 @@ fn install_noting(
         data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize].into());
     }
     if let Some(dir) = props_folder() {
-        data.props.extend(read_props(
+        let own_props = read_props(
             samples::read_files(&dir, &[pack::prop::EXTENSION]),
             &mut problems,
-        ));
+        );
+        changed |= !own_props.is_empty();
+        data.props.extend(own_props);
     }
     keep_last_of_each_name(&mut data.props);
     if let Some(dir) = maps_folder() {
-        data.maps.extend(read_maps(
+        let own_maps = read_maps(
             samples::read_files(&dir, &[last_harvest_game::MAP_EXTENSION]),
             &mut problems,
-        ));
+        );
+        changed |= !own_maps.is_empty();
+        data.maps.extend(own_maps);
     }
     if let Some(dir) = farms_folder() {
         // A loose farm stands in for a pack's of the same id.
         for f in read_farms(samples::read_files(&dir, &[".txt"]), &mut problems) {
+            changed = true;
             data.farms.retain(|p| p.id != f.id);
             data.farms.push(f);
         }
@@ -746,17 +756,20 @@ fn install_noting(
             &mut problems,
             &mut own,
         );
+        changed |= !added.is_empty();
         data.built_in_cards
             .retain(|c| !added.iter().any(|a| a.name == *c));
         data.cards.extend(added);
     }
     if let Some(dir) = players_folder() {
-        data.players.extend(read_cards(
+        let own_players = read_cards(
             player,
             samples::read_files(&dir, &[player.extension()]),
             &mut problems,
             &mut Vec::new(),
-        ));
+        );
+        changed |= !own_players.is_empty();
+        data.players.extend(own_players);
     }
     keep_last_of_each_name(&mut data.cards);
     keep_last_of_each_name(&mut data.players);
@@ -792,6 +805,7 @@ fn install_noting(
         missing_pack,
         mod_packs,
         packs,
+        changed_by_player: changed,
     });
     let mut sounds = pak.take_dir(pack::SOUNDS);
     let forced = std::env::var_os("LAST_HARVEST_SOUNDS").is_some();
