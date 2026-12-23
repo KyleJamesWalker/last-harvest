@@ -33,6 +33,9 @@ pub(super) struct Client {
     books: Vec<BookState>,
     /// Kills the host credited to this device's first seat so far.
     pub kills: u32,
+    /// The night's seconds and kills when this device joined it.
+    joined: Option<(f32, u32)>,
+    recorded: bool,
 }
 
 impl Client {
@@ -158,6 +161,27 @@ impl Harvest {
             Some(c) if c.books.is_empty() => c.kills,
             _ => self.juice.tally.sum(ME).0,
         }
+    }
+
+    /// What a client's own save keeps of this frame: its share of the night, once, when the night is over, and the
+    /// powerups its player found.
+    pub fn client_record(&mut self) -> (Option<Run>, u64) {
+        let found = std::mem::take(&mut self.found_now);
+        let (Phase::Over { won, .. }, Some(c)) = (&self.phase, self.net.client.as_mut()) else {
+            return (None, found);
+        };
+        // The host's tally comes just after the end; `client_wants_out` lets no one leave before this is up.
+        if c.recorded || c.books.is_empty() && c.over < 0.9 {
+            return (None, found);
+        }
+        c.recorded = true;
+        let (won, (from, kills)) = (*won, c.joined.unwrap_or_default());
+        let mut run = self.run(won);
+        run.secs = (self.t - from) as u32;
+        run.kills = run.kills.saturating_sub(kills);
+        let weapons = &self.me().kit.weapons;
+        run.broke = weapons.iter().any(|a| a.level > book().defs[a.def].max);
+        (Some(run), found)
     }
 
     /// A client leaves from its own pause menu's last row, or from the end screen.
@@ -726,6 +750,7 @@ impl Harvest {
             self.kill_bump = 0.0;
         }
         self.kills = run.kills;
+        c.joined.get_or_insert((self.t, self.kills));
         self.chest = run.chest;
         self.woke = self.t >= dawn();
         self.menu = run.menu.checked_sub(1).map(usize::from);
@@ -786,6 +811,11 @@ impl Harvest {
                 t: *t,
                 picked: sc.picked.then_some(PICK_TIME),
             };
+            let took = choices[cards.selected];
+            if v == ME && sc.picked && took.found && !self.newly.contains(&took.up) {
+                self.newly.push(took.up);
+                self.found_now |= 1 << took.up;
+            }
             if v == ME {
                 mine = Some(cards);
                 (self.banishes, self.rerolls, self.favors) =

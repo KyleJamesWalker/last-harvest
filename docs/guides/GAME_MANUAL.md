@@ -414,6 +414,7 @@ During an online night:
 - **Pause:** Start on any device pauses the night for everyone. The host's Start takes the menu over, and a client's pause lifts on its own after 30 seconds. New farm is not offered online.
 - **The host leaves:** Quit to title or Back on the host ends the night for everyone. Each client returns to the Online page with "The host ended the night."
 - **A client leaves:** that farmer sinks into the ground and stays gone. The others play on, and the open seat takes a drop-in.
+- **Your own records:** each device keeps the night in its own stats, history and achievements once it ends, counted from when it joined, with the powerups its player found.
 - **A quiet player:** a level-up picks a card for a player who sends no input. The host unseats a client it has not heard from for 10 seconds. A client that hears nothing from the host for 10 seconds leaves with "Lost the connection to the host." On the RG DS and muOS, a client's shut lid keeps its seat while its farmer stands still, and the host's shut lid pauses the night.
 - **Soul harvest:** any player who reaches the Collector cashes in his tithe, and every heart flies to that player. Every device sees it.
 

@@ -888,6 +888,7 @@ fn client_step(
     c.mirror.advance(dt);
     h.client_frame(&c.mirror, dt, sounds);
     let pressed = mine.iter().fold(Buttons::NONE, |b, i| b | i.pressed);
+    (flow.ended, flow.found) = h.client_record();
     if h.client_wants_out(pressed) {
         flow.quit = true;
     }
