@@ -579,6 +579,22 @@ licenses.es Last Harvest está hecho con estos crates de Rust, cada uno bajo la 
 licenses_beside.en Last Harvest is built with these Rust crates, each under the license named above it. The full texts are in THIRD_PARTY_LICENSES.txt, in the folder the game is installed in.
 licenses_beside.es Last Harvest está hecho con estos crates de Rust, cada uno bajo la licencia que figura encima. Los textos completos están en THIRD_PARTY_LICENSES.txt, en la carpeta donde está instalado el juego.
 
+[credit]
+line.en From {0} tonight: {1}
+line.es De {0} esta noche: {1}
+zombies_one.en 1 kind of zombie
+zombies_one.es 1 tipo de zombi
+zombies_many.en {0} kinds of zombie
+zombies_many.es {0} tipos de zombi
+powerups_one.en 1 powerup
+powerups_one.es 1 mejora
+powerups_many.en {0} powerups
+powerups_many.es {0} mejoras
+farm.en the farm
+farm.es la granja
+key.en {Y}: store page
+key.es {Y}: página de la tienda
+
 [watch]
 content.en Made with content this copy of the game doesn't have
 content.es Hecha con contenido que esta copia del juego no tiene

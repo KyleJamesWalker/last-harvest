@@ -241,6 +241,10 @@ pub fn roster() -> &'static Roster {
     })
 }
 
+pub fn kind_ids() -> Vec<String> {
+    roster().enemies.iter().map(|e| e.id.clone()).collect()
+}
+
 fn frames<const N: usize>(name: &str) -> Result<[Art; N], String> {
     let (_, frames) = art::ALL
         .iter()

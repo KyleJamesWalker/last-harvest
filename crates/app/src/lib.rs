@@ -18,6 +18,7 @@ pub mod cloud;
 pub mod controllers;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod desktop;
+pub mod links;
 pub mod log;
 mod loops;
 pub mod metrics;

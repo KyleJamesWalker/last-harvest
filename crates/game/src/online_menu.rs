@@ -275,6 +275,9 @@ pub(crate) struct Online {
     pub through_picked: bool,
     /// The host's content the player last agreed to, so joining that host again doesn't ask again.
     pub agreed: Option<[u8; 32]>,
+    /// What the host's content in use adds, and the kinds of zombie met this night.
+    pub extra: crate::credit::Extra,
+    pub met: u64,
 }
 
 impl Game {
@@ -669,7 +672,9 @@ impl Game {
             return false;
         };
         let save = self.save.to_text();
+        let own = crate::credit::known();
         let taken = take(bytes, pak).is_ok();
+        self.online.extra = crate::credit::beyond(&own);
         self.after_swap(&save);
         taken
     }
@@ -748,6 +753,7 @@ impl Game {
         let Some(net) = self.net.as_mut() else { return };
         let mine = net.my_seats(&start);
         let host = net.is_host();
+        self.online.met = 0;
         if let Some(why) = start_refused(&start, &mine) {
             net.leave();
             self.online.message = why.into();

@@ -388,7 +388,7 @@ impl Words {
     }
 
     /// Sets the words, or with a `code` from `language_line`, their translation.
-    pub(crate) fn set(&mut self, code: Option<&str>, text: String) {
+    pub fn set(&mut self, code: Option<&str>, text: String) {
         match code {
             None => self.base = text,
             Some(code) => {

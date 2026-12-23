@@ -6,6 +6,7 @@ pub mod alpha;
 pub mod art;
 mod comfort;
 mod controls;
+mod credit;
 mod credits;
 mod daily;
 pub mod data;
@@ -265,6 +266,8 @@ pub struct Game {
     shot_flash: f32,
     /// The platform saves screenshots, so photo mode can take one.
     captures: bool,
+    /// A web page can open beside the game.
+    opens_links: bool,
     /// A button or stick has been used since launch, so Off can't strand a touch-only player.
     pad_seen: bool,
     /// The game folder's name, empty until one is chosen; None where the platform has no folder to choose.
@@ -391,6 +394,7 @@ impl Game {
             shot: false,
             shot_flash: 0.0,
             captures: false,
+            opens_links: false,
             pad_seen: false,
             folder: None,
             folder_asked: false,
@@ -1304,6 +1308,7 @@ impl Game {
                 } else if flow.capture {
                     h.toggle_guides();
                 }
+                self.credit_content(&mut h, flow.ended.as_ref(), input);
                 if flow.settings {
                     self.page = Page::Settings;
                     self.open_settings(true);
