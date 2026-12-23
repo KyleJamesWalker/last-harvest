@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 
-use last_harvest_game::art;
+use last_harvest_game::data::Origin;
+use last_harvest_game::{Words, art, drawable, languages};
 
 use crate::card::Kind;
 use zip::write::SimpleFileOptions;
@@ -14,6 +15,8 @@ pub const FORMAT: u32 = 1;
 /// The most a pack's file, and a whole pack, can hold once unpacked.
 const MAX_FILE: u64 = 32 << 20;
 const MAX_PACK: u64 = 128 << 20;
+/// Most characters in where content says it comes from.
+const FROM_MAX: usize = 40;
 pub const MANIFEST: &str = "manifest.toml";
 pub const ATLAS: &str = "art/atlas.rgba";
 pub const FONT: &str = "fonts/AtkinsonHyperlegible-Regular.ttf";
@@ -439,6 +442,25 @@ impl Pak {
 
     pub fn name(&self) -> Option<&str> {
         self.manifest_value("name").filter(|v| !v.is_empty())
+    }
+
+    /// Where content says it comes from: `from`, with `from_es` and the like, and `steam_app`.
+    pub fn origin(&self) -> Option<Origin> {
+        let said = |key: &str| {
+            let text = self.manifest_value(key)?;
+            let fits = text.chars().count() <= FROM_MAX && text.chars().all(drawable);
+            (fits && !text.is_empty()).then(|| text.to_string())
+        };
+        let mut from = Words::from(said("from")?.as_str());
+        for (code, _) in languages() {
+            if let Some(text) = said(&format!("from_{code}")) {
+                from.set(Some(code), text);
+            }
+        }
+        let steam_app = self
+            .manifest_value("steam_app")
+            .and_then(|n| n.parse().ok());
+        Some(Origin { from, steam_app })
     }
 
     fn manifest_value(&self, key: &str) -> Option<&str> {

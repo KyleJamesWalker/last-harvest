@@ -58,7 +58,7 @@ use crate::{Buttons, Color, Difficulty, Input, SCREEN_H, SCREEN_W, Sfx, Tier};
 use enemies::Enemy;
 pub use enemies::{
     ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, flash_pixel,
-    frame_limits, hurt_pixel,
+    frame_limits, hurt_pixel, kind_ids,
 };
 pub use enemies::{
     CardFields, FLAGS as CARD_FLAGS, NUMBERS as CARD_NUMBERS, SpawnMix, card_fields,
@@ -1257,6 +1257,9 @@ pub struct Harvest {
     enemies_off: u64,
     newly: Vec<usize>,
     ready: usize,
+    /// What the end screen says of a host's content, and whether its store page opens from here.
+    credit: Option<String>,
+    credit_link: bool,
     found_now: u64,
     /// Whether a level breaker took a weapon past its top this run.
     broke: bool,
@@ -1615,6 +1618,8 @@ impl Harvest {
             enemies_off: 0,
             newly: Vec::new(),
             ready: 0,
+            credit: None,
+            credit_link: false,
             found_now: 0,
             broke: false,
             chest: false,
@@ -3291,6 +3296,32 @@ impl Harvest {
             .count();
         self.progress = after;
         run
+    }
+
+    /// The kinds of zombie on the farm now, as bits by place in the roster.
+    pub fn kinds_about(&self) -> u64 {
+        self.zombies.iter().fold(0, |b, z| b | 1 << z.kind.0)
+    }
+
+    pub fn map_id(&self) -> &str {
+        &self.map_id
+    }
+
+    pub fn set_credit(&mut self, line: Option<String>) {
+        self.credit = line;
+    }
+
+    pub fn set_credit_link(&mut self, on: bool) {
+        self.credit_link = on;
+    }
+
+    /// The end screen shows the credit with its store page's key.
+    pub fn credit_link(&self) -> bool {
+        let shown = match self.phase {
+            Phase::Over { t, won } => won || t > TURNED,
+            _ => false,
+        };
+        shown && self.credit_link && self.credit.is_some()
     }
 
     /// How the run stands, as its record would keep it.

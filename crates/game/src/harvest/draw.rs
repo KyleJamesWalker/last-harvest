@@ -1038,10 +1038,14 @@ impl Harvest {
                 } else {
                     (line_y + 80.0, 32.0)
                 };
-                let keys = tr("over.keys");
+                let mut keys = tr("over.keys").to_string();
+                if self.credit_link() {
+                    keys += "      ";
+                    keys += tr("credit.key");
+                }
                 crate::menu::fit_label(
                     c,
-                    &pad::menu_hint(keys),
+                    &pad::menu_hint(&keys),
                     SCREEN_W / 2.0,
                     keys_y,
                     keys_size,
@@ -1086,14 +1090,17 @@ impl Harvest {
                         1 => Some(tr("over.ready_one").to_string()),
                         n => Some(trf("over.ready_many", &[&n])),
                     },
+                    self.credit.clone(),
                 ];
                 for (k, line) in news.into_iter().flatten().enumerate() {
                     let y = line_y - 80.0 - k as f32 * 48.0;
-                    c.label(
-                        line,
+                    crate::menu::fit_label(
+                        c,
+                        &line,
                         SCREEN_W / 2.0,
                         y,
                         34.0,
+                        SCREEN_W - 48.0,
                         [GOLD[0], GOLD[1], GOLD[2], a],
                         Align::Center,
                     );

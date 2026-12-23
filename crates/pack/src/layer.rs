@@ -117,6 +117,31 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_says_where_it_comes_from_in_short_plain_words() {
+        let origin = |lines: &str| {
+            let manifest = format!("{}{lines}", mod_manifest("shared"));
+            let mut out = Cursor::new(Vec::new());
+            write(&mut out, &[(MANIFEST.to_string(), manifest.into_bytes())]).unwrap();
+            read_layer(&out.into_inner()).unwrap().origin()
+        };
+        let o =
+            origin("from = \"the test shop\"\nfrom_es = \"la tienda\"\nsteam_app = 480\n").unwrap();
+        assert_eq!(
+            (o.from.base(), o.from.line("es")),
+            ("the test shop", Some("la tienda"))
+        );
+        assert_eq!(o.steam_app, Some(480));
+        assert_eq!(
+            origin("from = \"x\"\nsteam_app = \"480/../x\"\n")
+                .unwrap()
+                .steam_app,
+            None
+        );
+        assert!(origin("steam_app = 480\n").is_none());
+        assert!(origin(&format!("from = \"{}\"\n", "x".repeat(41))).is_none());
+    }
+
+    #[test]
     fn a_layer_over_a_limit_or_with_a_stray_file_is_refused() {
         let blank = |w, h| {
             let mut out = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();

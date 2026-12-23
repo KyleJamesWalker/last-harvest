@@ -287,7 +287,7 @@ mod tests {
                 .unwrap_err()
                 .starts_with("2: red")
         );
-        assert_eq!(palette().len(), 34);
+        assert_eq!(palette().len(), 81);
         assert!(lospec_name("endesga-32") && !lospec_name("../x") && !lospec_name("Endesga"));
     }
 

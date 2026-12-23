@@ -13,6 +13,15 @@ use crate::{DIM, Game, HOT, SCREEN_W, Sfx, WHITE};
 const ASSETS: &str = include_str!("../credits/assets.txt");
 const CRATES: &str = include_str!("../credits/crates.txt");
 
+/// The crate list of a build that links others than the released ones.
+static LINKED: OnceLock<&'static str> = OnceLock::new();
+
+/// Credits the crates in `list`, laid out as `credits/crates.txt`, in place of the released builds', and says their
+/// licenses are in this copy's folder. Call it before the game starts; only the first call counts.
+pub fn credit_crates(list: &'static str) {
+    let _ = LINKED.set(list);
+}
+
 /// The buttons either side of Back that turn the page.
 const PREV: [f32; 4] = [22.0, 660.0, 300.0, 76.0];
 const NEXT: [f32; 4] = [702.0, 660.0, 300.0, 76.0];
@@ -67,9 +76,11 @@ fn assets() -> Vec<Asset> {
     out
 }
 
-/// Each licence in `credits/crates.txt` with the crates under it.
+/// Each licence in the crate list with the crates under it.
 fn crates() -> Vec<(&'static str, Vec<&'static str>)> {
-    CRATES
+    LINKED
+        .get()
+        .unwrap_or(&CRATES)
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .filter_map(|l| l.rsplit_once(": "))
@@ -133,7 +144,11 @@ fn flow() -> Vec<Line> {
         out.extend(body(&by));
     }
     out.push(Line::Section(tr("credits.open").into()));
-    out.extend(body(tr("credits.licenses")));
+    out.extend(body(tr(if LINKED.get().is_some() {
+        "credits.licenses_beside"
+    } else {
+        "credits.licenses"
+    })));
     for (licence, names) in crates() {
         out.push(Line::Head(licence.to_string()));
         out.extend(body(&names.join(", ")));
