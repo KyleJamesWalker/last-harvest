@@ -78,3 +78,5 @@ The game keeps the save (settings included), `replays/`, `screenshots/`, `crash.
 Mods for a store build therefore go in `data/mods/` and maps in `data/maps/` under that folder. The `store` feature alone does not move anything.
 
 Where several store accounts may share one computer user, the launcher also calls `user_folder::keep_player_in(<a folder for the account>)`. The save, `replays/`, `screenshots/` and unsent play stats then go there, while `data/` and `crash.log` stay in the shared folder. Logs and crash reports show that folder as `<player>`, since its name may identify the account.
+
+A launcher that links other crates than the released builds calls `last_harvest_game::credit_crates` with its own list, laid out as `crates/game/credits/crates.txt`, before `desktop::run`. The Credits page then shows that list and says `THIRD_PARTY_LICENSES.txt` is in the install folder, so ship one there.
