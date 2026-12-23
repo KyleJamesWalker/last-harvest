@@ -79,7 +79,12 @@ fn only_a_card_the_player_added_says_so() {
             .find(|n| top.iter().any(|t| t == n));
         let labelled = top.iter().any(|t| t == "From an enemy card");
         assert!(!labelled || name.is_some(), "{top:?}");
-        assert!(!top.iter().any(|t| t.contains("43")), "{top:?}");
+        // A dev build's version is a commit hash, which may hold any digits.
+        assert!(
+            !top.iter()
+                .any(|t| t.contains("43") && !t.starts_with("Version ")),
+            "{top:?}"
+        );
         if let Some(n) = name {
             seen.push((n, labelled));
         }

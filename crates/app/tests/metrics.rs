@@ -7,7 +7,7 @@ use last_harvest_game::{Ask, Consent, Game, Save};
 #[test]
 fn a_night_sends_its_end_and_one_pick_per_powerup_it_ended_with() {
     let night = sandbox::night(&Plan {
-        until: Some(20.0),
+        until: Some(40.0),
         ..Plan::new(sandbox::parse_build("pistol:3,knife:2").unwrap())
     });
     let seen = Recorder::new();
@@ -29,6 +29,13 @@ fn a_night_sends_its_end_and_one_pick_per_powerup_it_ended_with() {
     assert_eq!(
         end.field("build"),
         Some(&Field::Text("pistol:3 knife:2".into()))
+    );
+    assert_eq!(night.run.secs, 40);
+    assert!(
+        got.iter()
+            .filter(|e| e.name == "run_end" || e.name == "build_pick")
+            .all(|e| e.field("secs") == Some(&Field::Number(60.0))),
+        "a night's length goes out to the nearest minute: {got:?}"
     );
     let picks: Vec<_> = got
         .iter()
