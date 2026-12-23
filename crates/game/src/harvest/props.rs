@@ -16,8 +16,8 @@
 //! hp 40           # hit points before zombies or shots break it, up to 1000; it doesn't break when left out
 //! broken yes      # the last frame shows once it breaks, and the rest animate; it goes when left out
 //! alpha 1 0.6     # how opaque each frame draws, 0.1 to 1, the last carrying on; opaque when left out
-//! depth black     # a figure's sides in 3D: edge or black; edge when left out
-//! outline half    # a line around a figure in 3D: none, half or full; none when left out
+//! sides black     # a figure's sides in 3D: edge or black; edge when left out
+//! outline thin    # a line around a figure in 3D: none, thin or full; none when left out
 //! paint 91765F    # colors that are paint, light to dark, and a coat line for each coat they come in,
 //! coat 4A6FA5     # as `crate::paint` says
 //! ```
@@ -32,7 +32,7 @@ use crate::art::{ATLAS_W, Art, Stand};
 use crate::data::Card;
 use crate::paint::{Paint, hex};
 use crate::sets::PerSet;
-use crate::style::{Depth, Style};
+use crate::style::{Sides, Style};
 
 /// What a prop's sprite name starts with, so it never clashes with the game's own.
 pub const PREFIX: &str = "PROP_";
@@ -197,10 +197,10 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
             "hp" => f.hp = Some(number()?).filter(|v| *v <= MAX_HP).ok_or_else(|| format!("{n}: hp is a number from 0 to {MAX_HP}"))?,
             "broken" => f.broken = yes_no(value).ok_or_else(|| format!("{n}: broken is yes or no"))?,
             "alpha" => f.alpha = crate::alpha::parse(value).map_err(|e| format!("{n}: {e}"))?,
-            "depth" | "outline" => {
+            "sides" | "outline" => {
                 f.style.read(key, value).unwrap_or(Ok(())).map_err(|e| format!("{n}: {e}"))?;
-                if f.style.depth == Some(Depth::Painted) {
-                    return Err(format!("{n}: a prop's depth is edge or black"));
+                if f.style.sides == Some(Sides::Painted) {
+                    return Err(format!("{n}: a prop's sides are edge or black"));
                 }
             }
             "clear" if !value.is_empty() => f.clear = value.split_whitespace().map(hex).collect::<Option<_>>().ok_or_else(|| format!("{n}: clear lists colors such as 5A6E3C"))?,
@@ -267,8 +267,8 @@ pub fn prop_text(f: &PropFields) -> String {
     if let Some(a) = crate::alpha::text(&f.alpha) {
         s += &format!("alpha {a}\n");
     }
-    if let Some(d) = f.style.depth {
-        s += &format!("depth {}\n", d.name());
+    if let Some(d) = f.style.sides {
+        s += &format!("sides {}\n", d.name());
     }
     if let Some(o) = f.style.outline {
         s += &format!("outline {}\n", o.name());
@@ -950,16 +950,16 @@ mod tests {
                 .unwrap_err()
                 .contains("a stand is")
         );
-        let lined = prop_fields("[a]\nstand figure\noutline half\ndepth black").unwrap();
-        assert_eq!(lined.style.outline, Some(crate::Outline::Half));
-        assert_eq!(lined.style.depth, Some(Depth::Black));
+        let lined = prop_fields("[a]\nstand figure\noutline thin\nsides black").unwrap();
+        assert_eq!(lined.style.outline, Some(crate::Outline::Thin));
+        assert_eq!(lined.style.sides, Some(Sides::Black));
         assert_eq!(prop_fields(&prop_text(&lined)).unwrap(), lined);
         assert!(
             prop_fields("[a]\noutline thick")
                 .unwrap_err()
-                .starts_with("2: outline is none, half or full")
+                .starts_with("2: outline is none, thin or full")
         );
-        assert!(prop_fields("[a]\ndepth painted").is_err());
+        assert!(prop_fields("[a]\nsides painted").is_err());
         assert!(prop_fields("[a]\nfps nan").is_err());
         assert!(
             prop_fields("[a]\ncover maybe")

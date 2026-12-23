@@ -21,7 +21,7 @@ use crate::art::Stand;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::scene3d::{Card, CardScene, Flash};
 use crate::sets::{ForSet, Held};
-use crate::style::{Depth, Outline, Style};
+use crate::style::{Outline, Sides, Style};
 use crate::{SCREEN_H, SCREEN_W};
 
 /// World units are tiles; sprite pixels are this big.
@@ -104,19 +104,19 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
 
 /// `faces` of a sprite drawn in `style`.
 fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<Face> {
-    let (mut depth, outline) = (style.depth(), style.outline());
-    let picture = art.depth().filter(|_| depth == Depth::Painted);
-    if depth == Depth::Painted && picture.is_none() {
-        depth = Depth::Edge;
+    let (mut sides, outline) = (style.sides(), style.outline());
+    let picture = art.sides().filter(|_| sides == Sides::Painted);
+    if sides == Sides::Painted && picture.is_none() {
+        sides = Sides::Edge;
     }
-    if depth == Depth::Edge && outline == Outline::None {
+    if sides == Sides::Edge && outline == Outline::None {
         return faces(art, reach, top);
     }
     let make = |pixels: &[u8]| {
         let (rect, d) = (art.rect(), art.detail());
         let (top, picture) = (top.map(Art::rect), picture.map(Art::rect));
         let mut all = extrude(pixels, rect, reach, top, picture, d);
-        let black = depth == Depth::Black;
+        let black = sides == Sides::Black;
         let line = rim::faces(pixels, rect, d, outline, black, reach == Reach::Deep);
         // The faces that show from the front or the back come first.
         let flat = line.partition_point(|f| f.normal[2] != 0.0);
@@ -131,7 +131,7 @@ fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<
     if art.is_live() {
         return art::with_pixels(art, make).into();
     }
-    STYLED.of((art, reach, top, depth, outline), || make(&art::pixels()))
+    STYLED.of((art, reach, top, sides, outline), || make(&art::pixels()))
 }
 
 /// A shape worked out once for each key, for the data set in use.
@@ -152,7 +152,7 @@ impl<K: Eq + Hash, T> Shapes<K, T> {
 /// Whole sprites' faces by `Reach`, for a host's data.
 static SHAPES: [Shapes<Art, Face>; 2] = [Shapes::new(), Shapes::new()];
 /// Whole sprites' faces by style, with their strips.
-static STYLED: Shapes<(Art, Reach, Option<Art>, Depth, Outline), Face> = Shapes::new();
+static STYLED: Shapes<(Art, Reach, Option<Art>, Sides, Outline), Face> = Shapes::new();
 static PARTS: Shapes<(Art, [u16; 2]), Face> = Shapes::new();
 static CARVED: Shapes<Carving, carve::Quad> = Shapes::new();
 static ENDS: Shapes<Art, f32> = Shapes::new();
@@ -525,7 +525,7 @@ fn place(
         style,
         ..
     } = pose;
-    let shell = style.depth() != Depth::Black;
+    let shell = style.sides() != Sides::Black;
     let (rn, un) = (right.normalize_or_zero(), up.normalize_or_zero());
     for f in used {
         let place = |[x, y, z]: [f32; 3]| {
@@ -1865,7 +1865,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                     reach: Reach::Thin,
                     top: None,
                     style: Style {
-                        depth: Some(Depth::Black),
+                        sides: Some(Sides::Black),
                         ..c.style
                     },
                 },
@@ -2758,16 +2758,16 @@ mod tests {
             |z| z.leader = true,
             |z| z.boss = true,
         ];
-        let of = |depth, outline| Style {
-            depth: Some(depth),
+        let of = |sides, outline| Style {
+            sides: Some(sides),
             outline: Some(outline),
         };
-        let lined = of(Depth::Edge, Outline::Half);
+        let lined = of(Sides::Edge, Outline::Thin);
         let black = [
-            of(Depth::Edge, Outline::None),
-            of(Depth::Black, Outline::None),
-            of(Depth::Black, Outline::Half),
-            of(Depth::Black, Outline::Full),
+            of(Sides::Edge, Outline::None),
+            of(Sides::Black, Outline::None),
+            of(Sides::Black, Outline::Thin),
+            of(Sides::Black, Outline::Full),
         ];
         for (i, how) in hows.into_iter().enumerate() {
             let own = draw(Style::default(), how, false);

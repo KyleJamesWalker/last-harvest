@@ -1,7 +1,7 @@
 //! Cards: a PNG of a figure's frames, five rows down, with its text in a compressed `iTXt` chunk, so one image file
 //! shares the art and the numbers together. The rows walk front, side and back, then flash and hurt with one frame per
-//! facing; a `last-harvest-rows` chunk of 6 adds a dead row, and one of 9 attack rows under that. A card with a `depth
-//! painted` line has each frame's depth picture in as many rows again, and its chunk counts them all. An enemy card's
+//! facing; a `last-harvest-rows` chunk of 6 adds a dead row, and one of 9 attack rows under that. A card with a `sides
+//! painted` line has each frame's sides picture in as many rows again, and its chunk counts them all. An enemy card's
 //! text is its `enemies.txt` section, whose `walk` sets how many frames its walking rows have (3 when left out), and
 //! the sheet is as wide as its longest row; a player card's is its id, name and `about`, and it always walks three
 //! frames.
@@ -11,7 +11,7 @@ use last_harvest_game::{CARD_MAX_FRAME as MAX_FRAME, MAX_WALK};
 
 pub const KEYWORD: &str = "last-harvest-enemy";
 /// The biggest sheet a card can have: eight frames across and nine rows down, of 64-pixel frames, and as many
-/// rows again of depth pictures. Checked before decoding, since a card may come from anyone.
+/// rows again of sides pictures. Checked before decoding, since a card may come from anyone.
 const MAX_SHEET: [u32; 2] = [
     MAX_WALK as u32 * MAX_FRAME * MAX_DETAIL,
     2 * 9 * MAX_FRAME * MAX_DETAIL,
@@ -250,14 +250,14 @@ pub(crate) fn encode(
     Ok(out)
 }
 
-/// Whether a card's text gives it a depth picture for each frame. Read from its line alone: installing a pack comes
+/// Whether a card's text gives it a sides picture for each frame. Read from its line alone: installing a pack comes
 /// here, before the weapons a player card's other lines name are known.
 pub fn painted(text: &str) -> bool {
-    let mut depths = text.lines().filter_map(|l| {
+    let mut side_art = text.lines().filter_map(|l| {
         let mut words = l.split_whitespace();
-        (words.next() == Some("depth")).then(|| words.next())
+        (words.next() == Some("sides")).then(|| words.next())
     });
-    depths.next_back().flatten() == Some(last_harvest_game::Depth::Painted.name())
+    side_art.next_back().flatten() == Some(last_harvest_game::Sides::Painted.name())
 }
 
 /// Reads a card of `kind`; `name` is for messages.
@@ -283,7 +283,7 @@ pub fn read_as(kind: Kind, name: &str, bytes: &[u8]) -> Result<Card, String> {
         Ok(n) if !attacks && [5, 6].contains(&(n / halves)) && n % halves == 0 => n,
         _ => {
             return Err(fail(&format!(
-                "{ROWS_KEYWORD} is {}, but a card has 5 or 6 rows, or 9 with an attack line, and twice as many with a painted depth",
+                "{ROWS_KEYWORD} is {}, but a card has 5 or 6 rows, or 9 with an attack line, and twice as many with painted sides",
                 rows.as_deref().unwrap_or("missing")
             )));
         }
@@ -322,7 +322,7 @@ pub fn write(text: &str, w: u32, h: u32, sheet: &[u8]) -> Result<Vec<u8>, String
 }
 
 /// Writes a card of `kind` from its text, its worn chunk (none when empty), its detail and an RGBA sheet `w` by `h`
-/// pixels, `rows` (5, 6 with a dead row, or 9 with attack rows, twice that with a painted depth) down.
+/// pixels, `rows` (5, 6 with a dead row, or 9 with attack rows, twice that with painted sides) down.
 #[allow(clippy::too_many_arguments)]
 pub fn write_as(
     kind: Kind,
@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn a_painted_card_holds_a_depth_picture_for_each_frame_and_no_other_does() {
+    fn a_painted_card_holds_a_side_picture_for_each_frame_and_no_other_does() {
         for (kind, text) in [(Kind::Enemy, "[a]"), (Kind::Player, "[a]")] {
             let write = |line: &str, rows: u32| {
                 let sheet: Vec<u8> = (0..3 * rows * 4).map(|i| i as u8).collect();
@@ -491,11 +491,11 @@ mod tests {
                     .and_then(|png| read_as(kind, "a.png", &png))
                     .map(|c| (c.frame, c.sheet == sheet[..c.sheet.len()]))
             };
-            for (line, rows) in [("", 5), ("depth black", 6), ("depth painted", 10)] {
+            for (line, rows) in [("", 5), ("sides black", 6), ("sides painted", 10)] {
                 assert_eq!(write(line, rows), Ok(([1, 1], true)), "{line} {rows}");
             }
-            assert_eq!(write("depth painted", 12), Ok(([1, 1], true)));
-            for (line, rows) in [("", 10), ("depth painted", 5), ("depth painted", 11)] {
+            assert_eq!(write("sides painted", 12), Ok(([1, 1], true)));
+            for (line, rows) in [("", 10), ("sides painted", 5), ("sides painted", 11)] {
                 assert!(write(line, rows).is_err(), "{line} {rows}");
             }
         }

@@ -86,7 +86,7 @@ pub(super) fn faces(
     let [rx, ry, w, h] = rect.map(usize::from);
     let d = d.max(1) as usize;
     // Cells across a game pixel.
-    let m = if outline == Outline::Half { 2 } else { 1 };
+    let m = if outline == Outline::Thin { 2 } else { 1 };
     let (cw, ch) = ((w * m).div_ceil(d), (h * m).div_ceil(d));
     let opaque = |x: usize, y: usize| pixels[((ry + y) * ATLAS_W as usize + rx + x) * 4 + 3] > 0;
     // The texture pixels cell `i` covers, along a side `most` long.
@@ -269,7 +269,7 @@ mod tests {
         let px = texture([8, 8], &["##.###", "##.###"]);
         let all = |o| faces(&px, [8, 8, 2, 2], 1, o, true, false);
         assert_eq!(bounds(&all(Outline::None)), [0.0, 0.0, 2.0, 2.0]);
-        assert_eq!(bounds(&all(Outline::Half)), [-0.5, -0.5, 2.5, 2.0]);
+        assert_eq!(bounds(&all(Outline::Thin)), [-0.5, -0.5, 2.5, 2.0]);
         assert_eq!(bounds(&all(Outline::Full)), [-1.0, -1.0, 3.0, 2.0]);
         assert!(all(Outline::None).iter().all(|f| f.normal[2] == 0.0));
     }
@@ -278,7 +278,7 @@ mod tests {
     fn a_shell_around_a_colored_figure_shows_only_its_far_sides_and_no_floor() {
         let px = texture([0, 0], &["##", "##"]);
         assert!(faces(&px, [0, 0, 2, 2], 1, Outline::None, false, false).is_empty());
-        for o in [Outline::Half, Outline::Full] {
+        for o in [Outline::Thin, Outline::Full] {
             let all = faces(&px, [0, 0, 2, 2], 1, o, false, false);
             let line = faces(&px, [0, 0, 2, 2], 1, o, true, false);
             assert_eq!(bounds(&all), bounds(&line));
@@ -305,7 +305,7 @@ mod tests {
             row.zip(at)
                 .is_some_and(|(r, x)| r.as_bytes().get(x) == Some(&b'#'))
         };
-        for (o, step) in [(Outline::Half, 0.5), (Outline::Full, 1.0)] {
+        for (o, step) in [(Outline::Thin, 0.5), (Outline::Full, 1.0)] {
             let all = faces(&px, [0, 0, 6, 6], 1, o, true, false);
             let m = (1.0 / step) as i32;
             for y in -2 * m..8 * m {
@@ -326,7 +326,7 @@ mod tests {
         let plain = texture([0, 0], &["##", "##"]);
         for (d, row) in [(2u8, "####"), (4, "########")] {
             let fine = texture([0, 0], &vec![row; 2 * d as usize]);
-            for o in [Outline::None, Outline::Half, Outline::Full] {
+            for o in [Outline::None, Outline::Thin, Outline::Full] {
                 let size = 2 * d as u16;
                 let (a, b) = (
                     faces(&plain, [0, 0, 2, 2], 1, o, true, false),
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn a_detailed_sprites_line_leaves_no_gap_beside_a_part_filled_cell() {
         let px = texture([0, 0], &["#...", "####", "####", "####"]);
-        for o in [Outline::Half, Outline::Full] {
+        for o in [Outline::Thin, Outline::Full] {
             assert!(
                 line_at(&faces(&px, [0, 0, 4, 4], 2, o, true, false), [1.5, 0.5]),
                 "{o:?}"

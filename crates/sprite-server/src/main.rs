@@ -28,7 +28,7 @@ fn text(status: u16, body: impl Into<String>) -> Reply {
 fn sprite_file(file: &str) -> bool {
     let frame = file
         .strip_suffix(".png")
-        .map(|n| n.strip_suffix("_depth").unwrap_or(n))
+        .map(|n| n.strip_suffix("_sides").unwrap_or(n))
         .is_some_and(|n| !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()));
     frame
         || matches!(
@@ -47,7 +47,7 @@ fn sprite_file(file: &str) -> bool {
                 | "grenade.txt"
                 | "detail.txt"
                 | "alpha.txt"
-                | "depth.txt"
+                | "sides.txt"
                 | "outline.txt"
         )
 }
@@ -380,7 +380,7 @@ mod tests {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            depths: Vec::new(),
+            side_art: Vec::new(),
             worn: Vec::new(),
             name: "BARREL".into(),
             frames: vec![Frame::blank(4, 3); 3],
@@ -494,7 +494,7 @@ mod tests {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            depths: Vec::new(),
+            side_art: Vec::new(),
             worn: Vec::new(),
             name: "CARD_GHOUL_HURT".into(),
             frames: vec![Frame::blank(16, 16); 3],

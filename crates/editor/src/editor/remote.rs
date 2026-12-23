@@ -2,7 +2,7 @@
 //! Each redraw is one undo step and nothing saves: the artist keeps or drops it.
 
 use super::{
-    Action, CANVAS, CARVE_EXTRAS, DEPTH, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST, optional,
+    Action, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, SIDES, TOP, WEST, optional,
     optional_mut,
 };
 use crate::sprite::{self, Frame};
@@ -18,11 +18,11 @@ fn text(status: u16, body: impl Into<String>) -> Reply {
     )
 }
 
-/// A picture of the open sprite: one of its frames, a frame's depth picture, or a carving view.
+/// A picture of the open sprite: one of its frames, a frame's sides picture, or a carving view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Surface {
     Frame(usize),
-    Depth(usize),
+    Sides(usize),
     View(usize),
 }
 
@@ -38,8 +38,8 @@ const VIEWS: [(&str, usize); 7] = [
 
 fn surface(name: &str) -> Option<Surface> {
     let name = name.strip_suffix(".png").unwrap_or(name);
-    if let Some(i) = name.strip_suffix("_depth") {
-        return i.parse().ok().map(Surface::Depth);
+    if let Some(i) = name.strip_suffix("_sides") {
+        return i.parse().ok().map(Surface::Sides);
     }
     name.parse().ok().map(Surface::Frame).or_else(|| {
         VIEWS
@@ -79,7 +79,7 @@ fn key_named(name: &str) -> Option<Key> {
 fn surface_name(s: Surface) -> String {
     match s {
         Surface::Frame(i) => i.to_string(),
-        Surface::Depth(i) => format!("{i}_depth"),
+        Surface::Sides(i) => format!("{i}_sides"),
         Surface::View(v) => VIEWS
             .iter()
             .find(|(_, x)| *x == v)
@@ -106,12 +106,12 @@ impl Editor {
     fn surface(&self, s: Surface) -> Option<&Frame> {
         match s {
             Surface::Frame(i) => self.sprite.frames.get(i),
-            Surface::Depth(i) => self
+            Surface::Sides(i) => self
                 .sprite
-                .depths
+                .side_art
                 .get(i)?
                 .as_ref()
-                .filter(|_| self.paints_depth()),
+                .filter(|_| self.shows_sides()),
             Surface::View(v) if v < 2 => self.sprite.views.as_ref().map(|views| &views[v]),
             Surface::View(v) => optional(&self.sprite, v).as_ref(),
         }
@@ -120,7 +120,7 @@ impl Editor {
     fn surface_mut(&mut self, s: Surface) -> Option<&mut Frame> {
         match s {
             Surface::Frame(i) => self.sprite.frames.get_mut(i),
-            Surface::Depth(i) => self.sprite.depths.get_mut(i)?.as_mut(),
+            Surface::Sides(i) => self.sprite.side_art.get_mut(i)?.as_mut(),
             Surface::View(v) if v < 2 => self.sprite.views.as_mut().map(|views| &mut views[v]),
             Surface::View(v) => optional_mut(&mut self.sprite, v).as_mut(),
         }
@@ -130,7 +130,7 @@ impl Editor {
     fn surfaces_listed(&self) -> Vec<Surface> {
         let frames = (0..self.sprite.frames.len()).map(Surface::Frame);
         frames
-            .chain((0..self.sprite.depths.len()).map(Surface::Depth))
+            .chain((0..self.sprite.side_art.len()).map(Surface::Sides))
             .chain(VIEWS.iter().map(|&(_, v)| Surface::View(v)))
             .filter(|&s| self.surface(s).is_some())
             .collect()
@@ -138,7 +138,7 @@ impl Editor {
 
     fn showing(&self) -> Surface {
         match self.view {
-            Some(DEPTH) => Surface::Depth(self.frame),
+            Some(SIDES) => Surface::Sides(self.frame),
             Some(v) if self.surface(Surface::View(v)).is_some() => Surface::View(v),
             _ => Surface::Frame(self.frame),
         }
@@ -191,7 +191,7 @@ impl Editor {
     fn show(&mut self, s: Surface) {
         match s {
             Surface::Frame(i) => (self.view, self.frame) = (None, i),
-            Surface::Depth(i) => (self.view, self.frame) = (Some(DEPTH), i),
+            Surface::Sides(i) => (self.view, self.frame) = (Some(SIDES), i),
             Surface::View(v) => self.view = Some(v),
         }
     }
@@ -232,7 +232,7 @@ impl Editor {
 
     /// Every button on show, one a line: its index, label, action and whether it's lit.
     fn remote_buttons(&self) -> String {
-        self.buttons()
+        self.all_buttons()
             .iter()
             .enumerate()
             .map(|(i, b)| format!("{i}\t{}\t{:?}\t{}\n", b.label, b.action, b.on as u8))
@@ -241,7 +241,7 @@ impl Editor {
 
     /// Presses the button named by its index, its action as `GET /buttons` writes it, or its label when only one has it.
     fn remote_press(&mut self, which: &str, shift: bool) -> Reply {
-        let buttons = self.buttons();
+        let buttons = self.all_buttons();
         let which = which.trim();
         let found: Vec<_> = match which.parse::<usize>() {
             Ok(i) => buttons.get(i).into_iter().collect(),

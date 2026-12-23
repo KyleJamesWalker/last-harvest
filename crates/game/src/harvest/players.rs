@@ -195,7 +195,7 @@ pub(super) fn install(cards: Vec<PlayerLook>) {
 
 /// A player card's settings, from its text: an `[id]` line, `name` and `about` lines, a `start DIFFICULTY
 /// WEAPON...` line for any difficulty whose starting weapons it sets, a `farm ID` line for a pack's farm, and
-/// `depth` and `outline` lines.
+/// `sides` and `outline` lines.
 pub fn player_fields(text: &str) -> Result<PlayerFields, String> {
     parse(text, true)
 }
@@ -277,7 +277,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
                 }
                 farm = Some(f.to_string());
             }
-            (None, [key @ ("depth" | "outline"), v]) if id.is_some() => {
+            (None, [key @ ("sides" | "outline"), v]) if id.is_some() => {
                 style
                     .read(key, v)
                     .unwrap_or(Ok(()))
@@ -296,7 +296,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             }
             _ => {
                 return Err(format!(
-                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, a depth, an outline and a farm, nothing else"
+                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, sides, an outline and a farm, nothing else"
                 ));
             }
         }
@@ -335,8 +335,8 @@ pub(super) struct Packed {
     pub worn: Vec<(Art, Worn)>,
     /// Each rect's detail, by place.
     pub detail: Vec<u8>,
-    /// Frames with their depth pictures.
-    pub depths: Vec<(Art, Art)>,
+    /// Frames with their sides pictures.
+    pub side_art: Vec<(Art, Art)>,
 }
 
 /// The player cards' looks with their frames drawn into `atlas` from `cursor` on, numbered from `first`.
@@ -352,7 +352,7 @@ pub(super) fn pack(
         mut looks,
         mut worn,
         mut detail,
-        mut depths,
+        mut side_art,
     } = Packed::default();
     for card in cards {
         let PlayerFields {
@@ -391,7 +391,7 @@ pub(super) fn pack(
         let mut cells: Vec<(u32, u32)> = (0..rows)
             .flat_map(|row| (0..3).map(move |col| (col, row)))
             .collect();
-        let painted = super::enemies::depth_cells(card, 3, sheet_rows, &cells);
+        let painted = super::enemies::side_cells(card, 3, sheet_rows, &cells);
         let frames = cells.len();
         cells.extend(painted.iter().map(|&(_, cell)| cell));
         let mut try_cursor = *cursor;
@@ -411,7 +411,7 @@ pub(super) fn pack(
             detail.push(card.detail);
         }
         let art = |k: usize| Art((at + k) as u16);
-        depths.extend((painted.iter().enumerate()).map(|(i, &(k, _))| (art(k), art(frames + i))));
+        side_art.extend((painted.iter().enumerate()).map(|(i, &(k, _))| (art(k), art(frames + i))));
         let look = Look {
             walk: std::array::from_fn(|f| (f * 3..f * 3 + 3).map(art).collect()),
             flash: [art(9), art(10), art(11)],
@@ -443,7 +443,7 @@ pub(super) fn pack(
         looks,
         worn,
         detail,
-        depths,
+        side_art,
     }
 }
 
@@ -451,7 +451,7 @@ pub(super) fn pack(
 mod tests {
     use super::*;
     use crate::art::{ATLAS_H, ATLAS_W};
-    use crate::style::{Depth, Outline};
+    use crate::style::{Outline, Sides};
 
     #[test]
     fn a_player_card_reads_its_id_and_name_and_nothing_else() {
@@ -487,9 +487,9 @@ mod tests {
                 .starts_with("line 2: hp")
         );
         assert_eq!(player_fields("[jo]").unwrap().style, Style::default());
-        let lined = player_fields("[jo]\noutline half\ndepth black").unwrap();
-        assert_eq!(lined.style.outline, Some(Outline::Half));
-        assert_eq!(lined.style.depth, Some(Depth::Black));
+        let lined = player_fields("[jo]\noutline thin\nsides black").unwrap();
+        assert_eq!(lined.style.outline, Some(Outline::Thin));
+        assert_eq!(lined.style.sides, Some(Sides::Black));
         assert!(
             player_fields("[jo]\noutline thick")
                 .err()

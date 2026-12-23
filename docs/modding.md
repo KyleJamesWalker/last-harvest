@@ -34,7 +34,7 @@ The image holds the frames in rows. Every frame is the same size, up to 64 pixel
 | 5 | A hurt frame for each facing |
 | 6, optional | A dead frame for each facing. An uncompressed `last-harvest-rows` text chunk of `6` marks it. |
 | 7 to 9, optional | Attacking front, side and back. As many frames as the `attack` line says, 1 to 8. The sheet then has all nine rows, the dead row clear if unused, and a `last-harvest-rows` chunk of `9`. |
-| As many again, with `depth painted` | Each frame's [depth picture](#depth-and-outline), in the same order as the frames. The `last-harvest-rows` chunk counts them too: `10`, `12` or `18`. A clear walking one takes the first of its row, and any other clear one falls back to `edge`. |
+| As many again, with `sides painted` | Each frame's [sides picture](#sides-and-outline), in the same order as the frames. The `last-harvest-rows` chunk counts them too: `10`, `12` or `18`. A clear walking one takes the first of its row, and any other clear one falls back to `edge`. |
 
 The game draws a fully clear flash or hurt frame from that facing's first walking frame. The flash is the figure's shape in one pale color. The hurt frame is the figure in reds, with its outline kept. A corpse tips its dead frame over, or the front hurt frame without one.
 
@@ -56,7 +56,7 @@ A player card, `<id>.player.png`, changes the player's look and can change the s
 - An optional `about` line, up to 80 Latin letters, digits and plain punctuation, and `name.es` and `about.es` lines that [translate them](#other-languages).
 - A `start DIFFICULTY WEAPON...` line for each difficulty whose starting weapons it sets, such as `start normal crows knife`. A weapon can be one the pack's own `powerups.txt` adds, or [this player's own](#a-players-own-weapons). A difficulty without a line keeps the game's own.
 - Optional `hp`, `speed` and `magnet` lines for the start of a run. The rest come from `tuning.txt`.
-- Optional `depth` and `outline` lines. See [Depth and outline](#depth-and-outline). With `depth painted`, the sheet carries depth pictures as [an enemy card](#enemy-cards)'s does.
+- Optional `sides` and `outline` lines. See [Sides and outline](#sides-and-outline). With `sides painted`, the sheet carries sides pictures as [an enemy card](#enemy-cards)'s does.
 - An optional `farm ID` line: the [farm](#a-players-own-farm) this player's runs lay out and paint with. Without one, or when no pack brings that farm, the player plays on the game's.
 
 An optional uncompressed `last-harvest-worn` chunk says where the walking frames wear a ready grenade. Each `front`, `side` or `back` line gives `X Y` per frame, split by `;`, and the last pair carries on. `hide` leaves the grenade off. A facing without a line wears it on the right hip. The game's own player keeps the same in `grenade.txt` beside its frames.
@@ -80,27 +80,27 @@ A sprite can draw see-through. Its alpha is one number from 0.1 to 1, or one num
 - The game's own sprites take it from an `alpha.txt` beside their frames.
 - A sprite without one draws opaque, as does a prop from before the line.
 
-## Depth and outline
+## Sides and outline
 
-A figure in the 3D view has two settings of its own: `depth` colors its sides and tops, and `outline` draws a near-black line around it. The map draws neither.
+A figure in the 3D view has two settings of its own: `sides` colors its sides and tops, and `outline` draws a near-black line around it. The map draws neither.
 
-| Depth | Colors the sides and tops |
+| Sides | Colors the sides and tops |
 |---|---|
 | `edge` | From the frame's own edge pixels. The default. |
 | `black` | Near black |
-| `painted` | From a depth picture: a second picture the size of the frame, whose pixel at each edge colors the side or top there. A clear pixel falls back to `edge`. |
+| `painted` | From a sides picture: a second picture the size of the frame, whose pixel at each edge colors the side or top there. A clear pixel falls back to `edge`. |
 
 | Outline | Draws |
 |---|---|
 | `none` | No line. The default. |
-| `half` | A line half a game pixel wide around the figure |
+| `thin` | A line half a game pixel wide around the figure |
 | `full` | A line one game pixel wide |
 
-- An enemy card, a zombie's `enemies.txt` section, a player card and a prop set them with `depth` and `outline` lines, such as `outline half`. They cover all the figure's frames.
-- The game's own sprites take them from `depth.txt` and `outline.txt` beside their frames, and a mod's change to one from the same files in its folder. A zombie's or player's part without one takes its `_FRONT` sprite's. A line in `enemies.txt` wins over both.
-- Zombies, players, drones, the scarecrow, and anything that stands as a [`figure` or an unfolded `prop`](sprite-editor.md#stands) take them. Anything else ignores them. A prop's depth is `edge` or `black`.
-- A sprite's depth pictures are `0_depth.png`, `1_depth.png` and so on beside `0.png`. A frame without one takes the first's. A card keeps its own in [its sheet](#enemy-cards).
-- A painted depth covers a figure's top strip, which still shows where the picture is clear. `black` hides the strip.
+- An enemy card, a zombie's `enemies.txt` section, a player card and a prop set them with `sides` and `outline` lines, such as `outline thin`. They cover all the figure's frames.
+- The game's own sprites take them from `sides.txt` and `outline.txt` beside their frames, and a mod's change to one from the same files in its folder. A zombie's or player's part without one takes its `_FRONT` sprite's. A line in `enemies.txt` wins over both.
+- Zombies, players, drones, the scarecrow, and anything that stands as a [`figure` or an unfolded `prop`](sprite-editor.md#stands) take them. Anything else ignores them. A prop's sides are `edge` or `black`.
+- A sprite's sides pictures are `0_sides.png`, `1_sides.png` and so on beside `0.png`. A frame without one takes the first's. A card keeps its own in [its sheet](#enemy-cards).
+- Painted sides cover a figure's top strip, which still shows where the picture is clear. `black` hides the strip.
 - A corpse lies flat, so it draws the line but has no sides.
 - The line is drawn outside the figure's frame, so a figure can fill its frame. Nothing is drawn under its feet.
 - A game from before these settings leaves out a card, prop or sprite folder that has one.
@@ -126,8 +126,8 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `hp N` | Hit points before it breaks, 0 to 1000 | It never breaks |
 | `broken yes` | Its last frame shows once it breaks, and the rest animate | It vanishes |
 | `alpha N ...` | How opaque each frame draws. See [Alpha](#alpha). | Opaque |
-| `depth edge` or `black` | What colors the sides of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
-| `outline none`, `half` or `full` | A line around a standing prop or figure in 3D | `none` |
+| `sides edge` or `black` | What colors the sides of a standing prop or figure in 3D. See [Sides and outline](#sides-and-outline). | `edge` |
+| `outline none`, `thin` or `full` | A line around a standing prop or figure in 3D | `none` |
 
 A prop that carves or turns keeps its south and east views under its frames, `views` pixels tall, then any north and west views. A carving's footprint and then its top follow the last frame.
 
@@ -189,9 +189,9 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 | `0.png`, `1.png` and so on | The frames, with none missing. Give as many as the game's sprite has, or a number that goes into it: frame N then repeats every that many frames. A frame is 1 to 256 pixels a side, at the game's sprite's [detail](#detail). |
 | `stand.txt` | How it stands in 3D: `prop N`, `fold N`, `slab N`, `slab N float N`, `figure`, `figure float N` or `ground`. See [stands](sprite-editor.md#stands). |
 | `clear.txt` | The colors the 3D view leaves out, as [No 3D](sprite-editor.md#no-3d) sets them: one hex color a line, such as `#5A6E3C`. An empty file leaves out none. |
-| `depth.txt` | A figure's [depth](#depth-and-outline): `edge`, `black` or `painted` |
-| `0_depth.png`, `1_depth.png`... | What a painted depth colors each frame's sides with, as big as the frame |
-| `outline.txt` | A figure's [outline](#depth-and-outline): `none`, `half` or `full` |
+| `sides.txt` | A figure's [sides](#sides-and-outline): `edge`, `black` or `painted` |
+| `0_sides.png`, `1_sides.png`... | What colors each frame's sides when painted, as big as the frame |
+| `outline.txt` | A figure's [outline](#sides-and-outline): `none`, `thin` or `full` |
 
 - New frames keep the game's other colors out of 3D unless `clear.txt` says otherwise.
 - A sprite that carves or turns keeps its frames' size unless `stand.txt` gives it another stand, since its views are drawn to that size.
@@ -200,7 +200,7 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 - The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
 - A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
 
-The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames and depth pictures once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
+The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames and sides pictures once anything is drawn, the stand, sides and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
 
 ## Sounds
 
@@ -539,7 +539,7 @@ Each `[id]` section is one kind of zombie:
 | `ranged` | How near it stops to spit, up to 160. Default 0, a biter. |
 | `burrow` | Seconds it stays up before it tunnels again, up to 60. Default 0, never. |
 | `rise_bite` | The share of its bite it lands while still climbing out, rooted, times `tuning.txt`'s `rise_bite`. 0 is harmless until it's out. Default 1. |
-| `depth`, `outline` | How its sides and outline draw in the 3D view. See [Depth and outline](#depth-and-outline). Its sprites' own when left out. |
+| `sides`, `outline` | How its sides and outline draw in the 3D view. See [Sides and outline](#sides-and-outline). Its sprites' own when left out. |
 | `blood` | Its blood color as `RRGGBB`. Default: `effects.txt`'s `blood`. |
 | `heavy` | A crit or hard hit roots it, and its death shakes the screen |
 | `leader` | A horde's leader, which carries the chest, is one of these |

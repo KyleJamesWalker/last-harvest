@@ -147,7 +147,7 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
         .transpose()?;
     let clear = s.clear.as_deref().map(parse_clear).transpose()?;
     let mut style = Style::default();
-    for (key, text) in [("depth", &s.depth), ("outline", &s.outline)] {
+    for (key, text) in [("sides", &s.sides), ("outline", &s.outline)] {
         if let Some(t) = text {
             let read = style.read(key, t).unwrap_or(Ok(()));
             read.map_err(|e| format!("{key}.txt: {e}"))?;
@@ -223,12 +223,12 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
                 drawn.add(size, copy, detail)?
             });
         }
-        let own = |i: usize| s.depths.get(i).and_then(Option::as_ref);
+        let own = |i: usize| s.side_art.get(i).and_then(Option::as_ref);
         if let Some((at, px)) = own(if n > 0 { k % n } else { k }).or(own(0)) {
             if *at != size || px.len() != (at[0] * at[1] * 4) as usize {
-                return Err("a depth picture is as big as its frame".into());
+                return Err("a sides picture is as big as its frame".into());
             }
-            o.depth = Some(drawn.add(size, hard(px), detail)?);
+            o.sides = Some(drawn.add(size, hard(px), detail)?);
         }
         changes.push((a.0 as usize, o));
     }

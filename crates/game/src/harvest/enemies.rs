@@ -408,7 +408,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             "ranged" => e.ranged = number()?.min(RANGED_MAX),
             "burrow" => e.burrow = number()?.min(BURROW_MAX),
             "rise_bite" => e.rise_bite = number()?,
-            "depth" | "outline" => {
+            "sides" | "outline" => {
                 let read = e.look.style.read(key, rest).unwrap_or(Ok(()));
                 read.map_err(|err| format!("{n}: {err}"))?;
             }
@@ -659,15 +659,15 @@ pub(crate) fn install_cards(
     atlas: &mut [u8],
 ) -> Vec<String> {
     let mut cursor = start();
-    let (mut notes, mut rects, mut details, mut kept, mut depths) =
+    let (mut notes, mut rects, mut details, mut kept, mut side_art) =
         pack(cards, base, atlas, &mut cursor);
     let packed = super::players::pack(players, atlas, &mut cursor, art::RECTS.len() + rects.len());
     notes.extend(packed.notes);
     rects.extend(packed.rects);
     details.extend(packed.detail);
     art::set_added_worn(packed.worn);
-    depths.extend(packed.depths);
-    art::set_added_depths(depths);
+    side_art.extend(packed.side_art);
+    art::set_added_sides(side_art);
     let (more, prop_rects, prop_details, named, solids) =
         super::props::pack(props, atlas, &mut cursor, art::RECTS.len() + rects.len());
     art::set_added_solids(solids);
@@ -712,9 +712,9 @@ pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
     })
 }
 
-/// The depth pictures of the frames at `cells` of a card whose sheet has them, each with its frame's place in `cells`
+/// The sides pictures of the frames at `cells` of a card whose sheet has them, each with its frame's place in `cells`
 /// and its own cell. They fill the sheet's lower half, row for row; a walking frame without one takes the first's.
-pub(super) fn depth_cells(
+pub(super) fn side_cells(
     card: &Card,
     cols: u32,
     rows: u32,
@@ -819,7 +819,7 @@ pub(super) fn draw_cell(
     }
 }
 
-/// A line for each card left out, the rects drawn with their details, the cards' kinds, and frames with their depth
+/// A line for each card left out, the rects drawn with their details, the cards' kinds, and frames with their sides
 /// pictures.
 type Kinds = (
     Vec<String>,
@@ -834,7 +834,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
     let mut ids: Vec<String> = entries(base)
         .map(|es| es.into_iter().map(|e| e.enemy.id).collect())
         .unwrap_or_default();
-    let (mut notes, mut rects, mut details, mut kept, mut depths) =
+    let (mut notes, mut rects, mut details, mut kept, mut side_art) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for card in cards {
         let mut entry = match card_entry(&card.text) {
@@ -869,7 +869,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
                 (0..across as u32).map(move |col| (col, row))
             })
             .collect();
-        let painted = depth_cells(card, cols, rows, &cells);
+        let painted = side_cells(card, cols, rows, &cells);
         let frames = cells.len();
         cells.extend(painted.iter().map(|&(_, cell)| cell));
         let new = !ids.contains(&entry.enemy.id);
@@ -897,7 +897,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
             details.push(card.detail);
         }
         let at = |k: usize| Art((first + k) as u16);
-        depths.extend((painted.iter().enumerate()).map(|(i, &(k, _))| (at(k), at(frames + i))));
+        side_art.extend((painted.iter().enumerate()).map(|(i, &(k, _))| (at(k), at(frames + i))));
         let still = 3 * walk;
         let swing = still + if dead { 9 } else { 6 };
         entry.enemy.look = Look {
@@ -918,13 +918,13 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
         entry.card = card.name.clone();
         kept.push(entry);
     }
-    (notes, rects, details, kept, depths)
+    (notes, rects, details, kept, side_art)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::{Depth, Outline};
+    use crate::style::{Outline, Sides};
 
     #[test]
     fn the_shipped_file_parses() {
@@ -948,9 +948,9 @@ mod tests {
     fn style_lines_read_on_a_card_and_in_the_file_over_the_sprites_own() {
         let fields = |line: &str| card_fields(&format!("[ghoul]\n{line}\n"));
         assert_eq!(fields("").unwrap().style, Style::default());
-        let half = fields("outline half").unwrap().style;
-        assert_eq!((half.depth, half.outline), (None, Some(Outline::Half)));
-        assert_eq!(fields("depth black").unwrap().style.depth(), Depth::Black);
+        let half = fields("outline thin").unwrap().style;
+        assert_eq!((half.sides, half.outline), (None, Some(Outline::Thin)));
+        assert_eq!(fields("sides black").unwrap().style.sides(), Sides::Black);
         assert!(
             fields("outline thick")
                 .err()
@@ -1085,10 +1085,10 @@ mod tests {
     }
 
     #[test]
-    fn a_painted_cards_frames_take_their_own_depths_or_their_facings_first() {
-        let mut c = card("[ghoul]\ndepth painted", [2, 2]);
+    fn a_painted_cards_frames_take_their_own_sides_or_their_facings_first() {
+        let mut c = card("[ghoul]\nsides painted", [2, 2]);
         let row = 2 * 3 * 2 * 4;
-        assert!(depth_cells(&c, 3, 5, &[(0, 0)]).is_empty(), "no lower half");
+        assert!(side_cells(&c, 3, 5, &[(0, 0)]).is_empty(), "no lower half");
         c.sheet.extend(vec![0; 5 * row]);
         let mut paint = |col: usize, r: usize| c.sheet[(5 + r) * row + col * 2 * 4 + 3] = 255;
         paint(0, 0);
@@ -1096,7 +1096,7 @@ mod tests {
         paint(1, 4);
         let cells = [(0, 0), (1, 0), (2, 0), (0, 1), (0, 4), (1, 4)];
         assert_eq!(
-            depth_cells(&c, 3, 5, &cells),
+            side_cells(&c, 3, 5, &cells),
             [(0, (0, 5)), (1, (0, 5)), (2, (2, 5)), (5, (1, 9))]
         );
     }

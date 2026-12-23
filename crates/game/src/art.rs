@@ -21,8 +21,8 @@ struct Live {
     alpha: Vec<f32>,
     /// Each live sprite's style, by place, as `Art::style` says.
     style: Vec<Style>,
-    /// Live frames with their depth pictures.
-    depths: Vec<(Art, Art)>,
+    /// Live frames with their sides pictures.
+    side_art: Vec<(Art, Art)>,
 }
 
 static LIVE: RwLock<Live> = RwLock::new(Live {
@@ -33,7 +33,7 @@ static LIVE: RwLock<Live> = RwLock::new(Live {
     detail: Vec::new(),
     alpha: Vec::new(),
     style: Vec::new(),
-    depths: Vec::new(),
+    side_art: Vec::new(),
 });
 
 /// Counts `set_live` calls, so work done from the live sprites can be kept until they change.
@@ -60,11 +60,11 @@ pub(crate) fn set_added_solids(solids: Vec<(Art, Art)>) {
     ADDED_SOLIDS.set(solids);
 }
 
-/// Added frames with their depth pictures.
-static ADDED_DEPTHS: PerSet<Vec<(Art, Art)>> = PerSet::new();
+/// Added frames with their sides pictures.
+static ADDED_SIDES: PerSet<Vec<(Art, Art)>> = PerSet::new();
 
-pub(crate) fn set_added_depths(depths: Vec<(Art, Art)>) {
-    ADDED_DEPTHS.set(depths);
+pub(crate) fn set_added_sides(side_art: Vec<(Art, Art)>) {
+    ADDED_SIDES.set(side_art);
 }
 
 /// Where added sprites wear a ready grenade, as `Art::worn` says.
@@ -85,8 +85,8 @@ pub(crate) struct Over {
     /// Itself when the 3D view clears no color.
     pub solid: Option<Art>,
     pub style: Style,
-    /// The picture its painted depth takes its colors from.
-    pub depth: Option<Art>,
+    /// The picture its painted sides take their colors from.
+    pub sides: Option<Art>,
 }
 
 static OVER: PerSet<Vec<Over>> = PerSet::new();
@@ -144,7 +144,7 @@ pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
         detail: Vec::new(),
         alpha: Vec::new(),
         style: Vec::new(),
-        depths: Vec::new(),
+        side_art: Vec::new(),
     };
     LIVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     arts
@@ -175,9 +175,9 @@ pub fn set_live_style(style: Vec<Style>) {
     LIVE.write().unwrap().style = style;
 }
 
-/// Pairs live frames with their depth pictures.
-pub fn set_live_depths(depths: Vec<(Art, Art)>) {
-    LIVE.write().unwrap().depths = depths;
+/// Pairs live frames with their sides pictures.
+pub fn set_live_sides(side_art: Vec<(Art, Art)>) {
+    LIVE.write().unwrap().side_art = side_art;
 }
 
 /// Runs `f` on the texture a sprite's pixels live in.
@@ -411,7 +411,7 @@ impl Art {
             .unwrap_or(1.0)
     }
 
-    /// Its own style in the 3D view: its folder's `depth.txt` and `outline.txt`, its prop's lines, or the editor's.
+    /// Its own style in the 3D view: its folder's `sides.txt` and `outline.txt`, its prop's lines, or the editor's.
     pub fn style(self) -> Style {
         let i = self.0 as usize;
         if let Some(&s) = STYLES.get(i) {
@@ -424,17 +424,17 @@ impl Art {
         live.style.get(i - count()).copied().unwrap_or_default()
     }
 
-    /// The picture its sides and tops take their colors from when its depth is painted, as big as it is.
-    pub(crate) fn depth(self) -> Option<Art> {
+    /// The picture its sides and tops take their colors from when painted, as big as it is.
+    pub(crate) fn sides(self) -> Option<Art> {
         let i = self.0 as usize;
         let paired = |all: &[(Art, Art)]| all.iter().find(|(a, _)| *a == self).map(|&(_, d)| d);
-        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.depth.is_some()) {
-            return o.depth;
+        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.sides.is_some()) {
+            return o.sides;
         }
-        match DEPTHS.get(i) {
+        match SIDES.get(i) {
             Some(&d) => d,
-            None if self.is_live() => paired(&LIVE.read().unwrap().depths),
-            None => ADDED_DEPTHS.get().and_then(|v| paired(v)),
+            None if self.is_live() => paired(&LIVE.read().unwrap().side_art),
+            None => ADDED_SIDES.get().and_then(|v| paired(v)),
         }
     }
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use last_harvest_game::art::{self, ATLAS_W, Art};
 use last_harvest_game::paint::{self, Paint};
 use last_harvest_game::worn::{self, Worn};
-use last_harvest_game::{Depth, Outline, Stand, Style, alpha};
+use last_harvest_game::{Outline, Sides, Stand, Style, alpha};
 
 pub type Rgba = [u8; 4];
 pub const CLEAR: Rgba = [0, 0, 0, 0];
@@ -200,8 +200,8 @@ pub struct Sprite {
     pub alpha: Vec<f32>,
     /// How a figure's sides and outline draw in the 3D view; a card or prop keeps its own in its text.
     pub style: Style,
-    /// What a painted depth colors each frame's sides with, by frame; one without takes the first's.
-    pub depths: Vec<Option<Frame>>,
+    /// What paints each frame's sides, by frame; one without takes the first's.
+    pub side_art: Vec<Option<Frame>>,
 }
 
 pub const FOOTPRINT_FILE: &str = "footprint.png";
@@ -219,7 +219,7 @@ pub const DETAIL_FILE: &str = "detail.txt";
 /// How opaque a sprite's frames draw, as `alpha::parse` reads it.
 pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
-pub use last_harvest_pack::{DEPTH_FILE, DEPTH_PNG, OUTLINE_FILE};
+pub use last_harvest_pack::{OUTLINE_FILE, SIDES_FILE, SIDES_PNG};
 
 /// An enemy card lists as nine sprites and a player card as the first six: `CARD_<ID>_FRONT` and so on, or
 /// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
@@ -392,10 +392,10 @@ pub fn top_strip(f: &Frame) -> Frame {
     strip
 }
 
-/// A depth picture to start painting from, in the colors the 3D view gives a figure's sides and tops without one:
+/// A sides picture to start painting from, in the colors the 3D view gives a figure's sides and tops without one:
 /// each pixel its own, but one with nothing over it takes the strip's color, or a brighter one from just below when it
 /// is outline-dark. `d` is the sprite's detail. A `deep` sprite's sides and tops look farther past a dark outline.
-pub fn depth_start(f: &Frame, strip: Option<&Frame>, d: usize, deep: bool) -> Frame {
+pub fn side_start(f: &Frame, strip: Option<&Frame>, d: usize, deep: bool) -> Frame {
     let far = d as i32 * if deep { 4 } else { 2 };
     let dark = |p: Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
     let at = |x: i32, y: i32| f.get(x, y).filter(|p| p[3] > 0);
@@ -682,11 +682,11 @@ impl Sprite {
             .unwrap_or_default();
         let text = |file| read(file).and_then(|b| String::from_utf8(b).ok());
         let style = Style {
-            depth: text(DEPTH_FILE).and_then(|t| Depth::parse(&t).ok()),
+            sides: text(SIDES_FILE).and_then(|t| Sides::parse(&t).ok()),
             outline: text(OUTLINE_FILE).and_then(|t| Outline::parse(&t).ok()),
         };
-        let depths = (0..frames.len())
-            .map(|i| png(&format!("{i}{DEPTH_PNG}")))
+        let side_art = (0..frames.len())
+            .map(|i| png(&format!("{i}{SIDES_PNG}")))
             .collect();
         let sprite = Self {
             name: name.to_string(),
@@ -704,7 +704,7 @@ impl Sprite {
             detail,
             alpha,
             style,
-            depths,
+            side_art,
         };
         (!broken.get()).then_some(sprite)
     }
@@ -728,7 +728,7 @@ impl Sprite {
         let pngs = frames
             .chain(views)
             .chain(optional)
-            .chain(self.depth_pictures())
+            .chain(self.side_pictures())
             .map(|(n, f)| (n, encode_png(f)));
         let clear = self
             .clear_text()
@@ -784,19 +784,19 @@ impl Sprite {
         alpha::text(&self.alpha).map(|t| format!("{t}\n"))
     }
 
-    /// `depth.txt` and `outline.txt` as written, each None when it leaves that to its figure's front walk.
+    /// `sides.txt` and `outline.txt` as written, each None when it leaves that to its figure's front walk.
     pub fn style_texts(&self) -> [(&'static str, Option<String>); 2] {
         [
-            (DEPTH_FILE, self.style.depth.map(|d| d.name())),
+            (SIDES_FILE, self.style.sides.map(|d| d.name())),
             (OUTLINE_FILE, self.style.outline.map(|o| o.name())),
         ]
         .map(|(file, name)| (file, name.map(|n| format!("{n}\n"))))
     }
 
-    /// The depth pictures it has, by the file each saves as.
-    pub fn depth_pictures(&self) -> impl Iterator<Item = (String, &Frame)> {
-        let all = self.depths.iter().take(self.frames.len()).enumerate();
-        all.filter_map(|(i, f)| Some((format!("{i}{DEPTH_PNG}"), f.as_ref()?)))
+    /// The sides pictures it has, by the file each saves as.
+    pub fn side_pictures(&self) -> impl Iterator<Item = (String, &Frame)> {
+        let all = self.side_art.iter().take(self.frames.len()).enumerate();
+        all.filter_map(|(i, f)| Some((format!("{i}{SIDES_PNG}"), f.as_ref()?)))
     }
 
     /// `grenade.txt` as written, or None when the game picks where its frames wear one.
@@ -838,12 +838,12 @@ impl Sprite {
             i += 1;
         }
         for k in 0.. {
-            let had = std::fs::remove_file(path.join(format!("{k}{DEPTH_PNG}"))).is_ok();
+            let had = std::fs::remove_file(path.join(format!("{k}{SIDES_PNG}"))).is_ok();
             if !had && k >= self.frames.len() {
                 break;
             }
         }
-        for (file, frame) in self.depth_pictures() {
+        for (file, frame) in self.side_pictures() {
             write_png(&path.join(file), frame)?;
         }
         for (file, frame) in self.optional() {
@@ -1264,7 +1264,7 @@ mod tests {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            depths: Vec::new(),
+            side_art: Vec::new(),
             worn: Vec::new(),
             name: "TEST_THING".into(),
             frames: vec![Frame::blank(3, 2), Frame::blank(3, 2), Frame::blank(3, 2)],
@@ -1298,7 +1298,7 @@ mod tests {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            depths: Vec::new(),
+            side_art: Vec::new(),
             worn: Vec::new(),
             name: "THING".into(),
             frames: vec![Frame::blank(3, 2); 2],

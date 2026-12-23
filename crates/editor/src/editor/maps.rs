@@ -74,7 +74,7 @@ pub(super) const PROP_PALETTE_ROWS: usize = 4;
 /// copies, and its detail.
 pub(super) type MapProp = (PropFields, usize, usize, u8);
 pub(super) const PROP_HP_Y: f32 = 440.0;
-pub(super) const PROP_OPEN_Y: f32 = 474.0;
+pub(super) const PROP_OPEN_Y: f32 = 470.0;
 const PROP_COVER_Y: f32 = 406.0;
 
 pub(super) struct MapEdit {
@@ -771,7 +771,7 @@ impl Editor {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            depths: Vec::new(),
+            side_art: Vec::new(),
             worn: Vec::new(),
             name: name.into(),
             frames: vec![Frame::blank(16, 16)],

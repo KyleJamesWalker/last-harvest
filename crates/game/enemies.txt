@@ -28,8 +28,8 @@
 #                         harmless until it's out; 1 when left out
 #   blood       RRGGBB    the color it bleeds, stains and splats, written as palette.txt writes one; effects.txt's
 #                         blood when left out
-#   depth       HOW       what colors its sides in the 3D view: edge, black or painted; its sprites' own when left out
-#   outline     HOW       the dark line around it in the 3D view: none, half or full; its sprites' own when left out
+#   sides       HOW       what colors its sides in the 3D view: edge, black or painted; its sprites' own when left out
+#   outline     HOW       the dark line around it in the 3D view: none, thin or full; its sprites' own when left out
 #   heavy                 a crit or a hard hit roots it for a moment, and its death shakes the screen
 #   leader                a horde's leader, carrying the chest, is one of these
 #   harvester             dawn's Harvester wears this one's sprites

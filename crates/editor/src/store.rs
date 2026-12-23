@@ -443,7 +443,7 @@ pub mod cards {
     use last_harvest_game::worn::{self, Worn};
 
     /// A card's text and its rows of frames, by `sprite::card_parts`: walking front, side and back, then flash, hurt
-    /// and dead, then an enemy's attacks, then as many rows of their depth pictures; blank where the card has no such
+    /// and dead, then an enemy's attacks, then as many rows of their sides pictures; blank where the card has no such
     /// row.
     pub fn rows(kind: CardKind, bytes: &[u8]) -> Option<(String, Vec<Vec<Frame>>)> {
         let c = card::read_as(kind, "card", bytes).ok()?;
@@ -493,7 +493,7 @@ pub mod cards {
         worn::parse_card(&text).unwrap_or_default()
     }
 
-    /// A file of a card's part, as `Store::read` hands it out: a frame of the part's row, its depth picture, the card's
+    /// A file of a card's part, as `Store::read` hands it out: a frame of the part's row, its sides picture, the card's
     /// text, or where a player's walking part wears its grenade.
     pub fn file(bytes: &[u8], name: &str, file: &str) -> Option<Vec<u8>> {
         let kind = sprite::card_kind(name)?;
@@ -513,7 +513,7 @@ pub mod cards {
                 .filter(|w| !w.is_empty())?;
             return Some(format!("{}\n", worn::spec(&facing)).into_bytes());
         }
-        if let Some(k) = file.strip_suffix(sprite::DEPTH_PNG) {
+        if let Some(k) = file.strip_suffix(sprite::SIDES_PNG) {
             let f = rows[rows.len() / 2 + row].get(k.parse::<usize>().ok()?)?;
             return drawn(f).then(|| sprite::encode_png(f));
         }
@@ -529,7 +529,7 @@ pub mod cards {
     /// the template. A part at a new detail redraws the rest of the card at it, a part of a new size resizes the rest
     /// to match, and a walking or attack part with a new number of frames gives the other two of its kind as many,
     /// repeating their last frame or dropping the extra. A card whose attack parts are all blank has none, and one
-    /// whose depth isn't painted drops its depth pictures.
+    /// whose sides aren't painted drops its sides pictures.
     pub fn with_part(existing: Option<&[u8]>, part: &Sprite) -> Result<Vec<u8>, String> {
         let (id, row) = sprite::card_part(&part.name).ok_or("not a card's part")?;
         let kind = sprite::card_kind(&part.name).ok_or("not a card's part")?;
@@ -613,7 +613,7 @@ pub mod cards {
         }
         rows[row] = part.frames.clone();
         rows[parts + row] = (0..part.frames.len())
-            .map(|i| match part.depths.get(i) {
+            .map(|i| match part.side_art.get(i) {
                 Some(Some(f)) if (f.w, f.h) == (w, h) => f.clone(),
                 _ => Frame::blank(w, h),
             })
@@ -719,11 +719,11 @@ pub mod cards {
 }
 
 /// The mod editor's changes to the game's own sprites, kept as the files of a pack's `sprites/<NAME>/` folder: the
-/// frames when drawn, their depth pictures, `stand.txt`, `depth.txt` and `outline.txt` when they differ from the game's, and `clear.txt`.
+/// frames when drawn, their sides pictures, `stand.txt`, `sides.txt` and `outline.txt` when they differ from the game's, and `clear.txt`.
 pub mod own {
     use last_harvest_game::art::{self, Art};
     use last_harvest_pack::browser::{SPRITE_KEY, from_text, to_text};
-    use last_harvest_pack::{CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE, SPRITES, STAND_FILE};
+    use last_harvest_pack::{CLEAR_FILE, OUTLINE_FILE, SIDES_FILE, SPRITES, STAND_FILE};
 
     use crate::sprite::{self, Frame, Sprite};
 
@@ -792,7 +792,7 @@ pub mod own {
         Some(sprite)
     }
 
-    /// Keeps the frames, unless all are blank, `clear.txt`, the depth pictures, and a style that differs from the game's.
+    /// Keeps the frames, unless all are blank, `clear.txt`, the sides pictures, and a style that differs from the game's.
     pub fn save(keyed: &dyn Keyed, sprite: &Sprite) -> Result<(), String> {
         let name = &sprite.name;
         let arts = frames(name).ok_or_else(|| format!("the game has no sprite {name}"))?;
@@ -800,7 +800,7 @@ pub mod own {
         for k in keyed.keys() {
             let file = k.strip_prefix(&key(name, ""));
             if file.is_some_and(|f| {
-                f.ends_with(".png") || [CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE].contains(&f)
+                f.ends_with(".png") || [CLEAR_FILE, SIDES_FILE, OUTLINE_FILE].contains(&f)
             }) {
                 keyed.remove(&k);
             }
@@ -814,15 +814,15 @@ pub mod own {
             }
         }
         let (style, was) = (sprite.style, arts[0].style());
-        let depth = (style.depth != was.depth).then(|| style.depth().name());
+        let sides = (style.sides != was.sides).then(|| style.sides().name());
         let outline = (style.outline != was.outline).then(|| style.outline().name());
-        for (file, name_of) in [(DEPTH_FILE, depth), (OUTLINE_FILE, outline)] {
+        for (file, name_of) in [(SIDES_FILE, sides), (OUTLINE_FILE, outline)] {
             if let Some(v) = name_of {
                 keyed.set(&key(name, file), &to_text(format!("{v}\n").as_bytes()))?;
             }
         }
         let painted = |f: &Frame| f.px.iter().any(|p| p[3] > 0);
-        for (file, f) in sprite.depth_pictures().filter(|(_, f)| painted(f)) {
+        for (file, f) in sprite.side_pictures().filter(|(_, f)| painted(f)) {
             keyed.set(&key(name, &file), &to_text(&sprite::encode_png(f)))?;
         }
         Ok(())
@@ -955,12 +955,12 @@ mod tests {
             car[0].stand().map(sprite::stand_text).as_deref()
         );
 
-        let half = Some(last_harvest_game::Outline::Half);
+        let half = Some(last_harvest_game::Outline::Thin);
         sprite.style.outline = half;
         own::save(&mem, &sprite).unwrap();
         assert_eq!(
             own::files(&mem),
-            [(file("outline.txt"), b"half\n".to_vec())]
+            [(file("outline.txt"), b"thin\n".to_vec())]
         );
         assert_eq!(own::load(&mem, name).unwrap().style.outline, half);
         sprite.style = car[0].style();
@@ -1028,7 +1028,7 @@ mod tests {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            depths: Vec::new(),
+            side_art: Vec::new(),
             worn: Vec::new(),
             name: "PROP_POST".into(),
             frames: vec![frame.clone(); 2],
@@ -1109,7 +1109,7 @@ mod tests {
             worn: Vec::new(),
             detail: 1,
             style: Default::default(),
-            depths: Vec::new(),
+            side_art: Vec::new(),
             alpha: Vec::new(),
             frames: vec![dot(4, 3, 0, 1)],
             views: Some([dot(4, 5, 1, 2), dot(3, 5, 2, 3)]),

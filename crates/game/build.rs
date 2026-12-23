@@ -436,10 +436,10 @@ struct Listed {
     detail: Vec<(usize, u8)>,
     /// Each see-through frame with its alpha as a byte, from its folder's `alpha.txt`.
     alpha: Vec<(usize, u8)>,
-    /// Each frame's style in the 3D view, from its folder's `depth.txt` and `outline.txt`.
+    /// Each frame's style in the 3D view, from its folder's `sides.txt` and `outline.txt`.
     style: Vec<(usize, style::Style)>,
-    /// Each frame with the picture its painted depth takes its colors from.
-    depth: Vec<(usize, usize)>,
+    /// Each frame with the picture its painted sides take their colors from.
+    sides: Vec<(usize, usize)>,
 }
 
 /// Lists a sprite's frames, each once per coat of its paint, with how each coat stands, its top strip and its
@@ -536,7 +536,7 @@ fn list(
         }
     }
     let mut style = style::Style::default();
-    for key in ["depth", "outline"] {
+    for key in ["sides", "outline"] {
         if let Ok(text) = std::fs::read_to_string(dir.join(format!("{key}.txt"))) {
             style
                 .read(key, &text)
@@ -547,7 +547,7 @@ fn list(
     if style != style::Style::default() {
         out.style.extend(ids.iter().map(|&id| (id, style)));
     }
-    let of = |i: usize| decode(&dir.join(format!("{i}_depth.png"))).ok();
+    let of = |i: usize| decode(&dir.join(format!("{i}_sides.png"))).ok();
     let first = of(0);
     if first.is_some() || (1..drawn.len()).any(|i| of(i).is_some()) {
         for (i, &id) in ids.iter().enumerate() {
@@ -557,11 +557,11 @@ fn list(
             };
             assert!(
                 (img.w, img.h) == (frame.w, frame.h),
-                "{}: a depth picture is as big as its frame",
+                "{}: a sides picture is as big as its frame",
                 dir.display()
             );
             let picture = intern(coat(i / drawn.len())(img));
-            out.depth.push((id, picture));
+            out.sides.push((id, picture));
         }
     }
     out.entries.push((name.to_string(), ids));
@@ -815,15 +815,15 @@ fn main() {
         alpha_of.len()
     )
     .unwrap();
-    let mut style_of = vec!["Style { depth: None, outline: None }".to_string(); images.len()];
+    let mut style_of = vec!["Style { sides: None, outline: None }".to_string(); images.len()];
     for &(id, s) in &listed.style {
-        let depth = s
-            .depth
-            .map_or("None".into(), |d| format!("Some(crate::Depth::{d:?})"));
+        let sides = s
+            .sides
+            .map_or("None".into(), |d| format!("Some(crate::Sides::{d:?})"));
         let outline = s
             .outline
             .map_or("None".into(), |o| format!("Some(crate::Outline::{o:?})"));
-        style_of[id] = format!("Style {{ depth: {depth}, outline: {outline} }}");
+        style_of[id] = format!("Style {{ sides: {sides}, outline: {outline} }}");
     }
     writeln!(
         src,
@@ -832,15 +832,15 @@ fn main() {
         style_of.join(", ")
     )
     .unwrap();
-    let mut depth_of = vec!["None".to_string(); images.len()];
-    for &(id, picture) in &listed.depth {
-        depth_of[id] = format!("Some(Art({picture}))");
+    let mut sides_of = vec!["None".to_string(); images.len()];
+    for &(id, picture) in &listed.sides {
+        sides_of[id] = format!("Some(Art({picture}))");
     }
     writeln!(
         src,
-        "pub(crate) static DEPTHS: [Option<Art>; {}] = [{}];",
-        depth_of.len(),
-        depth_of.join(", ")
+        "pub(crate) static SIDES: [Option<Art>; {}] = [{}];",
+        sides_of.len(),
+        sides_of.join(", ")
     )
     .unwrap();
     writeln!(src, "/// Every catalog entry with its frames, for the art gallery.\npub static ALL: &[(&str, &[Art])] = &[{}];", names.join(", ")).unwrap();
