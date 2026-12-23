@@ -47,6 +47,7 @@ mod single;
 mod view3d;
 mod weapons;
 
+use crate::controls::Scope;
 use crate::fmath as fm;
 use crate::strings::{Words, tr, trf};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
@@ -1412,6 +1413,16 @@ impl Harvest {
             Buttons::START
         } else {
             Buttons::B
+        }
+    }
+
+    /// What a local player's press works just now.
+    pub(crate) fn scope(&self) -> Scope {
+        match self.phase {
+            _ if self.menu.is_some() || self.photo.is_some() => Scope::Menu,
+            Phase::Over { .. } => Scope::Menu,
+            Phase::LevelUp { .. } => Scope::Cards,
+            Phase::Playing => Scope::Run,
         }
     }
 

@@ -93,6 +93,7 @@ impl PadState {
             held,
             stick: self.stick,
             look: self.look,
+            ..Pad::default()
         }
     }
 }

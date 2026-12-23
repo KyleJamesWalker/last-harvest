@@ -990,7 +990,7 @@ impl Game {
                 [0.2, 0.2, 0.23, 1.0]
             };
             c.rect(x, y, w, h, back);
-            c.hint(
+            c.menu_hint(
                 text,
                 x + w / 2.0,
                 y + h / 2.0 - 21.0,
@@ -1160,7 +1160,7 @@ impl Game {
             let armed = s == Setting::Reset && self.reset_armed > 0.0;
             let red = [1.0, 0.45, 0.4, 1.0];
             let name = if armed {
-                pad::hint(tr("settings.press_again"))
+                pad::menu_hint(tr("settings.press_again"))
             } else {
                 s.name().to_string()
             };
@@ -1414,7 +1414,7 @@ impl Game {
         } else if r.note_t > 0.0 {
             (r.note.clone(), HOT)
         } else {
-            (pad::hint(tr("controls.hint")), DIM)
+            (pad::menu_hint(tr("controls.hint")), DIM)
         };
         fit_label(
             c,
@@ -2012,7 +2012,7 @@ impl Game {
         let [x, y, w, h] = REPLAYS;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint(tr("stats.replays")),
+            pad::menu_hint(tr("stats.replays")),
             x + w / 2.0,
             y + h / 2.0 - 22.0,
             40.0,
@@ -2022,7 +2022,7 @@ impl Game {
         let [x, y, w, h] = HISTORY;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint(tr("stats.history")),
+            pad::menu_hint(tr("stats.history")),
             x + w / 2.0,
             y + h / 2.0 - 22.0,
             40.0,
@@ -2133,7 +2133,7 @@ impl Game {
             if self.how_to_by_touch() {
                 tr("menu.play").to_string()
             } else {
-                pad::hint(tr("how_to.play"))
+                pad::menu_hint(tr("how_to.play"))
             },
             x + w / 2.0,
             y + h / 2.0 - 22.0,
@@ -2243,7 +2243,7 @@ impl Game {
             let [x, y, w, h] = HISTORY;
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
             c.label(
-                pad::hint(tr("replays.watch")),
+                pad::menu_hint(tr("replays.watch")),
                 x + w / 2.0,
                 y + h / 2.0 - 22.0,
                 40.0,
@@ -2461,7 +2461,7 @@ pub(crate) fn back_button(c: &mut Canvas) {
     let [x, y, w, h] = BACK;
     c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
     c.label(
-        pad::hint(tr("menu.back")),
+        pad::menu_hint(tr("menu.back")),
         x + w / 2.0,
         y + h / 2.0 - 22.0,
         40.0,

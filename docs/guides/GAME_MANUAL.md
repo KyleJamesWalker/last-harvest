@@ -90,7 +90,17 @@ On the desktop and in a browser, a gamepad's face buttons map by position, as on
 | Select | Left of center | View | Share |
 | Start | Right of center | Menu | Options |
 
-The d-pad and left stick move you, and the right stick turns. On muOS, the hints keep the RG DS names. On Android, a pad's buttons go by the names printed on them, so A is the button marked A, and the hints name them that way: a handheld's own controls and Nintendo pads show the RG DS names, Sony pads show Cross, Circle, Square and Triangle, and other pads show Xbox names.
+During a run, each button does the job this manual gives its RG DS name. In menus, Xbox and PlayStation pads work the way their players expect:
+
+| In menus | RG DS, Nintendo and 8BitDo | Xbox | PlayStation |
+|---|---|---|---|
+| Choose or confirm (A in this manual) | A, right | A, bottom | Cross, bottom |
+| Go back (B in this manual) | B, bottom | B, right | Circle, right |
+| Take a level-up card | X, top | A, bottom, or Y | Cross, bottom, or Triangle |
+
+If you move Turn right or Turn around to another button in [Controls](#controls), your own choice decides in menus too. On a shared screen, each player's buttons and hints follow their own pad.
+
+The d-pad and left stick move you, and the right stick turns. On muOS, the hints keep the RG DS names. On Android, a pad's buttons go by the names printed on them, so A is the button marked A, and the hints name them that way: a handheld's own controls and Nintendo pads show the RG DS names, Sony pads show Cross, Circle, Square and Triangle, and other pads show Xbox names. There, A or Cross confirms, B or Circle goes back, and X or Square takes a level-up card.
 
 ## The night
 
