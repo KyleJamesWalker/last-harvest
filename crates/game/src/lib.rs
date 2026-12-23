@@ -50,6 +50,7 @@ pub mod worn;
 pub use art::Stand;
 pub use controls::Controls;
 use controls::Scope;
+pub use credits::credit_crates;
 pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
