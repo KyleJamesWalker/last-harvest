@@ -52,8 +52,11 @@ fn pads() {
 
 /// Points a store build at the `game_data.pak` it builds in: `LAST_HARVEST_STORE_PAK`, else the packer's
 /// `target/game_data.pak`. An Android store build carries the pack as an APK asset instead.
+/// `LAST_HARVEST_STORE_CONTENT` names a content pack to build in over it, which the game shares with its guests.
 fn store_pak() {
+    println!("cargo::rustc-check-cfg=cfg(store_content)");
     println!("cargo:rerun-if-env-changed=LAST_HARVEST_STORE_PAK");
+    println!("cargo:rerun-if-env-changed=LAST_HARVEST_STORE_CONTENT");
     if std::env::var_os("CARGO_FEATURE_STORE").is_none()
         || std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
     {
@@ -74,6 +77,20 @@ fn store_pak() {
         "cargo:rustc-env=LAST_HARVEST_BUNDLED_PAK={}",
         path.display()
     );
+    let Some(content) = std::env::var_os("LAST_HARVEST_STORE_CONTENT").filter(|c| !c.is_empty())
+    else {
+        return;
+    };
+    let content = root.join(content);
+    let content = content
+        .canonicalize()
+        .unwrap_or_else(|e| panic!("LAST_HARVEST_STORE_CONTENT: {}: {e}", content.display()));
+    println!("cargo:rerun-if-changed={}", content.display());
+    println!(
+        "cargo:rustc-env=LAST_HARVEST_BUNDLED_CONTENT={}",
+        content.display()
+    );
+    println!("cargo::rustc-cfg=store_content");
 }
 
 /// Builds the icon into a Windows binary; without the resource compiler, it goes without one.

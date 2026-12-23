@@ -98,7 +98,43 @@ pub fn write(out: impl Write + Seek, files: &[(String, Vec<u8>)]) -> zip::result
     Ok(())
 }
 
+/// Unpacks every file, none over `max_file` and no more than `max_all` together.
+pub(crate) fn unzip(
+    r: impl Read + Seek,
+    max_file: u64,
+    max_all: u64,
+) -> Result<HashMap<String, Vec<u8>>, String> {
+    let mut zip = ZipArchive::new(r).map_err(|e| e.to_string())?;
+    let mut files = HashMap::new();
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
+        total = total.saturating_add(entry.size());
+        if entry.size() > max_file || total > max_all {
+            return Err(format!(
+                "{name} makes the pack bigger than the game reads: {} MB a file, {} MB in all",
+                max_file >> 20,
+                max_all >> 20
+            ));
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        // A pack may come from anyone: read no more than a file declares, whatever its data would unpack to.
+        let declared = entry.size();
+        (&mut entry)
+            .take(declared)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{name}: {e}"))?;
+        files.insert(name, bytes);
+    }
+    Ok(files)
+}
+
 /// A pack read into memory, its files by path.
+#[derive(Clone)]
 pub struct Pak {
     files: HashMap<String, Vec<u8>>,
 }
@@ -110,32 +146,10 @@ impl Pak {
 
     /// Reads every file and checks the manifest: its format, and that an atlas was built for this binary's sprite layout.
     pub fn read(r: impl Read + Seek) -> Result<Self, String> {
-        let mut zip = ZipArchive::new(r).map_err(|e| e.to_string())?;
-        let mut files = HashMap::new();
-        let mut total = 0u64;
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-            if entry.is_dir() {
-                continue;
-            }
-            let name = entry.name().map_err(|e| e.to_string())?.into_owned();
-            total += entry.size();
-            if entry.size() > MAX_FILE || total > MAX_PACK {
-                return Err(format!(
-                    "{name} makes the pack bigger than the game reads: {} MB a file, {} MB in all",
-                    MAX_FILE >> 20,
-                    MAX_PACK >> 20
-                ));
-            }
-            let mut bytes = Vec::with_capacity(entry.size() as usize);
-            // A pack may come from anyone: read no more than a file declares, whatever its data would unpack to.
-            let declared = entry.size();
-            (&mut entry)
-                .take(declared)
-                .read_to_end(&mut bytes)
-                .map_err(|e| format!("{name}: {e}"))?;
-            files.insert(name, bytes);
-        }
+        Self::of(unzip(r, MAX_FILE, MAX_PACK)?)
+    }
+
+    pub(crate) fn of(files: HashMap<String, Vec<u8>>) -> Result<Self, String> {
         let text = files.get(MANIFEST).ok_or("no manifest.toml")?;
         let text = std::str::from_utf8(text).map_err(|_| "manifest.toml is not UTF-8")?;
         let format = value(text, "", "format")
@@ -384,6 +398,16 @@ impl Pak {
             }
         }
         problems
+    }
+
+    /// Empties each sound file, keeping its name, for a pack kept only for its data.
+    pub fn without_sounds(mut self) -> Self {
+        for (path, bytes) in &mut self.files {
+            if path.starts_with(SOUNDS) {
+                *bytes = Vec::new();
+            }
+        }
+        self
     }
 
     /// Every file's path, sorted.

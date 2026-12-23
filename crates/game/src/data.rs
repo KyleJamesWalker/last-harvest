@@ -97,6 +97,15 @@ static SHARED: ForSet<Data> = ForSet::new();
 static OWN_MAPS: OnceLock<Vec<LoadedMap>> = OnceLock::new();
 static SHARED_MAPS: ForSet<Vec<LoadedMap>> = ForSet::new();
 
+/// Content a host shares with guests who lack it.
+pub struct Layer {
+    /// The pack as sent, and its SHA-256.
+    pub bytes: Arc<[u8]>,
+    pub hash: [u8; 32],
+    /// The fingerprint of this game's data without it, which a guest's must match.
+    pub base: u64,
+}
+
 /// What loaded beside the game's own data, and what couldn't, for players who can't read the log.
 #[derive(Default)]
 pub struct LoadReport {
@@ -113,6 +122,8 @@ pub struct LoadReport {
     pub mod_packs: Vec<(String, u64)>,
     /// Every mod pack found, on or off, in the order they layer.
     pub packs: Vec<FoundPack>,
+    /// The content this game plays with and shares with guests, when it has any.
+    pub layer: Option<Layer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
