@@ -97,6 +97,7 @@ struct App {
     debug: Option<std::sync::mpsc::Receiver<debug::Command>>,
     injector: debug::Injector,
     saver: persist::Saver,
+    separate: Option<last_harvest::separate::Separate>,
     stats: Stats,
     system: System,
     /// The window or GL failed, so the exit is a failure.
@@ -212,6 +213,7 @@ impl App {
             debug: debug::listen(),
             injector: debug::Injector::default(),
             saver,
+            separate: last_harvest::separate::Separate::here(),
             stats: Stats::default(),
             system: System::default(),
             failed: false,
@@ -424,8 +426,24 @@ impl App {
         {
             self.game.update_all(&inputs, clock::STEP);
         }
-        self.saver
+        let synced = self
+            .saver
             .sync(&mut self.game, self.platform.backend.as_mut());
+        if synced && let Some(separate) = &mut self.separate {
+            separate.offer(
+                &mut self.game,
+                self.platform.backend.account_name().as_deref(),
+            );
+        }
+        if let Some(copied) = self.game.take_progress_answer() {
+            self.saver
+                .update(self.game.save(), true, self.platform.backend.as_mut());
+            if let Some(separate) = &mut self.separate
+                && self.saver.holds(self.game.save())
+            {
+                separate.answered(copied);
+            }
+        }
         last_harvest::platform::serve(&mut self.game, &mut self.platform, dt);
         persist::keep_replays(self.game.take_replays());
         if self.game.take_replays_request() {
