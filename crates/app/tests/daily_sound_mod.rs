@@ -1,4 +1,5 @@
-//! A mod of sounds and texts can't change the daily night, so its runs still post.
+//! A mod of sounds and texts can't change the daily night, so its runs still post, as do those with the
+//! build's own content.
 
 mod common;
 
@@ -10,7 +11,7 @@ use last_harvest_pack as pack;
 const DT: f32 = 1.0 / 60.0;
 
 #[test]
-fn a_daily_run_with_only_a_sound_mod_is_posted() {
+fn a_daily_run_with_only_a_sound_mod_and_the_builds_content_is_posted() {
     let dir = common::isolate("daily-sound-mod");
     let loud = vec![
         (
@@ -21,14 +22,21 @@ fn a_daily_run_with_only_a_sound_mod_is_posted() {
         ("notes.md".to_string(), b"read by nothing".to_vec()),
     ];
     std::fs::write(dir.join("mods/loud.pak"), common::bytes(&loud)).unwrap();
-    // The base is the build's own, so its rules don't count as the player's.
-    let mut base = common::base();
-    let tuning = base.iter_mut().find(|(n, _)| n == pack::TUNING).unwrap();
-    let text = String::from_utf8(tuning.1.clone()).unwrap();
-    assert!(text.contains("\nhp 100 "));
-    tuning.1 = text.replacen("\nhp 100 ", "\nhp 1 ", 1).into_bytes();
-    pak::install(Some(common::read(&base)), None).unwrap();
+    // Content that comes with the build changes the night for everyone who has it.
+    let content = vec![
+        (
+            pack::MANIFEST.to_string(),
+            pack::mod_manifest("extra").into_bytes(),
+        ),
+        (pack::TUNING.to_string(), b"[player]\nhp 1\n".to_vec()),
+    ];
+    let path = dir.join("content.pak");
+    std::fs::write(&path, common::bytes(&content)).unwrap();
+    // SAFETY: this file is its own process with one test, and nothing else reads the environment yet.
+    unsafe { std::env::set_var("LAST_HARVEST_CONTENT", &path) };
+    pak::install(Some(common::read(&common::base())), None).unwrap();
     assert_eq!(data::load_report().mods, ["loud.pak"]);
+    assert!(data::load_report().layer.is_some());
     assert!(!data::load_report().changed_by_player);
 
     let seen = Recorder::new();

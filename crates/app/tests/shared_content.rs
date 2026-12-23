@@ -52,10 +52,6 @@ fn host() {
     unsafe { std::env::set_var("LAST_HARVEST_CONTENT", &path) };
     install("shared-content-host");
     let layer = data::load_report().layer.as_ref().expect("it has content");
-    assert!(
-        !data::load_report().changed_by_player,
-        "the build's own content isn't the player's change"
-    );
     assert_eq!(layer.hash, pak::hash_of(&content()));
     assert_ne!(Some(layer.base), data::fingerprint());
     println!("\nprints {} {}", layer.base, data::fingerprint().unwrap());
