@@ -1085,10 +1085,12 @@ impl Harvest {
         self.juice.muzzle(ground, 10.0, d, &shot_style(a));
     }
 
-    /// Holds a gun up for a moment after a shot along `d`, and on to the next one when that comes soon.
+    /// Holds a gun up for a moment after a shot along `d`, and on to the next one when that comes soon. A shot behind
+    /// the player keeps a raised gun up but never raises one.
     fn raise_gun(&mut self, a: Armed, d: [f32; 2]) {
-        let aim = self.actor().aim;
-        if a.does() == Does::Holster || d[0] * aim[0] + d[1] * aim[1] < AIM_AHEAD {
+        let pl = self.actor();
+        let ahead = d[0] * pl.aim[0] + d[1] * pl.aim[1] >= AIM_AHEAD;
+        if a.does() == Does::Holster || (!ahead && pl.aiming <= 0.0) {
             return;
         }
         let next = self.stat(a, Stat::Cooldown);
