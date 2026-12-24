@@ -204,16 +204,12 @@ impl Studio {
         self.showcase.show_crop(self.editor.crop_preview());
         self.showcase
             .swing(last_harvest_game::swing_shown(&self.editor.sprite.name));
-        self.showcase.show(
-            self.editor.shown(),
-            self.editor.stand(),
-            self.editor.fps,
-            self.editor.top_art(),
-        );
+        self.showcase
+            .show(self.editor.shown(), self.editor.stand(), self.editor.fps);
         art::set_live_detail(self.editor.live_detail());
         art::set_live_alpha(self.editor.live_alpha());
         art::set_live_style(self.editor.live_style());
-        art::set_live_sides(self.editor.live_sides());
+        art::set_live_tops(self.editor.live_tops());
         let (worn, wears) = self.editor.live_worn();
         last_harvest_game::art::set_live_worn(worn);
         self.showcase.wear_grenade(wears && self.grenade);
@@ -504,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn the_view_steps_a_sprites_sides_and_outline_on_a_tap_in_one_place() {
+    fn the_view_steps_a_sprites_depth_and_outline_on_a_tap_in_one_place() {
         let dir = std::env::temp_dir().join(format!("studio-style-{}", std::process::id()));
         for name in ["SCARECROW", "SKINNY_FRONT"] {
             let store = FsStore {
@@ -517,10 +513,10 @@ mod tests {
                 let all = s.editor.style_switches().into_iter();
                 all.map(|b| b.label).collect::<Vec<_>>()
             };
-            assert_eq!(labels(&s), ["Sides: edge", "Outline: none"], "{name}");
+            assert_eq!(labels(&s), ["Depth: edge", "Outline: none"], "{name}");
             s.press(Pane::View, [150.0, 86.0], false, false);
             s.press(Pane::View, [430.0, 86.0], false, false);
-            assert_eq!(labels(&s), ["Sides: black", "Outline: thin"], "{name}");
+            assert_eq!(labels(&s), ["Depth: black", "Outline: thin"], "{name}");
             assert!(s.held.is_none(), "{name}: taps, not drags");
         }
     }

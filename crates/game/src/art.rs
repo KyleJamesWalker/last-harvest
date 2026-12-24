@@ -21,8 +21,8 @@ struct Live {
     alpha: Vec<f32>,
     /// Each live sprite's style, by place, as `Art::style` says.
     style: Vec<Style>,
-    /// Live frames with their sides pictures.
-    side_art: Vec<(Art, Art)>,
+    /// Each live frame's Top strip, by place, as `Art::top` says.
+    tops: Vec<Option<Art>>,
 }
 
 static LIVE: RwLock<Live> = RwLock::new(Live {
@@ -33,7 +33,7 @@ static LIVE: RwLock<Live> = RwLock::new(Live {
     detail: Vec::new(),
     alpha: Vec::new(),
     style: Vec::new(),
-    side_art: Vec::new(),
+    tops: Vec::new(),
 });
 
 /// Counts `set_live` calls, so work done from the live sprites can be kept until they change.
@@ -60,11 +60,18 @@ pub(crate) fn set_added_solids(solids: Vec<(Art, Art)>) {
     ADDED_SOLIDS.set(solids);
 }
 
-/// Added frames with their sides pictures.
-static ADDED_SIDES: PerSet<Vec<(Art, Art)>> = PerSet::new();
+/// Each added frame's Top strip, by place, as `Art::top` says.
+static ADDED_TOPS: PerSet<Vec<Option<Art>>> = PerSet::new();
 
-pub(crate) fn set_added_sides(side_art: Vec<(Art, Art)>) {
-    ADDED_SIDES.set(side_art);
+/// Sets the added frames' Top strips, given as each frame with its own.
+pub(crate) fn set_added_tops(pairs: &[(Art, Art)]) {
+    let mut tops = Vec::new();
+    for &(a, strip) in pairs {
+        let i = a.0 as usize - RECTS.len();
+        tops.resize(tops.len().max(i + 1), None);
+        tops[i] = Some(strip);
+    }
+    ADDED_TOPS.set(tops);
 }
 
 /// Where added sprites wear a ready grenade, as `Art::worn` says.
@@ -86,8 +93,6 @@ pub(crate) struct Over {
     pub solid: Option<Art>,
     pub style: Style,
     pub top: Option<Art>,
-    /// The picture its painted sides take their colors from.
-    pub sides: Option<Art>,
 }
 
 static OVER: PerSet<Vec<Over>> = PerSet::new();
@@ -145,7 +150,7 @@ pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
         detail: Vec::new(),
         alpha: Vec::new(),
         style: Vec::new(),
-        side_art: Vec::new(),
+        tops: Vec::new(),
     };
     LIVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     arts
@@ -176,9 +181,9 @@ pub fn set_live_style(style: Vec<Style>) {
     LIVE.write().unwrap().style = style;
 }
 
-/// Pairs live frames with their sides pictures.
-pub fn set_live_sides(side_art: Vec<(Art, Art)>) {
-    LIVE.write().unwrap().side_art = side_art;
+/// Sets the live frames' Top strips, by place; those left out have none.
+pub fn set_live_tops(tops: Vec<Option<Art>>) {
+    LIVE.write().unwrap().tops = tops;
 }
 
 /// Runs `f` on the texture a sprite's pixels live in.
@@ -306,12 +311,19 @@ impl Art {
         }
     }
 
-    /// The top strip drawn for this sprite in the editor: one row whose colors cap its columns in the 3D view.
+    /// Its Top strip: as wide as it is, its rows color the depth over each column from front to back.
     pub fn top(self) -> Option<Art> {
-        if let Some(o) = over(self.0 as usize).filter(|o| o.rect.is_some() || o.top.is_some()) {
+        let i = self.0 as usize;
+        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.top.is_some()) {
             return o.top;
         }
-        TOPS.get(self.0 as usize).copied().flatten()
+        if let Some(&top) = TOPS.get(i) {
+            return top;
+        }
+        if self.is_live() {
+            return LIVE.read().unwrap().tops.get(i - count()).copied()?;
+        }
+        ADDED_TOPS.get()?.get(i - RECTS.len()).copied()?
     }
 
     /// What the 3D view stands up for this sprite: a copy without the colors the editor clears in 3D, else itself.
@@ -412,7 +424,7 @@ impl Art {
             .unwrap_or(1.0)
     }
 
-    /// Its own style in the 3D view: its folder's `sides.txt` and `outline.txt`, its prop's lines, or the editor's.
+    /// Its own style in the 3D view: its folder's `depth.txt` and `outline.txt`, its prop's lines, or the editor's.
     pub fn style(self) -> Style {
         let i = self.0 as usize;
         if let Some(&s) = STYLES.get(i) {
@@ -423,20 +435,6 @@ impl Art {
         }
         let live = LIVE.read().unwrap();
         live.style.get(i - count()).copied().unwrap_or_default()
-    }
-
-    /// The picture its sides and tops take their colors from when painted, as big as it is.
-    pub(crate) fn sides(self) -> Option<Art> {
-        let i = self.0 as usize;
-        let paired = |all: &[(Art, Art)]| all.iter().find(|(a, _)| *a == self).map(|&(_, d)| d);
-        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.sides.is_some()) {
-            return o.sides;
-        }
-        match SIDES.get(i) {
-            Some(&d) => d,
-            None if self.is_live() => paired(&LIVE.read().unwrap().side_art),
-            None => ADDED_SIDES.get().and_then(|v| paired(v)),
-        }
     }
 
     /// Width in game pixels: its texture pixels over its detail.

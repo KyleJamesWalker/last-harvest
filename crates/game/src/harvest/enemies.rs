@@ -5,7 +5,7 @@ use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::data::Card;
 use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
-use crate::style::Style;
+use crate::style::{Depth, FIGURE_DEPTH, Style};
 
 #[derive(Clone)]
 pub struct Enemy {
@@ -408,7 +408,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             "ranged" => e.ranged = number()?.min(RANGED_MAX),
             "burrow" => e.burrow = number()?.min(BURROW_MAX),
             "rise_bite" => e.rise_bite = number()?,
-            "sides" | "outline" => {
+            "depth" | "outline" => {
                 let read = e.look.style.read(key, rest).unwrap_or(Ok(()));
                 read.map_err(|err| format!("{n}: {err}"))?;
             }
@@ -659,18 +659,19 @@ pub(crate) fn install_cards(
     atlas: &mut [u8],
 ) -> Vec<String> {
     let mut cursor = start();
-    let (mut notes, mut rects, mut details, mut kept, mut side_art) =
+    let (mut notes, mut rects, mut details, mut kept, mut tops) =
         pack(cards, base, atlas, &mut cursor);
     let packed = super::players::pack(players, atlas, &mut cursor, art::RECTS.len() + rects.len());
     notes.extend(packed.notes);
     rects.extend(packed.rects);
     details.extend(packed.detail);
     art::set_added_worn(packed.worn);
-    side_art.extend(packed.side_art);
-    art::set_added_sides(side_art);
-    let (more, prop_rects, prop_details, named, solids) =
+    tops.extend(packed.tops);
+    let (more, prop_rects, prop_details, named, solids, prop_tops) =
         super::props::pack(props, atlas, &mut cursor, art::RECTS.len() + rects.len());
     art::set_added_solids(solids);
+    tops.extend(prop_tops);
+    art::set_added_tops(&tops);
     notes.extend(more);
     details.extend(prop_details);
     rects.extend(prop_rects);
@@ -699,40 +700,64 @@ pub(super) fn start() -> [u16; 3] {
 /// game draws.
 pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
     let [fw, fh] = card.frame;
-    let row = (fw * cols * fh * 4) as usize;
+    let row = fw * cols * 4;
     let most = if art::DETAILS.contains(&card.detail) {
         card_frame_most(card.detail)
     } else {
-        0
+        return None;
     };
     let fits = (1..=most).contains(&fw) && (1..=most).contains(&fh);
-    [5, 6, 9].into_iter().find(|&rows| {
-        let all = row * rows as usize;
-        fits && (card.sheet.len() == all || card.sheet.len() == 2 * all)
-    })
+    let down = fh + strip_rows(card);
+    [5, 6, 9]
+        .into_iter()
+        .find(|rows| fits && card.sheet.len() == (row * down * rows) as usize)
 }
 
-/// The sides pictures of the frames at `cells` of a card whose sheet has them, each with its frame's place in `cells`
-/// and its own cell. They fill the sheet's lower half, row for row; a walking frame without one takes the first's.
-pub(super) fn side_cells(
-    card: &Card,
-    cols: u32,
-    rows: u32,
-    cells: &[(u32, u32)],
-) -> Vec<(usize, (u32, u32))> {
-    if card.sheet.len() <= (card.frame[0] * cols * card.frame[1] * rows * 4) as usize {
-        return Vec::new();
+/// How many of a card's pixels tall each of its Top strips is; 0 for a card without.
+fn strip_rows(card: &Card) -> u32 {
+    if Depth::painted_in(&card.text) {
+        FIGURE_DEPTH * card.detail as u32
+    } else {
+        0
     }
-    let drawn = |&(col, row): &(u32, u32)| !blank(card, cols, col, row);
-    cells
-        .iter()
-        .enumerate()
-        .filter_map(|(k, &(col, row))| {
-            let own = Some((col, row + rows)).filter(drawn);
-            let first = || Some((0, row + rows)).filter(|c| row < 3 && drawn(c));
-            Some((k, own.or_else(first)?))
-        })
-        .collect()
+}
+
+/// Draws the Top strips a card's rows have, each the row's own or, for an attack row without one, its walking row's.
+/// Returns each row's place in `rects`, which the caller numbers, or None when there's no room.
+pub(super) fn draw_strips(
+    card: &Card,
+    (cols, rows): (u32, u32),
+    cursor: &mut [u16; 3],
+    atlas: &mut [u8],
+    rects: &mut Vec<[u16; 4]>,
+) -> Option<Vec<Option<usize>>> {
+    let ([fw, fh], tall) = (card.frame, strip_rows(card));
+    let mut at: Vec<Option<usize>> = Vec::new();
+    for row in 0..rows {
+        let pixel = |px: u32, py: u32| {
+            let i = ((rows * fh + row * tall + py) * fw * cols + px) as usize * 4;
+            &card.sheet[i..i + 4]
+        };
+        if !(0..tall).any(|py| (0..fw).any(|px| pixel(px, py)[3] >= 128)) {
+            at.push(if row >= 6 { at[row as usize - 6] } else { None });
+            continue;
+        }
+        let [x, y] = place(cursor, [fw as u16, tall as u16])?;
+        for py in 0..tall {
+            for px in 0..fw {
+                let p = pixel(px, py);
+                let d = (((y as u32 + py) * ATLAS_W + x as u32 + px) * 4) as usize;
+                atlas[d..d + 4].copy_from_slice(&if p[3] >= 128 {
+                    [p[0], p[1], p[2], 255]
+                } else {
+                    [0; 4]
+                });
+            }
+        }
+        at.push(Some(rects.len()));
+        rects.push([x, y, fw as u16, tall as u16]);
+    }
+    Some(at)
 }
 
 /// Whether a card draws its own dead frames: a sixth row with something in it.
@@ -819,8 +844,8 @@ pub(super) fn draw_cell(
     }
 }
 
-/// A line for each card left out, the rects drawn with their details, the cards' kinds, and frames with their sides
-/// pictures.
+/// A line for each card left out, the rects drawn with their details, the cards' kinds, and frames with their Top
+/// strips.
 type Kinds = (
     Vec<String>,
     Vec<[u16; 4]>,
@@ -834,7 +859,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
     let mut ids: Vec<String> = entries(base)
         .map(|es| es.into_iter().map(|e| e.enemy.id).collect())
         .unwrap_or_default();
-    let (mut notes, mut rects, mut details, mut kept, mut side_art) =
+    let (mut notes, mut rects, mut details, mut kept, mut tops) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for card in cards {
         let mut entry = match card_entry(&card.text) {
@@ -858,7 +883,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
         // Each walking row's frames, then a flash, a hurt and maybe a dead frame per facing, then each attack row's, by
         // column and row.
         let dead = has_dead(card, cols);
-        let mut cells: Vec<(u32, u32)> = (0..rows)
+        let cells: Vec<(u32, u32)> = (0..rows)
             .filter(|&row| row != 5 || dead)
             .flat_map(|row| {
                 let across = match row {
@@ -869,9 +894,6 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
                 (0..across as u32).map(move |col| (col, row))
             })
             .collect();
-        let painted = side_cells(card, cols, rows, &cells);
-        let frames = cells.len();
-        cells.extend(painted.iter().map(|&(_, cell)| cell));
         let new = !ids.contains(&entry.enemy.id);
         if new && ids.len() >= MAX_KINDS {
             notes.push(format!(
@@ -885,7 +907,10 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
             .iter()
             .map(|_| place(&mut try_cursor, [fw as u16, fh as u16]))
             .collect();
-        let Some(spots) = spots else {
+        let mut strips = Vec::new();
+        let size = (cols, rows);
+        let strip_of = draw_strips(card, size, &mut try_cursor, atlas, &mut strips);
+        let (Some(spots), Some(strip_of)) = (spots, strip_of) else {
             notes.push(format!("{}: no room left in the sprite texture", card.name));
             continue;
         };
@@ -897,7 +922,13 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
             details.push(card.detail);
         }
         let at = |k: usize| Art((first + k) as u16);
-        side_art.extend((painted.iter().enumerate()).map(|(i, &(k, _))| (at(k), at(frames + i))));
+        details.extend(strips.iter().map(|_| card.detail));
+        rects.extend(strips);
+        tops.extend(
+            cells.iter().enumerate().filter_map(|(k, &(_, row))| {
+                Some((at(k), at(cells.len() + strip_of[row as usize]?)))
+            }),
+        );
         let still = 3 * walk;
         let swing = still + if dead { 9 } else { 6 };
         entry.enemy.look = Look {
@@ -918,13 +949,13 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
         entry.card = card.name.clone();
         kept.push(entry);
     }
-    (notes, rects, details, kept, side_art)
+    (notes, rects, details, kept, tops)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::{Outline, Sides};
+    use crate::style::Outline;
 
     #[test]
     fn the_shipped_file_parses() {
@@ -949,8 +980,8 @@ mod tests {
         let fields = |line: &str| card_fields(&format!("[ghoul]\n{line}\n"));
         assert_eq!(fields("").unwrap().style, Style::default());
         let half = fields("outline thin").unwrap().style;
-        assert_eq!((half.sides, half.outline), (None, Some(Outline::Thin)));
-        assert_eq!(fields("sides black").unwrap().style.sides(), Sides::Black);
+        assert_eq!((half.depth, half.outline), (None, Some(Outline::Thin)));
+        assert_eq!(fields("depth black").unwrap().style.depth(), Depth::Black);
         assert!(
             fields("outline thick")
                 .err()
@@ -1085,20 +1116,51 @@ mod tests {
     }
 
     #[test]
-    fn a_painted_cards_frames_take_their_own_sides_or_their_facings_first() {
-        let mut c = card("[ghoul]\nsides painted", [2, 2]);
-        let row = 2 * 3 * 2 * 4;
-        assert!(side_cells(&c, 3, 5, &[(0, 0)]).is_empty(), "no lower half");
-        c.sheet.extend(vec![0; 5 * row]);
-        let mut paint = |col: usize, r: usize| c.sheet[(5 + r) * row + col * 2 * 4 + 3] = 255;
-        paint(0, 0);
-        paint(2, 0);
-        paint(1, 4);
-        let cells = [(0, 0), (1, 0), (2, 0), (0, 1), (0, 4), (1, 4)];
-        assert_eq!(
-            side_cells(&c, 3, 5, &cells),
-            [(0, (0, 5)), (1, (0, 5)), (2, (2, 5)), (5, (1, 9))]
-        );
+    fn a_painted_cards_rows_take_their_strips_and_an_attack_without_one_its_walks() {
+        for detail in [1u8, 2, 4] {
+            let (d, side) = (detail as usize, 2 * detail as usize);
+            let line = side * 3 * 4;
+            let mut c = card(
+                "[ghoul]\nname Ghoul\nattack 1\ndepth tops",
+                [side as u32; 2],
+            );
+            c.detail = detail;
+            c.sheet = vec![255; 9 * side * line];
+            let strips = c.sheet.len();
+            c.sheet.extend(vec![0; 9 * 3 * d * line]);
+            let base = include_str!("../../enemies.txt");
+            let packed = |c: &Card| {
+                let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+                let all = pack(std::slice::from_ref(c), base, &mut atlas, &mut start());
+                (all, atlas)
+            };
+            let ((notes, _, _, _, tops), _) = packed(&c);
+            assert!(notes.is_empty() && tops.is_empty(), "{notes:?}");
+            // The side walk's strip, its middle row red.
+            let at = strips + (3 * d + d) * line;
+            c.sheet[at..at + 4].copy_from_slice(&[200, 0, 0, 255]);
+            let ((_, rects, details, kept, tops), atlas) = packed(&c);
+            let look = &kept[0].enemy.look;
+            let of = |a: Art| tops.iter().find(|t| t.0 == a).map(|t| t.1);
+            let strip = of(look.walk[1][0]).unwrap();
+            assert_eq!(of(look.walk[1][2]), Some(strip), "every frame of the row");
+            assert_eq!(of(look.attack[1][0]), Some(strip));
+            for a in [
+                look.walk[0][0],
+                look.hurt[1],
+                look.flash[1],
+                look.attack[0][0],
+            ] {
+                assert_eq!(of(a), None);
+            }
+            let i = strip.0 as usize - art::RECTS.len();
+            let [x, y, w, h] = rects[i];
+            assert_eq!((w as usize, h as usize, details[i]), (side, 3 * d, detail));
+            let i = (((y as u32 + d as u32) * ATLAS_W + x as u32) * 4) as usize;
+            assert_eq!(atlas[i..i + 8], [200, 0, 0, 255, 0, 0, 0, 0]);
+            c.sheet.truncate(strips);
+            assert_eq!(packed(&c).0.0.len(), 1, "painted, but without its strips");
+        }
     }
 
     #[test]

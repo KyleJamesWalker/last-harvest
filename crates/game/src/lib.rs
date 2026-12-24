@@ -102,7 +102,7 @@ pub use save::{
 pub use sets::Held;
 pub use sfx::Sfx;
 pub use strings::{Language, Words, languages, set_device_language};
-pub use style::{Outline, Sides, Style};
+pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
 pub use system::{Ask, Battery, Outputs, System};
 
 use crate::fmath as fm;

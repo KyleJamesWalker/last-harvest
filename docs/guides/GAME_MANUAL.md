@@ -535,7 +535,7 @@ Other tools:
 - **Hurt** and **Kill** play a hit or a death on the figure in the previews.
 - **Detail** - and + redraw a card or prop 2x finer or coarser at the same size in the game. Use it sparingly, since the rest of the game uses plain pixels.
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
-- **Sides**, in the 2.5D view, colors the sides of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, or, on a card, painted. Painted adds a Sides picture beside each frame to paint them in.
+- **Depth**, in the 2.5D view, colors the depth of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, tops or tops+sides. The last two open the **Top** strip to paint: as wide as a frame, with a row for each pixel of depth, the front first.
 - **Outline**, beside it, draws a dark line around the same: none, thin or full.
 - **Grenade** (W), on a player card's walking parts, places where you wear a ready grenade. **Hide** leaves it off that facing.
 

@@ -34,13 +34,13 @@ pub const SOUNDS: &str = "sounds/";
 pub const ENEMY_CARDS: &str = "enemies/";
 pub const PLAYER_CARDS: &str = "players/";
 /// Changes to the game's own sprites: `sprites/<NAME>/0.png`, `1.png` and so on, `stand.txt`, `clear.txt`,
-/// `sides.txt` with `0_sides.png` and so on, and `outline.txt`.
+/// `depth.txt`, `outline.txt` and `top.png`.
 pub const SPRITES: &str = "sprites/";
 pub const STAND_FILE: &str = "stand.txt";
-pub const SIDES_FILE: &str = "sides.txt";
+pub const DEPTH_FILE: &str = "depth.txt";
 pub const OUTLINE_FILE: &str = "outline.txt";
-/// What a frame's sides picture ends in, after its number.
-pub const SIDES_PNG: &str = "_sides.png";
+/// A sprite's Top strip, which its `depth.txt` colors its depth from.
+pub const TOP_FILE: &str = "top.png";
 pub const CLEAR_FILE: &str = "clear.txt";
 /// Sections a mod adds to the table of the same name, such as `add/powerups.txt`.
 pub const ADD: &str = "add/";
@@ -358,39 +358,19 @@ impl Pak {
                 last_harvest_game::SPRITE_MAX_FRAME,
             )?);
         }
-        // A picture beside no frame here is for the frame the game or a lower pack has.
-        let most = art::ALL
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map_or(0, |(_, arts)| arts.len())
-            .max(frames.len());
-        let side_art = (0..most)
-            .map(|i| {
-                let path = format!("{dir}{i}{SIDES_PNG}");
-                self.get(&path)
-                    .map(|b| {
-                        crate::card::decode_plain(&path, b, last_harvest_game::SPRITE_MAX_FRAME)
-                    })
-                    .transpose()
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let numbered = |file: &str, end: &str, most: usize| {
-            file.strip_suffix(end).is_some_and(|n| {
-                n.parse::<usize>()
-                    .is_ok_and(|k| k < most && k.to_string() == n)
-            })
-        };
         let known = |file: &str| {
-            ["top.png", STAND_FILE, CLEAR_FILE, SIDES_FILE, OUTLINE_FILE].contains(&file)
-                || numbered(file, ".png", frames.len())
-                || numbered(file, SIDES_PNG, most)
+            [TOP_FILE, STAND_FILE, CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE].contains(&file)
+                || file
+                    .strip_suffix(".png")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .is_some_and(|n| n < frames.len())
         };
         if let Some(stray) = self.files.keys().find(|p| {
             p.strip_prefix(dir.as_str())
                 .is_some_and(|file| !known(file))
         }) {
             return Err(format!(
-                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, their sides pictures such as 0{SIDES_PNG}, {STAND_FILE}, {CLEAR_FILE}, {SIDES_FILE} and {OUTLINE_FILE}"
+                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {TOP_FILE}, {STAND_FILE}, {CLEAR_FILE}, {DEPTH_FILE} and {OUTLINE_FILE}"
             ));
         }
         Ok(last_harvest_game::data::SpriteFiles {
@@ -398,19 +378,14 @@ impl Pak {
             frames,
             stand: text(STAND_FILE)?,
             clear: text(CLEAR_FILE)?,
-            sides: text(SIDES_FILE)?,
+            depth: text(DEPTH_FILE)?,
             outline: text(OUTLINE_FILE)?,
-            top: self
-                .get(&format!("{dir}top.png"))
-                .map(|b| {
-                    crate::card::decode_plain("top.png", b, last_harvest_game::SPRITE_MAX_FRAME)
+            top: Some(format!("{dir}{TOP_FILE}"))
+                .and_then(|path| Some((self.get(&path)?, path)))
+                .map(|(b, path)| {
+                    crate::card::decode_plain(&path, b, last_harvest_game::SPRITE_MAX_FRAME)
                 })
                 .transpose()?,
-            side_art: if side_art.iter().any(Option::is_some) {
-                side_art
-            } else {
-                Vec::new()
-            },
         })
     }
 
@@ -639,14 +614,14 @@ mod tests {
                 ..Default::default()
             }
         );
-        let sides = png(2, 1, &frame);
+        let strip = png(2, 1, &frame);
         let later = pack(&[
             (MANIFEST, mod_manifest("later").as_bytes()),
             ("sprites/CAR_H/stand.txt", b"slab 2\n"),
             ("sprites/CAR_H/clear.txt", b"#5A6E3C\n"),
             ("sprites/CAR_H/outline.txt", b"thin\n"),
-            ("sprites/CAR_H/sides.txt", b"painted\n"),
-            ("sprites/CAR_H/0_sides.png", &sides),
+            ("sprites/CAR_H/depth.txt", b"tops\n"),
+            ("sprites/CAR_H/top.png", &strip),
         ]);
         base.overlay(Pak::read(Cursor::new(later)).unwrap())
             .unwrap();
@@ -660,8 +635,8 @@ mod tests {
             ),
             (Some("slab 2\n"), Some("#5A6E3C\n"), Some("thin\n"))
         );
-        assert_eq!(car.sides.as_deref(), Some("painted\n"));
-        assert_eq!(car.side_art[0], Some(([2, 1], frame.to_vec())));
+        assert_eq!(car.depth.as_deref(), Some("tops\n"));
+        assert_eq!(car.top, Some(([2, 1], frame.to_vec())));
     }
 
     #[test]
@@ -669,7 +644,8 @@ mod tests {
         for (path, says) in [
             ("sprites/NO_SUCH_SPRITE/stand.txt", "the game has no sprite"),
             ("sprites/CAR_H/1.png", "none missing"),
-            ("sprites/CAR_H/top.png", "none missing"),
+            ("sprites/CAR_H/roof.png", "none missing"),
+            ("sprites/CAR_H/top.png", "PNG"),
         ] {
             let bytes = pack(&[
                 (MANIFEST, mod_manifest("bad").as_bytes()),

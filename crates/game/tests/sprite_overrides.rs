@@ -3,7 +3,7 @@
 
 use last_harvest_game::art::{self, ATLAS_H, ATLAS_W, Art, Stand};
 use last_harvest_game::data::{self, Data, SpriteFiles};
-use last_harvest_game::{Outline, Sides};
+use last_harvest_game::{Depth, Outline};
 
 const BODY: [u8; 4] = [0xC0, 0x30, 0x30, 255];
 const SKY: [u8; 4] = [0x5A, 0x6E, 0x3C, 255];
@@ -44,9 +44,9 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
                 frames: vec![([10, 6], car_frame)],
                 stand: Some("prop 4".into()),
                 clear: Some("#5A6E3C\n".into()),
-                sides: Some("painted".into()),
+                depth: Some("tops+sides".into()),
                 outline: Some("full\n".into()),
-                side_art: vec![Some(([10, 6], [90, 60, 40, 255].repeat(60)))],
+                top: Some(([10, 4], [90, 60, 40, 255].repeat(40))),
             },
             SpriteFiles {
                 name: "HOUSE".into(),
@@ -70,7 +70,7 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
             },
             SpriteFiles {
                 name: "BARREL".into(),
-                side_art: vec![Some(([1, 1], vec![255; 4]))],
+                top: Some(([1, 1], vec![255; 4])),
                 ..SpriteFiles::default()
             },
             SpriteFiles {
@@ -89,9 +89,12 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     assert_eq!(car.stand(), Some(Stand::Prop { depth: 4.0 }));
     let style = car.style();
     assert_eq!(
-        (style.sides(), style.outline()),
-        (Sides::Painted, Outline::Full)
+        (style.depth(), style.outline()),
+        (Depth::TopsSides, Outline::Full)
     );
+    let strip = car.top().unwrap();
+    assert_eq!(strip.rect()[2..], [10, 4]);
+    assert_eq!(pixels(strip)[39], [90, 60, 40, 255]);
     assert_eq!(house.style().outline(), Outline::None, "left as the game's");
     let solid = car.solid();
     assert_ne!(solid, car, "the 3D view stands a copy");
@@ -120,7 +123,7 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     assert!(said("sprites/GRASS: the game's has"), "{notes:?}");
     assert!(said("sprites/PATH: stand.txt is"), "{notes:?}");
     assert!(said("sprites/BUSH: outline.txt: outline is"), "{notes:?}");
-    assert!(said("sprites/BARREL: a sides picture is"), "{notes:?}");
+    assert!(said("sprites/BARREL: a top strip is"), "{notes:?}");
     assert_eq!(notes.len(), 5, "{notes:?}");
     assert_eq!(frames("GRASS")[0].rect(), grass_rect, "left as it was");
     assert!(data::fingerprint().is_some());

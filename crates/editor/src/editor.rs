@@ -2,7 +2,7 @@
 
 use last_harvest_game::art::{self, Art};
 use last_harvest_game::worn::{self, Worn};
-use last_harvest_game::{Align, Canvas, Color, Outline, Sides, Stand, Style, alpha};
+use last_harvest_game::{Align, Canvas, Color, Depth, FIGURE_DEPTH, Outline, Stand, Style, alpha};
 
 use crate::history::Commit;
 use crate::sprite::{self, CLEAR, Frame, Rgba, Sprite};
@@ -48,7 +48,7 @@ const MAX_SIZE: usize = 128;
 const STANDS: [&str; 6] = ["Prop", "Slab", "Figure", "Ground", "Carve", "Turned"];
 const CARVE: u8 = 4;
 const TURNED: u8 = 5;
-const VIEW_NAMES: [&str; 8] = [
+const VIEW_NAMES: [&str; 7] = [
     "South view",
     "East view",
     "Footprint",
@@ -56,20 +56,10 @@ const VIEW_NAMES: [&str; 8] = [
     "Top",
     "North view",
     "West view",
-    "Sides",
 ];
 /// Each view's name on its thumbnail.
-const VIEW_LABELS: [&str; 8] = [
-    "South",
-    "East",
-    "Footprint",
-    "Top",
-    "Top",
-    "North",
-    "West",
-    "Sides",
-];
-const VIEW_HINTS: [&str; 8] = [
+const VIEW_LABELS: [&str; 7] = ["South", "East", "Footprint", "Top", "Top", "North", "West"];
+const VIEW_HINTS: [&str; 7] = [
     "the sprite seen from the south: west on the left",
     "the sprite seen from the east: south on the left",
     "the outline from above: only opaque or clear counts",
@@ -77,17 +67,16 @@ const VIEW_HINTS: [&str; 8] = [
     "the colors on top in 3D; clear leaves the sprite's",
     "the sprite seen from the north: east on the left; clear leaves the south view's",
     "the sprite seen from the west: north on the left; clear leaves the east view's",
-    "the edge pixels color its sides and tops in 3D; clear leaves the sprite's",
 ];
+/// The most a capital letter or digit takes of a title's size across, on average over a name.
+const TITLE_WIDTH: f32 = 0.66;
 const FOOTPRINT: usize = 2;
-/// The view that is a figure's top strip.
+/// The view that is a figure's or prop's Top strip.
 const TOP: usize = 3;
 /// A carving's top colors, and its north and west views.
 const ROOF: usize = 4;
 const NORTH: usize = 5;
 const WEST: usize = 6;
-/// The view that is the open frame's sides picture.
-const SIDES: usize = 7;
 /// The pictures a carving may have or not, in the order they pack after its south and east views.
 const CARVE_EXTRAS: [usize; 4] = [FOOTPRINT, ROOF, NORTH, WEST];
 /// Every picture a sprite may have or not.
@@ -421,8 +410,8 @@ enum Action {
     Detail(i32),
     /// Steps the open frame's alpha down or up a tenth, or every frame's with Shift.
     Alpha(i32),
-    /// Steps what colors a figure's sides in the 3D view on through `Sides::ALL`, and round again.
-    Sides,
+    /// Steps what colors its depth in the 3D view on through `Depth::ALL`, and round again.
+    DepthColor,
     /// Steps a figure's outline in the 3D view on through `Outline::ALL`, and round again.
     Outline,
 }
@@ -540,14 +529,13 @@ const BACK: Rect = Rect {
 };
 
 /// Everything an undo puts back: the frames, the carving views, the optional pictures in `OPTIONAL` order, the
-/// grenade's spots, the detail and the sides pictures.
+/// grenade's spots and the detail.
 type Snapshot = (
     Vec<Frame>,
     Option<[Frame; 2]>,
     [Option<Frame>; 5],
     Vec<Worn>,
     u8,
-    Vec<Option<Frame>>,
 );
 
 /// One of the pictures a sprite may have or not, by its view.
@@ -578,12 +566,11 @@ fn snapshot_of(s: &Sprite) -> Snapshot {
         OPTIONAL.map(|v| optional(s, v).clone()),
         s.worn.clone(),
         s.detail,
-        s.side_art.clone(),
     )
 }
 
-fn restore(s: &mut Sprite, (frames, views, pictures, worn, detail, side_art): Snapshot) {
-    (s.frames, s.views, s.worn, s.detail, s.side_art) = (frames, views, worn, detail, side_art);
+fn restore(s: &mut Sprite, (frames, views, pictures, worn, detail): Snapshot) {
+    (s.frames, s.views, s.worn, s.detail) = (frames, views, worn, detail);
     for (v, f) in OPTIONAL.into_iter().zip(pictures) {
         *optional_mut(s, v) = f;
     }
@@ -649,6 +636,10 @@ pub struct Editor {
     coats_at: Option<usize>,
     /// The open card's parts as saved, read when it opens or saves.
     card_parts: Vec<Vec<Frame>>,
+    /// Their Top strips, as saved.
+    card_tops: Vec<Option<Frame>>,
+    /// Which of `surfaces` colors another's depth in the previews: the picture's place, then its Top strip's.
+    tops_at: Vec<(usize, usize)>,
     /// The hand-made map being edited, in place of a sprite.
     map: Option<MapEdit>,
     /// The data file section open on the data page, if one is.
@@ -743,7 +734,6 @@ impl Editor {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            side_art: Vec::new(),
             worn: Vec::new(),
             name: if broken { String::new() } else { name.into() },
             frames: vec![Frame::blank(16, 16)],
@@ -789,6 +779,8 @@ impl Editor {
             solids_at: None,
             coats_at: None,
             card_parts: Vec::new(),
+            card_tops: Vec::new(),
+            tops_at: Vec::new(),
             map: None,
             data: None,
             data_link: None,
@@ -947,6 +939,7 @@ impl Editor {
     /// Everything to pack for the previews: the frames, then the carving views when carving, with any
     /// floating pixels shown where they would land, then a card's figure.
     pub fn surfaces(&mut self) -> Vec<Frame> {
+        self.tops_at.clear();
         if self.data.is_some() {
             self.figure_at = None;
             self.solids_at = None;
@@ -955,6 +948,7 @@ impl Editor {
         if self.map.is_some() {
             self.figure_at = None;
             let (frames, props) = self.prop_surfaces();
+            self.tops_at = maps::tops_at(&props);
             self.map_props = props;
             return frames;
         }
@@ -964,6 +958,7 @@ impl Editor {
             self.figure_at = Some((out.len(), dead));
             out.extend(figure);
         }
+        self.add_tops(&mut out);
         self.solids_at = None;
         let clear = &self.sprite.clear_in_3d;
         if !clear.is_empty() && !self.none_open() {
@@ -1039,16 +1034,13 @@ impl Editor {
             .flatten()
             .chain(extras)
             .filter(|_| self.by_views());
-        let top = self.sprite.top.iter().filter(|_| self.stand == FIGURE);
-        let n = self.sprite.frames.len();
-        let side_art = self.sprite.side_art.iter().take(n).flatten();
+        let top = self.sprite.top.iter().filter(|_| self.stands_whole());
         let mut out: Vec<Frame> = self
             .sprite
             .frames
             .iter()
             .chain(views)
             .chain(top)
-            .chain(side_art.filter(|_| self.shows_sides()))
             .map(|f| self.in_coat(f))
             .collect();
         if let Some(Selection {
@@ -1067,27 +1059,62 @@ impl Editor {
     }
 
     /// Where a view's drawing sits among `surfaces`: the carving views follow the frames, then the carving's extras
-    /// it has, and a figure's top strip follows the frames.
+    /// it has, and a Top strip follows the frames.
     fn surface_of(&self, view: usize) -> usize {
         let n = self.sprite.frames.len();
         match view {
             TOP => n,
-            SIDES => self.side_surface(self.frame),
             0 | 1 => n + view,
             _ => n + 2 + self.carve_extras().take_while(|&v| v != view).count(),
         }
     }
 
-    /// Where frame `i`'s sides picture sits among `surfaces`: after the frames and the top strip.
-    fn side_surface(&self, i: usize) -> usize {
-        let top = self.sprite.top.is_some() && self.stand == FIGURE;
-        let before = self.sprite.side_art.iter().take(i).flatten().count();
-        self.sprite.frames.len() + top as usize + before
+    /// Pairs the pictures packed in `out` with their Top strips, packing a card's other rows' after them.
+    fn add_tops(&mut self, out: &mut Vec<Frame>) {
+        if self.none_open() || !self.stands_whole() {
+            return;
+        }
+        let n = self.sprite.frames.len();
+        let row = sprite::card_part(&self.sprite.name).map(|(_, row)| row);
+        if row.is_none() {
+            if self.sprite.top.is_some() {
+                let top = self.surface_of(TOP);
+                self.tops_at = (0..n).map(|i| (i, top)).collect();
+            }
+            return;
+        }
+        if !self.style_shown().depth().painted() {
+            return;
+        }
+        let mut pack = |row: usize| {
+            let strip = self.card_strip(row)?.clone();
+            out.push(strip);
+            Some(out.len() - 1)
+        };
+        let mut pairs = Vec::new();
+        if let Some(top) = row.and_then(&mut pack) {
+            pairs.extend((0..n).map(|i| (i, top)));
+        }
+        if let Some((k, _)) = self.figure_at {
+            for (row, places) in [(0, 0..1), (1, 1..2), (2, 2..3), (3, 3..6), (4, 6..9)] {
+                if let Some(top) = pack(row) {
+                    pairs.extend(places.map(|i| (k + i, top)));
+                }
+            }
+        }
+        self.tops_at = pairs;
     }
 
-    /// The open frame's sides picture.
-    fn side_picture(&self) -> Option<&Frame> {
-        self.sprite.side_art.get(self.frame)?.as_ref()
+    /// The Top strip the game gives a card's `row`: its own, or for an attack row without one its walking row's.
+    fn card_strip(&self, row: usize) -> Option<&Frame> {
+        let open = sprite::card_part(&self.sprite.name).is_some_and(|(_, r)| r == row);
+        let own = if open {
+            self.sprite.top.as_ref()
+        } else {
+            self.card_tops.get(row)?.as_ref()
+        };
+        own.filter(|f| f.px.iter().any(|p| p[3] >= 128))
+            .or_else(|| self.card_strip(row.checked_sub(sprite::CARD_ATTACK)?))
     }
 
     /// The carving's extras the sprite has, in the order they pack.
@@ -1123,13 +1150,15 @@ impl Editor {
         }
     }
 
-    /// The top strip in the previews, for a figure that has one.
-    pub fn top_art(&self) -> Option<Art> {
-        self.sprite
-            .top
-            .as_ref()
-            .filter(|_| self.stand == FIGURE)
-            .and_then(|_| self.live.get(self.surface_of(TOP)).copied())
+    /// The live pictures' Top strips, by place, for the previews.
+    pub fn live_tops(&self) -> Vec<Option<Art>> {
+        let mut tops = vec![None; self.live.len()];
+        for &(i, strip) in &self.tops_at {
+            if let Some(top) = tops.get_mut(i) {
+                *top = self.live.get(strip).copied();
+            }
+        }
+        tops
     }
 
     pub fn set_live(&mut self, live: Vec<Art>) {
@@ -1171,11 +1200,8 @@ impl Editor {
     /// What the canvas shows: a frame, or a carving view.
     fn current(&self) -> &Frame {
         match (self.view, &self.sprite.views) {
-            (Some(SIDES), _) => self
-                .side_picture()
-                .unwrap_or(&self.sprite.frames[self.frame]),
             (Some(v), Some(views)) if v < 2 => &views[v],
-            (Some(v), _) if (2..SIDES).contains(&v) && optional(&self.sprite, v).is_some() => {
+            (Some(v), _) if v >= 2 && optional(&self.sprite, v).is_some() => {
                 optional(&self.sprite, v).as_ref().unwrap()
             }
             _ => &self.sprite.frames[self.frame],
@@ -1184,13 +1210,10 @@ impl Editor {
 
     fn current_mut(&mut self) -> &mut Frame {
         match self.view {
-            Some(SIDES) if self.side_picture().is_some() => {
-                self.sprite.side_art[self.frame].as_mut().unwrap()
-            }
             Some(v) if v < 2 && self.sprite.views.is_some() => {
                 &mut self.sprite.views.as_mut().unwrap()[v]
             }
-            Some(v) if (2..SIDES).contains(&v) && optional(&self.sprite, v).is_some() => {
+            Some(v) if v >= 2 && optional(&self.sprite, v).is_some() => {
                 optional_mut(&mut self.sprite, v).as_mut().unwrap()
             }
             _ => &mut self.sprite.frames[self.frame],
@@ -2168,12 +2191,12 @@ impl Editor {
                 THUMB,
                 Action::Frame(i),
                 "",
-                i == self.frame && matches!(self.view, None | Some(SIDES)),
+                i == self.frame && self.view.is_none(),
             );
         }
         let after = CANVAS.x + shown as f32 * (THUMB + 6.0);
         push(after, 622.0, 44.0, THUMB, Action::AddFrame, "+", false);
-        if self.stand == FIGURE && !self.is_card() {
+        if self.stands_whole() {
             let action = if self.sprite.top.is_some() {
                 Action::View(TOP)
             } else {
@@ -2187,27 +2210,6 @@ impl Editor {
                 action,
                 "",
                 self.view == Some(TOP),
-            );
-        }
-        if self.shows_sides() {
-            let action = if self.side_picture().is_some() {
-                Action::View(SIDES)
-            } else {
-                Action::AddView(SIDES)
-            };
-            let past = if self.stand == FIGURE && !self.is_card() {
-                THUMB + 6.0
-            } else {
-                0.0
-            };
-            push(
-                after + 56.0 + past,
-                622.0,
-                THUMB,
-                THUMB,
-                action,
-                "",
-                self.view == Some(SIDES),
             );
         }
         if carving {
@@ -3028,7 +3030,7 @@ impl Editor {
             Action::DropCoat(k) => self.drop_coat(k),
             Action::Detail(by) => self.step_detail(by),
             Action::Alpha(by) => self.step_alpha(by, shift),
-            Action::Sides => self.step_sides(),
+            Action::DepthColor => self.step_depth_color(),
             Action::Outline => self.step_outline(),
             Action::HideGrenade => {
                 self.remember();
@@ -3183,17 +3185,20 @@ impl Editor {
                 self.remember();
                 let copy = self.current().clone();
                 self.sprite.frames.insert(self.frame + 1, copy);
-                if self.frame < self.sprite.side_art.len() {
-                    let sides = self.sprite.side_art[self.frame].clone();
-                    self.sprite.side_art.insert(self.frame + 1, sides);
-                }
                 self.frame += 1;
             }
             Action::DeleteFrame if self.view == Some(TOP) => {
                 self.remember();
                 self.sprite.top = None;
                 self.view = None;
-                self.say("Top removed: the 3D view picks the top colors itself again");
+                if self.is_card() {
+                    self.say("Top strip removed: this part's depth takes the color of its edge");
+                } else {
+                    if self.style().depth().painted() {
+                        self.set_style("depth", Depth::Edge.name());
+                    }
+                    self.say("Top strip removed: its depth takes the color of its edge again");
+                }
             }
             Action::DeleteFrame if self.view.is_some_and(|v| CARVE_EXTRAS.contains(&v)) => {
                 let v = self.view.take().unwrap();
@@ -3208,27 +3213,12 @@ impl Editor {
                     _ => "West view removed: the east view colors the west side again",
                 });
             }
-            Action::DeleteFrame if self.view == Some(SIDES) => {
-                self.remember();
-                self.view = None;
-                if let Some(d) = self.sprite.side_art.get_mut(self.frame) {
-                    *d = None;
-                }
-                self.say(if self.frame == 0 {
-                    "Sides removed: the frame's edge colors its sides again"
-                } else {
-                    "Sides removed: the frame takes the first one's"
-                });
-            }
             Action::DeleteFrame if self.view.is_some() => {
                 self.say("Pick a frame first: a view isn't one of the frames")
             }
             Action::DeleteFrame if self.sprite.frames.len() > 1 => {
                 self.remember();
                 self.sprite.frames.remove(self.frame);
-                if self.frame < self.sprite.side_art.len() {
-                    self.sprite.side_art.remove(self.frame);
-                }
                 self.frame = self.frame.min(self.sprite.frames.len() - 1);
             }
             Action::DeleteFrame => self.say("A sprite keeps at least one frame"),
@@ -3237,19 +3227,14 @@ impl Editor {
                 if to >= 0 && (to as usize) < self.sprite.frames.len() {
                     self.remember();
                     self.sprite.frames.swap(self.frame, to as usize);
-                    let n = self.sprite.frames.len();
-                    self.sprite.side_art.resize(n, None);
-                    self.sprite.side_art.swap(self.frame, to as usize);
                     self.frame = to as usize;
                 }
             }
             Action::Frame(i) => {
                 self.deselect();
                 self.last_dot = None;
-                // Another frame from the sides view shows that frame's sides; its own goes back to the frame.
-                let sides = self.view == Some(SIDES) && i != self.frame;
                 self.frame = i;
-                self.view = (sides && self.side_picture().is_some()).then_some(SIDES);
+                self.view = None;
                 self.playing = false;
                 self.changed = true;
             }
@@ -3258,16 +3243,11 @@ impl Editor {
             Action::Restore => self.restore_version(),
             Action::Back => self.leave_history(),
             Action::AddTop => {
-                self.deselect();
-                self.remember();
-                self.sprite.top = Some(sprite::top_strip(&self.sprite.frames[self.frame]));
-                self.view = Some(TOP);
-                self.say("Paint each column's top color for 3D");
-            }
-            Action::AddView(SIDES) => {
-                self.deselect();
-                self.start_sides();
-                self.view = Some(SIDES);
+                if !self.style_shown().depth().painted() {
+                    self.set_style("depth", Depth::Tops.name());
+                }
+                self.open_strip();
+                self.say("Paint its depth for 3D: each column from front, the first row, to back");
             }
             Action::AddView(v) => {
                 let Some([south, east]) = self.sprite.views.clone() else {
@@ -3310,10 +3290,11 @@ impl Editor {
                 self.say("A view is as wide as the sprite: resize the frames instead")
             }
             Action::Height(_) if self.view == Some(TOP) => {
-                self.say("The top is one row: resize the frames instead")
-            }
-            Action::Height(_) if self.view == Some(SIDES) => {
-                self.say("A sides picture is the frame's size: resize the frames instead")
+                self.say(if self.stand == 0 && !self.is_card() {
+                    "The Top strip is as tall as the prop is deep: change Depth instead"
+                } else {
+                    "The Top strip is as tall as a figure is deep, 3 game pixels"
+                })
             }
             Action::Height(_) if self.view == Some(FOOTPRINT) => {
                 self.say("The footprint is the sprite's size: resize the frames instead")
@@ -3343,8 +3324,7 @@ impl Editor {
                 }
                 let (w, h) = (w.clamp(1, max) as usize, h.clamp(1, max) as usize);
                 self.remember();
-                let s = &mut self.sprite;
-                for f in s.frames.iter_mut().chain(s.side_art.iter_mut().flatten()) {
+                for f in &mut self.sprite.frames {
                     *f = f.resized(w, h);
                 }
                 // The south view spans the sprite's width and the east view its height.
@@ -3366,7 +3346,7 @@ impl Editor {
                     *f = f.resized(h, f.h);
                 }
                 if let Some(t) = &mut self.sprite.top {
-                    *t = t.resized(w, 1);
+                    *t = t.resized(w, t.h);
                 }
             }
             Action::Stand(s) => {
@@ -3389,6 +3369,7 @@ impl Editor {
                     }
                     _ => self.view = None,
                 }
+                self.fit_strip();
             }
             Action::Depth(d) if self.stand == CARVE => {
                 self.resize_views(self.view_height() as i32 + d * step * self.sprite.detail as i32)
@@ -3404,6 +3385,7 @@ impl Editor {
                 };
                 *size = (*size + (d * step) as f32)
                     .clamp(1.0, if self.stand == TURNED { 64.0 } else { 96.0 });
+                self.fit_strip();
                 self.stand_touched = true;
                 self.changed = true;
             }
@@ -3416,6 +3398,9 @@ impl Editor {
                 let rows =
                     (self.sprite.frames[self.frame].h / self.sprite.detail as usize) as f32 - 1.0;
                 self.fold = (self.fold + (d * step) as f32).clamp(0.0, rows.max(0.0));
+                if !self.stands_whole() && self.view == Some(TOP) {
+                    self.view = None;
+                }
                 self.stand_touched = true;
                 self.changed = true;
                 self.say(if self.fold > 0.0 {
@@ -3769,7 +3754,6 @@ impl Editor {
                     Default::default(),
                     Vec::new(),
                     1,
-                    Vec::new(),
                 )
             };
             let card = crate::store::props::id(&name)
@@ -3788,7 +3772,6 @@ impl Editor {
                 detail: 1,
                 alpha: Vec::new(),
                 style: Default::default(),
-                side_art: Vec::new(),
                 worn: Vec::new(),
                 name: name.clone(),
                 frames: Vec::new(),
@@ -3921,17 +3904,14 @@ impl Editor {
             return;
         }
         self.remember();
-        let s = &mut self.sprite;
-        for f in s.frames.iter_mut().chain(s.side_art.iter_mut().flatten()) {
+        for f in &mut self.sprite.frames {
             *f = f.redetailed(from, to);
         }
         if let Some(top) = &mut self.sprite.top {
-            let wider = top.redetailed(from, to);
-            *top = Frame {
-                w: wider.w,
-                h: 1,
-                px: wider.px[..wider.w].to_vec(),
-            };
+            // A single row colors all of the depth, at any detail.
+            let rows = if top.h == 1 { 1 } else { usize::MAX };
+            let finer = top.redetailed(from, to);
+            *top = finer.with_rows(finer.h.min(rows));
         }
         let s = &mut self.sprite;
         for f in s.views.iter_mut().flatten().chain(
@@ -3944,6 +3924,7 @@ impl Editor {
         self.trimmed = Default::default();
         self.sprite.worn = sprite::redetailed_worn(&self.sprite.worn, from, to);
         self.sprite.detail = to;
+        self.fit_strip();
         self.selection = None;
         self.dirty = true;
         self.changed = true;
@@ -4049,7 +4030,11 @@ impl Editor {
             on: false,
         };
         vec![
-            switch(0, Action::Sides, format!("Sides: {}", shown.sides().name())),
+            switch(
+                0,
+                Action::DepthColor,
+                format!("Depth: {}", shown.depth().name()),
+            ),
             switch(
                 1,
                 Action::Outline,
@@ -4080,14 +4065,9 @@ impl Editor {
     /// How many frames fit under the canvas beside what else the sprite shows there.
     fn frames_shown(&self) -> usize {
         let carving = self.stand == CARVE && self.sprite.views.is_some();
-        let sides = self.shows_sides();
         if carving {
             2
-        } else if self.stand == 0 && !self.is_card() {
-            7 - sides as usize
-        } else if sides && !self.is_card() {
-            5
-        } else if self.by_views() || sides || self.stand == FIGURE {
+        } else if self.by_views() || self.stands_whole() {
             6
         } else {
             7
@@ -4115,20 +4095,6 @@ impl Editor {
         self.style().or(self.front_style)
     }
 
-    /// Whether the open sprite's sides take their colors from its sides pictures.
-    fn paints_sides(&self) -> bool {
-        self.stands_whole()
-            && !self.is_prop()
-            && self.map.is_none()
-            && self.data.is_none()
-            && self.style_shown().sides() == Sides::Painted
-    }
-
-    /// Whether the open sprite's sides pictures are on show: used, or open to paint while another color is tried.
-    fn shows_sides(&self) -> bool {
-        self.paints_sides() || self.view == Some(SIDES)
-    }
-
     /// Reads the style the open sprite takes where it has none: its figure's front walk's, as saved.
     fn load_front_style(&mut self) {
         let name = &self.sprite.name;
@@ -4145,8 +4111,8 @@ impl Editor {
     fn set_style(&mut self, key: &'static str, name: &'static str) {
         let kept = |style: &mut Style, front: Style| {
             let _ = style.read(key, name);
-            if style.sides == Some(front.sides()) {
-                style.sides = None;
+            if style.depth == Some(front.depth()) {
+                style.depth = None;
             }
             if style.outline == Some(front.outline()) {
                 style.outline = None;
@@ -4166,21 +4132,26 @@ impl Editor {
         self.changed = true;
     }
 
-    fn step_sides(&mut self) {
-        let at = self.style_shown().sides() as usize;
-        let mut to = Sides::ALL[(at + 1) % Sides::ALL.len()];
-        if to == Sides::Painted && self.is_prop() {
-            to = Sides::Edge;
+    fn step_depth_color(&mut self) {
+        let at = self.style_shown().depth() as usize;
+        let to = Depth::ALL[(at + 1) % Depth::ALL.len()];
+        self.set_style("depth", to.name());
+        if to.painted() {
+            self.open_strip();
         }
-        self.set_style("sides", to.name());
-        match to {
-            Sides::Edge => self.say("Its sides take the color of its edge in 3D"),
-            Sides::Black => self.say("Its sides are near black in 3D"),
-            Sides::Painted => {
-                self.start_sides();
-                self.say("Open Sides beside the frames and paint the color of each side and top");
+        let strip = self.sprite.top.is_some();
+        self.say(match to {
+            Depth::Edge | Depth::Black if self.is_card() && strip => {
+                "Its depth isn't painted now: saving the card drops its Top strips"
             }
-        }
+            Depth::Edge if strip => {
+                "Its sides take the color of its edge, and its tops the Top strip's until you delete it"
+            }
+            Depth::Edge => "Its depth takes the color of its edge in 3D",
+            Depth::Black => "Its depth is near black in 3D",
+            Depth::Tops => "Paint its tops for 3D: each column from front, the first row, to back",
+            Depth::TopsSides => "The Top strip colors its left and right sides too",
+        });
     }
 
     fn step_outline(&mut self) {
@@ -4194,21 +4165,49 @@ impl Editor {
         });
     }
 
-    /// Gives every frame without a sides picture one in the colors its sides have now.
-    fn start_sides(&mut self) {
-        let n = self.sprite.frames.len();
-        if self.sprite.side_art.iter().take(n).flatten().count() == n {
+    /// How many rows its Top strip has: its depth in its own pixels.
+    fn strip_rows(&self) -> usize {
+        let deep = if self.stand == 0 && !self.is_card() {
+            self.depth.round() as usize
+        } else {
+            FIGURE_DEPTH as usize
+        };
+        let most = last_harvest_game::PROP_MAX_FRAME as usize;
+        (deep * self.sprite.detail as usize).clamp(1, most)
+    }
+
+    /// Opens its Top strip to paint, as many rows as it is deep; a new one starts in the colors its tops have now.
+    fn open_strip(&mut self) {
+        self.deselect();
+        self.last_dot = None;
+        self.playing = false;
+        let rows = self.strip_rows();
+        if self.sprite.top.as_ref().is_none_or(|t| t.h != rows) {
+            self.remember();
+            let deep = self.stand == 0 && !self.is_card();
+            let s = &mut self.sprite;
+            let top = s
+                .top
+                .take()
+                .unwrap_or_else(|| sprite::top_strip(&s.frames[self.frame], s.detail, deep));
+            s.top = Some(top.with_rows(rows));
+        }
+        self.view = Some(TOP);
+        self.changed = true;
+    }
+
+    /// Gives its Top strip as many rows as it is deep now, but leaves a single row, which colors all of the depth, unless
+    /// its depth is set to be painted.
+    fn fit_strip(&mut self) {
+        let painted = self.style_shown().depth().painted();
+        if !self.stands_whole() {
             return;
         }
-        self.remember();
-        let deep = self.stand == 0 && !self.is_card();
-        let s = &mut self.sprite;
-        s.side_art.resize(n, None);
-        let strip = s.top.as_ref().filter(|_| !deep);
-        for (f, d) in s.frames.iter().zip(&mut s.side_art) {
-            d.get_or_insert_with(|| sprite::side_start(f, strip, s.detail as usize, deep));
+        let rows = self.strip_rows();
+        if let Some(t) = self.sprite.top.as_mut().filter(|t| t.h > 1 || painted) {
+            *t = t.with_rows(rows);
+            self.changed = true;
         }
-        self.changed = true;
     }
 
     /// The live sprites' styles, by place, for the previews: the open sprite's pictures, or a map's props'.
@@ -4226,20 +4225,6 @@ impl Editor {
             return Vec::new();
         }
         vec![self.style_shown(); self.live.len()]
-    }
-
-    /// The live frames with the sides picture each takes, its own or the first's.
-    pub fn live_sides(&self) -> Vec<(Art, Art)> {
-        if !self.paints_sides() {
-            return Vec::new();
-        }
-        let picture = |i: usize| {
-            self.sprite.side_art.get(i)?.as_ref()?;
-            self.live.get(self.side_surface(i)).copied()
-        };
-        (0..self.sprite.frames.len())
-            .filter_map(|i| Some((*self.live.get(i)?, picture(i).or_else(|| picture(0))?)))
-            .collect()
     }
 
     /// The live sprites' details, by place, for the previews: all of a sprite's pictures share its detail, and a map's
@@ -4549,6 +4534,15 @@ impl Editor {
         }
     }
 
+    /// The open sprite's name, small enough to end before the buttons beside it, with a star while it has unsaved changes.
+    pub(crate) fn draw_title(&self, c: &mut Canvas, unsaved: bool) {
+        let title = format!("{}{}", self.sprite.name, if unsaved { " *" } else { "" });
+        let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
+        let room = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min) - 24.0;
+        let size = (room / (title.chars().count() as f32 * TITLE_WIDTH)).min(26.0);
+        c.label(title, 12.0, 25.0 - size / 2.0, size, TEXT, Align::Left);
+    }
+
     pub fn draw(&self, c: &mut Canvas) {
         c.clear = [0.1, 0.1, 0.12, 1.0];
         if let Some(m) = &self.map {
@@ -4560,18 +4554,7 @@ impl Editor {
         if self.none_open() {
             c.label("No sprite open", 12.0, 12.0, 26.0, DIM, Align::Left);
         } else {
-            c.label(
-                format!(
-                    "{}{}",
-                    self.sprite.name,
-                    if self.unsaved() { "  (unsaved)" } else { "" }
-                ),
-                12.0,
-                12.0,
-                26.0,
-                TEXT,
-                Align::Left,
-            );
+            self.draw_title(c, self.unsaved());
         }
 
         c.rect(LIST.x, LIST.y, LIST.w, LIST.h, PANEL);
@@ -5343,13 +5326,9 @@ impl Editor {
         }
     }
 
-    /// With Onion on, the frame before the one being drawn, wrapping round from the first; under a sides picture, its
-    /// frame.
+    /// With Onion on, the frame before the one being drawn, wrapping round from the first.
     fn onion_frame(&self) -> Option<&Frame> {
         let n = self.sprite.frames.len();
-        if self.view == Some(SIDES) {
-            return self.onion.then(|| &self.sprite.frames[self.frame]);
-        }
         (self.onion && self.view.is_none() && n > 1)
             .then(|| &self.sprite.frames[(self.frame + n - 1) % n])
     }
@@ -5485,7 +5464,7 @@ impl Editor {
             clip(c, o[0] + w / 2.0 - 1.0, o[1], 2.0, h, [0.4, 0.8, 1.0, 0.5]);
         }
         let d = self.sprite.detail as usize;
-        if d > 1 && self.view != Some(TOP) {
+        if d > 1 {
             // The game's pixels, and the blocks only partly filled.
             let line = [1.0, 1.0, 1.0, 0.25];
             for x in (0..=f.w).step_by(d) {
@@ -5494,7 +5473,11 @@ impl Editor {
             for y in (0..=f.h).step_by(d) {
                 clip(c, o[0], o[1] + y as f32 * zoom, w, 1.0, line);
             }
-            let partial = f.partial_blocks(d);
+            let partial = if self.view == Some(TOP) {
+                Vec::new()
+            } else {
+                f.partial_blocks(d)
+            };
             let (s, mark) = (d as f32 * zoom, [1.0, 0.35, 0.65, 0.95]);
             for &(bx, by) in &partial {
                 let (x, y) = (o[0] + (bx * d) as f32 * zoom, o[1] + (by * d) as f32 * zoom);
@@ -9965,7 +9948,9 @@ mod tests {
         e.act(Action::AddTop, false);
         e.draw(&mut Canvas::default());
         let top = e.sprite.top.clone().unwrap();
-        assert_eq!((top.w, top.h, e.view), (3, 1, Some(TOP)));
+        assert_eq!((top.w, top.h, e.view), (3, 3, Some(TOP)));
+        assert_eq!(top.px[..3], top.px[6..], "the same from front to back");
+        assert_eq!(e.style().depth, Some(Depth::Tops));
         assert_eq!(
             top.get(0, 0),
             Some([250, 250, 250, 255]),
@@ -9993,6 +9978,7 @@ mod tests {
         e.act(Action::View(TOP), false);
         e.act(Action::DeleteFrame, false);
         assert!(e.sprite.top.is_none() && e.view.is_none());
+        assert_eq!(e.style(), Style::default(), "edge again");
     }
 
     #[test]
@@ -10893,7 +10879,7 @@ mod tests {
     }
 
     fn steps(e: &Editor) -> usize {
-        let on = |b: &&Button| matches!(b.action, Action::Sides | Action::Outline);
+        let on = |b: &&Button| matches!(b.action, Action::DepthColor | Action::Outline);
         e.style_switches().iter().filter(on).count()
     }
 
@@ -10908,16 +10894,16 @@ mod tests {
         buttons_fit(&e);
         e.draw(&mut Canvas::default());
         e.act(Action::Outline, false);
-        e.act(Action::Sides, false);
+        e.act(Action::DepthColor, false);
         let set = Style {
-            sides: Some(Sides::Black),
+            depth: Some(Depth::Black),
             outline: Some(Outline::Thin),
         };
         assert_eq!(e.live_style(), [set; 3]);
         e.act(Action::Save, false);
         let text = |f: &str| std::fs::read_to_string(folder.join(f)).unwrap();
         assert_eq!(
-            (text("outline.txt"), text("sides.txt")),
+            (text("outline.txt"), text("depth.txt")),
             ("thin\n".into(), "black\n".into())
         );
 
@@ -10946,21 +10932,23 @@ mod tests {
 
         for _ in 0..2 {
             e.act(Action::Outline, false);
-            e.act(Action::Sides, false);
+        }
+        for _ in 0..3 {
+            e.act(Action::DepthColor, false);
         }
         assert_eq!(e.style(), Style::default());
         e.act(Action::Save, false);
-        assert!(!folder.join("outline.txt").exists() && !folder.join("sides.txt").exists());
+        assert!(!folder.join("outline.txt").exists() && !folder.join("depth.txt").exists());
         e.act(Action::Stand(3), false);
         assert_eq!(steps(&e), 0, "nothing flat takes one");
         e.act(Action::Stand(0), false);
         while e.sprite.frames.len() < 8 {
             e.act(Action::AddFrame, false);
         }
-        for _ in 0..3 {
+        for _ in Depth::ALL {
             assert_eq!(steps(&e), 2, "a prop does");
             buttons_fit(&e);
-            e.act(Action::Sides, false);
+            e.act(Action::DepthColor, false);
         }
         for name in ["PLAYER_FRONT", "PLAYER_HURT", "PLAYER_CARD_JO_FRONT"] {
             e.switch_to(name.into());
@@ -10970,136 +10958,148 @@ mod tests {
     }
 
     #[test]
-    fn a_painted_side_starts_in_the_sides_own_colors_and_keeps_a_picture_a_frame() {
-        let store = style_store("sides-view");
-        let mut e = Editor::new(Box::new(store()), "SKINNY_FRONT");
-        e.act(Action::Stand(FIGURE), false);
-        while e.sprite.frames.len() < 8 {
-            e.act(Action::AddFrame, false);
-        }
-        let (black, red, tan) = ([0, 0, 0, 255], [200, 0, 0, 255], [150, 120, 80, 255]);
-        let f = &mut e.sprite.frames[7];
-        *f = Frame::blank(f.w, f.h);
-        for (x, y, c) in [(4, 4, black), (4, 5, red), (4, 6, black), (5, 5, tan)] {
-            f.set(x, y, c);
-        }
-        e.act(Action::Frame(7), false);
-        e.act(Action::Sides, false);
-        e.act(Action::Sides, false);
-        assert_eq!(e.style_shown().sides(), Sides::Painted);
-        e.act(Action::View(SIDES), false);
-        let start = e.current();
-        assert_eq!(start.get(4, 4), Some(red), "a dark top looks just under it");
-        assert_eq!(start.get(4, 6), Some(black), "a dark side keeps its own");
-        assert_eq!(start.get(5, 5), Some(tan));
-        assert_eq!(steps(&e), 2, "still there to try another color");
-        buttons_fit(&e);
-        for color in [Sides::Edge, Sides::Black, Sides::Painted] {
-            e.act(Action::Sides, false);
-            assert_eq!((e.style_shown().sides(), e.view), (color, Some(SIDES)));
-            assert_eq!(e.surfaces().len(), 16, "the picture stays open");
-            assert_eq!(e.paints_sides(), color == Sides::Painted);
-        }
-        e.act(Action::Play, false);
-        let n = e.surfaces().len();
-        assert_eq!(n, 16, "eight frames and a picture each");
-        e.set_live((0..n as u16).map(Art).collect());
-        assert_eq!(e.live_sides()[7], (Art(7), Art(15)));
-        e.draw(&mut Canvas::default());
-
-        e.current_mut().set(4, 5, tan);
-        assert_eq!(
-            e.sprite.frames[7].get(4, 5),
-            Some(red),
-            "the frame is as it was"
-        );
-        e.act(Action::Frame(6), false);
-        assert_eq!((e.view, e.frame), (Some(SIDES), 6), "still in the sides");
-        e.act(Action::DeleteFrame, false);
-        assert_eq!((e.view, e.sprite.frames.len()), (None, 8));
-        e.set_live((0..15).map(Art).collect());
-        assert_eq!(e.live_sides()[6], (Art(6), Art(8)), "the first's instead");
-        assert!(
-            e.buttons()
-                .iter()
-                .any(|b| b.action == Action::AddView(SIDES))
-        );
-        e.act(Action::MoveFrame(1), false);
-        assert!(e.sprite.side_art[6].is_some() && e.sprite.side_art[7].is_none());
+    fn a_top_strip_has_a_row_for_each_pixel_of_depth_and_steps_through_the_ways_to_use_it() {
+        let store = style_store("top-strip");
+        let red = [200, 0, 0, 255];
+        let mut e = Editor::new(Box::new(store()), "BARREL");
+        e.act(Action::Stand(0), false);
+        e.depth = 8.0;
         e.act(Action::Detail(1), false);
-        e.act(Action::Width(1), false);
-        let (f, d) = (&e.sprite.frames[6], e.sprite.side_art[6].as_ref().unwrap());
-        assert_eq!((f.w, f.h), (d.w, d.h));
-        e.act(Action::Save, false);
-        let again = Editor::new(Box::new(store()), "SKINNY_FRONT");
-        assert_eq!(again.sprite.side_art, e.sprite.side_art);
-        for _ in 0..7 {
-            e.act(Action::DeleteFrame, false);
+        let size = |e: &Editor| {
+            let top = e.sprite.top.as_ref().unwrap();
+            assert_eq!(top.w, e.sprite.frames[0].w);
+            top.h
+        };
+        e.act(Action::DepthColor, false);
+        assert!(e.sprite.top.is_none(), "black needs no strip");
+        for depth in [Depth::Tops, Depth::TopsSides] {
+            e.act(Action::DepthColor, false);
+            assert_eq!((e.style().depth(), e.view), (depth, Some(TOP)));
+            assert_eq!(size(&e), 16);
+            buttons_fit(&e);
         }
+        e.draw(&mut Canvas::default());
+        e.current_mut().set(0, 15, red);
+        e.act(Action::Height(1), false);
+        assert_eq!(size(&e), 16, "it follows the depth");
+        e.act(Action::Depth(2), false);
+        assert_eq!(size(&e), 20);
+        let last = |e: &Editor| e.sprite.top.as_ref().unwrap().get(0, 19);
+        assert_eq!(last(&e), Some(red), "its back row goes on");
+        e.act(Action::Frame(0), false);
+        e.act(Action::Detail(1), false);
+        assert_eq!(size(&e), 40);
+        e.act(Action::Width(4), false);
+        assert_eq!(size(&e), 40);
+
+        let n = e.surfaces().len();
+        e.set_live((0..n as u16).map(Art).collect());
+        let strip = Art(e.surface_of(TOP) as u16);
+        assert_eq!(e.live_tops()[0], Some(strip));
+        assert_eq!(e.live_tops()[strip.0 as usize], None);
         e.act(Action::Save, false);
-        let left = std::fs::read_dir(store().dir.join("SKINNY_FRONT")).unwrap();
-        let left: Vec<_> = left.map(|f| f.unwrap().file_name()).collect();
-        let side_art = left
-            .iter()
-            .filter(|f| f.to_string_lossy().ends_with("_sides.png"));
-        assert_eq!(side_art.count(), 1, "{left:?}");
-        e.key(Key::Undo);
-        assert_eq!(e.sprite.side_art.len(), e.sprite.frames.len());
+        let again = Editor::new(Box::new(store()), "BARREL");
+        assert_eq!(again.sprite.top, e.sprite.top);
+        assert_eq!(again.style().depth(), Depth::TopsSides);
+
+        e.act(Action::DepthColor, false);
+        assert!(e.style() == Style::default() && e.sprite.top.is_some());
+        assert_eq!(e.live_tops()[0], Some(strip), "edge still shows it on top");
+        e.act(Action::Stand(FIGURE), false);
+        assert_eq!(size(&e), 12, "a figure is three pixels deep");
+        e.act(Action::Stand(1), false);
+        assert!(e.surfaces().len() < n && e.live_tops().iter().all(Option::is_none));
     }
 
     #[test]
-    fn a_cards_or_props_style_saves_as_lines_of_its_text_and_a_card_carries_its_side_pictures() {
+    fn a_one_row_top_strip_stays_one_row_until_its_depth_is_painted() {
+        let store = style_store("one-row");
+        let mut e = Editor::new(Box::new(store()), "SKINNY_FRONT");
+        e.act(Action::Stand(FIGURE), false);
+        let row = sprite::top_strip(&e.sprite.frames[0], 1, false);
+        e.sprite.top = Some(row.clone());
+        e.act(Action::Detail(1), false);
+        e.act(Action::Width(1), false);
+        e.act(Action::Stand(0), false);
+        e.act(Action::Depth(1), false);
+        assert_eq!(e.sprite.top.as_ref().unwrap().h, 1);
+        e.act(Action::Width(-1), false);
+        e.act(Action::Detail(-1), false);
+        e.act(Action::Stand(FIGURE), false);
+        assert_eq!(e.sprite.top, Some(row.clone()));
+        e.act(Action::DepthColor, false);
+        e.act(Action::DepthColor, false);
+        assert_eq!(e.sprite.top, Some(row.with_rows(3)), "each row the same");
+        e.key(Key::Undo);
+        assert_eq!(e.sprite.top, Some(row));
+    }
+
+    #[test]
+    fn a_cards_or_props_depth_saves_as_a_line_of_its_text_with_its_top_strips() {
         let store = style_store("style-card");
+        let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");
         for (name, part) in [
-            ("CARD_GHOUL", "_FRONT"),
-            ("PLAYER_CARD_JO", "_FRONT"),
+            ("CARD_GHOUL", "_SIDE"),
+            ("PLAYER_CARD_JO", "_SIDE"),
             ("PROP_IMP", ""),
         ] {
             e.act(Action::Ask(Ask::New), false);
             name.chars().for_each(|c| e.key(Key::Char(c)));
             e.key(Key::Enter);
             let open = format!("{name}{part}");
+            if e.sprite.name != open {
+                e.switch_to(open.clone());
+            }
             assert_eq!(e.sprite.name, open, "{:?}", e.status);
             e.act(Action::Stand(FIGURE), false);
             buttons_fit(&e);
             e.act(Action::Outline, false);
-            e.act(Action::Sides, false);
-            assert_eq!(e.style().sides, Some(Sides::Black));
-            e.act(Action::Sides, false);
-            let card = e.is_card();
-            let sides = if card { Sides::Painted } else { Sides::Edge };
-            assert_eq!(
-                e.style().sides(),
-                sides,
-                "{open}: a prop's can't be painted"
-            );
-            if card {
-                e.act(Action::View(SIDES), false);
-                buttons_fit(&e);
-                e.current_mut().set(3, 3, [200, 0, 0, 255]);
-            }
-            let painted = e.sprite.side_art.clone();
+            e.act(Action::DepthColor, false);
+            assert_eq!(e.style().depth, Some(Depth::Black));
+            e.act(Action::DepthColor, false);
+            assert_eq!((e.style().depth(), e.view), (Depth::Tops, Some(TOP)));
+            buttons_fit(&e);
+            e.current_mut().set(3, 2, red);
+            let painted = e.sprite.top.clone();
+            assert_eq!(painted.as_ref().unwrap().h, 3);
             e.act(Action::Save, false);
+
             let mut again = Editor::new(Box::new(store()), &open);
             assert_eq!(again.style().outline(), Outline::Thin, "{open}");
-            assert_eq!(again.style().sides(), sides, "{open}: {:?}", e.status);
-            if card {
-                assert_eq!(again.sprite.side_art, painted, "{open}");
-                let side = Editor::new(Box::new(store()), &format!("{name}_SIDE"));
-                assert!(side.sprite.side_art.iter().all(Option::is_none));
-                assert_eq!(side.sprite.frames.len(), 3);
-                again.act(Action::Sides, false);
+            assert_eq!(again.style().depth(), Depth::Tops, "{open}: {:?}", e.status);
+            assert_eq!(again.sprite.top, painted, "{open}");
+            let live = |e: &mut Editor| {
+                let n = e.surfaces().len();
+                e.set_live((0..n as u16).map(Art).collect());
+                e.live_tops()
+            };
+            assert!(live(&mut again)[0].is_some());
+            if e.is_card() {
+                let mut hurt = Editor::new(Box::new(store()), &format!("{name}_HURT"));
+                assert!(hurt.sprite.top.is_none());
+                let tops = live(&mut hurt);
+                let stand = hurt.figure().unwrap().stand;
+                let on = |a: Art| tops[a.0 as usize].is_some();
+                assert_eq!(stand.map(on), [false, true, false], "the side's alone");
             }
+            if name == "CARD_GHOUL" {
+                let mut swing = Editor::new(Box::new(store()), "CARD_GHOUL_ATKSIDE");
+                assert!(live(&mut swing)[0].is_some(), "its walk's");
+            }
+            let card = again.is_card();
+            again.act(Action::DepthColor, false);
+            again.act(Action::DepthColor, false);
+            assert_eq!(live(&mut again)[0].is_none(), card);
             again.act(Action::Outline, false);
             again.act(Action::Outline, false);
             let text = again.sprite.card.as_ref().unwrap();
-            let said = text.contains("outline") || text.contains("sides ");
+            let said = text.contains("outline") || text.contains("depth");
             assert!(!said, "{open}: the defaults need no line: {text}");
             again.act(Action::Save, false);
             let last = Editor::new(Box::new(store()), &open);
             assert_eq!(last.sprite.frames, e.sprite.frames, "{open}");
-            assert!(last.sprite.side_art.iter().all(Option::is_none), "{open}");
+            assert_eq!(last.sprite.top.is_none(), card, "{open}");
         }
     }
 

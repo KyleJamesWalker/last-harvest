@@ -118,9 +118,9 @@ pub(super) fn faces(
         let behind = if d > 1 { BEHIND } else { 0.0 };
         // Every cell the picture doesn't fill, which a detailed one's edge cells may not.
         let mut line = own.grown();
-        for i in 0..gw * gh {
+        for (i, on) in line.solid.iter_mut().enumerate() {
             let (x, y) = cell(i);
-            line.solid[i] &=
+            *on &=
                 !inside(x, y) || covers(y - 1, h).any(|j| covers(x - 1, w).any(|i| !opaque(i, j)));
         }
         let mut left: Vec<usize> = (0..gw * gh).filter(|&i| line.solid[i]).collect();
@@ -248,7 +248,7 @@ mod tests {
     fn a_line_goes_around_a_sprite_that_fills_its_box_and_stops_at_its_feet() {
         // The neighbor right beside it in the texture is not part of it.
         let px = texture([8, 8], &["##.###", "##.###"]);
-        let all = |o| faces(&px, [8, 8, 2, 2], 1, o, true, false);
+        let all = |o| faces(&px, [8, 8, 2, 2], 1, o, true);
         assert_eq!(bounds(&all(Outline::None)), [0.0, 0.0, 2.0, 2.0]);
         assert_eq!(bounds(&all(Outline::Thin)), [-0.5, -0.5, 2.5, 2.0]);
         assert_eq!(bounds(&all(Outline::Full)), [-1.0, -1.0, 3.0, 2.0]);
@@ -256,23 +256,21 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_around_a_colored_figure_shows_only_its_far_sides_and_no_floor() {
+    fn a_line_lies_on_the_front_and_the_back_and_nowhere_between() {
         let px = texture([0, 0], &["##", "##"]);
-        assert!(faces(&px, [0, 0, 2, 2], 1, Outline::None, false, false).is_empty());
+        assert!(faces(&px, [0, 0, 2, 2], 1, Outline::None, false).is_empty());
         for o in [Outline::Thin, Outline::Full] {
-            let all = faces(&px, [0, 0, 2, 2], 1, o, false, false);
-            let line = faces(&px, [0, 0, 2, 2], 1, o, true, false);
-            assert_eq!(bounds(&all), bounds(&line));
-            let feet = |f: &&Face| f.normal[0] != 0.0 && f.corners.iter().all(|c| c[2] == 0.0);
-            assert_eq!(all.iter().filter(feet).count(), 2, "one beside each foot");
-            for f in &all {
-                let [x, y, z] = f.corners[0];
-                match f.normal {
-                    [0.0, 0.0, n] => assert_eq!(z, if n < 0.0 { 1.0 } else { 0.0 }),
-                    [n, 0.0, 0.0] => assert_eq!(n > 0.0, x < 1.0, "it faces in"),
-                    [_, n, _] => assert!(n < 0.0 && y < 0.0, "only the lid, facing down"),
-                }
-            }
+            let all = faces(&px, [0, 0, 2, 2], 1, o, false);
+            let ends = |z: f32, n: f32| {
+                let lies = |f: &&Face| f.corners.iter().all(|c| c[2] == z);
+                all.iter()
+                    .filter(|f| f.normal == [0.0, 0.0, n])
+                    .filter(lies)
+                    .count()
+            };
+            assert!(ends(0.0, -1.0) > 0);
+            assert_eq!(ends(0.0, -1.0), ends(1.0, 1.0));
+            assert_eq!(2 * ends(0.0, -1.0), all.len());
         }
     }
 
@@ -287,16 +285,15 @@ mod tests {
                 .is_some_and(|(r, x)| r.as_bytes().get(x) == Some(&b'#'))
         };
         for (o, step) in [(Outline::Thin, 0.5), (Outline::Full, 1.0)] {
-            let all = faces(&px, [0, 0, 6, 6], 1, o, true, false);
+            let all = faces(&px, [0, 0, 6, 6], 1, o, false);
             let m = (1.0 / step) as i32;
             for y in -2 * m..8 * m {
                 for x in -2 * m..8 * m {
                     let own = |x: i32, y: i32| solid(x.div_euclid(m), y.div_euclid(m));
                     let beside = (-1..=1).any(|j| (-1..=1).any(|i| own(x + i, y + j)));
                     let p = [(x as f32 + 0.5) * step, (y as f32 + 0.5) * step];
-                    if !own(x, y) {
-                        assert_eq!(line_at(&all, p), beside && y < 6 * m, "{o:?} {p:?}");
-                    }
+                    let lined = beside && !own(x, y) && y < 6 * m;
+                    assert_eq!(line_at(&all, p), lined, "{o:?} {p:?}");
                 }
             }
         }
@@ -310,8 +307,8 @@ mod tests {
             for o in [Outline::None, Outline::Thin, Outline::Full] {
                 let size = 2 * d as u16;
                 let (a, b) = (
-                    faces(&plain, [0, 0, 2, 2], 1, o, true, false),
-                    faces(&fine, [0, 0, size, size], d, o, true, false),
+                    faces(&plain, [0, 0, 2, 2], 1, o, true),
+                    faces(&fine, [0, 0, size, size], d, o, true),
                 );
                 assert_eq!(bounds(&a).map(|v| v * d as f32), bounds(&b));
                 assert_eq!(a.len(), b.len());
@@ -324,7 +321,7 @@ mod tests {
         let px = texture([0, 0], &["#...", "####", "####", "####"]);
         for o in [Outline::Thin, Outline::Full] {
             assert!(
-                line_at(&faces(&px, [0, 0, 4, 4], 2, o, true, false), [1.5, 0.5]),
+                line_at(&faces(&px, [0, 0, 4, 4], 2, o, false), [1.5, 0.5]),
                 "{o:?}"
             );
         }

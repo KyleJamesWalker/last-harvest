@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use last_harvest_game::art::{self, ATLAS_W, Art};
 use last_harvest_game::paint::{self, Paint};
 use last_harvest_game::worn::{self, Worn};
-use last_harvest_game::{Outline, Sides, Stand, Style, alpha};
+use last_harvest_game::{Depth, Outline, Stand, Style, alpha};
 
 pub type Rgba = [u8; 4];
 pub const CLEAR: Rgba = [0, 0, 0, 0];
@@ -82,6 +82,16 @@ impl Frame {
                 .collect(),
             ..self.clone()
         }
+    }
+
+    /// The same with `h` rows: its last row repeated, or those past it dropped.
+    pub fn with_rows(&self, h: usize) -> Self {
+        let mut px = self.px.clone();
+        px.resize_with(self.w * h, || CLEAR);
+        for i in self.px.len()..px.len() {
+            px[i] = px[i - self.w];
+        }
+        Self { h, px, w: self.w }
     }
 
     /// Left to right reversed, as a view from the opposite side sees it.
@@ -184,7 +194,8 @@ pub struct Sprite {
     /// leaves theirs.
     pub north: Option<Frame>,
     pub west: Option<Frame>,
-    /// One row whose colors cap a figure's columns in the 3D view; a clear pixel leaves that column's own.
+    /// Its Top strip, which colors a figure's or prop's depth in the 3D view, its front row first; a clear pixel leaves
+    /// that column's own.
     pub top: Option<Frame>,
     /// An enemy card's `enemies.txt` section, when this is one of a card's parts.
     pub card: Option<String>,
@@ -198,17 +209,14 @@ pub struct Sprite {
     pub detail: u8,
     /// How opaque each frame draws, the last carrying on, as `alpha::parse` reads it; empty for opaque.
     pub alpha: Vec<f32>,
-    /// How a figure's sides and outline draw in the 3D view; a card or prop keeps its own in its text.
+    /// How its depth and outline draw in the 3D view; a card or prop keeps its own in its text.
     pub style: Style,
-    /// What paints each frame's sides, by frame; one without takes the first's.
-    pub side_art: Vec<Option<Frame>>,
 }
 
 pub const FOOTPRINT_FILE: &str = "footprint.png";
 pub const ROOF_FILE: &str = "roof.png";
 pub const NORTH_FILE: &str = "north.png";
 pub const WEST_FILE: &str = "west.png";
-pub const TOP_FILE: &str = "top.png";
 pub const CARD_FILE: &str = "enemy.txt";
 /// The colors a sprite clears in 3D, one hex color a line.
 pub const CLEAR_FILE: &str = "clear.txt";
@@ -219,7 +227,7 @@ pub const DETAIL_FILE: &str = "detail.txt";
 /// How opaque a sprite's frames draw, as `alpha::parse` reads it.
 pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
-pub use last_harvest_pack::{OUTLINE_FILE, SIDES_FILE, SIDES_PNG};
+pub use last_harvest_pack::{DEPTH_FILE, OUTLINE_FILE, TOP_FILE};
 
 /// An enemy card lists as nine sprites and a player card as the first six: `CARD_<ID>_FRONT` and so on, or
 /// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
@@ -368,60 +376,21 @@ pub fn card_frame_name(row: usize, i: usize) -> String {
     }
 }
 
-/// A top strip as the 3D view colors a figure's top without one: each column's first solid pixel, or the one
-/// below it when that is outline-dark.
-pub fn top_strip(f: &Frame) -> Frame {
+/// One row of a Top strip as the 3D view colors a sprite's top without one: each column's first solid pixel, or the
+/// nearest below it that isn't outline-dark. `d` is its detail. A `deep` sprite, a prop, looks farther down.
+pub fn top_strip(f: &Frame, d: u8, deep: bool) -> Frame {
     let mut strip = Frame::blank(f.w, 1);
-    let dark = |p: Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
+    let far = d as i32 * if deep { 4 } else { 2 };
+    let dark = |p: &Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
     for x in 0..f.w as i32 {
-        let Some(y) = (0..f.h as i32).find(|&y| f.get(x, y).is_some_and(|p| p[3] > 0)) else {
+        let solid = |y: i32| f.get(x, y).filter(|p| p[3] > 0);
+        let Some(y) = (0..f.h as i32).find(|&y| solid(y).is_some()) else {
             continue;
         };
-        let below = f.get(x, y + 1).filter(|p| p[3] > 0 && !dark(*p));
-        let edge = f.get(x, y).unwrap_or(CLEAR);
-        strip.set(
-            x,
-            0,
-            if dark(edge) {
-                below.unwrap_or(edge)
-            } else {
-                edge
-            },
-        );
+        let lit = (y..y + far).filter_map(solid).find(|p| !dark(p));
+        strip.set(x, 0, lit.or(solid(y)).unwrap_or(CLEAR));
     }
     strip
-}
-
-/// A sides picture to start painting from, in the colors the 3D view gives a figure's sides and tops without one:
-/// each pixel its own, but one with nothing over it takes the strip's color, or a brighter one from just below when it
-/// is outline-dark. `d` is the sprite's detail. A `deep` sprite's sides and tops look farther past a dark outline.
-pub fn side_start(f: &Frame, strip: Option<&Frame>, d: usize, deep: bool) -> Frame {
-    let far = d as i32 * if deep { 4 } else { 2 };
-    let dark = |p: Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
-    let at = |x: i32, y: i32| f.get(x, y).filter(|p| p[3] > 0);
-    let mut out = f.clone();
-    for y in 0..f.h as i32 {
-        for x in 0..f.w as i32 {
-            let Some(own) = at(x, y) else { continue };
-            let in_from = [1, -1].into_iter().find(|&dx| at(x - dx, y).is_none());
-            if let Some(dx) = in_from.filter(|_| deep && dark(own)) {
-                let lit = (0..far)
-                    .map_while(|k| at(x + dx * k, y))
-                    .find(|&p| !dark(p));
-                out.set(x, y, lit.unwrap_or(own));
-                continue;
-            }
-            if at(x, y - 1).is_some() || in_from.is_some() && !dark(own) {
-                continue;
-            }
-            let capped = strip.and_then(|s| s.get(x, 0)).filter(|p| p[3] > 0);
-            let lit = (y..y + far).map_while(|y| at(x, y)).find(|&p| !dark(p));
-            if let Some(c) = capped.or(lit) {
-                out.set(x, y, c);
-            }
-        }
-    }
-    out
 }
 
 pub const VIEW_FILES: [&str; 2] = ["south.png", "east.png"];
@@ -682,12 +651,9 @@ impl Sprite {
             .unwrap_or_default();
         let text = |file| read(file).and_then(|b| String::from_utf8(b).ok());
         let style = Style {
-            sides: text(SIDES_FILE).and_then(|t| Sides::parse(&t).ok()),
+            depth: text(DEPTH_FILE).and_then(|t| Depth::parse(&t).ok()),
             outline: text(OUTLINE_FILE).and_then(|t| Outline::parse(&t).ok()),
         };
-        let side_art = (0..frames.len())
-            .map(|i| png(&format!("{i}{SIDES_PNG}")))
-            .collect();
         let sprite = Self {
             name: name.to_string(),
             frames,
@@ -704,7 +670,6 @@ impl Sprite {
             detail,
             alpha,
             style,
-            side_art,
         };
         (!broken.get()).then_some(sprite)
     }
@@ -728,7 +693,6 @@ impl Sprite {
         let pngs = frames
             .chain(views)
             .chain(optional)
-            .chain(self.side_pictures())
             .map(|(n, f)| (n, encode_png(f)));
         let clear = self
             .clear_text()
@@ -784,19 +748,13 @@ impl Sprite {
         alpha::text(&self.alpha).map(|t| format!("{t}\n"))
     }
 
-    /// `sides.txt` and `outline.txt` as written, each None when it leaves that to its figure's front walk.
+    /// `depth.txt` and `outline.txt` as written, each None when it leaves that to its figure's front walk.
     pub fn style_texts(&self) -> [(&'static str, Option<String>); 2] {
         [
-            (SIDES_FILE, self.style.sides.map(|d| d.name())),
+            (DEPTH_FILE, self.style.depth.map(|d| d.name())),
             (OUTLINE_FILE, self.style.outline.map(|o| o.name())),
         ]
         .map(|(file, name)| (file, name.map(|n| format!("{n}\n"))))
-    }
-
-    /// The sides pictures it has, by the file each saves as.
-    pub fn side_pictures(&self) -> impl Iterator<Item = (String, &Frame)> {
-        let all = self.side_art.iter().take(self.frames.len()).enumerate();
-        all.filter_map(|(i, f)| Some((format!("{i}{SIDES_PNG}"), f.as_ref()?)))
     }
 
     /// `grenade.txt` as written, or None when the game picks where its frames wear one.
@@ -836,15 +794,6 @@ impl Sprite {
         let mut i = self.frames.len();
         while std::fs::remove_file(path.join(format!("{i}.png"))).is_ok() {
             i += 1;
-        }
-        for k in 0.. {
-            let had = std::fs::remove_file(path.join(format!("{k}{SIDES_PNG}"))).is_ok();
-            if !had && k >= self.frames.len() {
-                break;
-            }
-        }
-        for (file, frame) in self.side_pictures() {
-            write_png(&path.join(file), frame)?;
         }
         for (file, frame) in self.optional() {
             match frame {
@@ -1264,7 +1213,6 @@ mod tests {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            side_art: Vec::new(),
             worn: Vec::new(),
             name: "TEST_THING".into(),
             frames: vec![Frame::blank(3, 2), Frame::blank(3, 2), Frame::blank(3, 2)],
@@ -1298,7 +1246,6 @@ mod tests {
             detail: 1,
             alpha: Vec::new(),
             style: Default::default(),
-            side_art: Vec::new(),
             worn: Vec::new(),
             name: "THING".into(),
             frames: vec![Frame::blank(3, 2); 2],
