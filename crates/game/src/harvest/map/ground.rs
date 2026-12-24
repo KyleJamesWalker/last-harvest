@@ -69,11 +69,9 @@ impl Stalk {
         sway: Sway,
     ) -> Self {
         let tall = tall.max(1);
-        let n = scramble(at);
-        let piece = |n, up, down| piece_of(pieces, n, up, down);
         Self {
-            lower: [n, n >> 8].map(|n| piece(n, up || tall > 1, down || !up)),
-            top: piece(n, up && tall == 1, down),
+            lower: [0, 8].map(|bits| piece_of(pieces, at, bits, up || tall > 1, down || !up)),
+            top: piece_of(pieces, at, 0, up && tall == 1, down),
             tall,
             sway,
         }
@@ -188,22 +186,39 @@ pub(super) fn scramble([x, y]: [usize; 2]) -> usize {
 /// The piece of a crop on a cell: TOP at a run's north end, BOTTOM at its south end, MIDDLE between, each picking
 /// between its frames by where the cell is; `up` and `down` say whether the same ground lies north and south.
 pub fn crop_piece(pieces: (&[Art], &[Art], &[Art]), at: [usize; 2], up: bool, down: bool) -> Art {
-    piece_of(pieces, scramble(at), up, down)
+    piece_of(pieces, at, 0, up, down)
 }
 
-/// A crop's piece as the number `n` picks its frame, its top's by other bits than the rest's.
+/// A crop's piece on a cell, its frame picked by the scramble from `bits` up, a top's by other bits than the rest's.
 fn piece_of(
     (top, middle, bottom): (&[Art], &[Art], &[Art]),
-    n: usize,
+    at: [usize; 2],
+    bits: u32,
     up: bool,
     down: bool,
 ) -> Art {
-    let (frames, n) = match (up, down) {
-        (false, _) => (top, n),
-        (_, false) => (bottom, n >> 8),
-        _ => (middle, n >> 8),
+    let (frames, bits) = match (up, down) {
+        (false, _) => (top, bits),
+        (_, false) => (bottom, bits + 8),
+        _ => (middle, bits + 8),
     };
-    frames[n % frames.len()]
+    frames[pick(at, bits, frames.len())]
+}
+
+/// Which of `n` frames a cell shows: every other cell picks freely, and those between avoid their neighbours' picks
+/// while there are frames enough.
+fn pick(at: [usize; 2], bits: u32, n: usize) -> usize {
+    let free = |at| (scramble(at) >> bits) % n;
+    let ([x, y], k) = (at, free(at));
+    if (x + y).is_multiple_of(2) {
+        return k;
+    }
+    let (left, above) = (x.wrapping_sub(1), y.wrapping_sub(1));
+    let taken = [[left, y], [x + 1, y], [x, above], [x, y + 1]].map(free);
+    (0..n)
+        .map(|i| (k + i) % n)
+        .find(|k| !taken.contains(k))
+        .unwrap_or(k)
 }
 
 /// Reads `ground.txt`; errors name the line.
@@ -584,10 +599,25 @@ mod tests {
                     .zip(&field[step..])
                     .filter(|(a, b)| a == b)
                     .count();
-                assert!((20..80).contains(&same), "no pattern {step} on: {same}");
+                assert!(same < 80, "no pattern {step} on: {same}");
             }
         }
         assert!(laid(true, false).iter().all(|a| *a == one[0]));
+    }
+
+    #[test]
+    fn neighbours_never_share_a_frame_where_there_are_enough() {
+        for (bits, y) in [0, 8, 16]
+            .into_iter()
+            .flat_map(|b| (0..40).map(move |y| (b, y)))
+        {
+            for x in 0..40 {
+                let k = pick([x, y], bits, 6);
+                assert_ne!(k, pick([x + 1, y], bits, 6), "{x} {y}");
+                assert_ne!(k, pick([x, y + 1], bits, 6), "{x} {y}");
+                assert!(pick([x, y], bits, 2) < 2 && pick([x, y], bits, 1) == 0);
+            }
+        }
     }
 
     #[test]
