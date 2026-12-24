@@ -976,6 +976,34 @@ impl Zombie {
     fn step(&self) -> usize {
         (self.anim * crate::tuning::tuning().walk_fps * self.kind.stats().speed / 20.0) as usize
     }
+
+    /// The leader it answers to, unless it is a follower near enough to `prey` to hunt for itself.
+    fn led_by(&self, leaders: &[Option<leader::Leader>], prey: [f32; 2]) -> Option<leader::Leader> {
+        self.led
+            .and_then(|q| leaders.get(q).copied().flatten())
+            .filter(|&(id, ..)| {
+                self.id == id || len(sub(prey, self.pos)) > crate::tuning::tuning().leader_chase
+            })
+    }
+
+    /// Which way and how fast it goes to stay with a leader at `at`.
+    fn trail(&self, at: [f32; 2]) -> ([f32; 2], f32) {
+        let d = sub(at, self.pos);
+        (
+            norm(d),
+            self.kind.stats().speed * ((len(d) - 16.0) / 32.0).clamp(0.0, 1.0),
+        )
+    }
+}
+
+/// The nearest decoy that lures a zombie standing at `pos`.
+fn lure_at(decoys: &[Decoy], pos: [f32; 2]) -> Option<[f32; 2]> {
+    decoys
+        .iter()
+        .map(|d| (len(sub(d.pos, pos)), d))
+        .filter(|(far, d)| *far < d.lure)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, d)| d.pos)
 }
 
 /// Clods of dirt a burrower throws as it breaks ground.
@@ -3664,10 +3692,7 @@ impl Harvest {
             let t = crate::tuning::tuning();
             let prey = nearest(z.pos);
             let ranged = z.kind.stats().ranged;
-            let led = z
-                .led
-                .and_then(|q| leaders.get(q).copied().flatten())
-                .filter(|&(id, ..)| z.id == id || len(sub(prey, z.pos)) > t.leader_chase);
+            let led = z.led_by(&leaders, prey);
             let (to, speed, spitting) = if let Some((id, wish, at)) = led {
                 let (to, speed) = if z.id == id {
                     let k = len(wish).min(1.0);
@@ -3677,11 +3702,7 @@ impl Harvest {
                         (z.dir, 0.0)
                     }
                 } else {
-                    let d = sub(at, z.pos);
-                    (
-                        norm(d),
-                        z.kind.stats().speed * ((len(d) - 16.0) / 32.0).clamp(0.0, 1.0),
-                    )
+                    z.trail(at)
                 };
                 (to, speed * (1.0 - z.slow_k), false)
             } else {
@@ -3696,18 +3717,14 @@ impl Harvest {
                     z.kind.stats().speed * charge
                 } * (1.0 - z.slow_k);
                 let direct = sub(prey, z.pos);
-                let lure = self
-                    .decoys
-                    .iter()
-                    .filter(|d| len(sub(d.pos, z.pos)) < d.lure)
-                    .min_by(|a, b| len(sub(a.pos, z.pos)).total_cmp(&len(sub(b.pos, z.pos))));
+                let lure = lure_at(&self.decoys, z.pos);
                 let spitting = self.range.is_none()
                     && !z.boss
                     && lure.is_none()
                     && len(direct) <= ranged
                     && clear_shot(&self.map, z.pos, prey);
                 let to = match lure {
-                    Some(d) => norm(sub(d.pos, z.pos)),
+                    Some(at) => norm(sub(at, z.pos)),
                     None if spitting || len(direct) < TILE * 1.5 => norm(direct),
                     None => self.map.downhill(&self.flow, z.pos).unwrap_or(norm(direct)),
                 };
@@ -3823,7 +3840,7 @@ impl Harvest {
         }
     }
 
-    /// Burrowers tunnel along the way the dead walk, churning the dirt above them, and break out near the player.
+    /// Burrowers tunnel along the way the dead walk, after lures and leaders as they do, churning the dirt above them, and break out near the player.
     /// One climbing out stays in `burrowed`, out of every weapon's reach, until it stands.
     fn tunnel(&mut self, dt: f32, sounds: &mut Vec<Sfx>) {
         let t = crate::tuning::tuning();
@@ -3835,6 +3852,7 @@ impl Harvest {
                 .min_by(|a, b| len(sub(*a, at)).total_cmp(&len(sub(*b, at))))
                 .unwrap_or(at)
         };
+        let leaders = self.leaders();
         let mut bites = Vec::new();
         for i in (0..self.burrowed.len()).rev() {
             let z = &mut self.burrowed[i];
@@ -3855,12 +3873,17 @@ impl Harvest {
             }
             let prey = nearest(z.pos);
             let direct = sub(prey, z.pos);
-            let to = if len(direct) < TILE * 1.5 {
-                norm(direct)
-            } else {
-                self.map.downhill(&self.flow, z.pos).unwrap_or(norm(direct))
-            };
             let speed = z.kind.stats().speed;
+            let (to, speed) = if let Some((.., at)) = z.led_by(&leaders, prey) {
+                z.trail(at)
+            } else if let Some(at) = lure_at(&self.decoys, z.pos) {
+                (norm(sub(at, z.pos)), speed)
+            } else if len(direct) < TILE * 1.5 {
+                (norm(direct), speed)
+            } else {
+                let down = self.map.downhill(&self.flow, z.pos);
+                (down.unwrap_or(norm(direct)), speed)
+            };
             z.pos = shuffle(
                 &self.map,
                 z.pos,
@@ -4201,6 +4224,34 @@ impl Harvest {
         }
     }
 
+    /// The zombie that bites hardest at `at`, standing or climbing out, and how hard.
+    fn biter(&self, at: [f32; 2]) -> Option<(&Zombie, f32)> {
+        let t = crate::tuning::tuning();
+        let climbing = self.burrowed.iter().filter(|z| z.rise > 0.0);
+        self.zombies
+            .iter()
+            .chain(climbing)
+            .filter(|z| z.rise >= t.rise_bite_from.min(1.0) && len(sub(z.pos, at)) < t.bite_reach)
+            .map(|z| {
+                let stats = z.kind.stats();
+                let climb = if z.rise < 1.0 {
+                    stats.rise_bite * t.rise_bite
+                } else {
+                    1.0
+                };
+                let boss = if z.boss { t.harvester_bite } else { 1.0 };
+                let hit = stats.damage * climb * boss * self.fury * self.difficulty.damage();
+                (z, hit)
+            })
+            .fold(None, |a: Option<(&Zombie, f32)>, b| {
+                if b.1 > a.map_or(0.0, |a| a.1) {
+                    Some(b)
+                } else {
+                    a
+                }
+            })
+    }
+
     fn contact(&mut self, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
         if self.range.is_some() {
             return;
@@ -4210,37 +4261,13 @@ impl Harvest {
             if pl.hurt > 0.0 || !pl.alive() {
                 continue;
             }
-            let climbing = self.burrowed.iter().filter(|z| z.rise > 0.0);
-            let biters = self.zombies.iter().chain(climbing).filter(|z| {
-                z.rise >= crate::tuning::tuning().rise_bite_from.min(1.0)
-                    && len(sub(z.pos, pl.pos)) < crate::tuning::tuning().bite_reach
-            });
-            let (hit, by) = biters
-                .map(|z| {
-                    (
-                        z.kind.stats().damage
-                            * if z.rise < 1.0 {
-                                z.kind.stats().rise_bite * crate::tuning::tuning().rise_bite
-                            } else {
-                                1.0
-                            }
-                            * if z.boss {
-                                crate::tuning::tuning().harvester_bite
-                            } else {
-                                1.0
-                            }
-                            * self.fury
-                            * self.difficulty.damage(),
-                        z.led,
-                    )
-                })
-                .fold((0.0, None), |a, b| if b.0 > a.0 { b } else { a });
-            if hit > 0.0 {
-                if let Some(q) = by {
-                    self.juice.tally.book_mut(q).bites += 1;
-                }
-                self.bitten(p, hit, sounds, flow);
+            let Some((z, hit)) = self.biter(pl.pos) else {
+                continue;
+            };
+            if let Some(q) = z.led {
+                self.juice.tally.book_mut(q).bites += 1;
             }
+            self.bitten(p, hit, sounds, flow);
         }
     }
 
@@ -5849,6 +5876,68 @@ mod tests {
         let (whole, half) = (bitten(1.0), bitten(0.5));
         assert!(whole > half && half > 0.0, "{whole} then {half}");
         assert_eq!(bitten(0.0), 0.0, "0 keeps it harmless until it's out");
+    }
+
+    /// How far a burrower tunnels from `from` in `secs`, off the player's spot, once `set` has changed the night.
+    fn tunneled(from: [f32; 2], secs: f32, set: impl FnOnce(&mut Harvest)) -> (Harvest, [f32; 2]) {
+        let mut h = Harvest::calm_on(1, &map::MapSource::new("Open", [60, 60]))
+            .unwrap()
+            .with_players(2);
+        for p in &mut h.players {
+            p.kit.weapons.clear();
+            p.pos = [30.5 * TILE, 30.5 * TILE];
+        }
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        let me = h.me().pos;
+        h.flow = h.map.flow(me);
+        burrowed(&mut h, mole, [me[0] + from[0], me[1] + from[1]]);
+        set(&mut h);
+        for _ in 0..(secs * 60.0) as u32 {
+            h.tunnel(1.0 / 60.0, &mut Vec::new());
+        }
+        let at = sub(h.burrowed[0].pos, me);
+        (h, at)
+    }
+
+    #[test]
+    fn a_burrower_tunnels_to_a_lure_and_hunts_again_once_it_is_gone() {
+        let lure = |reach: f32| {
+            move |h: &mut Harvest| {
+                let me = h.me().pos;
+                h.decoys.push(Decoy::luring([me[0] + 160.0, me[1]], reach));
+            }
+        };
+        let (mut h, at) = tunneled([100.0, 0.0], 5.0, lure(90.0));
+        assert!((at[0] - 160.0).abs() < 4.0, "under the lure: {at:?}");
+        assert_eq!(h.burrowed[0].rise, 0.0, "it surfaces only by a player");
+        h.decoys.clear();
+        for _ in 0..60 {
+            h.tunnel(1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(h.burrowed[0].pos[0] < h.me().pos[0] + 155.0, "it hunts");
+        let (_, at) = tunneled([100.0, 0.0], 1.0, lure(30.0));
+        assert!(at[0] < 100.0, "a lure out of reach draws nothing: {at:?}");
+    }
+
+    #[test]
+    fn a_burrower_tunnels_after_its_leader_until_a_player_is_near() {
+        let chase = crate::tuning::tuning().leader_chase;
+        let led = |h: &mut Harvest| {
+            let at = [h.me().pos[0] + 300.0, h.me().pos[1]];
+            let mut z = Zombie::new(Kind::common(), at, 1000.0, 1.0, 0.0);
+            (z.id, z.led) = (77, Some(1));
+            h.zombies.push(z);
+            h.players[1].lead = Some(leader::Lead::Leading(77));
+            h.burrowed[0].led = Some(1);
+        };
+        let (h, at) = tunneled([200.0, 0.0], 12.0, led);
+        assert!(
+            (270.0..290.0).contains(&at[0]),
+            "it stops short of its leader: {at:?}"
+        );
+        assert_eq!(h.burrowed[0].rise, 0.0, "it surfaces only by a player");
+        let (_, at) = tunneled([chase - 8.0, 0.0], 0.5, led);
+        assert!(at[0] < chase - 8.0, "it leaves to hunt: {at:?}");
     }
 
     #[test]
