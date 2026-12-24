@@ -909,7 +909,14 @@ pub fn read_stand(dir: &Path, catalog: &Path, name: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 /// Writes how a sprite stands: on its catalog line when it has one, which git keeps, else in its folder.
 /// A carved sprite's stand always goes in its folder, beside the views it needs.
+/// A turned one keeps the cut it names, which stands it up where its saved views are missing.
 pub fn save_stand(dir: &Path, catalog: &Path, name: &str, how: &str) -> Result<(), String> {
+    let was = read_stand(dir, catalog, name).unwrap_or_default();
+    let cut = |t| last_harvest_game::turned(t).map(|(_, cut)| cut);
+    let how = &match (cut(how), cut(&was)) {
+        (Some(""), Some(kept)) => format!("{how} {kept}").trim_end().to_string(),
+        _ => how.to_string(),
+    };
     let text =
         std::fs::read_to_string(catalog).map_err(|e| format!("{}: {e}", catalog.display()))?;
     let line = catalog_line(&text, name).filter(|_| how != "carve");
@@ -1400,6 +1407,13 @@ mod tests {
             Some("figure")
         );
         assert_eq!(read_stand(&dir, &catalog, "MISSING"), None);
+        std::fs::write(dir.join("NEW_ONE/stand.txt"), "turned 2 cell 20 4\n").unwrap();
+        save_stand(&dir, &catalog, "NEW_ONE", "turned 5").unwrap();
+        assert_eq!(
+            read_stand(&dir, &catalog, "NEW_ONE").as_deref(),
+            Some("turned 5 cell 20 4"),
+            "a new depth keeps the cut"
+        );
         save_stand(&dir, &catalog, "CAR_H", "carve").unwrap();
         assert_eq!(
             read_stand(&dir, &catalog, "CAR_H").as_deref(),

@@ -12,6 +12,8 @@ mod paint;
 #[allow(dead_code)]
 #[path = "src/alpha.rs"]
 mod alpha;
+#[path = "src/stand.rs"]
+mod stand;
 #[allow(dead_code)]
 #[path = "src/style.rs"]
 mod style;
@@ -321,17 +323,7 @@ fn stand_for(
     cut_view: &dyn Fn(&str) -> Vec<Image>,
     coat: &dyn Fn(Image) -> Image,
 ) -> String {
-    if let Some(rest) = how.strip_prefix("turned") {
-        let rest = rest.trim();
-        let (depth, rest) = match rest
-            .split_once(char::is_whitespace)
-            .map_or((rest, ""), |(a, b)| (a, b.trim()))
-        {
-            (n, cut) if n.parse::<f32>().is_ok() => {
-                (format!("Some({:?})", n.parse::<f32>().unwrap()), cut)
-            }
-            _ => ("None".to_string(), rest),
-        };
+    if let Some((depth, rest)) = stand::turned(how) {
         let east = decode(&dir.join("east.png"))
             .ok()
             .or_else(|| {
@@ -342,7 +334,7 @@ fn stand_for(
             .map(coat);
         return match east {
             Some(east) => format!(
-                "Stand::Turned {{ east: Art({}), depth: {depth} }}",
+                "Stand::Turned {{ east: Art({}), depth: {depth:?} }}",
                 intern(east)
             ),
             None => {

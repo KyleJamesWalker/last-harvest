@@ -1276,9 +1276,9 @@ impl Editor {
             self.stand = CARVE;
             return;
         }
-        if let Some(depth) = saved
+        if let Some((depth, _)) = saved
             .as_deref()
-            .and_then(last_harvest_game::turned_depth)
+            .and_then(last_harvest_game::turned)
             .filter(|_| self.sprite.views.is_some())
         {
             self.stand = TURNED;
@@ -9489,6 +9489,45 @@ mod tests {
         );
         assert_eq!(e.stand_text(), format!("slab {} float 8", e.height));
         assert_eq!(sprite::parse_stand(&e.stand_text()), Some(e.stand()));
+    }
+
+    #[test]
+    fn every_catalog_sprite_opens_and_saves_with_its_stand() {
+        let dir = tmp().join("stands");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let catalog = dir.join("art.txt");
+        let text = include_str!("../../game/art.txt");
+        std::fs::write(&catalog, text).unwrap();
+        let mut e = editor_in(&dir.join("sprites"), catalog.clone());
+        let read = |name: &str| sprite::read_stand(&dir.join("sprites"), &catalog, name);
+        let mut wrong = Vec::new();
+        for line in text.lines().filter(|l| !l.starts_with('#')) {
+            let Some(name) = line.split_whitespace().next() else {
+                continue;
+            };
+            e.open(name);
+            assert_eq!(e.sprite.name, name);
+            let was = read(name);
+            e.dirty = true;
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "{name}: {:?}", e.status);
+            assert_eq!(read(name), was, "{name}, its stand untouched");
+            let Some(was) = was else { continue };
+            // Written back from what the editor holds, so a stand it misreads shows.
+            e.stand_touched = true;
+            e.act(Action::Save, false);
+            let mut want = was.clone();
+            if was.starts_with("turned cell") {
+                want = was.replace("turned", &format!("turned {}", e.outline_width()));
+            }
+            let now = read(name).unwrap();
+            if now != want {
+                wrong.push(format!("{name}: {was} became {now}"));
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
