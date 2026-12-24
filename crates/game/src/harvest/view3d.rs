@@ -1904,8 +1904,10 @@ pub fn scene(h: &Harvest) -> CardScene {
         board_b.tint = [0.7; 3];
         board(&mut cards, board_b);
     }
+    let blast = super::effects::effects().explosion.frames;
     for f in &h.fx {
         let a = f.frame();
+        let from = cards.len();
         match a.stand() {
             Some(Stand::Slab { height, lift }) => {
                 faded(&mut cards, f.alpha() * a.alpha(), |cards| {
@@ -1920,6 +1922,10 @@ pub fn scene(h: &Harvest) -> CardScene {
                     ..Board::new(a, false, [f.pos[0], f.pos[1] + 6.0], 0.25, 0.0)
                 },
             ),
+        }
+        // Its own flash would light a blast up to plain yellow.
+        if f.frames == blast {
+            cards[from..].iter_mut().for_each(|c| c.glow = 1.0);
         }
     }
     for g in &h.thrown {

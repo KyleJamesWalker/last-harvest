@@ -651,6 +651,11 @@ impl Zombie {
             walk[self.step() % walk.len()]
         }
     }
+
+    /// How tall it is drawn, in map pixels.
+    fn tall(&self) -> f32 {
+        self.art(Facing::Front).h() * if self.boss { 2.0 } else { 1.0 }
+    }
 }
 
 /// A zombie about to break out of the ground.
@@ -1936,6 +1941,7 @@ impl Harvest {
             );
             h.juice.popup(
                 at,
+                16.0,
                 12.0 + i as f32,
                 if i % 5 == 0 { Tone::Crit } else { Tone::Hit },
             );
@@ -4342,8 +4348,8 @@ impl Harvest {
         let hit = (hit - pl.kit.mods.armor).max(1.0);
         pl.hp -= hit;
         (pl.hurt, pl.recoil) = (self.difficulty.hurt_time(), RECOIL);
-        let at = pl.pos;
-        self.juice.popup(at, hit, Tone::Hurt);
+        let (at, tall) = (pl.pos, pl.tall());
+        self.juice.popup(at, tall, hit, Tone::Hurt);
         flow.buzz(p, Rumble::Hit);
         if p < self.views() {
             sounds.push(Sfx::Hurt);
@@ -4678,9 +4684,9 @@ impl Harvest {
         if playing && own.alive() && len(sub(own.pos, c)) < radius * t.blast_near && own.hurt <= 0.0
         {
             let hurt = (t.blast_hurt - m.armor).max(1.0);
-            let at = own.pos;
+            let (at, tall) = (own.pos, own.tall());
             self.actor_mut().hp -= hurt;
-            self.juice.popup(at, hurt, Tone::Hurt);
+            self.juice.popup(at, tall, hurt, Tone::Hurt);
             self.actor_mut().hurt = self.difficulty.hurt_time();
             self.actor_mut().recoil = RECOIL;
             self.ouch(self.actor, 0.3);
@@ -5130,7 +5136,8 @@ impl Harvest {
                         self.players[p].hp += gain;
                         if gain > 0.0 {
                             healed = Some(p);
-                            self.juice.popup(self.players[p].pos, gain, Tone::Heal);
+                            let pl = &self.players[p];
+                            self.juice.popup(pl.pos, pl.tall(), gain, Tone::Heal);
                         }
                     }
                 }
@@ -5553,7 +5560,12 @@ fn strike(
     z.knock = dir;
     let k = force / z.kind.stats().mass / if z.boss { 6.0 } else { 1.0 };
     z.push = [dir[0] * k, dir[1] * k];
-    juice.popup(z.pos, dealt, if crit { Tone::Crit } else { Tone::Hit });
+    juice.popup(
+        z.pos,
+        z.tall(),
+        dealt,
+        if crit { Tone::Crit } else { Tone::Hit },
+    );
     if z.kind.stats().heavy && !z.boss && (crit || force > 100.0) {
         z.stagger = crate::tuning::tuning().stagger;
     }

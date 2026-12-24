@@ -743,7 +743,7 @@ fn singe(z: &mut Zombie, juice: &mut juice::Juice, damage: f32) {
     juice.tally.land(damage, z.hp);
     z.hp -= damage;
     z.flash = FLASH_TIME;
-    juice.popup(z.pos, damage, Tone::Hit);
+    juice.popup(z.pos, z.tall(), damage, Tone::Hit);
 }
 
 impl Harvest {

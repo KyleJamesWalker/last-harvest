@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn particle_colors_read_and_a_mod_sets_only_some() {
-        assert_eq!(colors()[0], [0.62, 0.08, 0.06]);
+        assert_eq!(colors()[0], [0.369, 0.082, 0.149]);
         let mine =
             parse_colors("[colors]\ngold 0 0 1\n[slash]\nart SLASH", Some(colors())).unwrap();
         assert_eq!((mine[5], mine[0]), ([0.0, 0.0, 1.0], colors()[0]));

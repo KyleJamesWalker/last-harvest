@@ -153,8 +153,12 @@ mod tests {
             crate::art::PLAYER_SIDE[0],
             crate::art::PLAYER_BACK[0],
         ];
-        for [x, y] in farmer.iter().filter_map(|a| a.worn_at()) {
-            assert!(x < 16 && y < 15, "the farmer wears it on the frame");
+        for (a, [x, y]) in farmer.iter().filter_map(|a| Some((a, a.worn_at()?))) {
+            let k = a.detail() as f32;
+            assert!(
+                (x as f32) < a.w() * k && (y as f32) < a.h() * k,
+                "the farmer wears it on the frame"
+            );
         }
     }
 

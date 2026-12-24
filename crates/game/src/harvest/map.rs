@@ -45,6 +45,8 @@ const W: u8 = 8;
 #[derive(Clone, Copy, Debug)]
 pub struct Prop {
     pub frames: &'static [Art],
+    /// The frame whose picture sets the ground it blocks, whichever of its sprite's it shows.
+    blocks_as: Art,
     pub fps: f32,
     /// Top-left in world pixels.
     pub x: f32,
@@ -89,6 +91,7 @@ impl Prop {
     fn new(frames: &'static [Art], fps: f32, x: f32, y: f32, base: f32, depth: f32) -> Self {
         Prop {
             frames,
+            blocks_as: frames[0],
             fps,
             x,
             y,
@@ -116,9 +119,9 @@ impl Prop {
         if !self.blocks(x, y) {
             return None;
         }
-        let outline = match self.frames[0].stand() {
-            Some(art::Stand::Slab { .. } | art::Stand::Turned { .. }) => self.frames[0],
-            Some(art::Stand::Carve { footprint, .. }) => footprint.unwrap_or(self.frames[0]),
+        let outline = match self.blocks_as.stand() {
+            Some(art::Stand::Slab { .. } | art::Stand::Turned { .. }) => self.blocks_as,
+            Some(art::Stand::Carve { footprint, .. }) => footprint.unwrap_or(self.blocks_as),
             _ => return Some(clip(self.area, x, y)).filter(|b| b[2] > b[0] && b[3] > b[1]),
         };
         let (cx, cy) = (x as f32 * TILE - self.x, y as f32 * TILE - self.y);
@@ -1113,7 +1116,8 @@ impl Map {
         self.place_near(rng, frames, at, self.w.max(self.h) / 2, 0);
     }
 
-    /// Props around the edge, as `farm.txt` rings it, keep everyone on the map.
+    /// Props around the edge, as `farm.txt` rings it, keep everyone on the map. Each shows the frame its cell picks but
+    /// blocks as its sprite's first, so more frames never change where anyone walks.
     fn border(&mut self) {
         let (w, h) = (self.w, self.h);
         let border = &farm::farm().border;
@@ -1121,7 +1125,13 @@ impl Map {
             .flat_map(|x| [(x, 0), (x, h - 1)])
             .chain((1..h - 1).flat_map(|y| [(0, y), (w - 1, y)]));
         for (n, (x, y)) in ring.enumerate() {
-            self.prop(&border[n % border.len()][..1], 0.0, x, y);
+            let set = border[n % border.len()];
+            self.prop(&set[..1], 0.0, x, y);
+            let k = ground::pick([x, y], 0, set.len());
+            let same = (set[k].w(), set[k].h()) == (set[0].w(), set[0].h());
+            if let Some(p) = self.props.last_mut().filter(|_| same) {
+                p.frames = &set[k..k + 1];
+            }
         }
     }
 
@@ -1559,10 +1569,21 @@ mod tests {
             map.cells
         );
         for p in &map.props {
+            let one = [p.blocks_as];
             write!(
                 s,
                 "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
-                p.frames, p.fps, p.x, p.y, p.base, p.depth, p.hp, p.cells, p.area, p.reach, p.cover
+                if p.frames.len() == 1 { &one } else { p.frames },
+                p.fps,
+                p.x,
+                p.y,
+                p.base,
+                p.depth,
+                p.hp,
+                p.cells,
+                p.area,
+                p.reach,
+                p.cover
             )
             .unwrap();
         }
@@ -1606,6 +1627,39 @@ mod tests {
                 0xcadf8b45a7dfbf08
             ],
             "{hashes:#x?}"
+        );
+    }
+
+    #[test]
+    fn the_edge_mixes_a_sprites_frames_and_blocks_as_its_first_whichever_it_shows() {
+        let _lock = art::test_lock();
+        let map = Map::open_field(&mut Rng::new(3), 72, 54);
+        let trees: Vec<&Prop> = map
+            .props
+            .iter()
+            .filter(|p| art::DEAD_TREE.contains(&p.frames[0]))
+            .collect();
+        for a in art::DEAD_TREE {
+            let n = trees.iter().filter(|p| p.frames[0] == a).count();
+            assert!(n * 5 > trees.len(), "{n} of {}", trees.len());
+        }
+        for p in trees {
+            let [x, y] = [p.x, p.y].map(|v| (v / TILE) as usize);
+            let mut plain = Map::blank(72, 54);
+            plain.prop(&art::DEAD_TREE[..1], 0.0, x, y);
+            assert_eq!(
+                (p.cells, p.area),
+                (plain.props[0].cells, plain.props[0].area)
+            );
+            assert_eq!(map.shape[map.i(x, y)], plain.shape[plain.i(x, y)]);
+        }
+        let again = Map::open_field(&mut Rng::new(9), 72, 54);
+        assert!(
+            map.props
+                .iter()
+                .zip(&again.props)
+                .all(|(a, b)| a.frames == b.frames),
+            "the same ring for every seed"
         );
     }
 

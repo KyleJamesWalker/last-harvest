@@ -18,7 +18,7 @@ pub struct Farm {
     pub ground: u8,
     pub tufted: u8,
     pub patch: u8,
-    /// The props ringing the map's edge in turn, each its first frame.
+    /// The props ringing the map's edge in turn, each a frame its place picks.
     pub border: Vec<&'static [Art]>,
     /// The frames a corpse on the ground picks from.
     pub corpse: &'static [Art],

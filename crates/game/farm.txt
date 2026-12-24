@@ -12,7 +12,7 @@ more_fields 4   # plus a random number of fields below this; 0 for none
 ground .        # the code the farm is laid on
 tufted ,        # the code a tufted cell gets
 patch g         # the code a grass patch paints
-border DEAD_TREE BUSH BUSH   # the sprites ringing the map's edge in turn, each its first frame
+border DEAD_TREE BUSH BUSH   # the sprites ringing the map's edge in turn, each a frame its place picks
 corpse CORPSE   # the sprite a corpse is
 
 # Each field is one kind, picked by weight: a plain code lays its own ground, a crops code (a cell field with a
