@@ -124,7 +124,9 @@ The editor lists the cards, props and maps in `assets/private/`.
 
 A sprite that a `ground.txt` crop line names shows its place in the crop over the canvas, such as "Crop: north end of a Corn run (ground c)". Data opens that ground code. The line says when the sprite stands only on the map or only in 3D, by the code's `crop_3d` line. The 2.5D view and the map stand the crop in a field 3 tiles wide and 4 deep, in place of the sprite: its top, two middles and its bottom, picked as a map picks them. The map draws `crop`, and the 2.5D view `crop_3d`, `tall` cards high, swaying by `sway`. The open piece shows as drawn, and the other two as saved. See [Making a crop](modding.md#making-a-crop).
 
-The game's own sprites follow the card rules where the game needs them. A zombie's walk and attack take 1 to 8 frames, its flash, hurt and dead parts take 3, and the player's sprites take 3.
+The game's own sprites follow the card rules where the game needs them. A zombie's walk and attack take 1 to 8 frames, its flash, hurt and dead parts take 3.
+
+The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cycle covers the same ground however many steps it has, so more steps play faster, and Play shows them at the game's pace. `PLAYER_FLASH`, which blinks after a hit, takes one frame per facing, or one for each walking frame: all of front's, then side's, then back's. `PLAYER_HURT` takes 3.
 
 ## Data pages
 

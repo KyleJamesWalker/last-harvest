@@ -161,6 +161,8 @@ pub(crate) const TURNED_FOR_TEST: f32 = TURNED;
 /// Seconds the worn grenade flashes, and how bright, when one comes ready.
 const READY_FLASH: f32 = 0.1;
 const READY_BRIGHT: f32 = 3.0;
+/// Seconds a player shows its hurt frame after a hit.
+const RECOIL: f32 = 0.2;
 /// How fast the turned player wanders with the dead.
 const TURNED_SPEED: f32 = 16.0;
 const MAX_BIRDS: usize = 12;
@@ -198,6 +200,8 @@ pub(crate) struct Look {
     pub walk: [Vec<Art>; 3],
     pub flash: [Art; 3],
     pub hurt: [Art; 3],
+    /// A player's flash for each walking frame, per facing. Empty where `flash` does for them all.
+    pub blink: [Vec<Art>; 3],
     /// Dead, per facing, tipped over as a corpse; without it a corpse is the front hurt frame.
     pub dead: Option<[Art; 3]>,
     /// Attacking, per facing: the first half raises, and the rest swings from the moment the bite lands. Empty for a
@@ -205,15 +209,29 @@ pub(crate) struct Look {
     pub attack: [Vec<Art>; 3],
 }
 
+/// The player's flash frames as one per facing, and one per walking frame when there are that many: front's, then
+/// side's, then back's.
+fn player_flash(frames: &[Art]) -> ([Art; 3], [Vec<Art>; 3]) {
+    let each = (frames.len() / 3).max(1);
+    let flash = std::array::from_fn(|f| frames[(f * each).min(frames.len() - 1)]);
+    if each == 1 {
+        return (flash, Default::default());
+    }
+    let blink = std::array::from_fn(|f| frames[f * each..(f + 1) * each].to_vec());
+    (flash, blink)
+}
+
 fn player_look() -> Look {
+    let (flash, blink) = player_flash(&art::PLAYER_FLASH);
     Look {
         walk: [
             art::PLAYER_FRONT.to_vec(),
             art::PLAYER_SIDE.to_vec(),
             art::PLAYER_BACK.to_vec(),
         ],
-        flash: art::PLAYER_FLASH,
+        flash,
         hurt: art::PLAYER_HURT,
+        blink,
         dead: None,
         attack: Default::default(),
     }
@@ -1070,31 +1088,51 @@ impl Harvest {
     }
 }
 
-/// Whether player `p` shows its flash frame this instant, blinking while invulnerable.
+/// Whether player `p` shows its flash frame this instant, blinking while invulnerable once the recoil is over.
 fn blinking(h: &Harvest, p: PlayerId) -> bool {
     let pl = &h.players[p];
-    pl.hurt > 0.0 && ((pl.hurt * 20.0) as u32).is_multiple_of(2)
+    pl.recoil <= 0.0 && pl.hurt > 0.0 && ((pl.hurt * 20.0) as u32).is_multiple_of(2)
 }
 
-/// Which walk frame player `p` shows: standing, or one of two steps.
-fn walk_frame(h: &Harvest, p: PlayerId) -> usize {
+/// Frames a second for a player's walk of `frames`, the first standing: all its steps take as long as two do at
+/// `walk_fps`, so a cycle covers the same ground however many it has.
+pub fn step_fps(frames: usize) -> f32 {
+    crate::tuning::tuning().walk_fps * frames.saturating_sub(1).max(1) as f32 / 2.0
+}
+
+/// The frame of a player's walk of `frames` that shows `t` seconds into it.
+fn step_frame(frames: usize, t: f32) -> usize {
+    match frames.saturating_sub(1) {
+        0 => 0,
+        steps => 1 + (t * step_fps(frames)) as usize % steps,
+    }
+}
+
+/// A player's walk as the menus turn it, standing frame and all, a cycle taking as long however many steps it has.
+pub(crate) fn strolling(walk: &[Art], t: f32) -> Art {
+    walk[(t * 8.0 * walk.len() as f32 / 3.0) as usize % walk.len()]
+}
+
+/// Which of a walk's `frames` player `p` shows: standing, or a step.
+fn walk_frame(h: &Harvest, p: PlayerId, frames: usize) -> usize {
     let pl = &h.players[p];
     if pl.walk > 0.0 {
-        1 + (pl.walk * crate::tuning::tuning().walk_fps) as usize % 2
+        step_frame(frames, pl.walk)
     } else {
         0
     }
 }
 
-/// Player `p`'s frame for a facing: flashing while invulnerable, red just after a hit, else walking.
+/// Player `p`'s frame for a facing: recoiling just after a hit, then blinking while invulnerable, else walking.
 fn art_for(h: &Harvest, p: PlayerId, look: &Look, facing: Facing) -> Art {
     let i = facing.index();
-    if blinking(h, p) {
-        look.flash[i]
-    } else if h.players[p].hurt > h.difficulty.hurt_time() - 0.2 {
+    let frame = walk_frame(h, p, look.walk[i].len());
+    if h.players[p].recoil > 0.0 {
         look.hurt[i]
+    } else if blinking(h, p) {
+        look.blink[i].get(frame).copied().unwrap_or(look.flash[i])
     } else {
-        look.walk[i][walk_frame(h, p)]
+        look.walk[i][frame]
     }
 }
 
@@ -1107,12 +1145,12 @@ fn player_worn(h: &Harvest, p: PlayerId, facing: Facing) -> Option<([u8; 2], f32
     }
     let walk = &players::look(&pl.look).look.walk[facing.index()];
     // A hurt frame wears it where the standing frame does.
-    let frame = if pl.hurt > h.difficulty.hurt_time() - 0.2 {
+    let frame = if pl.recoil > 0.0 {
         0
     } else {
-        walk_frame(h, p)
+        walk_frame(h, p, walk.len())
     };
-    let at = walk[frame.min(walk.len() - 1)].worn_at()?;
+    let at = walk[frame].worn_at()?;
     Some((
         at,
         if pl.ready_flash > 0.0 {
@@ -2741,6 +2779,7 @@ impl Harvest {
     /// turns around.
     fn walk(&mut self, p: PlayerId, input: &Input, dt: f32) {
         self.players[p].hurt = (self.players[p].hurt - dt).max(0.0);
+        self.players[p].recoil = (self.players[p].recoil - dt).max(0.0);
         let dir = input.dir();
         let held = match self.turn_ready_mut(p) {
             Some(ready) => {
@@ -3282,7 +3321,7 @@ impl Harvest {
         let pl = &mut self.players[p];
         pl.revived += 1;
         pl.hp = pl.kit.max_hp() * 0.5;
-        pl.hurt = 2.0;
+        (pl.hurt, pl.recoil) = (2.0, 0.0);
         let at = pl.pos;
         self.shove(at, 600.0);
         self.juice
@@ -4276,7 +4315,7 @@ impl Harvest {
         let pl = &mut self.players[p];
         let hit = (hit - pl.kit.mods.armor).max(1.0);
         pl.hp -= hit;
-        pl.hurt = self.difficulty.hurt_time();
+        (pl.hurt, pl.recoil) = (self.difficulty.hurt_time(), RECOIL);
         let at = pl.pos;
         self.juice.popup(at, hit, Tone::Hurt);
         flow.buzz(p, Rumble::Hit);
@@ -4617,6 +4656,7 @@ impl Harvest {
             self.actor_mut().hp -= hurt;
             self.juice.popup(at, hurt, Tone::Hurt);
             self.actor_mut().hurt = self.difficulty.hurt_time();
+            self.actor_mut().recoil = RECOIL;
             self.ouch(self.actor, 0.3);
         }
         self.blast_juice(c, radius);
@@ -7730,6 +7770,85 @@ mod tests {
         assert_eq!(spawn_ring(0.0), spawn_rings().0);
         assert_eq!(spawn_ring(dawn()), spawn_rings().1);
         assert!(spawn_ring(dawn() / 2.0)[0] < spawn_rings().0[0]);
+    }
+
+    #[test]
+    fn a_walk_plays_every_step_it_has_in_the_time_two_take() {
+        let fps = crate::tuning::tuning().walk_fps;
+        let cycle = 2.0 / fps;
+        for tick in 0..600 {
+            let t = tick as f32 / 60.0;
+            assert_eq!(step_frame(3, t), 1 + (t * fps) as usize % 2, "at {t}");
+        }
+        for frames in 2..=MAX_WALK {
+            let steps = frames - 1;
+            for k in 0..steps * 3 {
+                let t = (k as f32 + 0.5) / steps as f32 * cycle;
+                assert_eq!(step_frame(frames, t), 1 + k % steps, "{frames} at {t}");
+            }
+        }
+        assert_eq!((step_frame(1, 1.0), step_frame(0, 1.0)), (0, 0));
+        let walk = [Art(1), Art(2), Art(3)];
+        assert!((0..99).all(|k| {
+            let t = k as f32 / 30.0;
+            strolling(&walk, t) == walk[(t * 8.0) as usize % 3]
+        }));
+    }
+
+    #[test]
+    fn the_players_flash_has_a_frame_for_each_facing_or_each_walking_frame() {
+        let nine: Vec<Art> = (0..9).map(Art).collect();
+        let (flash, blink) = player_flash(&nine[..3]);
+        assert_eq!(flash, [Art(0), Art(1), Art(2)]);
+        assert!(blink.iter().all(Vec::is_empty));
+        let (flash, blink) = player_flash(&nine);
+        assert_eq!(flash, [Art(0), Art(3), Art(6)]);
+        assert_eq!(blink, [0, 3, 6].map(|f| nine[f..f + 3].to_vec()));
+
+        let mut h = Harvest::calm(3);
+        let look = Look {
+            blink,
+            ..player_look()
+        };
+        let shown = |h: &Harvest| art_for(h, ME, &look, Facing::Side);
+        h.me_mut().hurt = 0.5;
+        assert!(blinking(&h, ME));
+        assert_eq!(shown(&h), Art(3), "standing");
+        h.me_mut().walk = 0.01;
+        assert_eq!(shown(&h), Art(4), "in step");
+    }
+
+    #[test]
+    fn a_bitten_player_recoils_once_then_blinks_until_they_can_be_hurt() {
+        let mut h = Harvest::calm(3);
+        let look = &players::look(&h.me().look).look;
+        let poses = |h: &mut Harvest| {
+            let mut out: Vec<&str> = Vec::new();
+            while h.me().hurt > 0.0 {
+                let i = h.me().facing.0.index();
+                let a = player_pose(h, ME, h.me().facing.0).0;
+                let pose = if a == look.hurt[i] {
+                    "recoil"
+                } else if blinking(h, ME) {
+                    "flash"
+                } else {
+                    "walk"
+                };
+                if out.last() != Some(&pose) {
+                    out.push(pose);
+                }
+                h.walk(ME, &Input::default(), 1.0 / 60.0);
+            }
+            out
+        };
+        h.bitten(ME, 1.0, &mut Vec::new(), &mut Flow::default());
+        let hit = poses(&mut h);
+        assert_eq!(hit[0], "recoil");
+        assert!(!hit[1..].contains(&"recoil"), "{hit:?}");
+        assert!(hit.iter().filter(|p| **p == "flash").count() > 2, "{hit:?}");
+        h.bitten(ME, 1.0, &mut Vec::new(), &mut Flow::default());
+        h.revive(ME, &mut Vec::new(), &mut Flow::default());
+        assert!(!poses(&mut h).contains(&"recoil"), "a revive only blinks");
     }
 
     #[test]

@@ -359,7 +359,14 @@ impl Harvest {
             pl.view_yaw = yaw;
             pl.aim = [fm::cos(yaw), fm::sin(yaw)];
             pl.facing = Facing::of(pl.aim);
-            pl.hurt = ps.hurt as f32 / 100.0;
+            let hurt = ps.hurt as f32 / 100.0;
+            // A revive leaves them untouchable for longer than a hit does, and throws no recoil.
+            pl.recoil = if hurt > pl.hurt && hurt <= difficulty.hurt_time() {
+                super::RECOIL
+            } else {
+                (pl.recoil - dt).max(0.0)
+            };
+            pl.hurt = hurt;
             let was_down = pl.down.is_some();
             pl.down = (ps.flags & P_DOWN != 0).then_some(ps.down as f32 / 10.0);
             if i < self.views

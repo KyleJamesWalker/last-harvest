@@ -1080,7 +1080,7 @@ fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::super::powerups::book;
-    use super::super::{CLODS_OUT, Drop, Fetch, len, sub};
+    use super::super::{CLODS_OUT, Drop, Fetch, RECOIL, len, sub};
     use super::*;
 
     #[test]
@@ -1438,7 +1438,7 @@ mod tests {
             Mirror::default(),
         );
         mirror.play_locally(1);
-        let (mut swing, mut dirt) = (Vec::new(), Vec::new());
+        let (mut swing, mut dirt, mut recoil) = (Vec::new(), Vec::new(), Vec::new());
         for tick in 1..=180u32 {
             h.players[0].hurt = (safe - (tick as f32 - 90.0) * STEP).clamp(0.0, safe)
                 * if tick < 90 { 0.0 } else { 1.0 };
@@ -1456,8 +1456,12 @@ mod tests {
             client.client_frame(&mirror, STEP, &mut Vec::new());
             swing.extend(client.zombies.first().and_then(|z| client.attack_of(z)));
             dirt.push(client.juice.flung.len());
+            recoil.push(client.players.iter().any(|p| p.recoil > 0.0));
         }
         let first = swing.iter().position(|&k| k >= 1.0).expect("it swings");
+        let recoiled = recoil.iter().filter(|&&r| r).count() as f32 * STEP;
+        assert_eq!(recoil.windows(2).filter(|r| !r[0] && r[1]).count(), 1);
+        assert!((recoiled - RECOIL).abs() < 0.05, "for {recoiled} s");
         assert!(
             swing[..first].iter().all(|&k| k > 0.9),
             "raised until the bite"
