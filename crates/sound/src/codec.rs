@@ -4,12 +4,16 @@ use std::io::Cursor;
 
 use crate::Pcm;
 
-/// The most frames a decoded sound may hold: ten minutes at 48 kHz.
-const MAX_FRAMES: usize = 48_000 * 600;
+/// The most a decoded sound may hold, in seconds, frames and channels.
+const MAX_SECS: usize = 600;
+const MAX_FRAMES: usize = 48_000 * MAX_SECS;
+const MAX_CHANNELS: usize = 8;
+/// The sample rates read: resampling a made-up one could ask for more memory than there is.
+const RATES: std::ops::RangeInclusive<u32> = 1000..=384_000;
 
 /// A WAV, Ogg Vorbis or FLAC file's samples.
 pub fn decode(bytes: &[u8]) -> Result<Pcm, String> {
-    let pcm = match bytes.get(..4) {
+    let mut pcm = match bytes.get(..4) {
         Some(b"RIFF") => read_wav(bytes)?,
         Some(b"OggS") => read_ogg(bytes)?,
         Some(b"fLaC") => read_flac(bytes)?,
@@ -17,6 +21,15 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, String> {
     };
     if pcm.is_empty() || pcm.rate == 0 {
         return Err("it holds no sound".into());
+    }
+    if !RATES.contains(&pcm.rate) {
+        return Err(format!("a sample rate of {} Hz isn't read here", pcm.rate));
+    }
+    for c in pcm.chans.iter_mut() {
+        c.truncate(pcm.rate as usize * MAX_SECS);
+        for s in c.iter_mut().filter(|s| !s.is_finite()) {
+            *s = 0.0;
+        }
     }
     Ok(pcm)
 }
@@ -54,7 +67,7 @@ fn read_wav(b: &[u8]) -> Result<Pcm, String> {
     let (format, channels, rate, bits) = fmt.ok_or("the WAV file has no format")?;
     let data = data.ok_or("the WAV file has no samples")?;
     let channels = channels as usize;
-    if channels == 0 || channels > 8 || !(1..=384_000).contains(&rate) {
+    if channels == 0 || channels > MAX_CHANNELS {
         return Err("the WAV file's format is damaged".into());
     }
     let width = (bits as usize).div_ceil(8);
@@ -86,6 +99,11 @@ fn read_ogg(b: &[u8]) -> Result<Pcm, String> {
         .map_err(|e| format!("the Ogg file won't read: {e}"))?;
     let channels = r.ident_hdr.audio_channels as usize;
     let rate = r.ident_hdr.audio_sample_rate;
+    if !(1..=MAX_CHANNELS).contains(&channels) {
+        return Err(format!(
+            "an Ogg file of {channels} channels isn't read here"
+        ));
+    }
     let mut chans: Vec<Vec<f32>> = vec![Vec::new(); channels];
     while let Some(packet) = r
         .read_dec_packet_generic::<Vec<Vec<f32>>>()
@@ -262,5 +280,15 @@ mod tests {
         let mut w = wav(&tone(8000, 100.0, 0.1));
         w.truncate(40);
         assert!(decode(&w).is_err());
+    }
+
+    #[test]
+    fn a_made_up_rate_is_refused_and_broken_samples_are_silent() {
+        assert!(decode(&wav(&tone(1, 0.1, 100.0))).is_err());
+        let mut w = wav(&tone(8000, 100.0, 0.1));
+        w[20..22].copy_from_slice(&3u16.to_le_bytes());
+        w[34..36].copy_from_slice(&32u16.to_le_bytes());
+        w[44..48].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(decode(&w).unwrap().chans[0].iter().all(|s| s.is_finite()));
     }
 }

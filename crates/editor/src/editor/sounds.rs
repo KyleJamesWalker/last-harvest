@@ -75,6 +75,8 @@ pub(super) struct SoundEdit {
     pub page: Page,
     /// The take on a take page, or the one a sound's recipe starts from.
     take: Option<Pcm>,
+    /// The id of the take shown for a recipe.
+    take_id: String,
     take_cols: Vec<(f32, f32)>,
     meta: TakeMeta,
     recipe: Option<Recipe>,
@@ -128,6 +130,7 @@ impl SoundEdit {
         Self {
             page,
             take: None,
+            take_id: String::new(),
             take_cols: Vec::new(),
             meta: TakeMeta::default(),
             recipe: None,
@@ -188,8 +191,9 @@ impl SoundEdit {
 
     fn touched(&mut self, now: f32) {
         self.dirty = self.text() != self.saved;
-        if self.recipe.is_some() {
+        if let Some(r) = &self.recipe {
             self.stale = Some(now);
+            self.first = self.first.min(r.ops.len().saturating_sub(1));
         }
     }
 
@@ -407,7 +411,12 @@ impl Editor {
         };
         let mut s = SoundEdit::new(page.clone());
         match &page {
-            Page::Recorder => {}
+            Page::Recorder => {
+                self.leave_sound();
+                if let Some(kept) = self.recorder.take() {
+                    s = kept;
+                }
+            }
             Page::Take(id) => {
                 let Some(take) = self.load_take(id) else {
                     self.say(format!("The take {id} won't read"));
@@ -446,6 +455,7 @@ impl Editor {
     fn start_sound(&mut self, name: &str, mut s: SoundEdit) {
         if let Some(r) = &s.recipe {
             s.take = self.load_take(&r.take);
+            s.take_id = r.take.clone();
             s.take_cols = s
                 .take
                 .as_ref()
@@ -456,9 +466,7 @@ impl Editor {
             s.out_cols = snd::columns(f, OUT_WAVE.w as usize);
             s.out = Some(Ok(f.clone()));
         }
-        if let Some(old) = self.sound.as_ref().filter(|o| o.recording) {
-            (s.rec, s.rec_peaks) = (old.rec.clone(), old.rec_peaks.clone());
-        }
+        self.leave_sound();
         (self.map, self.data, self.data_link) = (None, None, None);
         self.sprite = Sprite {
             detail: 1,
@@ -491,6 +499,20 @@ impl Editor {
         self.render_sound(true);
     }
 
+    /// Closes the open sound page, setting the recorder aside with its recording for when it opens again.
+    pub(super) fn leave_sound(&mut self) {
+        if let Some(mut s) = self
+            .sound
+            .take()
+            .filter(|s| matches!(s.page, Page::Recorder))
+        {
+            if std::mem::take(&mut s.recording) {
+                s.find_regions();
+            }
+            self.recorder = Some(s);
+        }
+    }
+
     /// Renders the open recipe once it has settled, or at once with `now`.
     pub(super) fn render_sound(&mut self, now: bool) {
         let clock = self.clock;
@@ -516,7 +538,11 @@ impl Editor {
             Ok(p) => snd::columns(p, OUT_WAVE.w as usize),
             Err(_) => Vec::new(),
         };
-        if s.take.is_none() {
+        if s.take.is_none() || s.take_id != r.take {
+            if s.take_id != r.take {
+                s.sel = None;
+            }
+            s.take_id = r.take.clone();
             s.take = s.takes.get(&r.take).cloned();
             s.take_cols = s
                 .take
@@ -574,21 +600,13 @@ impl Editor {
         }
         let room = (MAX_RECORD * s.rec_rate as f32) as usize;
         let take = samples.len().min(room.saturating_sub(s.rec.len()));
-        let from = s.rec_peaks.len() * PEAK_BLOCK;
+        let whole = s.rec.len() / PEAK_BLOCK;
         s.rec.extend_from_slice(&samples[..take]);
-        s.rec_peaks.truncate(from / PEAK_BLOCK);
-        for block in s.rec[from..].chunks(PEAK_BLOCK) {
+        s.rec_peaks.truncate(whole);
+        for block in s.rec[whole * PEAK_BLOCK..].chunks(PEAK_BLOCK) {
             s.rec_peaks.push(
                 block
                     .iter()
-                    .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v))),
-            );
-        }
-        if s.rec.len() % PEAK_BLOCK != 0 {
-            s.rec_peaks.pop();
-            let tail = &s.rec[s.rec.len() / PEAK_BLOCK * PEAK_BLOCK..];
-            s.rec_peaks.push(
-                tail.iter()
                     .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v))),
             );
         }
@@ -617,7 +635,8 @@ impl Editor {
         ));
     }
 
-    /// Keeps a sound file from elsewhere as a new take, named after it, and opens it.
+    /// Keeps a sound file from elsewhere as a new take, named after it, and opens it unless the open page has
+    /// work in hand.
     pub fn import_sound(&mut self, file: &str, bytes: &[u8]) {
         let pcm = match snd::decode(bytes) {
             Ok(p) => p,
@@ -636,6 +655,9 @@ impl Editor {
         match self.keep_take(stem, &pcm, &meta) {
             Ok(id) => {
                 self.names = self.all_names();
+                if self.unsaved() || self.wants_mic() {
+                    return self.say(format!("Kept {file} as the take {id}, in the list"));
+                }
                 self.open(&take_name(&id));
                 self.reveal();
                 self.say(format!("Kept {file} as the take {id}"));
@@ -696,8 +718,7 @@ impl Editor {
             .as_mut()
             .filter(|s| matches!(s.page, Page::Recorder))
         {
-            s.rec.clear();
-            s.regions.clear();
+            s.clear_recording();
         }
         self.names = self.all_names();
         let note = match kept.as_slice() {
@@ -873,6 +894,20 @@ impl Editor {
         }
     }
 
+    /// The sounds whose recipes start from the take `id` or layer it in.
+    fn made_from(&self, id: &str) -> Vec<String> {
+        let mut names = self.store.recipe_names();
+        names.retain(|n| {
+            self.store
+                .recipe(n)
+                .and_then(|t| Recipe::parse(&t).ok())
+                .is_some_and(|r| {
+                    r.take == id || r.ops.iter().any(|o| o.take.as_deref() == Some(id))
+                })
+        });
+        names
+    }
+
     fn delete_sound(&mut self) {
         let Some(s) = &self.sound else { return };
         let what = match &s.page {
@@ -882,7 +917,18 @@ impl Editor {
         };
         if self.delete_armed <= 0.0 {
             self.delete_armed = DELETE_CONFIRM;
-            return self.say(format!("Press Delete again to remove {what} for good"));
+            let used = match &s.page {
+                Page::Take(id) => self.made_from(id),
+                _ => Vec::new(),
+            };
+            let warn = match used.as_slice() {
+                [] => String::new(),
+                [one] => format!("; {one} is made from it"),
+                [one, rest @ ..] => format!("; {one} and {} more are made from it", rest.len()),
+            };
+            return self.say(format!(
+                "Press Delete again to remove {what} for good{warn}"
+            ));
         }
         self.delete_armed = 0.0;
         let done = match s.page.clone() {
@@ -1327,6 +1373,7 @@ impl Editor {
             }
             Action::SoundRefresh => {
                 s.takes.clear();
+                s.take = None;
                 s.stale = Some(f32::MIN);
                 self.render_sound(true);
             }
@@ -2960,6 +3007,66 @@ normalize -3
         e.sound.as_mut().unwrap().sel = Some((0.5, 1.0));
         e.act(Action::SoundKeepSel, false);
         assert_eq!(e.store.take_ids(), vec!["take-001"]);
+    }
+
+    #[test]
+    fn a_microphone_of_small_chunks_keeps_every_peak() {
+        let d = dir("chunks");
+        let mut e = editor(&d, sprite::RECORDER);
+        e.act(Action::SoundRecord, false);
+        for (i, chunk) in [0.1f32; 1000].chunks(100).enumerate() {
+            let mut chunk = chunk.to_vec();
+            chunk[0] = if i == 3 { 0.9 } else { 0.1 };
+            e.feed_mic(&chunk, 48_000);
+        }
+        let s = e.sound.as_ref().unwrap();
+        assert_eq!(s.rec_peaks.len(), 4);
+        assert_eq!(s.rec_peaks[1], (0.1, 0.9));
+    }
+
+    #[test]
+    fn a_recording_waits_while_another_page_is_open() {
+        let d = dir("leave");
+        let mut e = editor(&d, sprite::RECORDER);
+        let wav = snd::wav(&Pcm::mono(48_000, bursts(48_000, 1)));
+        e.act(Action::SoundRecord, false);
+        e.feed_mic(&bursts(48_000, 2), 48_000);
+        e.import_sound("a.wav", &wav);
+        assert_eq!(
+            page(&e),
+            Page::Recorder,
+            "an import doesn't end a recording"
+        );
+        e.switch_to("TAKE_A-001".into());
+        assert!(!e.wants_mic());
+        assert_eq!(page(&e), Page::Take("a-001".into()));
+        e.switch_to(sprite::RECORDER.into());
+        let s = e.sound.as_ref().unwrap();
+        assert_eq!(s.regions.len(), 2);
+        assert!(!s.rec.is_empty() && !s.rec_peaks.is_empty());
+    }
+
+    #[test]
+    fn an_import_leaves_unsaved_work_open() {
+        let d = dir("import");
+        let mut e = editor(&d, sprite::RECORDER);
+        let wav = snd::wav(&Pcm::mono(48_000, bursts(48_000, 1)));
+        e.import_sound("a.wav", &wav);
+        e.commit_sound_line(Line::SoundName, "groan-9");
+        assert!(e.unsaved());
+        e.import_sound("b.wav", &wav);
+        assert_eq!(page(&e), Page::Sound("groan-9".into()));
+        assert_eq!(e.store.take_ids(), vec!["a-001", "b-001"]);
+        let swapped = Recipe::parse("take b-001").unwrap();
+        e.sound
+            .as_mut()
+            .unwrap()
+            .change(0.0, |s| s.recipe = Some(swapped));
+        e.render_sound(true);
+        assert_eq!(e.sound.as_ref().unwrap().take_id, "b-001");
+        e.key(Key::Save);
+        assert_eq!(e.made_from("b-001"), vec!["groan-9"]);
+        assert!(e.made_from("a-001").is_empty());
     }
 
     #[test]

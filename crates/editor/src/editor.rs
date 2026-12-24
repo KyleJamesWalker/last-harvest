@@ -785,6 +785,8 @@ pub struct Editor {
     farm_in_use: bool,
     /// The sound page open in place of a sprite.
     sound: Option<SoundEdit>,
+    /// The recorder as it was left, with its recording.
+    recorder: Option<SoundEdit>,
     playback: Option<Playback>,
     /// Import a sound file was pressed, for the platform to offer a file.
     pub import_asked: bool,
@@ -898,6 +900,7 @@ impl Editor {
             map_farm: None,
             farm_in_use: false,
             sound: None,
+            recorder: None,
             playback: None,
             import_asked: false,
             take_words: Default::default(),
@@ -1414,7 +1417,7 @@ impl Editor {
         }
         if let Some(s) = self.store.load(name) {
             self.data = None;
-            self.sound = None;
+            self.leave_sound();
             self.data_link = self.data_link_for(name);
             self.map = None;
             self.trimmed = Default::default();

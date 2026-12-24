@@ -101,6 +101,9 @@ pub fn next_id(base: &str, taken: &[String]) -> String {
                 '-'
             }
         })
+        .collect::<String>()
+        .trim_start_matches(['-', '_'])
+        .chars()
         .take(34)
         .collect();
     let base = if base.is_empty() {
@@ -167,6 +170,7 @@ mod tests {
             "zombie-moan-002"
         );
         assert_eq!(next_id("", &[]), "take-001");
+        assert_eq!(next_id("(Garage) moan", &[]), "garage--moan-001");
     }
 
     #[test]

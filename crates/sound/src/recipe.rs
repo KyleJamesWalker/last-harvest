@@ -11,6 +11,9 @@
 use crate::dsp::{self, Pass};
 use crate::{Pcm, analyze, denoise, stretch};
 
+/// The longest a sound may grow to while its recipe runs, in seconds.
+const MAX_SECS: f32 = 1200.0;
+
 /// One number an edit takes, with the range and step its buttons keep to.
 #[derive(Debug)]
 pub struct Param {
@@ -324,6 +327,16 @@ impl Op {
         Ok(op)
     }
 
+    /// How many times as long the edit makes a sound, but for a tail it adds.
+    fn grows(&self) -> f32 {
+        let a = self.args.first().copied().unwrap_or(0.0);
+        match self.key {
+            "stretch" => a,
+            "speed" => 2f32.powf(-a / 12.0),
+            _ => 1.0,
+        }
+    }
+
     /// Applies the edit to `pcm`; a layer reads its take through `take`.
     fn apply(&self, pcm: &mut Pcm, take: &dyn Fn(&str) -> Option<Pcm>) -> Result<(), String> {
         let a = |i: usize| self.args.get(i).copied().unwrap_or(0.0);
@@ -443,6 +456,9 @@ impl Recipe {
     pub fn render(&self, take: &dyn Fn(&str) -> Option<Pcm>) -> Result<Pcm, String> {
         let mut pcm = take(&self.take).ok_or_else(|| format!("there's no take {}", self.take))?;
         for op in &self.ops {
+            if pcm.secs() * op.grows() > MAX_SECS {
+                return Err(format!("{} makes it too long", op.summary()));
+            }
             op.apply(&mut pcm, take)?;
             if pcm.is_empty() {
                 return Err(format!("nothing is left after {}", op.summary()));
@@ -573,6 +589,14 @@ mod tests {
                 kind.key
             );
         }
+    }
+
+    #[test]
+    fn stacked_stretches_stop_before_they_fill_memory() {
+        let r = Recipe::parse(&format!("take moan-001\n{}", "stretch 4\n".repeat(20))).unwrap();
+        assert!(r.render(&takes).unwrap_err().contains("too long"));
+        let r = Recipe::parse(&format!("take moan-001\n{}", "speed -24\n".repeat(20))).unwrap();
+        assert!(r.render(&takes).unwrap_err().contains("too long"));
     }
 
     #[test]

@@ -21,6 +21,8 @@ thread_local! {
     /// The sound pages' takes, recipes and sounds, by key: `take/<id>.flac` and `.txt`, `recipe/<name>` and
     /// `sound/<file>`. The page reads them from IndexedDB before the editor starts, and each change writes through.
     static KIT: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
+    /// How many saves the page has made, and each sound's latest, so an Ogg encoded from an older save is dropped.
+    static SAVES: RefCell<(u32, HashMap<String, u32>)> = RefCell::default();
 }
 
 /// Notes the sound files of the game data the page installed, for the weapon page to offer their groups and the
@@ -58,11 +60,12 @@ fn kit_names(prefix: &str, suffix: &str) -> Vec<String> {
     })
 }
 
-/// Swaps the WAV a sound was kept as for the Ogg the page encoded from it, `size` bytes of WAV; false when that WAV
-/// has gone or been saved over since.
-pub fn kit_ogg(name: &str, size: usize, ogg: &[u8]) -> bool {
+/// Swaps the WAV a sound was kept as for the Ogg the page encoded from it in save number `save`; false when that
+/// WAV has gone or been saved over since.
+pub fn kit_ogg(name: &str, save: u32, ogg: &[u8]) -> bool {
     let wav = format!("sound/{name}.wav");
-    if kit_get(&wav).is_none_or(|w| w.len() != size) {
+    let latest = SAVES.with(|s| s.borrow().1.get(name) == Some(&save));
+    if !latest || kit_get(&wav).is_none() {
         return false;
     }
     kit_put(&format!("sound/{name}.ogg"), ogg);
@@ -368,7 +371,8 @@ impl Store for LocalStore {
         let mut out: Vec<(String, Vec<u8>)> =
             ids.iter().filter_map(|id| self.card_sound(id)).collect();
         for file in kit_names("sound/", "") {
-            if !out.iter().any(|(f, _)| *f == file)
+            let stem = |f: &str| f.rsplit_once('.').map_or(f, |(s, _)| s).to_string();
+            if !out.iter().any(|(f, _)| stem(f) == stem(&file))
                 && let Some(bytes) = kit_get(&format!("sound/{file}"))
             {
                 out.push((file, bytes));
@@ -405,21 +409,33 @@ impl Store for LocalStore {
         kit_drop(&format!("sound/{name}.ogg"));
         kit_put(&format!("sound/{name}.wav"), &wav);
         kit_put(&format!("recipe/{name}"), recipe.as_bytes());
+        let save = SAVES.with(|s| {
+            let (n, latest) = &mut *s.borrow_mut();
+            *n += 1;
+            latest.insert(name.to_string(), *n);
+            *n
+        });
         super::call(
             "oggKit",
-            &[name.into(), js_sys::Uint8Array::from(&wav[..]).into()],
+            &[
+                name.into(),
+                js_sys::Uint8Array::from(&wav[..]).into(),
+                save.into(),
+            ],
         );
         Ok(format!("{name}.wav"))
     }
 
     fn delete_sound(&self, name: &str) -> Result<(), String> {
-        for key in [
+        let keys = [
             format!("sound/{name}.wav"),
             format!("sound/{name}.ogg"),
             format!("recipe/{name}"),
-        ] {
-            kit_drop(&key);
+        ];
+        if keys.iter().all(|k| kit_get(k).is_none()) {
+            return Err("it's the game's own sound".into());
         }
+        keys.iter().for_each(|k| kit_drop(k));
         Ok(())
     }
 

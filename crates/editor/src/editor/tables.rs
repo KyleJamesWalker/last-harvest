@@ -267,7 +267,8 @@ impl Editor {
                 .into_iter()
                 .find(|s| data_name(file, s) == name)
             {
-                (self.map, self.data_link, self.sound) = (None, None, None);
+                (self.map, self.data_link) = (None, None);
+                self.leave_sound();
                 let weapon = weapons::is_weapon(&t, &section).then(Weapon::new);
                 self.data = Some(DataEdit {
                     file: file.to_string(),

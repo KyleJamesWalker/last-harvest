@@ -1077,10 +1077,10 @@ fn start() -> Result<(), String> {
             let bytes = field(&detail, "bytes")
                 .map(|v| js_sys::Uint8Array::new(&v).to_vec())
                 .unwrap_or_default();
-            let size = field(&detail, "size")
+            let save = field(&detail, "save")
                 .and_then(|v| v.as_f64())
-                .unwrap_or(0.0) as usize;
-            if local::kit_ogg(&name, size, &bytes) {
+                .unwrap_or(0.0) as u32;
+            if local::kit_ogg(&name, save, &bytes) {
                 w.studio.editor.say(format!("{name} is kept as Ogg"));
             }
         },

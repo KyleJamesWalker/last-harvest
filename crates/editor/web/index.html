@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-TwXEuOMhdruVOSZRTH5WcmK60DZxpwI+LgCmGNQ7gA8='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-IKU0idf9lVOZHwVNbpEM36A3DmAhmCpp1q8aZElAzEQ='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -122,7 +122,7 @@
   // The sound pages' takes, recipes and sounds, by the editor's own keys.
   const KIT = "kit:";
   const quota = e => e?.name === "QuotaExceededError" ? "the browser's storage for this page is full" : e;
-  let audio, playing, mic;
+  let audio, playing, mic, micTurn = 0;
   const context = () => audio ??= new AudioContext();
   // 16-bit WAV of the first two channels of an AudioBuffer.
   const wavOf = buffer => {
@@ -240,10 +240,10 @@
       files("readwrite", s => s.delete(KIT + key)).catch(e => said(`Couldn't drop ${key}: ${e}`));
     },
     // A sound made on the sound pages, as WAV, comes back to the editor as Ogg once encoded.
-    async oggKit(name, wav) {
+    async oggKit(name, wav, save) {
       try {
         const bytes = await this.ogg(wav);
-        window.dispatchEvent(new CustomEvent("lastharvest-kit-ogg", { detail: { name, bytes, size: wav.length } }));
+        window.dispatchEvent(new CustomEvent("lastharvest-kit-ogg", { detail: { name, bytes, save } }));
       } catch (e) {
         said(`${name} stays a WAV: ${e?.message ?? e}`);
       }
@@ -262,21 +262,25 @@
     },
     // The microphone, mono, handed to the editor in chunks as lastharvest-mic.
     async micStart() {
-      const fail = why => window.dispatchEvent(new CustomEvent("lastharvest-mic-failed", { detail: why }));
+      const turn = ++micTurn;
+      const fail = why => turn === micTurn && window.dispatchEvent(new CustomEvent("lastharvest-mic-failed", { detail: why }));
       if (!navigator.mediaDevices?.getUserMedia) return fail("this page isn't served securely, so the browser won't share the microphone; record on the Mac");
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        // Stop may have been pressed while the browser was asking.
+        if (turn !== micTurn) return stream.getTracks().forEach(t => t.stop());
         const ctx = context(), source = ctx.createMediaStreamSource(stream), tap = ctx.createScriptProcessor(4096, 1, 1);
         tap.onaudioprocess = e => window.dispatchEvent(new CustomEvent("lastharvest-mic", { detail: { samples: e.inputBuffer.getChannelData(0).slice(), rate: ctx.sampleRate } }));
         source.connect(tap);
         tap.connect(ctx.destination);
-        await ctx.resume();
         mic = { stream, source, tap };
+        await ctx.resume();
       } catch (e) {
         fail(e?.name === "NotAllowedError" ? "the browser wasn't allowed to use it" : String(e?.message ?? e));
       }
     },
     micStop() {
+      micTurn++;
       mic?.tap.disconnect();
       mic?.source.disconnect();
       mic?.stream.getTracks().forEach(t => t.stop());
