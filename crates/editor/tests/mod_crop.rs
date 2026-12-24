@@ -69,8 +69,8 @@ fn a_mods_crop_of_three_props_says_where_each_stands_stacks_paints_and_exports()
         crop.standing.1, middle,
         "without crop_3d, 3D stands the crop"
     );
-    assert_eq!(middle, s.editor.shown()[0], "the open middle stands live");
-    assert!(!top.contains(&middle), "beside the top as saved");
+    assert_eq!(middle, s.editor.shown()[..1], "the open middle stands live");
+    assert!(!top.contains(&middle[0]), "beside the top as saved");
 
     let rows: String = (0..54)
         .map(|y| {

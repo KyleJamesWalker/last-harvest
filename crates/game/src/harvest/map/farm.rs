@@ -265,11 +265,11 @@ fn sprite(n: usize, name: &str) -> Result<Option<&'static [Art]>, String> {
     }
 }
 
-/// A fence style: its top row's three frames, its sides' two, its bottom row's three, and a gate post's, if any.
+/// A fence style: its top row's threes of frames, its sides' two, its bottom row's threes, and a gate post's, if any.
 fn fence(n: usize, key: &str, words: &[&str], into: &mut Fence) -> Result<(), String> {
     let bad = || {
         format!(
-            "{n}: {key} is TOP SIDE BOTTOM and a GATE post if any: sprites of 3, 2 and 3 frames"
+            "{n}: {key} is TOP SIDE BOTTOM and a GATE post if any: sprites of 3, 2 and 3 frames, or more threes for TOP and BOTTOM"
         )
     };
     let ([top, side, bottom], gate) = match *words {
@@ -279,14 +279,11 @@ fn fence(n: usize, key: &str, words: &[&str], into: &mut Fence) -> Result<(), St
     };
     let (top, side, bottom) = (sprite(n, top)?, sprite(n, side)?, sprite(n, bottom)?);
     let gate = gate.map(|g| sprite(n, g)).transpose()?;
-    if [
-        top.map(<[Art]>::len),
-        side.map(<[Art]>::len),
-        bottom.map(<[Art]>::len),
-    ]
-    .iter()
-    .zip([3, 2, 3])
-    .any(|(l, want)| l.is_some_and(|l| l != want))
+    if [top, bottom]
+        .iter()
+        .flatten()
+        .any(|row| row.is_empty() || !row.len().is_multiple_of(3))
+        || side.is_some_and(|s| s.len() != 2)
     {
         return Err(bad());
     }

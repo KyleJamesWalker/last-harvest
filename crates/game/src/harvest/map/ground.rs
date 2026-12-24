@@ -41,44 +41,37 @@ impl Sway {
     }
 }
 
-/// A crop's pieces: its north end's frames, its middle, and its south end.
-pub type Pieces = (&'static [Art], Art, Art);
+/// The frames of a crop's pieces: its north end, its middle, and its south end.
+pub type Pieces = (&'static [Art], &'static [Art], &'static [Art]);
 
 /// The most cards a crop stands one above another in 3D.
 pub const TALL_MAX: u8 = 6;
 
-/// A crop standing on one cell in 3D: a column of `tall` cards, `lower` ones under a `top`, swaying as one stalk.
+/// A crop standing on one cell in 3D: a column of `tall` cards, the `lower` two by turns under a `top`, swaying as one
+/// stalk.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stalk {
-    pub lower: Art,
+    pub lower: [Art; 2],
     pub top: Art,
     pub tall: u8,
     pub sway: Sway,
 }
 
 impl Stalk {
-    /// The column for a cell of a run: with `tall` 1, the piece the cell's place picks, as `crop_piece` does; taller,
-    /// the top's frame `pick` caps cards of the cell's piece, or of the middle at the run's north end, which the cap
-    /// already ends.
+    /// The column for the cell at `at` of a run: with `tall` 1, its `crop_piece`; taller, one of the top's frames caps
+    /// cards of the cell's piece, or of the middle at the run's north end, which the cap already ends.
     pub fn of(
-        pieces: (&[Art], Art, Art),
-        pick: usize,
+        pieces: (&[Art], &[Art], &[Art]),
+        at: [usize; 2],
         up: bool,
         down: bool,
         tall: u8,
         sway: Sway,
     ) -> Self {
-        let (top, middle, bottom) = pieces;
-        let crown = top[pick % top.len()];
-        let piece = match (up, down) {
-            (false, _) => crown,
-            (_, false) => bottom,
-            _ => middle,
-        };
         let tall = tall.max(1);
         Self {
-            lower: if tall > 1 && !up { middle } else { piece },
-            top: if tall > 1 { crown } else { piece },
+            lower: [0, 8].map(|bits| piece_of(pieces, at, bits, up || tall > 1, down || !up)),
+            top: piece_of(pieces, at, 0, up && tall == 1, down),
             tall,
             sway,
         }
@@ -90,7 +83,7 @@ impl Stalk {
             if k + 1 == self.tall {
                 self.top
             } else {
-                self.lower
+                self.lower[k as usize % 2]
             }
         })
     }
@@ -171,7 +164,7 @@ impl Ground {
     /// The crop's column on cell (x, y) in 3D, where `up` and `down` say whether the same ground lies north and south.
     pub fn stalk(&self, x: usize, y: usize, up: bool, down: bool) -> Option<Stalk> {
         self.standing()
-            .map(|p| Stalk::of(p, x * 7 + y * 13, up, down, self.tall, self.sway))
+            .map(|p| Stalk::of(p, [x, y], up, down, self.tall, self.sway))
     }
 }
 
@@ -183,22 +176,49 @@ fn frames(name: &str) -> Option<&'static [Art]> {
         .or_else(|| crate::harvest::props::prop(name).map(|p| p.frames))
 }
 
-/// The piece of a crop at (x, y): TOP at a run's north end, picking between its frames by position, BOTTOM at
-/// its south end, MIDDLE between; `up` and `down` say whether the same ground lies north and south.
-pub fn crop_piece(
-    top: &[Art],
-    middle: Art,
-    bottom: Art,
-    x: usize,
-    y: usize,
+/// A number for a cell with no pattern across a field, the same in every run.
+pub(super) fn scramble([x, y]: [usize; 2]) -> usize {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    (h ^ (h >> 12)) as usize
+}
+
+/// The piece of a crop on a cell: TOP at a run's north end, BOTTOM at its south end, MIDDLE between, each picking
+/// between its frames by where the cell is; `up` and `down` say whether the same ground lies north and south.
+pub fn crop_piece(pieces: (&[Art], &[Art], &[Art]), at: [usize; 2], up: bool, down: bool) -> Art {
+    piece_of(pieces, at, 0, up, down)
+}
+
+/// A crop's piece on a cell, its frame picked by the scramble from `bits` up, a top's by other bits than the rest's.
+fn piece_of(
+    (top, middle, bottom): (&[Art], &[Art], &[Art]),
+    at: [usize; 2],
+    bits: u32,
     up: bool,
     down: bool,
 ) -> Art {
-    match (up, down) {
-        (false, _) => top[(x * 7 + y * 13) % top.len()],
-        (_, false) => bottom,
-        _ => middle,
+    let (frames, bits) = match (up, down) {
+        (false, _) => (top, bits),
+        (_, false) => (bottom, bits + 8),
+        _ => (middle, bits + 8),
+    };
+    frames[pick(at, bits, frames.len())]
+}
+
+/// Which of `n` frames a cell shows: every other cell picks freely, and those between avoid their neighbours' picks
+/// while there are frames enough.
+fn pick(at: [usize; 2], bits: u32, n: usize) -> usize {
+    let free = |at| (scramble(at) >> bits) % n;
+    let ([x, y], k) = (at, free(at));
+    if (x + y).is_multiple_of(2) {
+        return k;
     }
+    let (left, above) = (x.wrapping_sub(1), y.wrapping_sub(1));
+    let taken = [[left, y], [x + 1, y], [x, above], [x, y + 1]].map(free);
+    (0..n)
+        .map(|i| (k + i) % n)
+        .find(|k| !taken.contains(k))
+        .unwrap_or(k)
 }
 
 /// Reads `ground.txt`; errors name the line.
@@ -263,7 +283,7 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 .map(|w| w.to_string())
                 .collect();
             let got = if unloaded.is_empty() {
-                Some((art_of(top)?, art_of(middle)?[0], art_of(bottom)?[0]))
+                Some((art_of(top)?, art_of(middle)?, art_of(bottom)?))
             } else {
                 None
             };
@@ -401,7 +421,7 @@ mod tests {
         );
         assert_eq!(
             (of(b'v').joins, of(b'c').crop.map(|c| c.1)),
-            (Some(Joins::Across), Some(art::CORN))
+            (Some(Joins::Across), frames("CORN"))
         );
         assert_eq!(of(b'?').code, b'.', "an unknown code lays the first ground");
         assert!(
@@ -431,12 +451,12 @@ mod tests {
         let corn = of(b'c');
         assert_eq!(
             corn.crop.map(|c| c.1),
-            Some(art::CORN),
+            frames("CORN"),
             "the map keeps the canopy"
         );
         assert_eq!(
             corn.standing().map(|c| (c.1, c.2)),
-            Some((art::CORN_BOTTOM, art::CORN_BOTTOM)),
+            frames("CORN_BOTTOM").map(|f| (f, f)),
             "3D stands whole stalks"
         );
         let plain = &parse("[x]\ncrop CORN_TOP CORN CORN_BOTTOM\n").unwrap()[0];
@@ -537,54 +557,67 @@ mod tests {
         }
         let corn = of(b'c');
         assert_eq!(corn.tall, 3);
-        let tops = &art::CORN_TOP;
-        let column = |up, down| {
-            corn.stalk(4, 9, up, down)
-                .unwrap()
-                .cards()
+        let cap = crop_piece(corn.standing().unwrap(), [4, 9], false, true);
+        for (up, down) in [(true, true), (false, true), (true, false), (false, false)] {
+            let cards: Vec<_> = corn.stalk(4, 9, up, down).unwrap().cards().collect();
+            assert_eq!(
+                [cards[0], cards[1]].map(art::name),
+                ["CORN_BOTTOM"; 2],
+                "stalks, not tops, at the north end too"
+            );
+            assert_eq!(cards[2..], [cap], "under the cell's cap");
+            let flat = corn.crop.unwrap();
+            assert_eq!(
+                Stalk::of(flat, [4, 9], up, down, 1, Sway::default())
+                    .cards()
+                    .collect::<Vec<_>>(),
+                [crop_piece(flat, [4, 9], up, down)],
+                "one card is the piece its place picks"
+            );
+        }
+    }
+
+    #[test]
+    fn each_piece_mixes_its_frames_by_place_and_one_of_one_frame_never_changes() {
+        let (many, one) = (&art::DEAD_TREE[..], &[art::BARRIER][..]);
+        let laid = |up, down| {
+            (0..12)
+                .flat_map(|y| (0..12).map(move |x| [x, y]))
+                .map(|at| crop_piece((many, many, one), at, up, down))
                 .collect::<Vec<_>>()
         };
-        let cap = tops[(4 * 7 + 9 * 13) % 2];
-        assert_eq!(
-            column(true, true),
-            [art::CORN_BOTTOM, art::CORN_BOTTOM, cap],
-            "a middle cell's stalks under its cap"
-        );
-        assert_eq!(
-            column(false, true),
-            [art::CORN_BOTTOM, art::CORN_BOTTOM, cap],
-            "the north end stands stalks too, not tops"
-        );
-        assert_eq!(
-            column(true, false),
-            [art::CORN_BOTTOM, art::CORN_BOTTOM, cap]
-        );
-        let short = Stalk::of(
-            (tops, art::CORN, art::CORN_BOTTOM),
-            1,
-            false,
-            true,
-            1,
-            Sway::default(),
-        );
-        assert_eq!(
-            short.cards().collect::<Vec<_>>(),
-            [tops[1]],
-            "one card is the piece its place picks, as before"
-        );
-        assert_eq!(
-            Stalk::of(
-                (tops, art::CORN, art::CORN_BOTTOM),
-                0,
-                true,
-                true,
-                1,
-                Sway::default()
-            )
-            .cards()
-            .collect::<Vec<_>>(),
-            [art::CORN]
-        );
+        for (up, down) in [(false, true), (true, true)] {
+            let field = laid(up, down);
+            assert_eq!(field, laid(up, down), "the same field each time");
+            for f in many {
+                let n = field.iter().filter(|a| *a == f).count();
+                assert!((24..72).contains(&n), "{n} of 144 cells");
+            }
+            for step in [1, 12] {
+                let same = field
+                    .iter()
+                    .zip(&field[step..])
+                    .filter(|(a, b)| a == b)
+                    .count();
+                assert!(same < 80, "no pattern {step} on: {same}");
+            }
+        }
+        assert!(laid(true, false).iter().all(|a| *a == one[0]));
+    }
+
+    #[test]
+    fn neighbours_never_share_a_frame_where_there_are_enough() {
+        for (bits, y) in [0, 8, 16]
+            .into_iter()
+            .flat_map(|b| (0..40).map(move |y| (b, y)))
+        {
+            for x in 0..40 {
+                let k = pick([x, y], bits, 6);
+                assert_ne!(k, pick([x + 1, y], bits, 6), "{x} {y}");
+                assert_ne!(k, pick([x, y + 1], bits, 6), "{x} {y}");
+                assert!(pick([x, y], bits, 2) < 2 && pick([x, y], bits, 1) == 0);
+            }
+        }
     }
 
     #[test]
@@ -599,7 +632,7 @@ mod tests {
         };
         // Stalks with 7 clear rows under their picture, as CORN_BOTTOM has, and a cap with 1 over.
         let ends = |a: Art| {
-            if a == art::CORN_BOTTOM {
+            if art::name(a) == "CORN_BOTTOM" {
                 [7.0, 0.0]
             } else {
                 [0.0, 1.0]
