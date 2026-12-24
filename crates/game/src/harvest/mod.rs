@@ -6105,10 +6105,11 @@ mod tests {
                 ))
             );
         }
-        assert!(
-            achievements::parse(achievements::TEXT).is_ok_and(|a| !a.is_empty()),
-            "achievements.txt: {:?}",
-            achievements::parse(achievements::TEXT)
+        assert_eq!(achievements::check_whole(achievements::TEXT), Ok(()));
+        let half = achievements::TEXT.replacen("name.es Curtido\n", "", 1);
+        assert_eq!(
+            achievements::check_whole(&half),
+            Err("[level_10] has no name.es".into())
         );
         assert!(
             check_table("tuning.txt", "[player]\nhp 120").is_ok(),
