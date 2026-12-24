@@ -365,6 +365,7 @@ impl Showcase {
                     flash: figure.flash,
                     hurt: figure.hurt,
                     dead: figure.dead,
+                    blink: Default::default(),
                     attack: Default::default(),
                 };
                 let (gibs, blood) = (figure.gibs, figure.blood);

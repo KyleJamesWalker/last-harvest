@@ -172,6 +172,7 @@ impl Harvest {
         for z in self
             .zombies
             .iter_mut()
+            .chain(self.burrowed.iter_mut())
             .filter(|z| z.led.is_none() && !z.boss && len(sub(z.pos, at)) <= reach)
         {
             z.led = Some(p);
@@ -578,6 +579,10 @@ mod tests {
             leader(&h, ME).pos,
             "the turned player is where their leader is"
         );
+        let at = leader(&h, ME).pos;
+        let mut z = Zombie::new(Kind::common(), [at[0], at[1] + 30.0], 1000.0, 0.0, 0.0);
+        z.id = 9998;
+        h.burrowed.push(z);
         step(
             &mut h,
             Input {
@@ -592,6 +597,7 @@ mod tests {
             Some(ME),
             "called into the swarm"
         );
+        assert_eq!(h.burrowed[0].led, Some(ME), "a tunneling one too");
     }
 
     #[test]

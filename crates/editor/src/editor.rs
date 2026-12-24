@@ -821,6 +821,7 @@ impl Editor {
         e.load_stand();
         e.load_card_parts();
         e.load_crop();
+        e.pace_walk();
         e.data_link = e.data_link_for(name);
         e.reveal();
         if broken {
@@ -1070,7 +1071,7 @@ impl Editor {
                 .unwrap_or(self.live[i])
         };
         if self.playing {
-            (0..n).map(art).collect()
+            (self.first_played()..n).map(art).collect()
         } else {
             (self.frame < n)
                 .then(|| art(self.frame))
@@ -1293,6 +1294,7 @@ impl Editor {
             {
                 self.fps = fps;
             }
+            self.pace_walk();
             self.stats &= self.is_card();
             self.coats_page &= !self.is_card();
             if self.tool == Tool::Grenade && !self.wears_grenade() {
@@ -1399,7 +1401,9 @@ impl Editor {
             }
         }
         if self.playing && !self.sprite.frames.is_empty() {
-            let next = (self.clock * self.fps) as usize % self.sprite.frames.len();
+            let first = self.first_played();
+            let next =
+                first + (self.clock * self.fps) as usize % (self.sprite.frames.len() - first);
             if next != self.frame {
                 self.deselect();
             }
@@ -3116,6 +3120,7 @@ impl Editor {
                 let copy = self.current().clone();
                 self.sprite.frames.insert(self.frame + 1, copy);
                 self.frame += 1;
+                self.pace_walk();
             }
             Action::DeleteFrame if self.view == Some(TOP) => {
                 self.remember();
@@ -3142,6 +3147,7 @@ impl Editor {
             Action::DeleteFrame if self.sprite.frames.len() > 1 => {
                 self.remember();
                 self.sprite.frames.remove(self.frame);
+                self.pace_walk();
                 self.frame = self.frame.min(self.sprite.frames.len() - 1);
             }
             Action::DeleteFrame => self.say("A sprite keeps at least one frame"),
@@ -3933,6 +3939,18 @@ impl Editor {
             vec![self.sprite.detail; self.live.len()]
         } else {
             Vec::new()
+        }
+    }
+
+    /// The first frame Play shows: a player walks through its steps, past the frame it stands in.
+    fn first_played(&self) -> usize {
+        (self.player_facing() && self.sprite.frames.len() > 1) as usize
+    }
+
+    /// Plays a player's walk as fast as the game does.
+    fn pace_walk(&mut self) {
+        if self.player_facing() {
+            self.fps = last_harvest_game::step_fps(self.sprite.frames.len());
         }
     }
 
@@ -6166,10 +6184,33 @@ mod tests {
     }
 
     #[test]
-    fn the_player_and_zombie_stills_keep_their_frame_counts() {
+    fn a_players_walk_plays_its_steps_in_the_games_time() {
         let mut e = editor_on("PLAYER_FRONT");
+        let steps = e.sprite.frames.len();
+        assert_eq!(e.fps, last_harvest_game::step_fps(steps));
+        e.act(Action::AddFrame, false);
+        assert_eq!(e.fps, last_harvest_game::step_fps(steps + 1));
+        e.act(Action::Play, false);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..2 * steps {
+            e.tick(1.0 / e.fps);
+            seen.insert(e.frame);
+        }
+        assert!(seen.into_iter().eq(1..=steps), "never the standing frame");
+        e.act(Action::Play, false);
+        e.act(Action::DeleteFrame, false);
+        assert_eq!(e.fps, last_harvest_game::step_fps(steps));
+    }
+
+    #[test]
+    fn stills_keep_their_frame_counts() {
+        let mut e = editor_on("PLAYER_HURT");
         e.act(Action::AddFrame, false);
         assert_eq!(e.sprite.frames.len(), 3);
+        let mut e = editor_on("PLAYER_FLASH");
+        let n = e.sprite.frames.len();
+        e.act(Action::AddFrame, false);
+        assert_eq!(e.sprite.frames.len(), n + 1, "it may match the walk's");
         let mut e = editor_on("KID_FLASH");
         e.act(Action::DeleteFrame, false);
         assert_eq!(e.sprite.frames.len(), 3);
