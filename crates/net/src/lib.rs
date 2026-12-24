@@ -6,9 +6,13 @@ mod inbox;
 mod protocol;
 
 pub use ice::{IceFetch, parse_ice};
+#[cfg(not(target_arch = "wasm32"))]
+pub use tls::{install_tls, tls_provider};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod tls;
 #[cfg(not(target_arch = "wasm32"))]
 use native as imp;
 #[cfg(target_arch = "wasm32")]
