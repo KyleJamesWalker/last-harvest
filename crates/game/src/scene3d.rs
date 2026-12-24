@@ -66,6 +66,8 @@ pub struct Card {
     pub glow: f32,
     /// Below 1, it blends over what is behind it, drawn after every opaque card.
     pub alpha: f32,
+    /// See-through as part of a solid figure: only the figure's nearest faces show, over everything behind it.
+    pub veil: bool,
 }
 
 impl Card {
@@ -77,6 +79,7 @@ impl Card {
             tint: [1.0; 3],
             glow: 0.0,
             alpha: 1.0,
+            veil: false,
         }
     }
 }

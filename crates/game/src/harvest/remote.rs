@@ -315,6 +315,7 @@ impl Harvest {
         }
         self.flock(dt, &mut Vec::new());
         self.remember(dt);
+        self.veil(dt);
     }
 
     fn lay_players(&mut self, c: &mut Client, mirror: &Mirror, dt: f32, sounds: &mut Vec<Sfx>) {
