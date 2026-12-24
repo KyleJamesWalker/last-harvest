@@ -1,6 +1,6 @@
 # Sprite editor
 
-The sprite editor is the pixel editor for the game's own sprites, cards, props, maps and data files. It runs on macOS, or in a browser on an iPad served from the Mac. It builds the licensed tileset in, so it is never published. The public card editor is the same program without the tileset. The [game manual](guides/GAME_MANUAL.md#the-card-editor) covers the buttons the two editors share.
+The sprite editor is the pixel editor for the game's own sprites, cards, props, maps and data files. It runs on macOS, or in a browser on an iPad served from the Mac. It builds the private art in, so it is never published. The public card editor is the same program without that art. The [game manual](guides/GAME_MANUAL.md#the-card-editor) covers the buttons the two editors share.
 
 ```sh
 cargo run -p sprite-editor
@@ -17,10 +17,10 @@ Save writes each frame to `assets/private/sprites/NAME/0.png`, `1.png` and so on
 - A carved sprite keeps `south.png`, `east.png`, and the optional `footprint.png`, `roof.png`, `north.png` and `west.png`, with `carve` in `stand.txt`. A build without them, such as a fresh clone, stands it as a slab.
 - Coats go in `paints.txt`.
 - A see-through sprite keeps its [alpha](modding.md#alpha) in `alpha.txt`, and its [depth and outline](modding.md#depth-and-outline) in `depth.txt`, `outline.txt` and `top.png`.
-- The next build packs a saved sprite in place of its cut from the tileset. A folder whose name is not in `art.txt` becomes a new sprite, `art::NAME`, for the code to use.
-- Delete a sprite's folder to go back to the tileset's version.
+- The next build packs a saved sprite in place of its placeholder in `art.txt`. A folder whose name is not in `art.txt` becomes a new sprite, `art::NAME`, for the code to use.
+- Delete a sprite's folder to go back to its placeholder.
 
-Edits of the tileset's sprites fall under its license. Commit them in the `assets/private` submodule and push them there.
+The game's art is private. Commit sprites in the `assets/private` submodule and push them there.
 
 ## Keys
 
@@ -97,7 +97,7 @@ The build packs every frame once in each coat, the first coat first, and repaint
 
 ### Palette
 
-The palette is `crates/game/palette.txt`: the tileset's 22 colors plus a few the game adds. A color outside it shows its code in yellow. A test fails on any color in the game's drawings or coats that the file does not list. Add a new color there first, with what it is for.
+The palette is `crates/game/palette.txt`. A color outside it shows its code in yellow. A test fails on any color in the game's drawings or coats that the file does not list. Add a new color there first, with what it is for.
 
 **Lospec** loads a palette from [Lospec](https://lospec.com/palette-list) by name, such as `endesga-32`. A blank name goes back to the game's palette. The sprite editor fetches it through the native app or the sprite server, because Lospec blocks fetches from a web page. **Palette file** loads a downloaded `.hex` file instead. A mod's art can use any palette.
 
@@ -149,7 +149,7 @@ scripts/web-editor.sh --build-only   # build only
 - The server also serves `target/web-game` under `/play/` for Try it. Build it with `scripts/web-game.sh`.
 - Safari's Add to Home Screen gives the editor the whole screen. A hardware keyboard keeps the macOS shortcuts.
 
-The build embeds the tileset. The server answers only loopback, private-LAN and link-local addresses, so it refuses Tailscale clients (100.64.0.0/10). Never publish `target/web-editor` or expose the server to the internet. Anyone on the local network can open the editor and save sprites while it runs.
+The build embeds the private art. The server answers only loopback, private-LAN and link-local addresses, so it refuses Tailscale clients (100.64.0.0/10). Never publish `target/web-editor` or expose the server to the internet. Anyone on the local network can open the editor and save sprites while it runs.
 
 | Action | Touch |
 |---|---|

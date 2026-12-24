@@ -15,7 +15,11 @@ fn a_night_dealt_from_its_pool_keeps_to_it_and_replays_the_same() {
     .unwrap();
     let build = sandbox::parse_build("pistol,knife").unwrap();
     let mut every = BTreeSet::new();
-    for seed in 1..=2 {
+    for seed in 1..=6 {
+        // Two nights can draw the same pool.
+        if seed > 2 && every.len() > 3 {
+            break;
+        }
         let n = sandbox::night(&Plan {
             seed,
             pick: Pick::Random,

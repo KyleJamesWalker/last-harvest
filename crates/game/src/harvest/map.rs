@@ -1614,10 +1614,19 @@ mod tests {
     #[test]
     fn the_shipped_farm_lays_the_same_farm_from_the_same_seed() {
         let _lock = art::test_lock();
-        let hashes: Vec<u64> = [(1, 72, 54), (7, 40, 30), (11, 72, 54), (12345, 96, 64)]
-            .iter()
-            .map(|&(seed, w, h)| layout_hash(&Map::generate(&mut Rng::new(seed), w, h)))
-            .collect();
+        let lay = || -> Vec<u64> {
+            [(1, 72, 54), (7, 40, 30), (11, 72, 54), (12345, 96, 64)]
+                .iter()
+                .map(|&(seed, w, h)| layout_hash(&Map::generate(&mut Rng::new(seed), w, h)))
+                .collect()
+        };
+        let hashes = lay();
+        let art = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/private/sprites");
+        if !std::path::Path::new(art).is_dir() {
+            eprintln!("no assets/private: the farms are checked against themselves alone");
+            assert_eq!(hashes, lay());
+            return;
+        }
         assert_eq!(
             hashes,
             [

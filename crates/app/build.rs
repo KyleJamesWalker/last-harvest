@@ -34,6 +34,7 @@ fn main() {
         }
     };
     println!("cargo:rustc-env=LAST_HARVEST_BUILD={version}");
+    window_icon();
     windows_icon();
     store_pak();
     pads();
@@ -95,6 +96,22 @@ fn store_pak() {
         content.display()
     );
     println!("cargo::rustc-cfg=store_content");
+}
+
+/// Copies the window's icon to `OUT_DIR`, or a placeholder without the private art.
+fn window_icon() {
+    const ICONS: [&str; 2] = [
+        "../../assets/private/icons/game-32.png",
+        "../game/placeholder/icon_scarecrow.png",
+    ];
+    let icon = ICONS
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .expect("the repository has a placeholder icon");
+    println!("cargo:rerun-if-changed=../../assets/private");
+    println!("cargo:rerun-if-changed={icon}");
+    let to = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("icon.png");
+    std::fs::copy(icon, to).unwrap();
 }
 
 /// Builds the icon into a Windows binary; without the resource compiler, it goes without one.

@@ -247,9 +247,10 @@ impl Hidden {
 }
 
 fn icon() -> Option<Icon> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!(
-        "../../../assets/private/icons/game-32.png"
-    )))
+    let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/icon.png"
+    ))))
     .read_info()
     .ok()?;
     let mut rgba = vec![0; reader.output_buffer_size()?];

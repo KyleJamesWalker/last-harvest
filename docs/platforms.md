@@ -12,7 +12,7 @@ scripts/mod-editor.sh --remote # the same, with the remote door on 8792; see doc
 scripts/pages.sh --serve      # the whole Pages site, in target/pages, on http://127.0.0.1:8093
 ```
 
-Both pages build without the tileset: the game with `--no-default-features`, and the card editor with `--no-default-features --features modding`. The `embed` (game) and `tileset` (editor) features must never reach a published build. CI fails either page if it builds the game crate with `embed`.
+Both pages build without the private art: the game with `--no-default-features`, and the card editor with `--no-default-features --features modding`. The `embed` (game) and `tileset` (editor) features must never reach a published build. CI fails either page if it builds the game crate with `embed`.
 
 The web game is `crates/app/src/web.rs`. It fetches `game_data.pak` from the path in its page's `data-pak` attribute: beside it in the zip, or `../game_data.pak` on Pages.
 

@@ -1,5 +1,5 @@
-//! Packs the sprites listed in art.txt, cut from the tileset's reference sheet, into one RGBA texture
-//! and generates `art_gen.rs` with a constant per sprite.
+//! Packs the private art's sprites, or the placeholders art.txt gives for those it lacks, into one RGBA texture and
+//! generates `art_gen.rs` with a constant per sprite.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -18,10 +18,6 @@ mod stand;
 #[path = "src/style.rs"]
 mod style;
 
-/// The reference sheet lays 16 px cells out with 1 px gaps across and 3 px gaps down.
-const ORIGIN: [u32; 2] = [17, 19];
-const PITCH: [u32; 2] = [17, 19];
-const CELL: u32 = 16;
 const ATLAS_W: u32 = 512;
 const PAD: u32 = 1;
 /// Free rows kept below the packed sprites for enemy cards, which the game draws in at startup.
@@ -49,47 +45,6 @@ impl Image {
             let d = (((dy + row) * self.w + dx) * 4) as usize;
             self.rgba[d..d + (w * 4) as usize].copy_from_slice(&src.rgba[s..s + (w * 4) as usize]);
         }
-    }
-}
-
-impl Image {
-    /// Like `blit`, but clear source pixels leave the destination as it was.
-    fn blit_over(&mut self, src: &Image, [sx, sy]: [u32; 2], [w, h]: [u32; 2], [dx, dy]: [u32; 2]) {
-        for row in 0..h {
-            for col in 0..w {
-                let s = (((sy + row) * src.w + sx + col) * 4) as usize;
-                if src.rgba[s + 3] != 0 {
-                    let d = (((dy + row) * self.w + dx + col) * 4) as usize;
-                    self.rgba[d..d + 4].copy_from_slice(&src.rgba[s..s + 4]);
-                }
-            }
-        }
-    }
-}
-
-/// Makes clear every pixel of a `key` color reachable from the border through other such pixels,
-/// so a sprite drawn on a baked-in ground loses the ground but keeps the same colors inside its outline.
-fn clear_from_edges(img: &mut Image, key: &[[u8; 3]]) {
-    if key.is_empty() {
-        return;
-    }
-    let (w, h) = (img.w as i32, img.h as i32);
-    let idx = |x: i32, y: i32| ((y * w + x) * 4) as usize;
-    let keyed = |img: &Image, x: i32, y: i32| {
-        let i = idx(x, y);
-        img.rgba[i + 3] != 0 && key.contains(&[img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]])
-    };
-    let mut stack: Vec<(i32, i32)> = (0..w)
-        .flat_map(|x| [(x, 0), (x, h - 1)])
-        .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
-        .collect();
-    while let Some((x, y)) = stack.pop() {
-        if x < 0 || y < 0 || x >= w || y >= h || !keyed(img, x, y) {
-            continue;
-        }
-        let i = idx(x, y);
-        img.rgba[i + 3] = 0;
-        stack.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
     }
 }
 
@@ -133,32 +88,95 @@ fn decode(path: &Path) -> Result<Image, String> {
     })
 }
 
-fn cut(sheet: &Image, dir: &Path, frame: &str, line: usize) -> Vec<Image> {
+/// The edge of every placeholder shape, and the mark that tells its frames apart.
+const EDGE: &str = "0D0A10";
+const MARK: &str = "FBF6E6";
+
+/// Frame `k` of a placeholder: a plain shape in one color.
+fn shape(kind: &str, color: &str, [w, h]: [u32; 2], k: u32) -> Option<Image> {
+    let (fw, fh) = (w as f32, h as f32);
+    let inside = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+            return false;
+        }
+        // From -1 to 1 across and 0 to 1 down.
+        let (u, v) = (((x as f32 + 0.5) / fw * 2.0 - 1.0), (y as f32 + 0.5) / fh);
+        match kind {
+            "tile" | "block" => true,
+            "disc" => u * u + (v * 2.0 - 1.0) * (v * 2.0 - 1.0) <= 1.0,
+            "post" => u.abs() < 0.4,
+            "left" => (-0.85..-0.5).contains(&u),
+            "right" => (0.5..0.85).contains(&u),
+            "cross" => u.abs() < 0.3 || (v * 2.0 - 1.0).abs() < 0.3,
+            "wedge" => u.abs() <= v,
+            _ if v < 0.4 => u.abs() < 0.45,
+            _ if v < 0.8 => u.abs() < if kind == "side" { 0.4 } else { 0.7 },
+            _ => (0.1..0.5).contains(&u.abs()) && (k % 2 == u32::from(u > 0.0) || v < 0.9),
+        }
+    };
+    let eye = |x: u32, y: u32| {
+        let at = |u: f32| x == (fw * u) as u32 && y == h / 5;
+        match kind {
+            "front" => at(0.38) || at(0.6),
+            "side" => at(0.62),
+            _ => false,
+        }
+    };
+    let mark = match kind {
+        "tile" | "block" | "disc" | "post" | "cross" | "wedge" => {
+            (w / 2 + k % 4 - 1, h / 2 + k / 4 % 4 - 1)
+        }
+        "left" | "right" | "front" | "side" | "back" => (u32::MAX, 0),
+        _ => return None,
+    };
+    let [fill, edge, light] = [color, EDGE, MARK].map(paint::hex);
+    let (fill, edge, light) = (fill?, edge?, light?);
+    let mut img = Image::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let (i, j) = (x as i32, y as i32);
+            if !inside(i, j) {
+                continue;
+            }
+            let rim = kind != "tile"
+                && w.min(h) > 4
+                && [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)]
+                    .iter()
+                    .any(|&(a, b)| !inside(a, b));
+            let c = if eye(x, y) || rim || (kind == "tile" && (x, y) == mark) {
+                edge
+            } else if (x, y) == mark {
+                light
+            } else {
+                fill
+            };
+            let at = ((y * w + x) * 4) as usize;
+            img.rgba[at..at + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    Some(img)
+}
+
+/// The frames of one placeholder, as art.txt describes them.
+fn placeholder(dir: &Path, palette: &str, frame: &str, line: usize) -> Vec<Image> {
     let words: Vec<&str> = frame.split_whitespace().collect();
-    let bad = || -> Vec<Image> { panic!("art.txt:{line}: bad frame {frame:?}") };
     let num = |s: &str| {
         s.parse::<u32>()
             .unwrap_or_else(|_| panic!("art.txt:{line}: bad number {s:?}"))
     };
-    match words.first().copied() {
-        Some("px") if words.len() == 5 => {
-            let [x, y, w, h] = [1, 2, 3, 4].map(|i| num(words[i]));
-            let mut img = Image::new(w, h);
-            img.blit(sheet, [x, y], [w, h], [0, 0]);
-            vec![img]
-        }
-        Some("png") if (2..=3).contains(&words.len()) => {
-            let frames = match words.get(2) {
-                Some(n) => num(n
-                    .strip_prefix('x')
-                    .unwrap_or_else(|| panic!("art.txt:{line}: bad frame count {n:?}"))),
-                None => 1,
-            };
-            assert!(
-                frames > 0,
-                "art.txt:{line}: a png is at least x1 frames, not x0"
-            );
-            let path = dir.join(words[1]);
+    let count = |word: Option<&&str>| {
+        let n = word.map_or(1, |n| {
+            num(n
+                .strip_prefix('x')
+                .unwrap_or_else(|| panic!("art.txt:{line}: bad frame count {n:?}")))
+        });
+        assert!(n > 0, "art.txt:{line}: at least x1 frames, not x0");
+        n
+    };
+    match words[..] {
+        ["png", file, ..] if words.len() <= 3 => {
+            let frames = count(words.get(2));
+            let path = dir.join(file);
             println!("cargo:rerun-if-changed={}", path.display());
             let img = decode(&path).unwrap_or_else(|e| {
                 println!(
@@ -188,86 +206,26 @@ fn cut(sheet: &Image, dir: &Path, frame: &str, line: usize) -> Vec<Image> {
                 })
                 .collect()
         }
-        Some(kind @ ("solid" | "blank")) if words.len() == 3 => {
-            let mut img = Image::new(num(words[1]), num(words[2]));
+        [kind @ ("solid" | "blank"), w, h] => {
+            let mut img = Image::new(num(w), num(h));
             if kind == "solid" {
                 img.rgba.fill(255);
             }
             vec![img]
         }
-        Some("cell") => {
-            let nums: Vec<u32> = words[1..]
-                .iter()
-                .take_while(|w| w.parse::<u32>().is_ok())
-                .map(|w| num(w))
-                .collect();
-            let (c, r, w, h) = match nums[..] {
-                [c, r] => (c, r, 1, 1),
-                [c, r, w, h] => (c, r, w, h),
-                _ => return bad(),
-            };
-            let mut frames = 1;
-            let mut cleared = Vec::new();
-            let mut under = Vec::new();
-            let mut crop = None;
-            let mut key: Vec<[u8; 3]> = Vec::new();
-            let pair = |s: &str| s.split_once(',').map(|(a, b)| (num(a), num(b)));
-            for word in &words[1 + nums.len()..] {
-                if let Some(n) = word.strip_prefix('x') {
-                    frames = num(n);
-                } else if let Some(p) = word.strip_prefix('-').and_then(pair) {
-                    cleared.push(p);
-                } else if let Some(list) = word.strip_prefix("key=") {
-                    for hex in list.split(',') {
-                        let n = u32::from_str_radix(hex, 16)
-                            .unwrap_or_else(|_| panic!("art.txt:{line}: bad color {hex:?}"));
-                        key.push([(n >> 16) as u8, (n >> 8) as u8, n as u8]);
-                    }
-                } else if let Some(p) = word.strip_prefix('/').and_then(pair) {
-                    crop = Some(p);
-                } else if let Some((cell, below)) = word
-                    .split_once('<')
-                    .and_then(|(a, b)| Some((pair(a)?, pair(b)?)))
-                {
-                    under.push((cell, below));
-                } else {
-                    return bad();
-                }
-            }
+        [kind, color, w, h, ..] if words.len() <= 5 => {
             assert!(
-                frames > 0,
-                "art.txt:{line}: a cell is at least x1 frames, not x0"
+                palette.lines().any(|l| l == color),
+                "art.txt:{line}: palette.txt has no {color:?}"
             );
-            let at = |(cc, rr): (u32, u32)| (ORIGIN[0] + cc * PITCH[0], ORIGIN[1] + rr * PITCH[1]);
-            (0..frames)
-                .map(|f| {
-                    let mut img = Image::new(w * CELL, h * CELL);
-                    for j in 0..h {
-                        for i in 0..w {
-                            let cell = (c + f * w + i, r + j);
-                            if let Some(&(_, below)) = under.iter().find(|(c, _)| *c == cell) {
-                                let (sx, sy) = at(below);
-                                img.blit_over(sheet, [sx, sy], [CELL, CELL], [i * CELL, j * CELL]);
-                            }
-                            if !cleared.contains(&cell) {
-                                let (sx, sy) = at(cell);
-                                img.blit_over(sheet, [sx, sy], [CELL, CELL], [i * CELL, j * CELL]);
-                            }
-                        }
-                    }
-                    clear_from_edges(&mut img, &key);
-                    match crop {
-                        Some((cw, ch)) => {
-                            let mut out = Image::new(cw, ch);
-                            out.blit(&img, [0, 0], [cw, ch], [0, 0]);
-                            out
-                        }
-                        None => img,
-                    }
+            (0..count(words.get(4)))
+                .map(|k| {
+                    shape(kind, color, [num(w), num(h)], k)
+                        .unwrap_or_else(|| panic!("art.txt:{line}: no shape called {kind:?}"))
                 })
                 .collect()
         }
-        _ => bad(),
+        _ => panic!("art.txt:{line}: bad placeholder {frame:?}"),
     }
 }
 
@@ -313,24 +271,19 @@ fn stand_code(how: &str, line: usize) -> String {
 /// Rust for a stand, packing a carved sprite's south and east views, and its footprint, roof and north and west views if
 /// it has them, from its folder.
 /// Without them, as in a clone that lacks the saved sprites, a carved sprite falls back to a slab.
-/// A turned sprite's east view is its folder's, else the cut its catalog line names, as in `turned 2 cell 21 10`,
-/// where the optional 2 is its depth.
+/// A turned sprite's east view is its folder's, else `side`.
 fn stand_for(
     how: &str,
     dir: &Path,
     intern: &mut impl FnMut(Image) -> usize,
     line: usize,
-    cut_view: &dyn Fn(&str) -> Vec<Image>,
+    side: Option<&Image>,
     coat: &dyn Fn(Image) -> Image,
 ) -> String {
-    if let Some((depth, rest)) = stand::turned(how) {
+    if let Some(depth) = stand::turned(how) {
         let east = decode(&dir.join("east.png"))
             .ok()
-            .or_else(|| {
-                (!rest.is_empty())
-                    .then(|| cut_view(rest).into_iter().next())
-                    .flatten()
-            })
+            .or_else(|| side.cloned())
             .map(coat);
         return match east {
             Some(east) => format!(
@@ -339,7 +292,7 @@ fn stand_for(
             ),
             None => {
                 println!(
-                    "cargo:warning={} is turned but has no east.png or cut to stand up; it stands as a prop",
+                    "cargo:warning={} is turned but has no east.png to stand up; it stands as a prop",
                     dir.display()
                 );
                 "Stand::Prop { depth: 3.0 }".into()
@@ -433,14 +386,14 @@ struct Listed {
 }
 
 /// Lists a sprite's frames, each once per coat of its paint, with how each coat stands, its top strip and its
-/// copies for the 3D view. Its folder is named for it.
+/// copies for the 3D view. Its folder is named for it. `side` stands in for a turned sprite's missing east view.
 fn list(
     out: &mut Listed,
     drawn: &[Image],
     how: &str,
     dir: &Path,
     line: usize,
-    cut_view: &dyn Fn(&str) -> Vec<Image>,
+    side: Option<&Image>,
     intern: &mut impl FnMut(Image) -> usize,
 ) {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap();
@@ -473,7 +426,7 @@ fn list(
         out.stands.push((
             name.to_string(),
             (0..coats)
-                .map(|k| stand_for(how, dir, &mut view, line, cut_view, &coat(k)))
+                .map(|k| stand_for(how, dir, &mut view, line, side, &coat(k)))
                 .collect(),
         ));
     }
@@ -562,18 +515,20 @@ fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let catalog = manifest.join("art.txt");
-    let reference = manifest
-        .join("../../assets/private/zombie-apocalypse/Zombie Apocalypse Tileset Reference.png");
+    let palette_file = manifest.join("palette.txt");
     println!("cargo:rerun-if-changed={}", catalog.display());
-    println!("cargo:rerun-if-changed={}", reference.display());
+    println!("cargo:rerun-if-changed={}", palette_file.display());
     let sprites = manifest.join("../../assets/private/sprites");
     println!(
         "cargo:rerun-if-changed={}",
         manifest.join("../../assets/private").display()
     );
-    let sheet = decode(&reference).unwrap_or_else(|e| {
-        panic!("{}: {e}\nGet the Zombie Apocalypse Tileset from itch.io and run scripts/assets.sh <zip>.", reference.display())
-    });
+    if !sprites.is_dir() {
+        println!(
+            "cargo:warning=no private art in assets/private: every sprite is a plain placeholder"
+        );
+    }
+    let palette = std::fs::read_to_string(&palette_file).unwrap();
 
     let mut listed = Listed::default();
     let mut images: Vec<Image> = Vec::new();
@@ -595,12 +550,19 @@ fn main() {
         let (rest, how) = rest.split_once('@').unwrap_or((rest, ""));
         let how = std::fs::read_to_string(sprites.join(name).join("stand.txt"))
             .unwrap_or_else(|_| how.to_string());
-        // A sprite saved from the editor takes the place of its cut from the sheet.
         let drawn = saved(&sprites.join(name));
+        let mut side = None;
         let frames: Vec<Image> = if drawn.is_empty() {
-            rest.split(';')
-                .flat_map(|frame| cut(&sheet, &manifest, frame.trim(), i + 1))
-                .collect()
+            let of = |spec: &str| placeholder(&manifest, &palette, spec.trim(), i + 1);
+            let frames: Vec<Image> = rest.split(';').flat_map(of).collect();
+            if stand::turned(how.trim()).is_some() {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                side = match words[..] {
+                    [_, color, w, h, ..] => of(&format!("block {color} {w} {h}")).pop(),
+                    _ => frames.first().cloned(),
+                };
+            }
+            frames
         } else {
             drawn
         };
@@ -610,7 +572,7 @@ fn main() {
             how.trim(),
             &sprites.join(name),
             i + 1,
-            &|spec| cut(&sheet, &manifest, spec, i + 1),
+            side.as_ref(),
             &mut intern,
         );
     }
@@ -634,7 +596,7 @@ fn main() {
                 how.trim(),
                 &sprites.join(&name),
                 0,
-                &|spec| cut(&sheet, &manifest, spec, 0),
+                None,
                 &mut intern,
             );
         }

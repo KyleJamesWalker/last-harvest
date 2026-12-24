@@ -324,7 +324,7 @@ pub fn problems() -> Option<(usize, String)> {
     Some((all.count() + 1, first))
 }
 
-/// The font and the tables are the repository's own, so every build carries them; only the tileset's atlas
+/// The font and the tables are the repository's own, so every build carries them; only the sprite atlas
 /// waits on the `embed` feature.
 mod built_in {
     #[cfg(feature = "embed")]
