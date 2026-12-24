@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use last_harvest_game::art::{self, ATLAS_W, Art};
 use last_harvest_game::paint::{self, Paint};
 use last_harvest_game::worn::{self, Worn};
-use last_harvest_game::{Stand, alpha};
+use last_harvest_game::{Depth, Outline, Stand, Style, alpha};
 
 pub type Rgba = [u8; 4];
 pub const CLEAR: Rgba = [0, 0, 0, 0];
@@ -82,6 +82,16 @@ impl Frame {
                 .collect(),
             ..self.clone()
         }
+    }
+
+    /// The same with `h` rows: its last row repeated, or those past it dropped.
+    pub fn with_rows(&self, h: usize) -> Self {
+        let mut px = self.px.clone();
+        px.resize_with(self.w * h, || CLEAR);
+        for i in self.px.len()..px.len() {
+            px[i] = px[i - self.w];
+        }
+        Self { h, px, w: self.w }
     }
 
     /// Left to right reversed, as a view from the opposite side sees it.
@@ -184,7 +194,8 @@ pub struct Sprite {
     /// leaves theirs.
     pub north: Option<Frame>,
     pub west: Option<Frame>,
-    /// One row whose colors cap a figure's columns in the 3D view; a clear pixel leaves that column's own.
+    /// Its Top strip, which colors a figure's or prop's depth in the 3D view, its front row first; a clear pixel leaves
+    /// that column's own.
     pub top: Option<Frame>,
     /// An enemy card's `enemies.txt` section, when this is one of a card's parts.
     pub card: Option<String>,
@@ -198,13 +209,14 @@ pub struct Sprite {
     pub detail: u8,
     /// How opaque each frame draws, the last carrying on, as `alpha::parse` reads it; empty for opaque.
     pub alpha: Vec<f32>,
+    /// How its depth and outline draw in the 3D view; a card or prop keeps its own in its text.
+    pub style: Style,
 }
 
 pub const FOOTPRINT_FILE: &str = "footprint.png";
 pub const ROOF_FILE: &str = "roof.png";
 pub const NORTH_FILE: &str = "north.png";
 pub const WEST_FILE: &str = "west.png";
-pub const TOP_FILE: &str = "top.png";
 pub const CARD_FILE: &str = "enemy.txt";
 /// The colors a sprite clears in 3D, one hex color a line.
 pub const CLEAR_FILE: &str = "clear.txt";
@@ -215,6 +227,7 @@ pub const DETAIL_FILE: &str = "detail.txt";
 /// How opaque a sprite's frames draw, as `alpha::parse` reads it.
 pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
+pub use last_harvest_pack::{DEPTH_FILE, OUTLINE_FILE, TOP_FILE};
 
 /// An enemy card lists as nine sprites and a player card as the first six: `CARD_<ID>_FRONT` and so on, or
 /// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
@@ -363,26 +376,19 @@ pub fn card_frame_name(row: usize, i: usize) -> String {
     }
 }
 
-/// A top strip as the 3D view colors a figure's top without one: each column's first solid pixel, or the one
-/// below it when that is outline-dark.
-pub fn top_strip(f: &Frame) -> Frame {
+/// One row of a Top strip as the 3D view colors a sprite's top without one: each column's first solid pixel, or the
+/// nearest below it that isn't outline-dark. `d` is its detail. A `deep` sprite, a prop, looks farther down.
+pub fn top_strip(f: &Frame, d: u8, deep: bool) -> Frame {
     let mut strip = Frame::blank(f.w, 1);
-    let dark = |p: Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
+    let far = d as i32 * if deep { 4 } else { 2 };
+    let dark = |p: &Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
     for x in 0..f.w as i32 {
-        let Some(y) = (0..f.h as i32).find(|&y| f.get(x, y).is_some_and(|p| p[3] > 0)) else {
+        let solid = |y: i32| f.get(x, y).filter(|p| p[3] > 0);
+        let Some(y) = (0..f.h as i32).find(|&y| solid(y).is_some()) else {
             continue;
         };
-        let below = f.get(x, y + 1).filter(|p| p[3] > 0 && !dark(*p));
-        let edge = f.get(x, y).unwrap_or(CLEAR);
-        strip.set(
-            x,
-            0,
-            if dark(edge) {
-                below.unwrap_or(edge)
-            } else {
-                edge
-            },
-        );
+        let lit = (y..y + far).filter_map(solid).find(|p| !dark(p));
+        strip.set(x, 0, lit.or(solid(y)).unwrap_or(CLEAR));
     }
     strip
 }
@@ -643,6 +649,11 @@ impl Sprite {
         let alpha = read(ALPHA_FILE)
             .and_then(|b| alpha::parse(&String::from_utf8(b).ok()?).ok())
             .unwrap_or_default();
+        let text = |file| read(file).and_then(|b| String::from_utf8(b).ok());
+        let style = Style {
+            depth: text(DEPTH_FILE).and_then(|t| Depth::parse(&t).ok()),
+            outline: text(OUTLINE_FILE).and_then(|t| Outline::parse(&t).ok()),
+        };
         let sprite = Self {
             name: name.to_string(),
             frames,
@@ -658,6 +669,7 @@ impl Sprite {
             worn,
             detail,
             alpha,
+            style,
         };
         (!broken.get()).then_some(sprite)
     }
@@ -697,6 +709,10 @@ impl Sprite {
         let alpha = self
             .alpha_text()
             .map(|t| (ALPHA_FILE.to_string(), t.into_bytes()));
+        let style = self
+            .style_texts()
+            .into_iter()
+            .filter_map(|(n, t)| Some((n.to_string(), t?.into_bytes())));
         pngs.chain(
             self.card
                 .iter()
@@ -707,6 +723,7 @@ impl Sprite {
         .chain(worn)
         .chain(detail)
         .chain(alpha)
+        .chain(style)
         .collect()
     }
 
@@ -729,6 +746,15 @@ impl Sprite {
     /// `alpha.txt` as written, or None when every frame is opaque.
     pub fn alpha_text(&self) -> Option<String> {
         alpha::text(&self.alpha).map(|t| format!("{t}\n"))
+    }
+
+    /// `depth.txt` and `outline.txt` as written, each None when it leaves that to its figure's front walk.
+    pub fn style_texts(&self) -> [(&'static str, Option<String>); 2] {
+        [
+            (DEPTH_FILE, self.style.depth.map(|d| d.name())),
+            (OUTLINE_FILE, self.style.outline.map(|o| o.name())),
+        ]
+        .map(|(file, name)| (file, name.map(|n| format!("{n}\n"))))
     }
 
     /// `grenade.txt` as written, or None when the game picks where its frames wear one.
@@ -783,7 +809,10 @@ impl Sprite {
             (WORN_FILE, self.worn_text().unwrap_or_default()),
             (DETAIL_FILE, self.detail_text().unwrap_or_default()),
             (ALPHA_FILE, self.alpha_text().unwrap_or_default()),
-        ] {
+        ]
+        .into_iter()
+        .chain(self.style_texts().map(|(f, t)| (f, t.unwrap_or_default())))
+        {
             if text.is_empty() {
                 let _ = std::fs::remove_file(path.join(file));
             } else {
@@ -1183,6 +1212,7 @@ mod tests {
         let mut s = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: "TEST_THING".into(),
             frames: vec![Frame::blank(3, 2), Frame::blank(3, 2), Frame::blank(3, 2)],
@@ -1215,6 +1245,7 @@ mod tests {
         let mut s = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: "THING".into(),
             frames: vec![Frame::blank(3, 2); 2],

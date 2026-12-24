@@ -11,15 +11,17 @@ use glam::{Mat4, Vec3};
 
 use super::carve;
 use super::map::TILE;
+use super::rim;
 use super::weapons::{BOLT_LIFE, Hazard};
 use super::{
     DropKind, Facing, Harvest, Phase, TELL_TIME, TURN_RISE, TURNED, Thrown, Zombie, len,
-    player_pose, player_worn, sub, worn_corner,
+    player_pose, player_style, player_worn, sub, worn_corner,
 };
 use crate::art::Stand;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::scene3d::{Card, CardScene, Flash};
 use crate::sets::{ForSet, Held};
+use crate::style::{Depth, FIGURE_DEPTH, Outline, Style};
 use crate::{SCREEN_H, SCREEN_W};
 
 /// World units are tiles; sprite pixels are this big.
@@ -37,7 +39,7 @@ const QUICK_PULSE: f32 = 4.0;
 /// `BEHIND` tiles behind the player.
 const SIGHTLINE: f32 = 0.5;
 const BEHIND: f32 = 0.3;
-const CHARACTER_DEPTH: f32 = 3.0 * PX;
+const CHARACTER_DEPTH: f32 = FIGURE_DEPTH as f32 * PX;
 /// How far back from straight up a smash starts, in radians, and how high the hands hold it, in pixels.
 const SMASH_RAISED: f32 = 0.25;
 const SMASH_HAND: f32 = 8.0;
@@ -48,24 +50,46 @@ const MAX_ZOMBIES_3D: usize = 160;
 /// One face of an extruded sprite in sprite space: x right and y down in pixels, z from front (0) to back (1).
 /// The normal is in (right, up, back).
 #[derive(Clone, Copy)]
-struct Face {
-    corners: [[f32; 3]; 4],
-    uv: [f32; 4],
-    normal: [f32; 3],
+pub(super) struct Face {
+    pub corners: [[f32; 3]; 4],
+    pub uv: [f32; 4],
+    pub normal: [f32; 3],
+    /// Drawn near black instead of from the texture.
+    pub dark: bool,
 }
 
 /// Front and back faces, then the side faces along every edge of the silhouette.
 /// `top` is a strip whose colors cap the sprite's columns; packed sprites carry their own, the editor's are passed in.
 fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
     static OWN: [OnceLock<Vec<Vec<Face>>>; 2] = [OnceLock::new(), OnceLock::new()];
+    if !art.is_live() && top != art.top() && !top.is_some_and(Art::is_live) {
+        return STYLED.of((art, reach, top, Depth::Edge, Outline::None), || {
+            let (rect, strip) = (art.rect(), top.map(Art::rect));
+            extrude(&art::pixels(), rect, reach, strip, false, art.detail())
+        });
+    }
     if art.is_live() || top != art.top() {
         return art::with_pixels(art, |pixels| {
-            extrude(pixels, art.rect(), reach, top.map(Art::rect), art.detail())
+            extrude(
+                pixels,
+                art.rect(),
+                reach,
+                top.map(Art::rect),
+                false,
+                art.detail(),
+            )
         })
         .into();
     }
     let work_out = |a: Art, pixels: &[u8]| {
-        extrude(pixels, a.rect(), reach, a.top().map(Art::rect), a.detail())
+        extrude(
+            pixels,
+            a.rect(),
+            reach,
+            a.top().map(Art::rect),
+            false,
+            a.detail(),
+        )
     };
     let own = &OWN[reach as usize];
     let all = if crate::data::is_shared() {
@@ -82,6 +106,37 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
         Some(all) => Held::Own(&all[art.0 as usize]),
         None => SHAPES[reach as usize].of(art, || work_out(art, &art::pixels())),
     }
+}
+
+/// `faces` of a sprite drawn in `style`.
+fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<Face> {
+    let (mut depth, outline) = (style.depth(), style.outline());
+    if depth == Depth::Tops || depth.painted() && top.is_none() {
+        depth = Depth::Edge;
+    }
+    if depth == Depth::Edge && outline == Outline::None {
+        return faces(art, reach, top);
+    }
+    let make = |pixels: &[u8]| {
+        let (rect, d) = (art.rect(), art.detail());
+        let (strip, on_sides) = (top.map(Art::rect), depth == Depth::TopsSides);
+        let mut all = extrude(pixels, rect, reach, strip, on_sides, d);
+        let black = depth == Depth::Black;
+        let line = rim::faces(pixels, rect, d, outline, black);
+        // The faces that show from the front or the back come first.
+        let flat = line.partition_point(|f| f.normal[2] != 0.0);
+        let sides = all.split_off(2);
+        all.extend_from_slice(&line[..flat]);
+        if !black {
+            all.extend(sides);
+        }
+        all.extend_from_slice(&line[flat..]);
+        all
+    };
+    if art.is_live() {
+        return art::with_pixels(art, make).into();
+    }
+    STYLED.of((art, reach, top, depth, outline), || make(&art::pixels()))
 }
 
 /// A shape worked out once for each key, for the data set in use.
@@ -101,12 +156,15 @@ impl<K: Eq + Hash, T> Shapes<K, T> {
 
 /// Whole sprites' faces by `Reach`, for a host's data.
 static SHAPES: [Shapes<Art, Face>; 2] = [Shapes::new(), Shapes::new()];
+/// Whole sprites' faces by style, with their strips.
+static STYLED: Shapes<(Art, Reach, Option<Art>, Depth, Outline), Face> = Shapes::new();
 static PARTS: Shapes<(Art, [u16; 2]), Face> = Shapes::new();
 static CARVED: Shapes<Carving, carve::Quad> = Shapes::new();
 static ENDS: Shapes<Art, f32> = Shapes::new();
 
 pub(crate) fn drop_shared_shapes() {
     SHAPES.iter().for_each(|s| s.0.clear());
+    STYLED.0.clear();
     PARTS.0.clear();
     CARVED.0.clear();
     ENDS.0.clear();
@@ -172,7 +230,7 @@ fn clear_ends(a: Art) -> [f32; 2] {
 }
 
 /// How far inside the outline an extrusion's sides look for their color.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Reach {
     /// One pixel on top, so a character's top stays its hair rather than reaching the shirt or face below, and
     /// none on its sides, which take the outline rather than the shirt just inside a thin one.
@@ -181,10 +239,21 @@ enum Reach {
     Deep = 1,
 }
 
+/// Runs of a strip column's rows, from one up to another, each painted or clear.
+type Bands = Vec<(i32, i32, bool)>;
+
 /// The faces of the sprite at `rect` in `pixels`, `d` texture pixels to a game pixel: the front and back at full
 /// detail, and the sides along the outline of `d`-pixel blocks, each solid where any of its pixels is, so a detailed
-/// sprite costs about as many faces as a plain one.
-fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d: u8) -> Vec<Face> {
+/// sprite costs about as many faces as a plain one. `top` colors the depth over each column, front row first, and with
+/// `painted` the sides too.
+fn extrude(
+    pixels: &[u8],
+    rect: [u16; 4],
+    reach: Reach,
+    top: Option<[u16; 4]>,
+    painted: bool,
+    d: u8,
+) -> Vec<Face> {
     let [rx, ry, w, h] = rect.map(|v| v as i32);
     let d = d.max(1) as i32;
     let solid = |x: i32, y: i32| {
@@ -214,6 +283,7 @@ fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d
             ],
             uv: full,
             normal: [0.0, 0.0, -1.0],
+            dark: false,
         },
         Face {
             corners: [
@@ -224,6 +294,7 @@ fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d
             ],
             uv: full,
             normal: [0.0, 0.0, 1.0],
+            dark: false,
         },
     ];
     // Runs of edge blocks become one face each, textured with the pixels just inside the outline
@@ -263,6 +334,34 @@ fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d
             .find(|&(ix, iy)| solid(ix, iy) && !dark(ix, iy))
             .unwrap_or((sx, sy))
     };
+    // Whether strip pixel (c, r) is painted.
+    let strip = top.map(|s| s.map(|v| v as i32));
+    let inked = |c: i32, r: i32| {
+        strip.is_some_and(|[tx, ty, tw, _]| {
+            c < tw && pixels[(((ty + r) * ATLAS_W as i32 + tx + c) * 4 + 3) as usize] > 0
+        })
+    };
+    let rows = strip.map_or(0, |s| s[3]);
+    // A strip column's runs of rows, each painted or clear, where any is painted.
+    let bands = |c: i32| {
+        let mut runs = Bands::new();
+        for r in 0..rows {
+            let on = inked(c, r);
+            match runs.last_mut() {
+                Some(run) if run.2 == on => run.1 = r + 1,
+                _ => runs.push((r, r + 1, on)),
+            }
+        }
+        runs.iter().any(|r| r.2).then_some(runs)
+    };
+    let deep = |r: i32| r as f32 / rows as f32;
+    // The strip's texture rows from front to back, a single one by its middle.
+    let along = |a: i32, b: i32| {
+        let ty = strip.map_or(0, |s| s[1]) as f32;
+        let inset = if b == a + 1 { 0.5 } else { 0.0 };
+        [(ty + a as f32 + inset) / ah, (ty + b as f32 - inset) / ah]
+    };
+    let across = |c: i32| (strip.map_or(0, |s| s[0]) as f32 + c as f32 + 0.5) / aw;
     for x in 0..cw {
         for (side, at, nx) in [(-1, x, -1.0), (1, x + 1, 1.0)] {
             let edge = |y: i32| opaque(x, y) && !opaque(x + side, y);
@@ -272,34 +371,72 @@ fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d
                     y += 1;
                     continue;
                 }
-                let (y0, col) = (y, inside(x, y, -side, 0).0);
-                while y < ch && edge(y) && inside(x, y, -side, 0).0 == col {
+                let from = |y: i32| inside(x, y, -side, 0).0;
+                let brush = |y: i32| painted.then(|| start(x, y, -side, 0).0);
+                let (y0, col, stroke) = (y, from(y), brush(y));
+                let runs = stroke.and_then(&bands);
+                while y < ch
+                    && edge(y)
+                    && brush(y) == stroke
+                    && (from(y) == col || runs.as_ref().is_some_and(|r| r.iter().all(|r| r.2)))
+                {
                     y += 1;
                 }
-                let (xf, uc) = (edge_x(at) as f32, (rx as f32 + col as f32 + 0.5) / aw);
+                let xf = edge_x(at) as f32;
                 let (ya, yb) = (edge_y(y0), edge_y(y));
-                out.push(Face {
-                    corners: [
-                        [xf, ya as f32, 0.0],
-                        [xf, ya as f32, 1.0],
-                        [xf, yb as f32, 1.0],
-                        [xf, yb as f32, 0.0],
-                    ],
-                    uv: [uc, v(ya), uc, v(yb)],
-                    normal: [nx, 0.0, 0.0],
-                });
+                let uc = (rx as f32 + col as f32 + 0.5) / aw;
+                let whole = runs.is_none();
+                for (r0, r1, on) in runs.unwrap_or_else(|| vec![(0, 1, false)]) {
+                    let (za, zb) = if whole {
+                        (0.0, 1.0)
+                    } else {
+                        (deep(r0), deep(r1))
+                    };
+                    let (fa, fb) = (ya as f32, yb as f32);
+                    let (corners, uv) = if on {
+                        let (us, [va, vb]) = (across(stroke.unwrap_or(0)), along(r0, r1));
+                        (
+                            [[xf, fa, zb], [xf, fb, zb], [xf, fb, za], [xf, fa, za]],
+                            [us, vb, us, va],
+                        )
+                    } else {
+                        (
+                            [[xf, fa, za], [xf, fa, zb], [xf, fb, zb], [xf, fb, za]],
+                            [uc, v(ya), uc, v(yb)],
+                        )
+                    };
+                    out.push(Face {
+                        corners,
+                        uv,
+                        normal: [nx, 0.0, 0.0],
+                        dark: false,
+                    });
+                }
             }
         }
     }
-    // A strip pixel the top of block column `x` takes instead, where the strip has one.
-    let capped = |x: i32| {
-        let [tx, ty, tw, _] = top?.map(|v| v as i32);
-        let c = x * d + d / 2;
-        let i = ((ty * ATLAS_W as i32 + tx + c) * 4 + 3) as usize;
-        (c < tw && pixels[i] > 0)
-            .then_some(((tx + c) as f32 + 0.5) / aw)
-            .map(|u| (u, (ty as f32 + 0.5) / ah))
+    // The strip over block column `x`, as runs of texture columns with their bands: a single row colors the block by
+    // its middle column.
+    let capped = |x: i32| -> Vec<(i32, i32, Bands)> {
+        let (a, b) = (edge_x(x), edge_x(x + 1));
+        if rows < 2 {
+            return Vec::from_iter(bands(x * d + d / 2).map(|runs| (a, b, runs)));
+        }
+        let cols: Vec<_> = (a..b).map(&bands).collect();
+        if cols.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        let mut out: Vec<(i32, i32, Bands)> = Vec::new();
+        for (c, runs) in (a..b).zip(cols) {
+            let runs = runs.unwrap_or_else(|| vec![(0, rows, false)]);
+            match out.last_mut() {
+                Some(last) if last.2 == runs => last.1 = c + 1,
+                _ => out.push((c, c + 1, runs)),
+            }
+        }
+        out
     };
+    let strip_x = strip.map_or(0, |s| s[0]) as f32;
     for y in 0..ch {
         for (side, at, ny) in [(-1, y, 1.0), (1, y + 1, -1.0)] {
             let edge = |x: i32| opaque(x, y) && !opaque(x, y + side);
@@ -310,13 +447,30 @@ fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d
                     continue;
                 }
                 let yf = edge_y(at) as f32;
-                if let Some((uc, vc)) = capped(x).filter(|_| side == -1) {
-                    let (xa, xb) = (edge_x(x) as f32, edge_x(x + 1) as f32);
-                    out.push(Face {
-                        corners: [[xa, yf, 1.0], [xb, yf, 1.0], [xb, yf, 0.0], [xa, yf, 0.0]],
-                        uv: [uc, vc, uc, vc],
-                        normal: [0.0, ny, 0.0],
-                    });
+                let caps = if side == -1 { capped(x) } else { Vec::new() };
+                if !caps.is_empty() {
+                    let own = (ry as f32 + inside(x, y, 0, -side).1 as f32 + 0.5) / ah;
+                    for (a, b, runs) in caps {
+                        for (r0, r1, on) in runs {
+                            let (xa, xb) = (a as f32, b as f32);
+                            let (za, zb) = (deep(r0), deep(r1));
+                            let [va, vb] = along(r0, r1);
+                            let uv = if !on {
+                                [u(a), own, u(b), own]
+                            } else if rows < 2 {
+                                let mid = across(x * d + d / 2);
+                                [mid, vb, mid, va]
+                            } else {
+                                [(strip_x + xa) / aw, vb, (strip_x + xb) / aw, va]
+                            };
+                            out.push(Face {
+                                corners: [[xa, yf, zb], [xb, yf, zb], [xb, yf, za], [xa, yf, za]],
+                                uv,
+                                normal: [0.0, ny, 0.0],
+                                dark: false,
+                            });
+                        }
+                    }
                     x += 1;
                     continue;
                 }
@@ -324,7 +478,7 @@ fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d
                 while x < cw
                     && edge(x)
                     && inside(x, y, 0, -side).1 == row
-                    && (side != -1 || capped(x).is_none())
+                    && (side != -1 || capped(x).is_empty())
                 {
                     x += 1;
                 }
@@ -339,6 +493,7 @@ fn extrude(pixels: &[u8], rect: [u16; 4], reach: Reach, top: Option<[u16; 4]>, d
                     ],
                     uv: [u(xa), vc, u(xb), vc],
                     normal: [0.0, ny, 0.0],
+                    dark: false,
                 });
             }
         }
@@ -357,6 +512,7 @@ struct Pose {
     tint: [f32; 3],
     reach: Reach,
     top: Option<Art>,
+    style: Style,
 }
 
 impl Pose {
@@ -370,20 +526,22 @@ impl Pose {
             tint: [1.0; 3],
             reach: Reach::Deep,
             top: None,
+            style: Style::default(),
         }
     }
 }
 
-/// Places a sprite standing on the ground; only its front and back faces when `solid` is false.
+/// Places a sprite standing on the ground; without its sides when `solid` is false.
 /// Faces turned away from `eye` are left out: every extrusion is closed, so they would be hidden anyway,
 /// and alpha-tested fragments cost full price on the device's GPU.
 fn stand(out: &mut Vec<Card>, eye: Vec3, art: Art, flip: bool, pose: Pose, solid: bool) {
-    let all = faces(art, pose.reach, pose.top);
+    let all = figure_faces(art, pose.reach, pose.top, pose.style);
+    let sides = all.partition_point(|f| f.normal[2] != 0.0);
     let [_, _, w, h] = art.rect().map(f32::from);
     place(
         out,
         eye,
-        if solid { &all[..] } else { &all[..2] },
+        if solid { &all[..] } else { &all[..sides] },
         [w, h],
         1.0 / art.detail() as f32,
         flip,
@@ -421,9 +579,14 @@ fn place(
         let normal = rn * if flip { -n[0] } else { n[0] } + un * n[1] + back * n[2];
         let corners = f.corners.map(place);
         if normal.dot(eye - corners[0]) > 0.0 {
+            let (tint, uv) = if f.dark {
+                (rim::COLOR, white())
+            } else {
+                (tint, f.uv)
+            };
             out.push(Card {
                 tint,
-                ..Card::new(corners, f.uv, normal)
+                ..Card::new(corners, uv, normal)
             });
         }
     }
@@ -440,6 +603,8 @@ fn fixed(out: &mut Vec<Card>, eye: Vec3, a: Art, how: Stand, left: f32, base: f3
             false,
             Pose {
                 tint,
+                style: a.style(),
+                top: a.top(),
                 ..Pose::upright(
                     Vec3::new(left * PX, 0.0, base * PX),
                     Vec3::X,
@@ -577,10 +742,10 @@ fn part_faces(a: Art, rows: [u16; 2]) -> Held<Face> {
     let [top, bottom] = rows.map(|r| (r * d as u16).min(h));
     let rect = [rx, ry + top, w, bottom - top];
     if a.is_live() {
-        return art::with_pixels(a, |px| extrude(px, rect, Reach::Deep, None, d)).into();
+        return art::with_pixels(a, |px| extrude(px, rect, Reach::Deep, None, false, d)).into();
     }
     PARTS.of((a, rows), || {
-        extrude(&art::pixels(), rect, Reach::Deep, None, d)
+        extrude(&art::pixels(), rect, Reach::Deep, None, false, d)
     })
 }
 
@@ -617,6 +782,7 @@ fn folded(out: &mut Vec<Card>, eye: Vec3, a: Art, rows: f32, left: f32, base: f3
         tint,
         reach: Reach::Deep,
         top: None,
+        style: Style::default(),
     };
     place(
         out,
@@ -657,6 +823,7 @@ fn lying(
         tint,
         reach: Reach::Deep,
         top: None,
+        style: Style::default(),
     };
     stand(out, eye, a.solid(), false, pose, true);
 }
@@ -740,16 +907,16 @@ impl Carving {
 }
 
 /// How many faces a sprite standing as `how` is drawn with, before those turned from the camera are left out.
-pub(super) fn quads(a: Art, how: Stand, top: Option<Art>) -> usize {
+pub(super) fn quads(a: Art, how: Stand) -> usize {
     match how {
-        Stand::Prop { .. } => faces(a.solid(), Reach::Deep, None).len(),
+        Stand::Prop { .. } => figure_faces(a.solid(), Reach::Deep, a.top(), a.style()).len(),
         Stand::Slab { lift, .. } => {
             faces(a.solid(), Reach::Deep, None).len() + (a.solid() != a && lift == 0.0) as usize
         }
         Stand::Ground => 1,
         Stand::Turned { east, .. } => faces(east.solid(), Reach::Deep, None).len(),
         Stand::Carve { .. } => carving(Carving::of(a, how).unwrap()).len(),
-        Stand::Figure { .. } => faces(a, Reach::Thin, top).len(),
+        Stand::Figure { .. } => figure_faces(a, Reach::Thin, a.top(), a.style()).len(),
         Stand::Fold { rows } => {
             let fold = fold_row(a, rows);
             part_faces(a, [0, fold]).len() + part_faces(a, [fold, a.h() as u16]).len()
@@ -825,18 +992,22 @@ fn flat(out: &mut Vec<Card>, art: Art, x: f32, z: f32, lift: f32, tint: [f32; 3]
     });
 }
 
-/// A solid square of color facing the camera, `size` world units across, centered on `at`.
-fn speck(out: &mut Vec<Card>, at: Vec3, size: f32, right: Vec3, color: [f32; 3], glow: f32) {
-    let (r, u) = (right * (size / 2.0), Vec3::Y * (size / 2.0));
+/// The middle of the white square, so filtering never reaches its edge.
+fn white() -> [f32; 4] {
     let [rx, ry, w, h] = art::WHITE.rect().map(f32::from);
     let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
-    // The middle of the white square, so filtering never reaches its edge.
-    let uv = [
+    [
         (rx + w * 0.25) / aw,
         (ry + h * 0.25) / ah,
         (rx + w * 0.75) / aw,
         (ry + h * 0.75) / ah,
-    ];
+    ]
+}
+
+/// A solid square of color facing the camera, `size` world units across, centered on `at`.
+fn speck(out: &mut Vec<Card>, at: Vec3, size: f32, right: Vec3, color: [f32; 3], glow: f32) {
+    let (r, u) = (right * (size / 2.0), Vec3::Y * (size / 2.0));
+    let uv = white();
     let corners = [at - r + u, at + r + u, at + r - u, at - r - u];
     out.push(Card {
         tint: color,
@@ -855,14 +1026,7 @@ fn tracer(out: &mut Vec<Card>, eye: Vec3, head: Vec3, tail: Vec3, width: f32, co
         return;
     }
     let normal = (eye - head).normalize_or_zero();
-    let [rx, ry, w, h] = art::WHITE.rect().map(f32::from);
-    let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
-    let uv = [
-        (rx + w * 0.25) / aw,
-        (ry + h * 0.25) / ah,
-        (rx + w * 0.75) / aw,
-        (ry + h * 0.75) / ah,
-    ];
+    let uv = white();
     let point = |k: f32| {
         (
             head - along * k,
@@ -930,14 +1094,7 @@ fn sprite_speck(out: &mut Vec<Card>, at: Vec3, size: f32, right: Vec3, art: Art,
 
 /// A flat square of color on the ground.
 fn patch(out: &mut Vec<Card>, at: Vec3, size: f32, color: [f32; 3]) {
-    let [rx, ry, w, h] = art::WHITE.rect().map(f32::from);
-    let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
-    let uv = [
-        (rx + w * 0.25) / aw,
-        (ry + h * 0.25) / ah,
-        (rx + w * 0.75) / aw,
-        (ry + h * 0.75) / ah,
-    ];
+    let uv = white();
     let s = size / 2.0;
     let corners = [
         at + Vec3::new(-s, 0.0, -s),
@@ -1059,6 +1216,7 @@ struct Board {
     shift: [f32; 2],
     /// How opaque it draws, over its sprite's own alpha.
     alpha: f32,
+    style: Style,
 }
 
 impl Board {
@@ -1075,6 +1233,15 @@ impl Board {
             top: art.top(),
             shift: [0.0; 2],
             alpha: 1.0,
+            style: Style::default(),
+        }
+    }
+
+    /// A sprite that stands as a figure, with its own style.
+    fn figure(art: Art, flip: bool, at: [f32; 2], lift: f32) -> Self {
+        Self {
+            style: art.style(),
+            ..Self::new(art, flip, at, lift, CHARACTER_DEPTH)
         }
     }
 }
@@ -1359,6 +1526,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                         tint: b.tint,
                         reach: Reach::Thin,
                         top: b.top,
+                        style: b.style,
                     },
                     b.depth > 0.0,
                 )
@@ -1393,6 +1561,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             -(1.0 - z.rise) * a.h() * PX,
             CHARACTER_DEPTH,
         );
+        b.style = z.kind.stats().look.style_of(a);
         if z.leader {
             b.tint = LEADER_TINT;
         }
@@ -1419,7 +1588,10 @@ pub fn scene(h: &Harvest) -> CardScene {
         let (a, rise) = player_pose(h, pn, facing);
         board(
             &mut cards,
-            Board::new(a, flip, pl.pos, -(1.0 - rise) * a.h() * PX, CHARACTER_DEPTH),
+            Board {
+                style: player_style(h, pn, a),
+                ..Board::new(a, flip, pl.pos, -(1.0 - rise) * a.h() * PX, CHARACTER_DEPTH)
+            },
         );
         if let Some((at, bright)) = player_worn(h, pn, facing) {
             board(&mut cards, worn_board(a, at, flip, pl.pos, bright));
@@ -1439,8 +1611,7 @@ pub fn scene(h: &Harvest) -> CardScene {
         board(
             &mut cards,
             Board {
-                top: s.top,
-                ..Board::new(a, false, s.pos, lift, CHARACTER_DEPTH)
+                ..Board::figure(a, false, s.pos, lift)
             },
         );
         if let Some(at) = a.worn_at().filter(|_| s.worn) {
@@ -1449,14 +1620,11 @@ pub fn scene(h: &Harvest) -> CardScene {
         for (i, (frames, at)) in s.crowd.iter().enumerate() {
             // Each a step out of time with the others, so they don't march in lockstep.
             let a = frames[((h.t * s.fps) as usize + i) % frames.len()];
-            board(&mut cards, Board::new(a, false, *at, 0.0, CHARACTER_DEPTH));
+            board(&mut cards, Board::figure(a, false, *at, 0.0));
         }
     }
     for (a, at, lift) in figures {
-        board(
-            &mut cards,
-            Board::new(a, false, at, lift * PX, CHARACTER_DEPTH),
-        );
+        board(&mut cards, Board::figure(a, false, at, lift * PX));
     }
     if h.t >= super::dawn() {
         // A shaft of light over the farmhouse step, to run toward.
@@ -1467,7 +1635,7 @@ pub fn scene(h: &Harvest) -> CardScene {
     }
     for d in &h.decoys {
         // It shudders harder as it gets ready to burst.
-        let mut b = Board::new(art::SCARECROW, false, d.pos, 0.0, CHARACTER_DEPTH);
+        let mut b = Board::figure(art::SCARECROW, false, d.pos, 0.0);
         let k = d.age / d.life;
         b.lean = right * ((d.age * (10.0 + 30.0 * k)).sin() * 0.08 * k);
         board(&mut cards, b);
@@ -1505,7 +1673,7 @@ pub fn scene(h: &Harvest) -> CardScene {
         let flip = d.heading[0] * right.x + d.heading[1] * right.z < 0.0;
         board(
             &mut cards,
-            Board::new(d.art(), flip, d.pos, d.lift() * PX, CHARACTER_DEPTH),
+            Board::figure(d.art(), flip, d.pos, d.lift() * PX),
         );
     }
     for (i, (p, flip)) in h.crows().into_iter().enumerate() {
@@ -1536,6 +1704,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             tint: [1.0; 3],
             reach: Reach::Thin,
             top: None,
+            style: Style::default(),
         };
         faded(&mut cards, s.alpha() * s.art.alpha(), |cards| {
             stand(cards, eye, s.art, false, pose, false)
@@ -1721,6 +1890,10 @@ pub fn scene(h: &Harvest) -> CardScene {
                     tint: [0.8; 3],
                     reach: Reach::Thin,
                     top: None,
+                    style: Style {
+                        depth: Some(Depth::Black),
+                        ..c.style
+                    },
                 },
                 false,
             )
@@ -2147,7 +2320,7 @@ mod tests {
             Stand::Ground,
             carve,
         ] {
-            let n = quads(a, how, None);
+            let n = quads(a, how);
             for eye in [
                 Vec3::new(0.0, 9.0, 0.0),
                 Vec3::new(-9.0, 1.0, 9.0),
@@ -2162,7 +2335,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(quads(a, Stand::Ground, None), 1);
+        assert_eq!(quads(a, Stand::Ground), 1);
     }
 
     #[test]
@@ -2213,7 +2386,7 @@ mod tests {
             "the roof faces up"
         );
         assert_eq!(
-            quads(a, Stand::Fold { rows }, None),
+            quads(a, Stand::Fold { rows }),
             part_faces(a, [0, 20]).len() + part_faces(a, [20, h as u16]).len()
         );
     }
@@ -2347,11 +2520,7 @@ mod tests {
         let eye = Vec3::new(-4.0, 5.0, 9.0);
         for ((a, how), (b, fine_how)) in stands(&plain).into_iter().zip(stands(&fine)) {
             assert_eq!((b.detail(), b.w(), b.h()), (2, a.w(), a.h()));
-            assert_eq!(
-                quads(a, how, None),
-                quads(b, fine_how, None),
-                "{how:?}: as many faces"
-            );
+            assert_eq!(quads(a, how), quads(b, fine_how), "{how:?}: as many faces");
             let corners = |a: Art, how: Stand| {
                 let mut out = Vec::new();
                 fixed(&mut out, eye, a, how, 3.0, 60.0, [1.0; 3]);
@@ -2396,8 +2565,8 @@ mod tests {
                 }
             }
         }
-        let plain = extrude(&pixels, [0, 0, 3, 3], Reach::Thin, None, 1);
-        let fine = extrude(&pixels, [8, 0, 6, 6], Reach::Thin, None, 2);
+        let plain = extrude(&pixels, [0, 0, 3, 3], Reach::Thin, None, false, 1);
+        let fine = extrude(&pixels, [8, 0, 6, 6], Reach::Thin, None, false, 2);
         assert_eq!(
             fine.len(),
             plain.len(),
@@ -2428,7 +2597,7 @@ mod tests {
             pixels[y * ATLAS_W as usize * 4..][..4].copy_from_slice(&[rgb, rgb, rgb, 255]);
         }
         let top_row = |reach| {
-            let top = extrude(&pixels, [0, 0, 1, 4], reach, None, 1)
+            let top = extrude(&pixels, [0, 0, 1, 4], reach, None, false, 1)
                 .into_iter()
                 .find(|f| f.normal == [0.0, 1.0, 0.0])
                 .unwrap();
@@ -2444,7 +2613,7 @@ mod tests {
         let mut pixels = vec![0u8; ATLAS_W as usize * 4];
         pixels[..8].copy_from_slice(&[10, 10, 10, 255, 250, 250, 250, 255]);
         let left_col = |reach| {
-            let side = extrude(&pixels, [0, 0, 2, 1], reach, None, 1)
+            let side = extrude(&pixels, [0, 0, 2, 1], reach, None, false, 1)
                 .into_iter()
                 .find(|f| f.normal == [-1.0, 0.0, 0.0])
                 .unwrap();
@@ -2463,10 +2632,17 @@ mod tests {
             pixels[x * 4..x * 4 + 4].copy_from_slice(&[10, 10, 10, 255]);
         }
         pixels[row * 3..row * 3 + 4].copy_from_slice(&[200, 0, 0, 255]);
-        let tops: Vec<Face> = extrude(&pixels, [0, 0, 2, 1], Reach::Thin, Some([0, 3, 2, 1]), 1)
-            .into_iter()
-            .filter(|f| f.normal == [0.0, 1.0, 0.0])
-            .collect();
+        let tops: Vec<Face> = extrude(
+            &pixels,
+            [0, 0, 2, 1],
+            Reach::Thin,
+            Some([0, 3, 2, 1]),
+            false,
+            1,
+        )
+        .into_iter()
+        .filter(|f| f.normal == [0.0, 1.0, 0.0])
+        .collect();
         let at = |f: &Face| {
             (
                 (f.uv[0] * ATLAS_W as f32) as usize,
@@ -2534,6 +2710,147 @@ mod tests {
             "between the camera and the player"
         );
         assert!(!drawn(&mut h, [-4.0, 1.0]), "behind the camera");
+    }
+
+    #[test]
+    fn a_zombie_and_its_corpse_draw_in_their_style_and_the_default_changes_nothing() {
+        use crate::harvest::juice::Corpse;
+        use crate::harvest::{Zombie, tests::skinny_but};
+        let mut h = Harvest::calm(7);
+        h.me_mut().view_yaw = 0.0;
+        let at = [h.me().pos[0] + 3.0 * TILE, h.me().pos[1] + 4.0];
+        let mut draw = |style: Style, how: fn(&mut Zombie), corpse: bool| {
+            let bare = scene(&h).cards.len();
+            let kind = skinny_but(|e| e.look.style = style);
+            if corpse {
+                h.juice.corpses.push(Corpse {
+                    art: art::SKINNY_HURT[0],
+                    dead: None,
+                    style,
+                    flip: false,
+                    pos: at,
+                    z: 0.0,
+                    vel: [0.0; 2],
+                    vz: 0.0,
+                    fall: [1.0, 0.0],
+                    age: 1.0,
+                    spin: 0.0,
+                });
+            } else {
+                h.zombies.push(Zombie::new(kind, at, 10.0, 1.0, 0.0));
+                how(&mut h.zombies[0]);
+            }
+            let all = scene(&h).cards.clone();
+            h.zombies.clear();
+            h.juice.corpses.clear();
+            let dark = |c: &&Card| c.tint == rim::COLOR;
+            let looks = |c: &Card| (c.corners, c.uv, c.tint);
+            (
+                all.len() - bare,
+                all.iter().filter(dark).count(),
+                all.iter()
+                    .filter(|c| !dark(c))
+                    .map(looks)
+                    .collect::<Vec<_>>(),
+                all.iter()
+                    .filter(dark)
+                    .filter(|c| c.normal.x < -0.9)
+                    .count(),
+            )
+        };
+        let hows: [fn(&mut Zombie); 6] = [
+            |_| {},
+            |z| z.rise = 0.4,
+            |z| z.flash = 1.0,
+            |z| z.hurt = 1.0,
+            |z| z.leader = true,
+            |z| z.boss = true,
+        ];
+        let of = |depth, outline| Style {
+            depth: Some(depth),
+            outline: Some(outline),
+        };
+        let lined = of(Depth::Edge, Outline::Thin);
+        let black = [
+            of(Depth::Edge, Outline::None),
+            of(Depth::Black, Outline::None),
+            of(Depth::Black, Outline::Thin),
+            of(Depth::Black, Outline::Full),
+        ];
+        for (i, how) in hows.into_iter().enumerate() {
+            let own = draw(Style::default(), how, false);
+            let [none, sides, half, full] = black.map(|s| draw(s, how, false));
+            let shell = draw(lined, how, false);
+            assert!(
+                shell.2 == none.2 && shell.1 > 0 && shell.3 > 0,
+                "{i}: a line leaves the sides their colors"
+            );
+            assert!(own == none && none.1 == 0, "{i}: none draws as before");
+            assert!(sides.0 <= none.0, "{i}: dark sides cost no more");
+            for (all, dark, rest, _) in [&sides, &half, &full] {
+                assert!(
+                    dark + 1 == *all && rest.iter().all(|c| none.2.contains(c)),
+                    "{i}: only the picture itself keeps its colors"
+                );
+            }
+            assert_eq!(
+                [sides.3 > 0, half.3 > 0, full.3 > 0],
+                [false, true, true],
+                "{i}: a line of its own"
+            );
+        }
+        let [none, sides, half, _] = black.map(|s| draw(s, |_| {}, true));
+        assert_eq!((none.1, sides.1), (0, 0), "a corpse is flat");
+        assert!(half.1 > 0 && half == draw(lined, |_| {}, true));
+    }
+
+    #[test]
+    fn a_strip_of_rows_runs_back_over_the_depth_and_on_the_sides_too_when_asked() {
+        // Three columns by two at the texture's top-left. The strip's first column is painted, its second only in
+        // front and its third not at all.
+        let mut px = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut dot = |x: usize, y: usize| {
+            let i = (y * ATLAS_W as usize + x) * 4;
+            px[i..i + 4].copy_from_slice(&[200, 200, 200, 255]);
+        };
+        for i in 0..6 {
+            dot(i % 3, i / 3);
+        }
+        for (x, y) in [(8, 4), (8, 5), (8, 6), (9, 4)] {
+            dot(x, y);
+        }
+        let at = |strip, sides| extrude(&px, [0, 0, 3, 2], Reach::Thin, strip, sides, 1);
+        let strip = Some([8, 4, 3, 3]);
+        let (plain, tops, both) = (at(None, false), at(strip, false), at(strip, true));
+        // Each face's color as a texel, and how far back it runs.
+        let facing = |all: &[Face], n: [f32; 3]| -> Vec<([usize; 2], [i32; 2])> {
+            let of = |f: &Face| {
+                let mid = |a: usize, side: u32| (f.uv[a] + f.uv[a + 2]) / 2.0 * side as f32;
+                let z = f.corners.map(|c| (c[2] * 3.0).round() as i32);
+                (
+                    [mid(0, ATLAS_W) as usize, mid(1, ATLAS_H) as usize],
+                    [*z.iter().min().unwrap(), *z.iter().max().unwrap()],
+                )
+            };
+            all.iter().filter(|f| f.normal == n).map(of).collect()
+        };
+        let (up, down) = ([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]);
+        let (left, right) = ([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+        for painted in [&tops, &both] {
+            assert_eq!(
+                facing(painted, up),
+                [
+                    ([8, 5], [0, 3]),
+                    ([9, 4], [0, 1]),
+                    ([1, 0], [1, 3]),
+                    ([2, 0], [0, 3]),
+                ]
+            );
+            assert_eq!(facing(painted, down), facing(&plain, down));
+            assert_eq!(facing(painted, right), facing(&plain, right), "a clear one");
+        }
+        assert_eq!(facing(&tops, left), facing(&plain, left));
+        assert_eq!(facing(&both, left), [([8, 5], [0, 3])]);
     }
 
     #[test]
@@ -2621,6 +2938,7 @@ mod tests {
             h.juice.corpse(Corpse {
                 art: art::SKINNY_HURT[0],
                 dead: None,
+                style: Style::default(),
                 flip: false,
                 pos: at,
                 z: 0.0,

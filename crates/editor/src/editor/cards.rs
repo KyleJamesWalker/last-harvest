@@ -407,6 +407,7 @@ impl Editor {
         self.sprite = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: String::new(),
             frames: vec![Frame::blank(16, 16)],
@@ -671,17 +672,19 @@ impl Editor {
                 let source = sprite::card_names_of(card, &from).unwrap_or_default();
                 let mut parts = Vec::new();
                 for (src, name) in source.iter().zip(&names) {
-                    let (frames, worn) = if *src == self.sprite.name {
-                        (self.sprite.frames.clone(), self.sprite.worn.clone())
+                    let (frames, worn, top) = if *src == self.sprite.name {
+                        let s = &self.sprite;
+                        (s.frames.clone(), s.worn.clone(), s.top.clone())
                     } else {
                         self.store
                             .load(src)
-                            .map(|s| (s.frames, s.worn))
+                            .map(|s| (s.frames, s.worn, s.top))
                             .unwrap_or_default()
                     };
                     parts.push(Sprite {
                         detail: self.sprite.detail,
                         alpha: Vec::new(),
+                        style: Default::default(),
                         worn,
                         name: name.clone(),
                         frames,
@@ -690,7 +693,7 @@ impl Editor {
                         roof: None,
                         north: None,
                         west: None,
-                        top: None,
+                        top,
                         card: Some(text.clone()),
                         clear_in_3d: Vec::new(),
                         paint: Default::default(),
@@ -710,6 +713,7 @@ impl Editor {
                     .map(|(name, f)| Sprite {
                         detail: 1,
                         alpha: Vec::new(),
+                        style: Default::default(),
                         worn: Vec::new(),
                         name: name.clone(),
                         frames: f.to_vec(),
@@ -1108,10 +1112,10 @@ impl Editor {
         let parts = names.and_then(|names| {
             names
                 .iter()
-                .map(|n| self.store.load(n).map(|s| s.frames))
+                .map(|n| self.store.load(n).map(|s| (s.frames, s.top)))
                 .collect::<Option<Vec<_>>>()
         });
-        self.card_parts = parts.unwrap_or_default();
+        (self.card_parts, self.card_tops) = parts.unwrap_or_default().into_iter().unzip();
     }
 
     /// The open card's parts, with the open part's unsaved frames.

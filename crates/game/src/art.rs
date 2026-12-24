@@ -3,6 +3,7 @@
 use std::sync::RwLock;
 
 use crate::sets::{Held, PerSet};
+use crate::style::Style;
 use crate::worn::Worn;
 
 /// Sprites the editor adds while it runs, numbered after the packed ones: rects in the scratch area,
@@ -18,6 +19,10 @@ struct Live {
     detail: Vec<u8>,
     /// Each live sprite's alpha, by place, as `Art::alpha` says.
     alpha: Vec<f32>,
+    /// Each live sprite's style, by place, as `Art::style` says.
+    style: Vec<Style>,
+    /// Each live frame's Top strip, by place, as `Art::top` says.
+    tops: Vec<Option<Art>>,
 }
 
 static LIVE: RwLock<Live> = RwLock::new(Live {
@@ -27,6 +32,8 @@ static LIVE: RwLock<Live> = RwLock::new(Live {
     worn: Vec::new(),
     detail: Vec::new(),
     alpha: Vec::new(),
+    style: Vec::new(),
+    tops: Vec::new(),
 });
 
 /// Counts `set_live` calls, so work done from the live sprites can be kept until they change.
@@ -53,6 +60,20 @@ pub(crate) fn set_added_solids(solids: Vec<(Art, Art)>) {
     ADDED_SOLIDS.set(solids);
 }
 
+/// Each added frame's Top strip, by place, as `Art::top` says.
+static ADDED_TOPS: PerSet<Vec<Option<Art>>> = PerSet::new();
+
+/// Sets the added frames' Top strips, given as each frame with its own.
+pub(crate) fn set_added_tops(pairs: &[(Art, Art)]) {
+    let mut tops = Vec::new();
+    for &(a, strip) in pairs {
+        let i = a.0 as usize - RECTS.len();
+        tops.resize(tops.len().max(i + 1), None);
+        tops[i] = Some(strip);
+    }
+    ADDED_TOPS.set(tops);
+}
+
 /// Where added sprites wear a ready grenade, as `Art::worn` says.
 static ADDED_WORN: PerSet<Vec<(Art, Worn)>> = PerSet::new();
 
@@ -70,6 +91,8 @@ pub(crate) struct Over {
     pub stand: Option<Stand>,
     /// Itself when the 3D view clears no color.
     pub solid: Option<Art>,
+    pub style: Style,
+    pub top: Option<Art>,
 }
 
 static OVER: PerSet<Vec<Over>> = PerSet::new();
@@ -126,6 +149,8 @@ pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
         worn: Vec::new(),
         detail: Vec::new(),
         alpha: Vec::new(),
+        style: Vec::new(),
+        tops: Vec::new(),
     };
     LIVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     arts
@@ -149,6 +174,16 @@ pub fn set_live_detail(detail: Vec<u8>) {
 /// Sets the live sprites' alphas, by place; those left out are opaque.
 pub fn set_live_alpha(alpha: Vec<f32>) {
     LIVE.write().unwrap().alpha = alpha;
+}
+
+/// Sets the live sprites' styles, by place; those left out have none.
+pub fn set_live_style(style: Vec<Style>) {
+    LIVE.write().unwrap().style = style;
+}
+
+/// Sets the live frames' Top strips, by place; those left out have none.
+pub fn set_live_tops(tops: Vec<Option<Art>>) {
+    LIVE.write().unwrap().tops = tops;
 }
 
 /// Runs `f` on the texture a sprite's pixels live in.
@@ -282,12 +317,19 @@ impl Art {
         }
     }
 
-    /// The top strip drawn for this sprite in the editor: one row whose colors cap its columns in the 3D view.
+    /// Its Top strip: as wide as it is, its rows color the depth over each column from front to back.
     pub fn top(self) -> Option<Art> {
-        if over(self.0 as usize).is_some_and(|o| o.rect.is_some()) {
-            return None;
+        let i = self.0 as usize;
+        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.top.is_some()) {
+            return o.top;
         }
-        TOPS.get(self.0 as usize).copied().flatten()
+        if let Some(&top) = TOPS.get(i) {
+            return top;
+        }
+        if self.is_live() {
+            return LIVE.read().unwrap().tops.get(i - count()).copied()?;
+        }
+        ADDED_TOPS.get()?.get(i - RECTS.len()).copied()?
     }
 
     /// What the 3D view stands up for this sprite: a copy without the colors the editor clears in 3D, else itself.
@@ -386,6 +428,19 @@ impl Art {
             .get(i - count())
             .copied()
             .unwrap_or(1.0)
+    }
+
+    /// Its own style in the 3D view: its folder's `depth.txt` and `outline.txt`, its prop's lines, or the editor's.
+    pub fn style(self) -> Style {
+        let i = self.0 as usize;
+        if let Some(&s) = STYLES.get(i) {
+            return over(i).map_or(s, |o| o.style.or(s));
+        }
+        if i < count() {
+            return crate::harvest::style_of(self).unwrap_or_default();
+        }
+        let live = LIVE.read().unwrap();
+        live.style.get(i - count()).copied().unwrap_or_default()
     }
 
     /// Width in game pixels: its texture pixels over its detail.

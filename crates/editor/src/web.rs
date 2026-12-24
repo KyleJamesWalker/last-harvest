@@ -1113,9 +1113,9 @@ mod modding {
     }
 
     /// An atlas with nothing of the tileset in it but flat colors where the ground tiles go, so a card in the
-    /// previews walks on a plain floor rather than in the dark.
+    /// previews walks on a plain floor rather than in the dark, and the white square 3D outlines are drawn with.
     fn plain_ground() -> Vec<u8> {
-        const GROUND: [(&str, [u8; 3]); 7] = [
+        const FLAT: [(&str, [u8; 3]); 8] = [
             ("DIRT", [74, 60, 44]),
             ("DIRT_TUFTS", [74, 60, 44]),
             ("GRASS", [66, 84, 52]),
@@ -1123,10 +1123,11 @@ mod modding {
             ("ROAD_V", [52, 52, 58]),
             ("ROAD_H", [52, 52, 58]),
             ("SOIL", [88, 64, 44]),
+            ("WHITE", [255, 255, 255]),
         ];
         let mut atlas = vec![0; (ATLAS_W * ATLAS_H * 4) as usize];
         for (name, frames) in art::ALL {
-            let Some((_, [r, g, b])) = GROUND.iter().find(|(n, _)| n == name) else {
+            let Some((_, [r, g, b])) = FLAT.iter().find(|(n, _)| n == name) else {
                 continue;
             };
             for a in frames.iter() {

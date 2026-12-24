@@ -73,8 +73,23 @@ pub(super) const PROP_PALETTE_ROWS: usize = 4;
 /// A player's prop packed for the previews: its fields, how many pictures it packed before its 3D copies, how many
 /// copies, and its detail.
 pub(super) type MapProp = (PropFields, usize, usize, u8);
+
+/// The place of each prop's frames among those packed for the previews, with its Top strip's, which is its last.
+pub(super) fn tops_at(props: &[MapProp]) -> Vec<(usize, usize)> {
+    let (mut at, mut out) = (0, Vec::new());
+    for (f, n, copies, _) in props {
+        for _ in 0..f.paint.copies() {
+            if f.top > 0 {
+                out.extend((0..f.frames as usize).map(|i| (at + i, at + n - 1)));
+            }
+            at += n + copies;
+        }
+    }
+    out
+}
+
 pub(super) const PROP_HP_Y: f32 = 440.0;
-pub(super) const PROP_OPEN_Y: f32 = 474.0;
+pub(super) const PROP_OPEN_Y: f32 = 470.0;
 const PROP_COVER_Y: f32 = 406.0;
 
 pub(super) struct MapEdit {
@@ -420,7 +435,10 @@ impl Editor {
             let before: Vec<Frame> = footprint.into_iter().chain(roof).collect();
             let after: Vec<Frame> = north.into_iter().chain(west).collect();
             let views: Vec<Frame> = views.into_iter().flatten().collect();
-            let packed = s.frames.len() + before.len() + views.len() + after.len();
+            let strip = s.top.filter(|_| f.top > 0);
+            f.top = strip.as_ref().map_or(0, |t| t.h as u32);
+            let packed =
+                s.frames.len() + before.len() + views.len() + after.len() + strip.iter().len();
             let cleared = |fr: &Frame| Frame {
                 px: fr
                     .px
@@ -446,6 +464,7 @@ impl Editor {
                 .chain(&before)
                 .chain(&views)
                 .chain(&after)
+                .chain(&strip)
                 .chain(&copies)
                 .cloned()
                 .collect();
@@ -770,6 +789,7 @@ impl Editor {
         self.sprite = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: name.into(),
             frames: vec![Frame::blank(16, 16)],
@@ -1496,18 +1516,7 @@ impl Editor {
         }
         c.rect(LIST.x, LIST.y, LIST.w, LIST.h, PANEL);
         self.draw_list(c);
-        c.label(
-            format!(
-                "{}{}",
-                self.sprite.name,
-                if m.dirty { "  (unsaved)" } else { "" }
-            ),
-            12.0,
-            12.0,
-            26.0,
-            TEXT,
-            Align::Left,
-        );
+        self.draw_title(c, m.dirty);
         let picks = pickable();
         for b in self.buttons() {
             let r = b.rect;

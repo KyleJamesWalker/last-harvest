@@ -33,9 +33,14 @@ pub const FARMS: &str = last_harvest_game::FARM_DIR;
 pub const SOUNDS: &str = "sounds/";
 pub const ENEMY_CARDS: &str = "enemies/";
 pub const PLAYER_CARDS: &str = "players/";
-/// Changes to the game's own sprites: `sprites/<NAME>/0.png`, `1.png` and so on, `stand.txt` and `clear.txt`.
+/// Changes to the game's own sprites: `sprites/<NAME>/0.png`, `1.png` and so on, `stand.txt`, `clear.txt`,
+/// `depth.txt`, `outline.txt` and `top.png`.
 pub const SPRITES: &str = "sprites/";
 pub const STAND_FILE: &str = "stand.txt";
+pub const DEPTH_FILE: &str = "depth.txt";
+pub const OUTLINE_FILE: &str = "outline.txt";
+/// A sprite's Top strip, which its `depth.txt` colors its depth from.
+pub const TOP_FILE: &str = "top.png";
 pub const CLEAR_FILE: &str = "clear.txt";
 /// Sections a mod adds to the table of the same name, such as `add/powerups.txt`.
 pub const ADD: &str = "add/";
@@ -354,7 +359,7 @@ impl Pak {
             )?);
         }
         let known = |file: &str| {
-            [STAND_FILE, CLEAR_FILE].contains(&file)
+            [TOP_FILE, STAND_FILE, CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE].contains(&file)
                 || file
                     .strip_suffix(".png")
                     .and_then(|n| n.parse::<usize>().ok())
@@ -365,7 +370,7 @@ impl Pak {
                 .is_some_and(|file| !known(file))
         }) {
             return Err(format!(
-                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {STAND_FILE} and {CLEAR_FILE}"
+                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {TOP_FILE}, {STAND_FILE}, {CLEAR_FILE}, {DEPTH_FILE} and {OUTLINE_FILE}"
             ));
         }
         Ok(last_harvest_game::data::SpriteFiles {
@@ -373,6 +378,14 @@ impl Pak {
             frames,
             stand: text(STAND_FILE)?,
             clear: text(CLEAR_FILE)?,
+            depth: text(DEPTH_FILE)?,
+            outline: text(OUTLINE_FILE)?,
+            top: Some(format!("{dir}{TOP_FILE}"))
+                .and_then(|path| Some((self.get(&path)?, path)))
+                .map(|(b, path)| {
+                    crate::card::decode_plain(&path, b, last_harvest_game::SPRITE_MAX_FRAME)
+                })
+                .transpose()?,
         })
     }
 
@@ -598,21 +611,32 @@ mod tests {
                 frames: vec![([2, 1], frame.to_vec())],
                 stand: Some("prop 4\n".into()),
                 clear: None,
+                ..Default::default()
             }
         );
+        let strip = png(2, 1, &frame);
         let later = pack(&[
             (MANIFEST, mod_manifest("later").as_bytes()),
             ("sprites/CAR_H/stand.txt", b"slab 2\n"),
             ("sprites/CAR_H/clear.txt", b"#5A6E3C\n"),
+            ("sprites/CAR_H/outline.txt", b"thin\n"),
+            ("sprites/CAR_H/depth.txt", b"tops\n"),
+            ("sprites/CAR_H/top.png", &strip),
         ]);
         base.overlay(Pak::read(Cursor::new(later)).unwrap())
             .unwrap();
         let car = base.sprites().remove(0).unwrap();
         assert_eq!(car.frames.len(), 1, "the first pack's frame stays");
         assert_eq!(
-            (car.stand.as_deref(), car.clear.as_deref()),
-            (Some("slab 2\n"), Some("#5A6E3C\n"))
+            (
+                car.stand.as_deref(),
+                car.clear.as_deref(),
+                car.outline.as_deref()
+            ),
+            (Some("slab 2\n"), Some("#5A6E3C\n"), Some("thin\n"))
         );
+        assert_eq!(car.depth.as_deref(), Some("tops\n"));
+        assert_eq!(car.top, Some(([2, 1], frame.to_vec())));
     }
 
     #[test]
@@ -620,7 +644,8 @@ mod tests {
         for (path, says) in [
             ("sprites/NO_SUCH_SPRITE/stand.txt", "the game has no sprite"),
             ("sprites/CAR_H/1.png", "none missing"),
-            ("sprites/CAR_H/top.png", "none missing"),
+            ("sprites/CAR_H/roof.png", "none missing"),
+            ("sprites/CAR_H/top.png", "PNG"),
         ] {
             let bytes = pack(&[
                 (MANIFEST, mod_manifest("bad").as_bytes()),
