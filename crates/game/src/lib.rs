@@ -40,6 +40,7 @@ pub mod scene3d;
 mod sets;
 mod setup;
 mod sfx;
+mod stand;
 mod strings;
 mod style;
 mod system;
@@ -101,6 +102,7 @@ pub use save::{
 };
 pub use sets::Held;
 pub use sfx::Sfx;
+pub use stand::turned;
 pub use strings::{Language, Words, languages, set_device_language};
 pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
 pub use system::{Ask, Battery, Outputs, System};
