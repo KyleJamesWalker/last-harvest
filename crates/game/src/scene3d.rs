@@ -7,6 +7,9 @@ pub use glam::{Mat4, Vec3};
 /// Short-lived lights on top of the lantern, such as muzzle flashes and explosions.
 pub const MAX_FLASHES: usize = 4;
 
+/// The line around an outlined figure and its dark sides: `palette.txt`'s 0D0A10.
+pub const LINE_COLOR: [f32; 3] = [13.0 / 255.0, 10.0 / 255.0, 16.0 / 255.0];
+
 /// Textured quads from the art texture, lit by a lantern and a few flashes, and faded into fog.
 #[derive(Clone, Debug)]
 pub struct CardScene {
@@ -68,6 +71,9 @@ pub struct Card {
     pub alpha: f32,
     /// See-through as part of a solid figure: only the figure's nearest faces show, over everything behind it.
     pub veil: bool,
+    /// How many texture pixels wide a dark line runs around the picture, on its left, right and top. The card and its
+    /// `uv` reach that much past the picture on those sides.
+    pub line: f32,
 }
 
 impl Card {
@@ -80,6 +86,7 @@ impl Card {
             glow: 0.0,
             alpha: 1.0,
             veil: false,
+            line: 0.0,
         }
     }
 }

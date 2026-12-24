@@ -20,7 +20,7 @@ use super::{
 };
 use crate::art::Stand;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
-use crate::scene3d::{Card, CardScene, Flash};
+use crate::scene3d::{Card, CardScene, Flash, LINE_COLOR};
 use crate::sets::{ForSet, Held};
 use crate::style::{Depth, FIGURE_DEPTH, Outline, Style};
 use crate::{SCREEN_H, SCREEN_W};
@@ -57,6 +57,27 @@ pub(super) struct Face {
     pub normal: [f32; 3],
     /// Drawn near black instead of from the texture.
     pub dark: bool,
+    /// As `Card::line`.
+    pub line: f32,
+}
+
+impl Face {
+    /// Makes room for a line `by` texture pixels wide around a front or back face. None goes under the feet.
+    fn widen(&mut self, by: f32) {
+        self.line = by;
+        for (c, [dx, dy]) in
+            self.corners
+                .iter_mut()
+                .zip([[-by, -by], [by, -by], [by, 0.0], [-by, 0.0]])
+        {
+            c[0] += dx;
+            c[1] += dy;
+        }
+        let (u, v) = (by / ATLAS_W as f32, by / ATLAS_H as f32);
+        self.uv[0] -= u;
+        self.uv[1] -= v;
+        self.uv[2] += u;
+    }
 }
 
 /// Front and back faces, then the side faces along every edge of the silhouette.
@@ -122,16 +143,13 @@ fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<
         let (rect, d) = (art.rect(), art.detail());
         let (strip, on_sides) = (top.map(Art::rect), depth == Depth::TopsSides);
         let mut all = extrude(pixels, rect, reach, strip, on_sides, d);
-        let black = depth == Depth::Black;
-        let line = rim::faces(pixels, rect, d, outline, black);
-        // The faces that show from the front or the back come first.
-        let flat = line.partition_point(|f| f.normal[2] != 0.0);
-        let sides = all.split_off(2);
-        all.extend_from_slice(&line[..flat]);
-        if !black {
-            all.extend(sides);
+        if depth == Depth::Black {
+            all.truncate(2);
+            all.extend(rim::sides(pixels, rect, d));
         }
-        all.extend_from_slice(&line[flat..]);
+        all[..2]
+            .iter_mut()
+            .for_each(|f| f.widen(outline.width() * d as f32));
         all
     };
     if art.is_live() {
@@ -285,6 +303,7 @@ fn extrude(
             uv: full,
             normal: [0.0, 0.0, -1.0],
             dark: false,
+            line: 0.0,
         },
         Face {
             corners: [
@@ -296,6 +315,7 @@ fn extrude(
             uv: full,
             normal: [0.0, 0.0, 1.0],
             dark: false,
+            line: 0.0,
         },
     ];
     // Runs of edge blocks become one face each, textured with the pixels just inside the outline
@@ -411,6 +431,7 @@ fn extrude(
                         uv,
                         normal: [nx, 0.0, 0.0],
                         dark: false,
+                        line: 0.0,
                     });
                 }
             }
@@ -469,6 +490,7 @@ fn extrude(
                                 uv,
                                 normal: [0.0, ny, 0.0],
                                 dark: false,
+                                line: 0.0,
                             });
                         }
                     }
@@ -495,6 +517,7 @@ fn extrude(
                     uv: [u(xa), vc, u(xb), vc],
                     normal: [0.0, ny, 0.0],
                     dark: false,
+                    line: 0.0,
                 });
             }
         }
@@ -581,12 +604,13 @@ fn place(
         let corners = f.corners.map(place);
         if normal.dot(eye - corners[0]) > 0.0 {
             let (tint, uv) = if f.dark {
-                (rim::COLOR, white())
+                (LINE_COLOR, white())
             } else {
                 (tint, f.uv)
             };
             out.push(Card {
                 tint,
+                line: f.line,
                 ..Card::new(corners, uv, normal)
             });
         }
@@ -2771,8 +2795,8 @@ mod tests {
             let all = scene(&h).cards.clone();
             h.zombies.clear();
             h.juice.corpses.clear();
-            let dark = |c: &&Card| c.tint == rim::COLOR;
-            let looks = |c: &Card| (c.corners, c.uv, c.tint);
+            let dark = |c: &&Card| c.tint == LINE_COLOR;
+            let looks = |c: &Card| (c.corners, c.uv, c.tint, c.line);
             (
                 all.len() - bare,
                 all.iter().filter(dark).count(),
@@ -2781,9 +2805,9 @@ mod tests {
                     .map(looks)
                     .collect::<Vec<_>>(),
                 all.iter()
-                    .filter(dark)
-                    .filter(|c| c.normal.x < -0.9)
-                    .count(),
+                    .filter(|c| c.line > 0.0)
+                    .map(|c| (c.line, c.normal.x < -0.9))
+                    .collect::<Vec<_>>(),
             )
         };
         let hows: [fn(&mut Zombie); 6] = [
@@ -2805,31 +2829,56 @@ mod tests {
             of(Depth::Black, Outline::Thin),
             of(Depth::Black, Outline::Full),
         ];
+        let d = art::SKINNY_FRONT[0].detail() as f32;
         for (i, how) in hows.into_iter().enumerate() {
             let own = draw(Style::default(), how, false);
             let [none, sides, half, full] = black.map(|s| draw(s, how, false));
             let shell = draw(lined, how, false);
-            assert!(
-                shell.2 == none.2 && shell.1 > 0 && shell.3 > 0,
-                "{i}: a line leaves the sides their colors"
-            );
-            assert!(own == none && none.1 == 0, "{i}: none draws as before");
+            let of_game = draw(art::SKINNY_FRONT[0].style().whole(), how, false);
+            assert!(own == of_game, "{i}: left out, its sprites' own");
+            assert!(none.1 == 0 && none.3.is_empty(), "{i}: none draws neither");
             assert!(sides.0 <= none.0, "{i}: dark sides cost no more");
-            for (all, dark, rest, _) in [&sides, &half, &full] {
-                assert!(
-                    dark + 1 == *all && rest.iter().all(|c| none.2.contains(c)),
-                    "{i}: only the picture itself keeps its colors"
-                );
+            for (all, dark, ..) in [&sides, &half, &full] {
+                assert_eq!(dark + 1, *all, "{i}: only the picture keeps its colors");
             }
+            assert!(none.2.contains(&sides.2[0]) && sides.3.is_empty());
             assert_eq!(
-                [sides.3 > 0, half.3 > 0, full.3 > 0],
-                [false, true, true],
-                "{i}: a line of its own"
+                [&shell, &half, &full].map(|s| s.3.clone()),
+                [0.5, 0.5, 1.0].map(|w| vec![(w * d, true)]),
+                "{i}: a line around the picture facing the camera"
+            );
+            assert_eq!(
+                [shell.0, half.0, full.0],
+                [none.0, sides.0, sides.0],
+                "{i}: a line costs no faces"
+            );
+            assert_eq!(shell.1, 0, "{i}: nor darkens the sides");
+            assert!(
+                none.2.iter().filter(|c| !shell.2.contains(c)).count() == 1,
+                "{i}: only the picture's own face changes"
             );
         }
         let [none, sides, half, _] = black.map(|s| draw(s, |_| {}, true));
         assert_eq!((none.1, sides.1), (0, 0), "a corpse is flat");
-        assert!(half.1 > 0 && half == draw(lined, |_| {}, true));
+        assert!(half.3.len() == 1 && half == draw(lined, |_| {}, true));
+    }
+
+    #[test]
+    fn a_line_widens_a_face_and_its_texture_alike_but_not_under_its_feet() {
+        let mut f = Face {
+            corners: [[0.0; 3], [8.0, 0.0, 0.0], [8.0, 6.0, 0.0], [0.0, 6.0, 0.0]],
+            uv: [0.25, 0.25, 0.5, 0.5],
+            normal: [0.0, 0.0, -1.0],
+            dark: false,
+            line: 0.0,
+        };
+        f.widen(2.0);
+        assert_eq!(
+            f.corners.map(|c| [c[0], c[1]]),
+            [[-2.0, -2.0], [10.0, -2.0], [10.0, 6.0], [-2.0, 6.0]]
+        );
+        let (u, v) = (2.0 / ATLAS_W as f32, 2.0 / ATLAS_H as f32);
+        assert_eq!((f.uv, f.line), ([0.25 - u, 0.25 - v, 0.5 + u, 0.5], 2.0));
     }
 
     #[test]

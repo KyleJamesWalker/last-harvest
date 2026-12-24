@@ -1,170 +1,34 @@
-//! A figure's dark sides in the 3D view, and the dark line around it.
+//! A figure's dark sides in the 3D view.
 
 use super::view3d::Face;
 use crate::art::ATLAS_W;
-use crate::style::Outline;
 
-/// `palette.txt`'s 0D0A10.
-pub(super) const COLOR: [f32; 3] = [13.0 / 255.0, 10.0 / 255.0, 16.0 / 255.0];
-/// How far behind a detailed picture the line lies, of its depth, so its part-filled cells never fight it.
-const BEHIND: f32 = 0.02;
-
-/// Which cells of a picture are solid, on a grid with room for a line on the left, right and top.
-struct Grid {
-    w: usize,
-    h: usize,
-    solid: Vec<bool>,
-}
-
-impl Grid {
-    fn at(&self, x: isize, y: isize) -> bool {
-        x >= 0
-            && y >= 0
-            && x < self.w as isize
-            && y < self.h as isize
-            && self.solid[y as usize * self.w + x as usize]
-    }
-
-    /// The same grid with every cell beside a solid one filled in, corners too. Nothing goes under the bottom row, so
-    /// a figure keeps its feet on the ground.
-    fn grown(&self) -> Self {
-        let near = |i: usize| {
-            let (x, y) = ((i % self.w) as isize, (i / self.w) as isize);
-            (-1..=1).any(|j| (-1..=1).any(|k| self.at(x + k, y + j)))
-        };
-        Self {
-            solid: (0..self.solid.len()).map(near).collect(),
-            ..*self
-        }
-    }
-
-    /// Whether every cell from (x0, y0) up to (x1, y1) is solid.
-    fn all(&self, [x0, y0, x1, y1]: [usize; 4]) -> bool {
-        (y0..y1).all(|y| {
-            self.solid[y * self.w + x0..y * self.w + x1]
-                .iter()
-                .all(|s| *s)
-        })
-    }
-
-    /// The biggest rectangles of solid cells around (x, y), one as wide and one as tall as it goes first.
-    fn around(&self, x: usize, y: usize) -> [[usize; 4]; 2] {
-        let mut out = [[x, y, x + 1, y + 1]; 2];
-        for (r, order) in out.iter_mut().zip([[0, 2, 1, 3], [1, 3, 0, 2]]) {
-            for side in order {
-                loop {
-                    let mut wider = *r;
-                    match side {
-                        0 | 1 if r[side] == 0 => break,
-                        0 | 1 => wider[side] -= 1,
-                        _ if r[side] == [self.w, self.h][side - 2] => break,
-                        _ => wider[side] += 1,
-                    }
-                    if !self.all(wider) {
-                        break;
-                    }
-                    *r = wider;
-                }
-            }
-        }
-        out
-    }
-}
-
-/// Dark faces for the sprite at `rect`, `d` texture pixels to a game pixel: the line around its front and around its
-/// back, of which one ever faces the camera, then a dark figure's own sides when `solid`.
-pub(super) fn faces(
-    pixels: &[u8],
-    rect: [u16; 4],
-    d: u8,
-    outline: Outline,
-    solid: bool,
-) -> Vec<Face> {
+/// Dark sides for the sprite at `rect`, `d` texture pixels to a game pixel, each game pixel solid where any of its
+/// texture pixels is.
+pub(super) fn sides(pixels: &[u8], rect: [u16; 4], d: u8) -> Vec<Face> {
     let [rx, ry, w, h] = rect.map(usize::from);
     let d = d.max(1) as usize;
-    // Cells across a game pixel.
-    let m = if outline == Outline::Thin { 2 } else { 1 };
-    let (cw, ch) = ((w * m).div_ceil(d), (h * m).div_ceil(d));
+    let (cw, ch) = (w.div_ceil(d), h.div_ceil(d));
     let opaque = |x: usize, y: usize| pixels[((ry + y) * ATLAS_W as usize + rx + x) * 4 + 3] > 0;
     // The texture pixels cell `i` covers, along a side `most` long.
-    let covers = |i: usize, most: usize| i * d / m..((i + 1) * d).div_ceil(m).min(most);
-    let (gw, gh) = (cw + 2, ch + 1);
-    let cell = |i: usize| (i % gw, i / gw);
-    let inside = |x: usize, y: usize| (1..=cw).contains(&x) && y >= 1;
-    let own = Grid {
-        w: gw,
-        h: gh,
-        solid: (0..gw * gh)
-            .map(cell)
-            .map(|(x, y)| {
-                inside(x, y) && covers(y - 1, h).any(|j| covers(x - 1, w).any(|i| opaque(i, j)))
-            })
-            .collect(),
+    let covers = |i: usize, most: usize| i * d..((i + 1) * d).min(most);
+    let own: Vec<bool> = (0..cw * ch)
+        .map(|i| covers(i / cw, h).any(|y| covers(i % cw, w).any(|x| opaque(x, y))))
+        .collect();
+    let solid = |x: isize, y: isize| {
+        (0..cw as isize).contains(&x)
+            && (0..ch as isize).contains(&y)
+            && own[y as usize * cw + x as usize]
     };
-    let lined = outline != Outline::None;
-    if !lined && !solid {
-        return Vec::new();
-    }
-    let unit = d as f32 / m as f32;
-    let at = |x: usize, y: usize| [(x as f32 - 1.0) * unit, (y as f32 - 1.0) * unit];
+    let at = |x: usize, y: usize| [(x * d) as f32, (y * d) as f32];
     let dark = |corners, normal| Face {
         corners,
         uv: [0.0; 4],
         normal,
         dark: true,
+        line: 0.0,
     };
     let mut out = Vec::new();
-    if lined {
-        let behind = if d > 1 { BEHIND } else { 0.0 };
-        // Every cell the picture doesn't fill, which a detailed one's edge cells may not.
-        let mut line = own.grown();
-        for (i, on) in line.solid.iter_mut().enumerate() {
-            let (x, y) = cell(i);
-            *on &=
-                !inside(x, y) || covers(y - 1, h).any(|j| covers(x - 1, w).any(|i| !opaque(i, j)));
-        }
-        let mut left: Vec<usize> = (0..gw * gh).filter(|&i| line.solid[i]).collect();
-        let mut rects: Vec<[usize; 4]> = left
-            .iter()
-            .flat_map(|&i| line.around(i % gw, i / gw))
-            .collect();
-        rects.sort_unstable();
-        rects.dedup();
-        let holds = |[x0, y0, x1, y1]: [usize; 4], i: usize| {
-            let (x, y) = cell(i);
-            (x0..x1).contains(&x) && (y0..y1).contains(&y)
-        };
-        while !left.is_empty() {
-            let most = |r: &&[usize; 4]| left.iter().filter(|&&i| holds(**r, i)).count();
-            let Some(&r) = rects.iter().max_by_key(most) else {
-                break;
-            };
-            let mut fit = [gw, gh, 0, 0];
-            left.retain(|&i| {
-                let (x, y) = cell(i);
-                let held = holds(r, i);
-                if held {
-                    fit = [
-                        fit[0].min(x),
-                        fit[1].min(y),
-                        fit[2].max(x + 1),
-                        fit[3].max(y + 1),
-                    ];
-                }
-                !held
-            });
-            let ([x0, y0], [x1, y1]) = (at(fit[0], fit[1]), at(fit[2], fit[3]));
-            for (z, n) in [(behind, -1.0), (1.0 - behind, 1.0)] {
-                out.push(dark(
-                    [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]],
-                    [0.0, 0.0, n],
-                ));
-            }
-        }
-    }
-    if !solid {
-        return out;
-    }
     // Runs of bare edge become one face each.
     let runs = |n: usize, bare: &dyn Fn(usize) -> bool| {
         let mut runs = Vec::new();
@@ -178,11 +42,11 @@ pub(super) fn faces(
         }
         runs
     };
-    for x in 0..gw {
+    for x in 0..cw {
         for (side, edge, n) in [(-1, x, -1.0), (1, x + 1, 1.0)] {
             let bare =
-                |y: usize| own.at(x as isize, y as isize) && !own.at(x as isize + side, y as isize);
-            for (from, to) in runs(gh, &bare) {
+                |y: usize| solid(x as isize, y as isize) && !solid(x as isize + side, y as isize);
+            for (from, to) in runs(ch, &bare) {
                 let ([xf, y0], [_, y1]) = (at(edge, from), at(edge, to));
                 out.push(dark(
                     [[xf, y0, 0.0], [xf, y0, 1.0], [xf, y1, 1.0], [xf, y1, 0.0]],
@@ -191,11 +55,11 @@ pub(super) fn faces(
             }
         }
     }
-    for y in 0..gh {
+    for y in 0..ch {
         for (side, edge, n) in [(-1, y, 1.0), (1, y + 1, -1.0)] {
             let bare =
-                |x: usize| own.at(x as isize, y as isize) && !own.at(x as isize, y as isize + side);
-            for (from, to) in runs(gw, &bare) {
+                |x: usize| solid(x as isize, y as isize) && !solid(x as isize, y as isize + side);
+            for (from, to) in runs(cw, &bare) {
                 let ([x0, yf], [x1, _]) = (at(from, edge), at(to, edge));
                 out.push(dark(
                     [[x0, yf, 1.0], [x1, yf, 1.0], [x1, yf, 0.0], [x0, yf, 0.0]],
@@ -224,14 +88,6 @@ mod tests {
         px
     }
 
-    /// Whether the line shows at a point, in texture pixels, from the front.
-    fn line_at(all: &[Face], [x, y]: [f32; 2]) -> bool {
-        all.iter().filter(|f| f.normal[2] < 0.0).any(|f| {
-            let ([x0, y0, _], [x1, y1, _]) = (f.corners[0], f.corners[2]);
-            (x0..x1).contains(&x) && (y0..y1).contains(&y)
-        })
-    }
-
     /// The box around all faces.
     fn bounds(all: &[Face]) -> [f32; 4] {
         let of = |k: usize| all.iter().flat_map(|f| f.corners).map(move |c| c[k]);
@@ -245,85 +101,17 @@ mod tests {
     }
 
     #[test]
-    fn a_line_goes_around_a_sprite_that_fills_its_box_and_stops_at_its_feet() {
+    fn dark_sides_keep_to_the_sprites_box_and_cost_a_detailed_one_no_more() {
         // The neighbor right beside it in the texture is not part of it.
         let px = texture([8, 8], &["##.###", "##.###"]);
-        let all = |o| faces(&px, [8, 8, 2, 2], 1, o, true);
-        assert_eq!(bounds(&all(Outline::None)), [0.0, 0.0, 2.0, 2.0]);
-        assert_eq!(bounds(&all(Outline::Thin)), [-0.5, -0.5, 2.5, 2.0]);
-        assert_eq!(bounds(&all(Outline::Full)), [-1.0, -1.0, 3.0, 2.0]);
-        assert!(all(Outline::None).iter().all(|f| f.normal[2] == 0.0));
-    }
-
-    #[test]
-    fn a_line_lies_on_the_front_and_the_back_and_nowhere_between() {
-        let px = texture([0, 0], &["##", "##"]);
-        assert!(faces(&px, [0, 0, 2, 2], 1, Outline::None, false).is_empty());
-        for o in [Outline::Thin, Outline::Full] {
-            let all = faces(&px, [0, 0, 2, 2], 1, o, false);
-            let ends = |z: f32, n: f32| {
-                let lies = |f: &&Face| f.corners.iter().all(|c| c[2] == z);
-                all.iter()
-                    .filter(|f| f.normal == [0.0, 0.0, n])
-                    .filter(lies)
-                    .count()
-            };
-            assert!(ends(0.0, -1.0) > 0);
-            assert_eq!(ends(0.0, -1.0), ends(1.0, 1.0));
-            assert_eq!(2 * ends(0.0, -1.0), all.len());
-        }
-    }
-
-    #[test]
-    fn a_line_covers_every_cell_beside_the_picture_and_no_other() {
-        let rows = ["..##..", "#.##.#", "######", "..##..", ".#..#.", ".#..#."];
-        let px = texture([0, 0], &rows);
-        let solid = |x: i32, y: i32| {
-            let row = usize::try_from(y).ok().and_then(|y| rows.get(y));
-            let at = usize::try_from(x).ok();
-            row.zip(at)
-                .is_some_and(|(r, x)| r.as_bytes().get(x) == Some(&b'#'))
-        };
-        for (o, step) in [(Outline::Thin, 0.5), (Outline::Full, 1.0)] {
-            let all = faces(&px, [0, 0, 6, 6], 1, o, false);
-            let m = (1.0 / step) as i32;
-            for y in -2 * m..8 * m {
-                for x in -2 * m..8 * m {
-                    let own = |x: i32, y: i32| solid(x.div_euclid(m), y.div_euclid(m));
-                    let beside = (-1..=1).any(|j| (-1..=1).any(|i| own(x + i, y + j)));
-                    let p = [(x as f32 + 0.5) * step, (y as f32 + 0.5) * step];
-                    let lined = beside && !own(x, y) && y < 6 * m;
-                    assert_eq!(line_at(&all, p), lined, "{o:?} {p:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_line_around_a_detailed_sprite_is_as_wide_as_around_a_plain_one() {
-        let plain = texture([0, 0], &["##", "##"]);
+        let plain = sides(&px, [8, 8, 2, 2], 1);
+        assert_eq!(bounds(&plain), [0.0, 0.0, 2.0, 2.0]);
+        assert!(plain.iter().all(|f| f.normal[2] == 0.0));
         for (d, row) in [(2u8, "####"), (4, "########")] {
             let fine = texture([0, 0], &vec![row; 2 * d as usize]);
-            for o in [Outline::None, Outline::Thin, Outline::Full] {
-                let size = 2 * d as u16;
-                let (a, b) = (
-                    faces(&plain, [0, 0, 2, 2], 1, o, true),
-                    faces(&fine, [0, 0, size, size], d, o, true),
-                );
-                assert_eq!(bounds(&a).map(|v| v * d as f32), bounds(&b));
-                assert_eq!(a.len(), b.len());
-            }
-        }
-    }
-
-    #[test]
-    fn a_detailed_sprites_line_leaves_no_gap_beside_a_part_filled_cell() {
-        let px = texture([0, 0], &["#...", "####", "####", "####"]);
-        for o in [Outline::Thin, Outline::Full] {
-            assert!(
-                line_at(&faces(&px, [0, 0, 4, 4], 2, o, false), [1.5, 0.5]),
-                "{o:?}"
-            );
+            let fine = sides(&fine, [0, 0, 2 * d as u16, 2 * d as u16], d);
+            assert_eq!(bounds(&plain).map(|v| v * d as f32), bounds(&fine));
+            assert_eq!(plain.len(), fine.len());
         }
     }
 }

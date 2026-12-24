@@ -92,7 +92,7 @@ pub use harvest::{
     load_props_for_checks, named_props, prop_fields, prop_text, set_props, turned_depth,
 };
 pub use harvest::{SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
-pub use harvest::{SwingShow, swing_shown};
+pub use harvest::{SwingShow, outlined, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
