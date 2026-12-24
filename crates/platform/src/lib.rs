@@ -138,6 +138,11 @@ pub trait Platform:
 {
     /// Called once a frame, for platforms that pump callbacks.
     fn tick(&mut self) {}
+
+    /// What the store calls the account playing, to show the player; never log it. None when it has no accounts.
+    fn account_name(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The public build's backend: every hook does nothing.
@@ -179,6 +184,7 @@ struct Log {
     overlay: bool,
     boards: BTreeMap<String, Vec<(String, u64)>>,
     fetched_boards: VecDeque<Board>,
+    account: Option<String>,
 }
 
 /// A backend for tests: it keeps every call, and answers from what the test set up. Clones share one log, so a test
@@ -237,6 +243,10 @@ impl Recorder {
 
     pub fn set_overlay(&self, open: bool) {
         self.log.borrow_mut().overlay = open;
+    }
+
+    pub fn set_account(&self, name: &str) {
+        self.log.borrow_mut().account = Some(name.into());
     }
 
     /// Offline, batches and crash reports are taken but never delivered or answered.
@@ -368,6 +378,10 @@ impl Leaderboards for Recorder {
 impl Platform for Recorder {
     fn tick(&mut self) {
         self.log.borrow_mut().ticks += 1;
+    }
+
+    fn account_name(&self) -> Option<String> {
+        self.log.borrow().account.clone()
     }
 }
 

@@ -319,6 +319,9 @@ pub struct Game {
     asks: Vec<Ask>,
     /// The platform has somewhere to send play stats, so the game asks the player whether to share them.
     metrics_offered: bool,
+    /// The account to copy progress to and the separate save it would come from, until the player answers.
+    separate: Option<(String, Save)>,
+    separate_answer: Option<bool>,
     /// Play stats are on until the player turns them off: the first launch shows a notice rather than a question.
     metrics_on_by_default: bool,
     /// The play stats notice's checkbox and focus.
@@ -423,6 +426,8 @@ impl Game {
             seat_looks: [None; SEATS],
             asks: Vec::new(),
             metrics_offered: false,
+            separate: None,
+            separate_answer: None,
             metrics_on_by_default: false,
             notice: menu::Notice::default(),
             overlay: false,
@@ -545,6 +550,22 @@ impl Game {
         self.save = self.save.with_progress_of(other);
         self.how_to_due &= !self.save.how_to_seen;
         self.ask_achievements();
+    }
+
+    /// Has the title ask once whether to copy the progress of `other`, a save kept apart while no account was known,
+    /// into this one, the save of `account`. False, and nothing is asked, when there is nothing in it to gain.
+    pub fn offer_progress(&mut self, account: &str, other: &Save) -> bool {
+        if self.save.with_separate(other).progress() == self.save.progress() {
+            return false;
+        }
+        let shown = |c| if font::drawable(c) { c } else { '?' };
+        self.separate = Some((account.chars().map(shown).collect(), other.clone()));
+        true
+    }
+
+    /// The player's answer to `offer_progress`, once: true when the progress was copied.
+    pub fn take_progress_answer(&mut self) -> Option<bool> {
+        self.separate_answer.take()
     }
 
     pub fn unlock_everything(&mut self) {
@@ -3904,7 +3925,9 @@ mod tests {
             Page::HowTo,
             Page::Setup,
             Page::Share,
+            Page::Separate,
         ] {
+            game.separate = Some(("W".repeat(32), Save::default()));
             game.page = page;
             shot(&mut game, &format!("{page:?}"));
         }
@@ -4662,6 +4685,89 @@ mod tests {
             (tapped.page, tapped.save().metrics),
             (Page::Main, Consent::No)
         );
+    }
+
+    #[test]
+    fn a_separate_save_is_copied_only_on_a_yes_to_the_account_named_and_nothing_counts_twice() {
+        use crate::harvest::{RUN_KIT, Run};
+        let run = |kills| Run {
+            secs: 400,
+            kills,
+            level: 5,
+            won: false,
+            broke: false,
+            difficulty: Difficulty::NORMAL,
+            dps: 9,
+            kit: [None; RUN_KIT],
+        };
+        let save = |kills: u32, dawns, runs: &[u32]| {
+            let mut save = Save::default();
+            runs.iter().for_each(|&k| save.record(run(k)));
+            let r = save.records_mut(Difficulty::NORMAL).unwrap();
+            (r.kills, r.dawns) = (kills, dawns);
+            save
+        };
+        let daily = Some((daily::Day(20_000), daily::Score::default()));
+        // The account reset its progress once; the separate save never did.
+        let own = Save {
+            reset: 1,
+            music: 2,
+            ..save(100, 1, &[60, 40])
+        };
+        let other = Save {
+            daily,
+            ..save(70, 3, &[40, 30])
+        };
+        let asked = || {
+            let mut game = Game::new(1);
+            game.load(own.clone());
+            assert!(game.offer_progress("Zoë 李", &other));
+            press(&mut game, Buttons::A);
+            assert_eq!(
+                game.page,
+                Page::Separate,
+                "the press that led here counts for nothing"
+            );
+            assert_eq!(game.save(), &own);
+            game
+        };
+        let mut no = asked();
+        assert!(texts(&no.draw().bottom).iter().any(|t| t.contains("Zoë ?")));
+        press(&mut no, Buttons::B);
+        assert_eq!(
+            (no.page, no.take_progress_answer()),
+            (Page::Main, Some(false))
+        );
+        assert_eq!(no.save(), &own);
+
+        let mut yes = asked();
+        press(&mut yes, Buttons::A);
+        assert_eq!(
+            (yes.page, yes.take_progress_answer()),
+            (Page::Main, Some(true))
+        );
+        let r = yes.save().records(Difficulty::NORMAL);
+        assert_eq!((r.kills, r.dawns), (100, 3), "the higher of each");
+        let kills: Vec<u32> = yes.save().runs().map(|r| r.kills).collect();
+        assert_eq!(kills, [40, 60, 30], "the run in both is there once");
+        assert_eq!((yes.save().music, yes.save().reset), (2, 1));
+        assert_eq!(yes.save().daily, daily, "a daily night played stays played");
+        press(&mut yes, Buttons::DOWN);
+        assert_eq!((yes.page, yes.take_progress_answer()), (Page::Main, None));
+        assert!(!yes.offer_progress("Zoë", &other), "nothing left to gain");
+
+        for (x, copied) in [(200.0, true), (700.0, false)] {
+            let mut tapped = asked();
+            tapped.update(
+                &Input {
+                    touch: Some([x, 680.0]),
+                    touch_started: true,
+                    ..Input::default()
+                },
+                0.016,
+            );
+            assert_eq!(tapped.take_progress_answer(), Some(copied));
+        }
     }
 
     #[test]
