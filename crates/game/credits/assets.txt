@@ -1,7 +1,5 @@
-# The art, font and sounds the game ships, as Credits lists them: title | author | license | the files it gave.
+# The font and sounds the game ships, as Credits lists them: title | author | license | the files it gave.
 # A test checks every sound here against the Sources table in assets/private/README.md, both ways.
-[Art]
-Zombie Apocalypse Tileset | Ittai Manero | |
 [Font]
 Atkinson Hyperlegible | Braille Institute of America | SIL Open Font License 1.1 |
 [Sounds]

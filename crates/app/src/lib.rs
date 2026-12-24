@@ -3,7 +3,7 @@
 
 #[cfg(all(feature = "store", target_arch = "wasm32"))]
 compile_error!(
-    "the store feature builds in game_data.pak, which holds the licensed tileset: never for the web"
+    "the store feature builds in game_data.pak, which holds the private art: never for the web"
 );
 
 // `persist.rs` is compiled here and in the muOS binary, and names this crate the same way in both.

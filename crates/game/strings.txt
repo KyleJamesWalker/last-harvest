@@ -570,22 +570,22 @@ not_posted.es No se publica en la clasificación: jugaste con mods o cartas prop
 [credits]
 programming.en Programming
 programming.es Programación
-art.en Art, font and sounds
-art.es Arte, fuente y sonidos
+art.en Font and sounds
+art.es Fuente y sonidos
 open.en Open-source software
 open.es Software de código abierto
 previous.en < Previous
 previous.es < Anterior
 next.en Next >
 next.es Siguiente >
-tileset.en Zombie Apocalypse Tileset
-tileset.es Zombie Apocalypse Tileset
+tileset.en Inspired by the Zombie Apocalypse Tileset by
+tileset.es Inspirado en el Zombie Apocalypse Tileset de
+tileset_thanks.en The game began with this art, and would not exist without it. Thank you.
+tileset_thanks.es El juego empezó con este arte, y no existiría sin él. Gracias.
 template.en Template
 template.es Plantilla
 font.en Atkinson Hyperlegible font
 font.es Fuente Atkinson Hyperlegible
-kind_art.en Art
-kind_art.es Arte
 kind_font.en Font
 kind_font.es Fuente
 kind_sounds.en Sounds

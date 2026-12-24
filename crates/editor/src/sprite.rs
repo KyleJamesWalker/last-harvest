@@ -434,7 +434,7 @@ pub fn block_views(top: &Frame, height: usize) -> [Frame; 2] {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Where saved sprites live; the game's build packs them in place of, or beside, the tileset's.
+/// Where saved sprites live; the game's build packs them in place of, or beside, art.txt's placeholders.
 pub fn folder() -> PathBuf {
     std::env::var_os("LAST_HARVEST_SPRITES")
         .map(PathBuf::from)
@@ -921,14 +921,7 @@ pub fn read_stand(dir: &Path, catalog: &Path, name: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 /// Writes how a sprite stands: on its catalog line when it has one, which git keeps, else in its folder.
 /// A carved sprite's stand always goes in its folder, beside the views it needs.
-/// A turned one keeps the cut it names, which stands it up where its saved views are missing.
 pub fn save_stand(dir: &Path, catalog: &Path, name: &str, how: &str) -> Result<(), String> {
-    let was = read_stand(dir, catalog, name).unwrap_or_default();
-    let cut = |t| last_harvest_game::turned(t).map(|(_, cut)| cut);
-    let how = &match (cut(how), cut(&was)) {
-        (Some(""), Some(kept)) => format!("{how} {kept}").trim_end().to_string(),
-        _ => how.to_string(),
-    };
     let text =
         std::fs::read_to_string(catalog).map_err(|e| format!("{}: {e}", catalog.display()))?;
     let line = catalog_line(&text, name).filter(|_| how != "carve");
@@ -1191,7 +1184,7 @@ mod tests {
 
     #[test]
     fn headings_come_from_the_comment_that_opens_each_group() {
-        let text = "# The file\n# says what it is\n\n# Ground\nDIRT cell 1 1\n# Indexed by connections: N=1\nPATH cell 2 2\n\n# Fences: top row,\n# then the posts\nRAIL cell 3 3\n";
+        let text = "# The file\n# says what it is\n\n# Ground\nDIRT tile 594540 16 16\n# Indexed by connections: N=1\nPATH tile A58B6A 16 16\n\n# Fences: top row,\n# then the posts\nRAIL block 836A56 16 16\n";
         let got: Vec<(String, String)> = sections_of(text);
         let want = [("DIRT", "Ground"), ("PATH", "Ground"), ("RAIL", "Fences")]
             .map(|(a, b)| (a.to_string(), b.to_string()));
@@ -1389,7 +1382,7 @@ mod tests {
         let catalog = tmp.join("art.txt");
         std::fs::write(
             &catalog,
-            "# a comment about CAR_V\nCAR_V  px 1 2 3 4\nCAR_H  px 5 6 7 8  @prop 4\n",
+            "# a comment about CAR_V\nCAR_V  block 83A3B9 18 33\nCAR_H  block 83A3B9 33 18  @prop 4\n",
         )
         .unwrap();
         let dir = tmp.join("sprites");
@@ -1408,7 +1401,7 @@ mod tests {
         let text = std::fs::read_to_string(&catalog).unwrap();
         assert_eq!(
             text,
-            "# a comment about CAR_V\nCAR_V  px 1 2 3 4  @slab 12\nCAR_H  px 5 6 7 8  @slab 10\n"
+            "# a comment about CAR_V\nCAR_V  block 83A3B9 18 33  @slab 12\nCAR_H  block 83A3B9 33 18  @slab 10\n"
         );
         assert_eq!(
             read_stand(&dir, &catalog, "CAR_V").as_deref(),
@@ -1419,13 +1412,6 @@ mod tests {
             Some("figure")
         );
         assert_eq!(read_stand(&dir, &catalog, "MISSING"), None);
-        std::fs::write(dir.join("NEW_ONE/stand.txt"), "turned 2 cell 20 4\n").unwrap();
-        save_stand(&dir, &catalog, "NEW_ONE", "turned 5").unwrap();
-        assert_eq!(
-            read_stand(&dir, &catalog, "NEW_ONE").as_deref(),
-            Some("turned 5 cell 20 4"),
-            "a new depth keeps the cut"
-        );
         save_stand(&dir, &catalog, "CAR_H", "carve").unwrap();
         assert_eq!(
             read_stand(&dir, &catalog, "CAR_H").as_deref(),

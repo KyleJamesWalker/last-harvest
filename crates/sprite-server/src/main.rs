@@ -299,7 +299,7 @@ fn serve(dir: &Path, file: &str, missing: &str) -> Reply {
     }
 }
 
-/// Loopback and private addresses: the tileset's license keeps the web build, which embeds it, off the internet.
+/// Loopback and private addresses: the web build embeds the private art, which must stay off the internet.
 fn local(addr: IpAddr) -> bool {
     match addr {
         IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
@@ -429,7 +429,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lh-server-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("art.txt"), "BARREL  cell 14 7\n").unwrap();
+        std::fs::write(root.join("art.txt"), "BARREL  disc A3202F 12 16\n").unwrap();
         FsStore {
             dir: root.join("sprites"),
             catalog: root.join("art.txt"),
@@ -583,7 +583,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&s.catalog).unwrap(),
-            "BARREL  cell 14 7  @slab 7\n"
+            "BARREL  disc A3202F 12 16  @slab 7\n"
         );
         assert_eq!(
             handle(&s, web, &Method::Get, "/api/stand/BARREL", &[]).2,
@@ -824,7 +824,7 @@ mod tests {
         }
         assert_eq!(
             std::fs::read_to_string(&s.catalog).unwrap(),
-            "BARREL  cell 14 7\n"
+            "BARREL  disc A3202F 12 16\n"
         );
         assert_eq!(
             handle(
@@ -879,7 +879,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(&s.catalog).unwrap(),
-            "BARREL  cell 14 7  @prop 3\n"
+            "BARREL  disc A3202F 12 16  @prop 3\n"
         );
         assert!(!s.dir.exists());
         assert!(

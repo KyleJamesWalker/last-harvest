@@ -258,9 +258,13 @@ fn dock_icon() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let data = NSData::with_bytes(include_bytes!(
-        "../../../assets/private/icons/editor-512.png"
-    ));
+    let Ok(icon) = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/private/icons/editor-512.png"
+    )) else {
+        return;
+    };
+    let data = NSData::with_bytes(&icon);
     if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
         // SAFETY: on the main thread, with an image AppKit decoded itself.
         unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };

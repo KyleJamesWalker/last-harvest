@@ -1351,7 +1351,7 @@ impl Editor {
             self.stand = CARVE;
             return;
         }
-        if let Some((depth, _)) = saved
+        if let Some(depth) = saved
             .as_deref()
             .and_then(last_harvest_game::turned)
             .filter(|_| self.sprite.views.is_some())
@@ -9686,8 +9686,8 @@ mod tests {
             e.stand_touched = true;
             e.act(Action::Save, false);
             let mut want = was.clone();
-            if was.starts_with("turned cell") {
-                want = was.replace("turned", &format!("turned {}", e.outline_width()));
+            if was == "turned" {
+                want = format!("turned {}", e.outline_width());
             }
             let now = read(name).unwrap();
             if now != want {

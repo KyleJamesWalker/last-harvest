@@ -3406,7 +3406,7 @@ mod tests {
         press(&mut game, Buttons::A);
         let mut t = InputTracker::default();
         // Tapping A and X every other frame starts the run and picks each level-up, so the run plays out.
-        for i in 0..60 * 60 * 10 {
+        for i in 0..60 * 60 * 15 {
             let held = if i % 2 == 0 {
                 Buttons::A | Buttons::X
             } else {

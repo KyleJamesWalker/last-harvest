@@ -14,7 +14,7 @@ The free builds send anonymous play stats, on by default: play time (rounded to 
 
 ## Develop
 
-The game is Rust, built on the [twinbit-ds](https://github.com/KyleJamesWalker/twinbit-ds) template. Every build needs the licensed tileset. See [development](docs/development.md) to set it up.
+The game is Rust, built on the [twinbit-ds](https://github.com/KyleJamesWalker/twinbit-ds) template. It builds and runs from this repository alone, with plain shapes in place of the art. See [development](docs/development.md) to set it up.
 
 | Page | Covers |
 |---|---|
@@ -25,10 +25,14 @@ The game is Rust, built on the [twinbit-ds](https://github.com/KyleJamesWalker/t
 | [Sprite editor](docs/sprite-editor.md) | The developer pixel editor, on a Mac or an iPad |
 | [Releasing](docs/releasing.md) | Releases, GitHub Pages, itch.io and the launcher |
 
+## Thanks
+
+Last Harvest was inspired by the [Zombie Apocalypse Tileset](https://ittaimanero.itch.io/zombie-apocalypse-tileset) by Ittai Manero. The game began with that art, and would not exist without it.
+
 ## License
 
 The code is under the [MIT License](LICENSE).
 
-The art is the [Zombie Apocalypse Tileset](https://ittaimanero.itch.io/zombie-apocalypse-tileset) by Ittai Manero, under its own license. That license allows use and edits in games but forbids redistribution. The tileset and the sprites edited from it live in the private `assets/private` submodule. Published binaries and web pages never build the tileset in, and read the art from `game_data.pak` at run time. Without access to the submodule, buy the tileset and run `scripts/assets.sh`.
+The game's art is not under that license. It lives in the private `assets/private` submodule, and may not be reused or redistributed. Published binaries and web pages never build it in, and read it from `game_data.pak` at run time. Without access to the submodule, the game builds with placeholder shapes.
 
 The font is Atkinson Hyperlegible, under the SIL Open Font License in `assets/fonts/OFL.txt`.

@@ -12,6 +12,7 @@ host="${MUOS_HOST:-muos}"
 root="${MUOS_ROOT:-}"
 out=target/muos
 . scripts/lib/target.sh
+. scripts/lib/icon.sh
 release="" install="" tag="" dry=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,7 +46,7 @@ build() {
   rm -rf "$stage"
   mkdir -p "$app/data" "$app/glyph"
   cp crates/app/muos/mux_launch.sh "$app/"
-  cp assets/private/icons/muos-glyph.png "$app/glyph/lastharvest.png"
+  icon muos-glyph.png "$app/glyph/lastharvest.png"
   cp "$bin/aarch64-unknown-linux-gnu/release/last-harvest-muos" "$app/last-harvest"
   if [ -n "$release" ]; then
     echo "${LAST_HARVEST_VERSION:?a release needs LAST_HARVEST_VERSION}" >"$app/version.txt"
