@@ -86,8 +86,8 @@ cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 last-harvest-relay = { path = "../relay" }
-# Play stats to the metrics Worker (sink.rs), over the rustls and ring the online play already builds.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Play stats to the metrics Worker (sink.rs). ureq's `rustls` feature would add aws-lc beside the ring that online play builds.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cpal = { version = "0.18", features = ["wasm-bindgen"] }
