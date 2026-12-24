@@ -1,3 +1,50 @@
+/// Every name a recorded sound file stands in for a synth cue by, past the enemies' `kill-` sounds and weapons'
+/// sound groups.
+pub const CUES: &[&str] = &[
+    "start",
+    "miss",
+    "gameover",
+    "turn",
+    "shot",
+    "blast",
+    "slash",
+    "thud",
+    "crit",
+    "boom",
+    "throw",
+    "pickup",
+    "heal",
+    "hurt",
+    "heartbeat",
+    "levelup",
+    "pick",
+    "pick-rare",
+    "rise",
+    "groan",
+    "caw",
+    "bell",
+    "horde",
+    "dawn",
+    "zap",
+    "bark",
+    "spit",
+    "splat",
+];
+
+/// The sample rates a sound file may have, and the longest a sound effect may play.
+pub const SOUND_RATES: std::ops::RangeInclusive<f32> = 1000.0..=384_000.0;
+pub const MAX_SOUND_SECONDS: f32 = 30.0;
+/// Each cue plays up to this fraction sharp or flat, so repeats don't drone.
+pub const SOUND_JITTER: f32 = 0.05;
+/// The level everything plays at, at full volume.
+pub const SOUND_MIX: f32 = 0.25;
+/// The ambience beds that play under everything, by file name, and how loud each sits.
+pub const BEDS: [(&str, f32); 3] = [
+    ("ambience", 0.15),
+    ("ambience-2", 0.15),
+    ("ambience-3", 0.4),
+];
+
 /// Sound cues the game asks the backend to play; the backend owns the synth.
 /// `pan` runs from -100 (left) to 100 (right) and `gain` from 0 to 255, for sounds placed in the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -5,7 +5,13 @@ Zombie Apocalypse Tileset | Ittai Manero | |
 [Font]
 Atkinson Hyperlegible | Braille Institute of America | SIL Open Font License 1.1 |
 [Sounds]
-Universal Sound FX | Imphenzia | Unity Asset Store EULA | arc bolt casing casing-2 drone_burst nail rifle rifle-2 rocket rocket-2 rocket_pop shot shot-2 shovel spray stake stump_blast stump_blast-2 wire_land wire_land-2
+Universal Sound FX | Imphenzia | Unity Asset Store EULA | ambience arc bolt boom casing casing-2 caw caw-2 crit crit-2 dawn drone drone-2 drone-3 drone_burst groan groan-2 heartbeat-2 heartbeat-3 hurt hurt-2 kill-kid kill-kid-2 kill-skinny levelup-2 miss nail pick rifle rifle-2 rise rocket rocket-2 rocket_pop shot shot-2 shovel slash-3 spray stake stump_blast stump_blast-2 thud varmint_hit wire_land wire_land-2
 Bug Zapper | freesound_community on Pixabay | Pixabay Content License | zap
-Horse Animset Pro (Riding System) | Malbers Animations | Unity Asset Store EULA | varmint
+Horse Animset Pro (Riding System) | Malbers Animations | Unity Asset Store EULA | pickup thud-2 varmint
 2D Platformer | Unity Technologies | Unity Asset Store EULA | detonator
+Gaia 2 | Procedural Worlds | Unity Asset Store EULA | ambience-2
+Ultimate Game Music Collection | John Leonard French | Unity Asset Store EULA | ambience-3 bell gameover gameover-2 gameover-3 heartbeat levelup music music-2 start
+UFPS: Ultimate FPS | Opsive | Unity Asset Store EULA | blast blast-2 heal slash thud-3
+FPS Builder | GameBuilders | Unity Asset Store EULA | blast-3 throw
+Monster Sounds & Atmospheres SFX Pack | Olivier Girardot | Unity Asset Store EULA | groan-3 groan-4 horde pick-rare turn turn-2
+Realistic Effects Pack 4 | kripto289 | Unity Asset Store EULA | kill-big

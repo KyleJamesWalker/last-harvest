@@ -1,5 +1,6 @@
 //! The sprite store of the `sprite-server` that served the page.
 
+use last_harvest_sound::Pcm;
 use sprite_editor::history::Commit;
 use sprite_editor::sprite::{Sprite, bundle};
 use sprite_editor::store::Store;
@@ -44,6 +45,22 @@ fn put(url: &str, body: &[u8]) -> Result<(), String> {
 
 fn utf8(b: Vec<u8>) -> String {
     String::from_utf8_lossy(&b).into_owned()
+}
+
+fn lines(url: &str) -> Vec<String> {
+    get(url)
+        .map(utf8)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn delete(url: &str) -> Result<(), String> {
+    match request("DELETE", url, None)? {
+        (200, _) => Ok(()),
+        (status, b) => Err(format!("{status} {}", String::from_utf8_lossy(&b))),
+    }
 }
 
 impl Store for HttpStore {
@@ -123,6 +140,60 @@ impl Store for HttpStore {
             .lines()
             .map(str::to_string)
             .collect()
+    }
+
+    fn sound_files(&self) -> Vec<String> {
+        lines("api/sound-files")
+    }
+
+    fn read_sound(&self, file: &str) -> Option<Vec<u8>> {
+        get(&format!("api/sound-file/{file}"))
+    }
+
+    /// The server encodes the Ogg, which the browser can't do in step with the editor.
+    fn save_sound(&self, name: &str, recipe: &str, pcm: &Pcm) -> Result<String, String> {
+        let body = bundle(&[
+            ("recipe.txt".into(), recipe.as_bytes().to_vec()),
+            ("sound.wav".into(), last_harvest_sound::wav(pcm)),
+        ]);
+        match request("PUT", &format!("api/sound/{name}"), Some(&body))? {
+            (200, file) => Ok(utf8(file)),
+            (status, b) => Err(format!("{status} {}", utf8(b))),
+        }
+    }
+
+    fn delete_sound(&self, name: &str) -> Result<(), String> {
+        delete(&format!("api/sound/{name}"))
+    }
+
+    fn recipe_names(&self) -> Vec<String> {
+        lines("api/recipes")
+    }
+
+    fn recipe(&self, name: &str) -> Option<String> {
+        get(&format!("api/recipe/{name}")).map(utf8)
+    }
+
+    fn take_ids(&self) -> Vec<String> {
+        lines("api/takes")
+    }
+
+    fn read_take(&self, id: &str) -> Option<Vec<u8>> {
+        get(&format!("api/take/{id}.flac"))
+    }
+
+    fn take_meta(&self, id: &str) -> Option<String> {
+        get(&format!("api/take/{id}.txt")).map(utf8)
+    }
+
+    fn save_take(&self, id: &str, flac: Option<&[u8]>, meta: &str) -> Result<(), String> {
+        let mut files = vec![("take.txt".to_string(), meta.as_bytes().to_vec())];
+        files.extend(flac.map(|b| ("take.flac".to_string(), b.to_vec())));
+        put(&format!("api/take/{id}"), &bundle(&files))
+    }
+
+    fn delete_take(&self, id: &str) -> Result<(), String> {
+        delete(&format!("api/take/{id}"))
     }
 
     fn farm_ids(&self) -> Vec<String> {

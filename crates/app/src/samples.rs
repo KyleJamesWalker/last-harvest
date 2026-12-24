@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use last_harvest_game::Sfx;
+use last_harvest_game::{CUES, MAX_SOUND_SECONDS as MAX_SECONDS, SOUND_RATES as RATES, Sfx};
 
 use crate::log;
 
@@ -22,38 +22,6 @@ pub struct Bank {
     /// Each cue's clips, by the file each came from.
     clips: HashMap<String, Vec<(String, Arc<Clip>)>>,
 }
-
-/// Every name `cue` gives, which are the files held in memory.
-const CUES: &[&str] = &[
-    "start",
-    "miss",
-    "gameover",
-    "turn",
-    "shot",
-    "blast",
-    "slash",
-    "thud",
-    "crit",
-    "boom",
-    "throw",
-    "pickup",
-    "heal",
-    "hurt",
-    "heartbeat",
-    "levelup",
-    "pick",
-    "pick-rare",
-    "rise",
-    "groan",
-    "caw",
-    "bell",
-    "horde",
-    "dawn",
-    "zap",
-    "bark",
-    "spit",
-    "splat",
-];
 
 /// The file name a cue looks for, and the playback rate it asks for. Pickups climb a pentatonic scale from one file.
 pub fn cue(sfx: Sfx) -> (&'static str, f32) {
@@ -322,8 +290,6 @@ pub fn decode_ogg(bytes: &[u8], rate: f32) -> Result<Clip, String> {
 }
 
 // A sound may come from anyone's mod: a made-up rate or length could ask for more frames than there's memory.
-const RATES: std::ops::RangeInclusive<f32> = 1000.0..=384_000.0;
-const MAX_SECONDS: f32 = 30.0;
 /// All of a host's sound effects together, held in memory at the output's rate.
 const MAX_SHARED_SECONDS: f32 = 120.0;
 
@@ -359,6 +325,24 @@ fn resample(source: &[[f32; 2]], source_rate: f32, rate: f32) -> Result<Clip, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_the_editors_render_plays_at_its_length() {
+        let rate = 44_100;
+        let tone: Vec<f32> = (0..rate / 2)
+            .map(|i| 0.5 * (std::f32::consts::TAU * 440.0 * i as f32 / rate as f32).sin())
+            .collect();
+        let pcm = last_harvest_sound::Pcm::mono(rate, tone);
+        let ogg = decode_ogg(&last_harvest_sound::ogg(&pcm, 0.4).unwrap(), 48_000.0).unwrap();
+        let wav = decode(&last_harvest_sound::wav(&pcm), 48_000.0).unwrap();
+        for clip in [ogg, wav] {
+            assert!(
+                (clip.frames.len() as i64 - 24_000).abs() < 64,
+                "{}",
+                clip.frames.len()
+            );
+        }
+    }
 
     fn wav(channels: u16, rate: u32, samples: &[i16]) -> Vec<u8> {
         let data = (samples.len() * 2) as u32;

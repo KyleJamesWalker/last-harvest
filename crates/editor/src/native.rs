@@ -25,6 +25,7 @@ use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::remote::{self, Call, Reply};
+use crate::sound_io::SoundIo;
 
 /// The window's size where the screen has room for it.
 const WINDOW: [f32; 2] = [1500.0, 750.0];
@@ -92,6 +93,7 @@ struct App {
     remote: Option<std::sync::mpsc::Receiver<Call>>,
     /// Remote requests for a picture of the window, answered at the end of the next frame.
     shots: Vec<std::sync::mpsc::Sender<Reply>>,
+    sound: SoundIo,
 }
 
 impl App {
@@ -129,6 +131,7 @@ impl App {
             size: WINDOW,
             remote,
             shots: Vec::new(),
+            sound: SoundIo::default(),
         }
     }
 
@@ -160,6 +163,7 @@ impl App {
                 ));
             }
         }
+        self.sound.frame(&mut self.studio.editor);
         if let Some(pixels) = self.studio.tick(dt) {
             g.renderer.set_art(&g.gl, pixels);
         }
@@ -351,6 +355,15 @@ impl ApplicationHandler for App {
                 self.studio.wheel(pane, p, dy);
             }
             WindowEvent::RedrawRequested => self.frame(),
+            WindowEvent::DroppedFile(path) => {
+                let name = path
+                    .file_name()
+                    .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                match std::fs::read(&path) {
+                    Ok(bytes) => self.studio.editor.import_sound(&name, &bytes),
+                    Err(e) => self.studio.editor.say(format!("{name}: {e}")),
+                }
+            }
             _ => {}
         }
     }

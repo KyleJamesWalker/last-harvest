@@ -14,12 +14,15 @@ mod crops;
 mod maps;
 mod palette;
 mod remote;
+mod sounds;
 mod tables;
 mod weapons;
 
 use cards::HeldImport;
 use crops::Crop;
 use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_OPEN_Y, PROP_PALETTE_ROWS};
+pub use sounds::Playback;
+use sounds::SoundEdit;
 use tables::DataEdit;
 
 const UNDO_DEPTH: usize = 100;
@@ -239,6 +242,17 @@ enum Line {
     Value,
     /// A new `key value` line for a data file's section.
     Added,
+    /// A take's words.
+    Tags,
+    Credit,
+    License,
+    Note,
+    /// The name of a sound to make from the open take.
+    SoundName,
+    /// The name new takes number from.
+    TakeBase,
+    /// An edit of the open sound's recipe, as its line.
+    OpText,
 }
 
 impl Line {
@@ -246,15 +260,17 @@ impl Line {
         match self {
             Line::Name => "name",
             Line::About => "about",
-            Line::Value | Line::Added => "",
+            _ => "",
         }
     }
 
     /// Whether `c` can be typed into this line; a `#` would start a comment.
     fn takes(self, c: char) -> bool {
         match self {
-            Line::Name | Line::Value | Line::Added => !c.is_control() && c != '#',
+            Line::Name | Line::Value | Line::Added | Line::OpText => !c.is_control() && c != '#',
             Line::About => last_harvest_game::drawable(c) && c != '#',
+            Line::SoundName | Line::TakeBase => c.is_ascii_alphanumeric() || c == '-' || c == '_',
+            Line::Tags | Line::Credit | Line::License | Line::Note => !c.is_control(),
         }
     }
 
@@ -262,7 +278,8 @@ impl Line {
         match self {
             Line::Name => NAME_MAX,
             Line::About => last_harvest_game::ABOUT_MAX,
-            Line::Value | Line::Added => 300,
+            Line::SoundName | Line::TakeBase => 40,
+            _ => 300,
         }
     }
 }
@@ -410,6 +427,49 @@ enum Action {
     Detail(i32),
     /// Steps the open frame's alpha down or up a tenth, or every frame's with Shift.
     Alpha(i32),
+    SoundPlay,
+    SoundStop,
+    /// Plays the span picked on the waveform.
+    SoundPlaySel,
+    /// Plays the take a sound's recipe starts from.
+    SoundPlayTake,
+    /// Plays the saved file, then the sound as edited.
+    SoundCompare,
+    /// Plays the sound over and over as the game would.
+    SoundAudition,
+    SoundPlays(i32),
+    /// Steps the time between an audition's plays.
+    SoundBeat(i32),
+    SoundPlaced,
+    SoundBed,
+    /// Adds an edit, by its place in `KINDS`.
+    SoundAdd(usize),
+    /// Steps an edit's number: the edit's place, the number's place, and which way.
+    SoundStep(usize, usize, i32),
+    SoundMove(usize, i32),
+    SoundRemove(usize),
+    SoundEditOp(usize),
+    SoundOpPage(i32),
+    /// Trims the sound to the span picked on its take.
+    SoundTrimSel,
+    /// Reads the takes again and renders.
+    SoundRefresh,
+    SoundVariant,
+    /// Keeps a sound with no recipe as a take and starts one from it.
+    SoundAsTake,
+    SoundMake,
+    SoundKeepSel,
+    /// Keeps the sounds found in the take or recording as takes, or all of it with true.
+    SoundKeep(bool),
+    SoundDiscard,
+    /// Leaves the found sounds in the picked span out of the split.
+    SoundDropSel,
+    SoundRecord,
+    SoundThreshold(i32),
+    SoundGap(i32),
+    /// Starts typing a take's words, by their place in the page's lines; 4 is the name new takes number from.
+    SoundLine(usize),
+    SoundImport,
     /// Steps what colors its depth in the 3D view on through `Depth::ALL`, and round again.
     DepthColor,
     /// Steps a figure's outline in the 3D view on through `Outline::ALL`, and round again.
@@ -723,6 +783,15 @@ pub struct Editor {
     map_farm: Option<String>,
     /// Whether this editor handed the game a farm, which it must take back for the game's.
     farm_in_use: bool,
+    /// The sound page open in place of a sprite.
+    sound: Option<SoundEdit>,
+    /// The recorder as it was left, with its recording.
+    recorder: Option<SoundEdit>,
+    playback: Option<Playback>,
+    /// Import a sound file was pressed, for the platform to offer a file.
+    pub import_asked: bool,
+    /// Takes' words as the list's search last read them, by id.
+    take_words: std::cell::RefCell<std::collections::HashMap<String, last_harvest_sound::TakeMeta>>,
 }
 
 impl Editor {
@@ -830,9 +899,14 @@ impl Editor {
             delete_armed: 0.0,
             map_farm: None,
             farm_in_use: false,
+            sound: None,
+            recorder: None,
+            playback: None,
+            import_asked: false,
+            take_words: Default::default(),
         };
         e.names = e.all_names();
-        if !e.open_table(name) {
+        if !e.open_table(name) && !e.open_sound(name) {
             e.open_map(name);
         }
         e.install_ground(false);
@@ -941,7 +1015,7 @@ impl Editor {
     /// floating pixels shown where they would land, then a card's figure.
     pub fn surfaces(&mut self) -> Vec<Frame> {
         self.tops_at.clear();
-        if self.data.is_some() {
+        if self.data.is_some() || self.sound.is_some() {
             self.figure_at = None;
             self.solids_at = None;
             return Vec::new();
@@ -1128,7 +1202,7 @@ impl Editor {
     /// The frames to show in the previews: all of them while playing, else the one being edited.
     /// A still part's frames show as the game draws them: blank ones from the walk.
     pub fn shown(&self) -> Vec<Art> {
-        if self.map.is_some() || self.data.is_some() {
+        if self.map.is_some() || self.data.is_some() || self.sound.is_some() {
             return Vec::new();
         }
         let n = self.sprite.frames.len().min(self.live.len());
@@ -1196,6 +1270,7 @@ impl Editor {
             || self.stand_touched
             || self.map.as_ref().is_some_and(|m| m.dirty)
             || self.data.as_ref().is_some_and(|d| d.dirty)
+            || self.sound.as_ref().is_some_and(|s| s.dirty)
     }
 
     /// What the canvas shows: a frame, or a carving view.
@@ -1337,11 +1412,12 @@ impl Editor {
         self.selection = None;
         self.last_dot = None;
         self.names = self.all_names();
-        if self.open_table(name) || self.open_map(name) {
+        if self.open_table(name) || self.open_map(name) || self.open_sound(name) {
             return;
         }
         if let Some(s) = self.store.load(name) {
             self.data = None;
+            self.leave_sound();
             self.data_link = self.data_link_for(name);
             self.map = None;
             self.trimmed = Default::default();
@@ -1467,6 +1543,7 @@ impl Editor {
 
     pub fn tick(&mut self, dt: f32) {
         self.clock += dt;
+        self.sound_tick();
         self.delete_armed = (self.delete_armed - dt).max(0.0);
         if let Some((_, age)) = &mut self.status {
             *age += dt;
@@ -1645,6 +1722,10 @@ impl Editor {
         }
         if let Some(d) = &self.data {
             self.data_buttons(d, &mut push);
+            return b;
+        }
+        if let Some(s) = &self.sound {
+            self.sound_buttons(s, &mut push);
             return b;
         }
         if self.is_card() {
@@ -2404,6 +2485,13 @@ impl Editor {
             }
             return;
         }
+        if self.sound.is_some() {
+            match self.buttons().into_iter().find(|b| b.rect.contains(p)) {
+                Some(b) => self.act(b.action, shift),
+                None => self.sound_down(p),
+            }
+            return;
+        }
         if self.map.is_some() {
             match self.buttons().into_iter().find(|b| b.rect.contains(p)) {
                 Some(b) => self.act(b.action, shift),
@@ -2500,6 +2588,9 @@ impl Editor {
         if self.data.is_some() {
             return;
         }
+        if self.sound.is_some() {
+            return self.sound_drag(p);
+        }
         if let Some(i) = self.channel {
             let bar = self.bars()[i];
             self.color[i] = (((p[0] - bar.x) / bar.w).clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -2543,6 +2634,7 @@ impl Editor {
 
     pub fn mouse_up(&mut self) {
         self.map_up();
+        self.sound_up();
         self.stroke = None;
         self.drawing = None;
         self.channel = None;
@@ -2745,6 +2837,12 @@ impl Editor {
             }
             return;
         }
+        if self.sound.is_some() && !LIST.contains(p) {
+            if dy != 0.0 {
+                self.act(Action::SoundOpPage(if dy > 0.0 { -1 } else { 1 }), false);
+            }
+            return;
+        }
         if LIST.contains(p) {
             let max = (self.rows().len() as f32 * LIST_ROW - (LIST.h - (self.list_top() - LIST.y)))
                 .max(0.0);
@@ -2873,7 +2971,40 @@ impl Editor {
         if self.data.is_some() && self.data_act(a, shift) {
             return;
         }
+        if self.sound.is_some() && self.sound_act(a, shift) {
+            return;
+        }
         match a {
+            Action::SoundPlay
+            | Action::SoundStop
+            | Action::SoundPlaySel
+            | Action::SoundPlayTake
+            | Action::SoundCompare
+            | Action::SoundAudition
+            | Action::SoundPlays(_)
+            | Action::SoundBeat(_)
+            | Action::SoundPlaced
+            | Action::SoundBed
+            | Action::SoundAdd(_)
+            | Action::SoundStep(..)
+            | Action::SoundMove(..)
+            | Action::SoundRemove(_)
+            | Action::SoundEditOp(_)
+            | Action::SoundOpPage(_)
+            | Action::SoundTrimSel
+            | Action::SoundRefresh
+            | Action::SoundVariant
+            | Action::SoundAsTake
+            | Action::SoundMake
+            | Action::SoundKeepSel
+            | Action::SoundKeep(_)
+            | Action::SoundDiscard
+            | Action::SoundDropSel
+            | Action::SoundRecord
+            | Action::SoundThreshold(_)
+            | Action::SoundGap(_)
+            | Action::SoundLine(_)
+            | Action::SoundImport => {}
             Action::MapTool(_)
             | Action::Ground(_)
             | Action::PickProp(_)
@@ -3639,9 +3770,24 @@ impl Editor {
     /// The sprites the list shows: all of them, or those matching the search.
     fn listed(&self) -> Vec<&(String, bool)> {
         let want = self.filter.to_ascii_uppercase();
+        let words = want.to_ascii_lowercase().replace('_', " ");
+        let tagged = |n: &str| {
+            n.strip_prefix(sprite::TAKE_PREFIX).is_some_and(|id| {
+                let id = id.to_ascii_lowercase();
+                let mut words_of = self.take_words.borrow_mut();
+                words_of
+                    .entry(id.clone())
+                    .or_insert_with(|| {
+                        last_harvest_sound::TakeMeta::parse(
+                            &self.store.take_meta(&id).unwrap_or_default(),
+                        )
+                    })
+                    .matches(&id, &words)
+            })
+        };
         self.names
             .iter()
-            .filter(|(n, _)| n.contains(&want))
+            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && tagged(n)))
             .collect()
     }
 
@@ -3841,6 +3987,13 @@ impl Editor {
         let text = text.trim();
         match line {
             Line::Value | Line::Added => self.commit_data(line, text),
+            Line::Tags
+            | Line::Credit
+            | Line::License
+            | Line::Note
+            | Line::SoundName
+            | Line::TakeBase
+            | Line::OpText => self.commit_sound_line(line, text),
             Line::Name if text.is_empty() && self.card_language == 0 => {
                 self.say("A card needs a name")
             }
@@ -4462,6 +4615,9 @@ impl Editor {
         if self.data_key(key) {
             return;
         }
+        if self.sound_key(key) {
+            return;
+        }
         if self.selection.is_some() {
             let moved = match key {
                 Key::Left => Some((-1, 0)),
@@ -4568,6 +4724,9 @@ impl Editor {
         }
         if let Some(d) = &self.data {
             return self.draw_data(c, d);
+        }
+        if let Some(s) = &self.sound {
+            return self.draw_sound(c, s);
         }
         if self.none_open() {
             c.label("No sprite open", 12.0, 12.0, 26.0, DIM, Align::Left);
@@ -5651,6 +5810,15 @@ fn stamp(f: &mut Frame, top: &Frame, x: i32, y: i32) {
 /// How the list shows a sprite: a card's part without the prefix its heading already gives, its id cut short to fit.
 fn list_label(name: &str) -> String {
     const ROOM: usize = 16;
+    if name == sprite::RECORDER {
+        return "Record and import".into();
+    }
+    if let Some(id) = name
+        .strip_prefix(sprite::SOUND_PREFIX)
+        .or_else(|| name.strip_prefix(sprite::TAKE_PREFIX))
+    {
+        return id.to_ascii_lowercase();
+    }
     // Under its file's heading, a data section shows by its own name; a ground code by its character.
     if let Some(rest) = name.strip_prefix(sprite::DATA_PREFIX) {
         return match rest.split_once('_').map_or("", |(_, s)| s) {
