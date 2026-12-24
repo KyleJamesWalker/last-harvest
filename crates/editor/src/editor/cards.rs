@@ -785,7 +785,15 @@ impl Editor {
             Action::DeleteFrame if n <= lo => Some(if lo == hi {
                 fixed()
             } else {
-                format!("{} keeps at least one frame", self.sprite.name)
+                format!(
+                    "{} keeps at least {}",
+                    self.sprite.name,
+                    if lo == 1 {
+                        "one frame".into()
+                    } else {
+                        format!("{lo} frames")
+                    }
+                )
             }),
             Action::MoveFrame(_) if stills => Some(format!(
                 "{}'s frames go front, side, back",

@@ -670,6 +670,14 @@ pub(super) struct Decoy {
 }
 
 impl Decoy {
+    #[cfg(test)]
+    pub fn luring(pos: [f32; 2], lure: f32) -> Self {
+        Self {
+            lure,
+            ..Self::shown(pos, 0.0, 60.0)
+        }
+    }
+
     /// A decoy as a client draws it, doing nothing.
     pub fn shown(pos: [f32; 2], age: f32, life: f32) -> Self {
         Self {

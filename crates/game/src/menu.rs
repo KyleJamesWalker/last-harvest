@@ -1799,7 +1799,7 @@ impl Game {
         let (facing, flip) =
             [(0, false), (1, false), (2, false), (1, true)][(self.clock / 1.5) as usize % 4];
         let walk = &p.look.walk[facing];
-        let frame = walk[(self.clock * 8.0) as usize % walk.len()];
+        let frame = crate::harvest::strolling(walk, self.clock);
         let scale = 300.0 / frame.h().max(frame.w());
         c.art(
             frame,

@@ -68,7 +68,7 @@ pub use harvest::{
     PLAYER_ID_MAX, PlayerFields, PlayerLook, SpawnMix, card_fields, card_frame_most, check_tables,
     default_start, flash_pixel, frame_limits, hurt_pixel, kill_sound, kill_sounds, kill_weight,
     night_minutes, player_fields, player_looks, player_powerups, set_card_field, set_player_farm,
-    set_player_start, spawn_mix, use_player_farm, weapon_slots, weapons,
+    set_player_start, spawn_mix, step_fps, use_player_farm, weapon_slots, weapons,
 };
 pub use harvest::{
     ADDABLE, Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, table_with,

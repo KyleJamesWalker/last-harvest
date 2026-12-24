@@ -275,6 +275,7 @@ fn look(prefix: &str) -> Result<Look, String> {
         flash: frames(&format!("{prefix}_FLASH"))?,
         hurt: frames(&format!("{prefix}_HURT"))?,
         dead: frames(&format!("{prefix}_DEAD")).ok(),
+        blink: Default::default(),
         attack: match ATTACK_PARTS.map(walk) {
             [Ok(front), Ok(side), Ok(back)] => [front, side, back],
             _ => Default::default(),
@@ -283,8 +284,9 @@ fn look(prefix: &str) -> Result<Look, String> {
     })
 }
 
-/// How many frames the editor should let a sprite have, when the game needs a set number or range: the player's
-/// sprites and each zombie's flash and hurt hold one per facing, and a zombie's walk and attack have 1 to `MAX_WALK`.
+/// How many frames the editor should let a sprite have, when the game needs a set number or range: a hurt,
+/// dead or zombie's flash sprite holds one per facing, a walk and an attack have 1 to `MAX_WALK`, and the player's flash
+/// has one per facing or per walking frame.
 pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
     let (prefix, part) = name.rsplit_once('_')?;
     let zombie = || {
@@ -294,9 +296,11 @@ pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
             .find(|e| e.look.as_ref().is_some_and(|(_, p)| p == prefix))
     };
     match part {
+        "FLASH" if prefix == "PLAYER" => Some((3, 3 * MAX_WALK)),
         "FLASH" | "HURT" | "DEAD" if prefix == "PLAYER" || zombie().is_some() => Some((3, 3)),
-        "FRONT" | "SIDE" | "BACK" if prefix == "PLAYER" => Some((3, 3)),
-        "FRONT" | "SIDE" | "BACK" if zombie().is_some() => Some((1, MAX_WALK)),
+        "FRONT" | "SIDE" | "BACK" if prefix == "PLAYER" || zombie().is_some() => {
+            Some((1, MAX_WALK))
+        }
         p if ATTACK_PARTS.contains(&p) && zombie().is_some() => Some((1, MAX_WALK)),
         _ => None,
     }
@@ -334,6 +338,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 flash: [art::WHITE; 3],
                 hurt: [art::WHITE; 3],
                 dead: None,
+                blink: Default::default(),
                 attack: Default::default(),
                 style: Style::default(),
             };
@@ -936,6 +941,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
             flash: [at(still), at(still + 1), at(still + 2)],
             hurt: [at(still + 3), at(still + 4), at(still + 5)],
             dead: dead.then(|| [at(still + 6), at(still + 7), at(still + 8)]),
+            blink: Default::default(),
             attack: std::array::from_fn(|f| {
                 (swing + f * attack..swing + (f + 1) * attack)
                     .map(at)
@@ -1340,8 +1346,10 @@ mod tests {
     }
 
     #[test]
-    fn frame_limits_hold_the_player_and_stills_to_three_and_walks_to_a_range() {
-        assert_eq!(frame_limits("PLAYER_FRONT"), Some((3, 3)));
+    fn frame_limits_hold_stills_to_three_and_walks_to_a_range() {
+        assert_eq!(frame_limits("PLAYER_FRONT"), Some((1, MAX_WALK)));
+        assert_eq!(frame_limits("PLAYER_FLASH"), Some((3, 3 * MAX_WALK)));
+        assert_eq!(frame_limits("PLAYER_HURT"), Some((3, 3)));
         assert_eq!(frame_limits("KID_HURT"), Some((3, 3)));
         assert_eq!(frame_limits("BIG_SIDE"), Some((1, MAX_WALK)));
         assert_eq!(frame_limits("BARREL"), None);

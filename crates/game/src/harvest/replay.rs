@@ -1802,7 +1802,7 @@ impl Watch for Hurt {
         if self.trail.len() as f32 * dt > 1.0 {
             self.trail.pop_front();
         }
-        for z in &h.zombies {
+        for z in h.zombies.iter().chain(&h.burrowed) {
             self.born
                 .entry(z.id)
                 .or_insert((h.t, super::len(super::sub(z.pos, pl.pos))));
@@ -1875,23 +1875,18 @@ impl Watch for Hurt {
             crate::fmath::cos(pl.view_yaw),
             crate::fmath::sin(pl.view_yaw),
         ];
-        let biter = h
-            .zombies
-            .iter()
-            .filter(|z| z.rise >= 1.0)
-            .map(|z| (super::len(super::sub(z.pos, pl.pos)), z.pos))
-            .filter(|(d, _)| *d < t.bite_reach)
-            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let biter = h.biter(pl.pos).map(|(z, _)| z);
         match biter {
             None => self.unbitten += hit,
-            Some((_, at)) => {
+            Some(z) => {
                 self.bites += 1;
-                let d = super::sub(at, pl.pos);
+                let d = super::sub(z.pos, pl.pos);
                 if d[0] * facing[0] + d[1] * facing[1] < 0.0 {
                     self.behind += hit;
                 }
                 let mut quarters = [false; 4];
-                for z in &h.zombies {
+                let climbing = h.burrowed.iter().filter(|z| z.rise > 0.0);
+                for z in h.zombies.iter().chain(climbing) {
                     let d = super::sub(z.pos, pl.pos);
                     if super::len(d) < 3.0 * TILE {
                         self.near += 1;
@@ -1904,7 +1899,6 @@ impl Watch for Hurt {
                 }
                 self.sides += quarters.iter().filter(|&&q| q).count() as u32;
                 if self.fell.is_empty() {
-                    let z = h.zombies.iter().find(|z| z.pos == at).unwrap();
                     let seen = pl
                         .marks
                         .iter()
@@ -1926,7 +1920,7 @@ impl Watch for Hurt {
                         .filter(|o| super::len(super::sub(o.pos, pl.pos)) < 3.0 * TILE)
                         .count();
                     let (bt, bd) = self.born.get(&z.id).copied().unwrap_or_default();
-                    self.first.push(format!("t={:.1} hp={:.0} edge={edge:.1}t biter speed={} rose {:.1}s ago {:.0}px off, angle={ang:.0} seen_age={seen:.1} near3={near} moved1s={moved:.0}", h.t, pl.hp, z.kind.stats().speed, h.t - bt, bd));
+                    self.first.push(format!("t={:.1} hp={:.0} edge={edge:.1}t biter={}{} speed={} rose {:.1}s ago {:.0}px off, angle={ang:.0} seen_age={seen:.1} near3={near} moved1s={moved:.0}", h.t, pl.hp, z.kind.stats().id, if z.rise < 1.0 { " climbing out" } else { "" }, z.kind.stats().speed, h.t - bt, bd));
                 }
             }
         }
@@ -2002,6 +1996,26 @@ mod tests {
             ..plan
         });
         Replay::read(&n.replay.expect("a recording")).unwrap()
+    }
+
+    #[test]
+    fn a_climbing_burrowers_bite_names_it_in_the_hurt_report() {
+        let mut h = Harvest::calm(3);
+        let mut z =
+            super::super::Zombie::new(super::super::Kind::common(), h.me().pos, 1000.0, 0.9, 0.0);
+        z.id = 7;
+        h.burrowed.push(z);
+        let mut hurt = Hurt::default();
+        hurt.tick(&h, 0.1);
+        h.me_mut().hp -= 5.0;
+        hurt.tick(&h, 0.1);
+        let report = hurt.report(0.0).join("\n");
+        let id = &super::super::Kind::common().stats().id;
+        assert!(
+            report.contains(&format!("biter={id} climbing out")),
+            "{report}"
+        );
+        assert!(report.contains("no biter 0%"), "{report}");
     }
 
     #[test]
