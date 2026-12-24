@@ -6,6 +6,7 @@ use crate::input::{Buttons, Input};
 use crate::menu::{Page, cut_label, fit_label, inside, wrap_label};
 use crate::pad;
 use crate::save::LookId;
+use crate::strings::{tr, trf};
 use crate::{DIM, Game, HOT, SCREEN_W, Sfx, WHITE};
 
 /// The rows Up and Down move between; the page opens on Start.
@@ -46,7 +47,7 @@ fn arrow([x, _]: [f32; 2], [rx, _, w, _]: [f32; 4]) -> i32 {
 fn walking(look: &crate::PlayerLook, t: f32) -> (crate::art::Art, bool) {
     let (facing, flip) = [(0, false), (1, false), (2, false), (1, true)][(t / 1.5) as usize % 4];
     let walk = &look.look.walk[facing];
-    (walk[(t * 8.0) as usize % walk.len()], flip)
+    (crate::harvest::strolling(walk, t), flip)
 }
 
 impl Game {
@@ -131,14 +132,12 @@ impl Game {
     /// Up and Down choose a row, Left and Right change it, A or Start on Start plays, B goes back. Each other seated
     /// player's Left and Right change their own card.
     pub(crate) fn setup_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
-        let controls = self.save.controls;
         let theirs: Vec<i32> = self
             .others
             .iter()
             .take(self.players.saturating_sub(1))
             .map(|i| {
-                let pressed = controls.apply(i.pressed);
-                pressed.contains(Buttons::RIGHT) as i32 - pressed.contains(Buttons::LEFT) as i32
+                i.pressed.contains(Buttons::RIGHT) as i32 - i.pressed.contains(Buttons::LEFT) as i32
             })
             .collect();
         for (k, by) in theirs.into_iter().enumerate().filter(|(_, by)| *by != 0) {
@@ -224,7 +223,14 @@ impl Game {
 
     /// The bottom screen, whole on its own for a one-screen device that shows nothing else.
     pub(crate) fn draw_setup(&self, c: &mut Canvas) {
-        c.label("Tonight", SCREEN_W / 2.0, 16.0, 44.0, WHITE, Align::Center);
+        c.label(
+            tr("setup.title"),
+            SCREEN_W / 2.0,
+            16.0,
+            44.0,
+            WHITE,
+            Align::Center,
+        );
         let seats = self.players.max(1);
         for seat in 0..seats {
             self.draw_seat(c, seat, seats);
@@ -270,11 +276,11 @@ impl Game {
         let name = maps
             .iter()
             .find(|m| m.id == self.save.map.as_str())
-            .map_or("Random farm", |m| m.name.as_str());
+            .map_or(tr("setup.random_farm"), |m| m.name.as_str());
         arrows(c, MAP, [!maps.is_empty(); 2], on);
         fit_label(
             c,
-            &format!("Map: {name}"),
+            &trf("setup.map", &[&name]),
             x + w / 2.0,
             y + h / 2.0 - 22.0,
             44.0,
@@ -311,7 +317,7 @@ impl Game {
         let [x, y, w, h] = BACK;
         c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
         c.label(
-            pad::hint("{B}: Back"),
+            pad::menu_hint(tr("menu.back")),
             x + w / 2.0,
             y + h / 2.0 - 20.0,
             40.0,
@@ -333,7 +339,7 @@ impl Game {
             },
         );
         c.label(
-            "Start",
+            tr("setup.start"),
             x + w / 2.0,
             y + h / 2.0 - 26.0,
             52.0,
@@ -345,11 +351,11 @@ impl Game {
             Align::Center,
         );
         let hint = if seats > 1 {
-            "Up / Down: choose.   Left / Right: change.   Each player's Left / Right: their card."
+            tr("setup.hint_each")
         } else {
-            "Up / Down: choose.   Left / Right: change.   {A} on Start: play."
+            tr("setup.hint")
         };
-        c.hint(hint, SCREEN_W / 2.0, 732.0, 24.0, DIM, Align::Center);
+        c.menu_hint(hint, SCREEN_W / 2.0, 732.0, 24.0, DIM, Align::Center);
     }
 
     /// Seat `seat`'s row: its card walking, its name and about line, and the arrows that change it.
@@ -399,7 +405,7 @@ impl Game {
         let mut left = x + 80.0;
         if seats > 1 {
             c.label(
-                format!("P{}", seat + 1),
+                trf("run.mate", &[&(seat + 1)]),
                 left,
                 y + h / 2.0 - 18.0,
                 36.0,
@@ -426,7 +432,7 @@ impl Game {
         if seats == 1 {
             fit_label(
                 c,
-                &p.name,
+                p.name.show(),
                 text_x,
                 y + 20.0,
                 52.0,
@@ -436,7 +442,7 @@ impl Game {
             );
             wrap_label(
                 c,
-                &p.about,
+                p.about.show(),
                 text_x,
                 y + 86.0,
                 28.0,
@@ -448,13 +454,13 @@ impl Game {
             let d = self.save.difficulty;
             let start = p.start_names(d.tier());
             let kit = if start.is_empty() {
-                "no weapons".to_string()
+                tr("player.no_weapons").to_string()
             } else {
                 start.join(", ")
             };
             fit_label(
                 c,
-                &format!("Starts with {kit}"),
+                &trf("setup.starts", &[&kit]),
                 text_x,
                 y + h - 44.0,
                 26.0,
@@ -466,7 +472,7 @@ impl Game {
             let name = (h * 0.4).min(44.0);
             fit_label(
                 c,
-                &p.name,
+                p.name.show(),
                 text_x,
                 y + 6.0,
                 name,
@@ -477,7 +483,7 @@ impl Game {
             if h > 120.0 {
                 wrap_label(
                     c,
-                    &p.about,
+                    p.about.show(),
                     text_x,
                     y + 12.0 + name,
                     26.0,
@@ -489,7 +495,7 @@ impl Game {
             } else {
                 cut_label(
                     c,
-                    &p.about,
+                    p.about.show(),
                     text_x,
                     y + 10.0 + name,
                     24.0,
@@ -517,7 +523,7 @@ impl Game {
             };
             let mid = col * (seat as f32 + 0.5);
             c.label(
-                format!("P{}", seat + 1),
+                trf("run.mate", &[&(seat + 1)]),
                 mid,
                 40.0,
                 48.0,
@@ -526,7 +532,7 @@ impl Game {
             );
             fit_label(
                 c,
-                &p.name,
+                p.name.show(),
                 mid,
                 100.0,
                 40.0,
@@ -536,7 +542,7 @@ impl Game {
             );
             wrap_label(
                 c,
-                &p.about,
+                p.about.show(),
                 mid,
                 156.0,
                 24.0,

@@ -7,6 +7,7 @@ use std::f32::consts::TAU;
 use super::effects::{FLARE, Fade, SMOKE as SMOKE_ART, SPARK, Shot};
 use crate::art::Art;
 use crate::rng::Rng;
+use crate::style::Style;
 
 const MAX_PARTICLES: usize = 400;
 /// Seconds a muzzle flare shows: a frame or two.
@@ -20,11 +21,15 @@ const SMOKE: [f32; 3] = [
     0x53 as f32 / 255.0,
     0x4A as f32 / 255.0,
 ];
+/// Clods of dirt a burrower throws each second while it climbs out.
+const CLODS_A_SECOND: f32 = 30.0;
 const MAX_POPUPS: usize = 40;
 const MAX_CORPSES: usize = 60;
 const MAX_FLASHES: usize = 4;
 const POPUP_TIME: f32 = 0.7;
 pub(super) const CORPSE_FALL: f32 = 0.22;
+/// Numbers rise from no higher than this, in map pixels, or one over the Harvester would leave the screen.
+const POPUP_MOST: f32 = 40.0;
 const CORPSE_STAY: f32 = 7.0;
 const CORPSE_SINK: f32 = 1.2;
 /// Trauma lost per second; shake is trauma squared, so small knocks fade fast.
@@ -91,6 +96,7 @@ pub fn soak() -> [f32; 3] {
 }
 
 /// A speck in the world, in map pixels with `z` its height above the ground.
+#[derive(Clone)]
 pub struct Particle {
     pub pos: [f32; 2],
     pub z: f32,
@@ -157,8 +163,11 @@ pub enum Tone {
 }
 
 /// A number drifting up from where it landed.
+#[derive(Clone)]
 pub struct Popup {
     pub pos: [f32; 2],
+    /// How tall whoever it came from stands, in map pixels.
+    pub tall: f32,
     pub value: u32,
     pub tone: Tone,
     pub age: f32,
@@ -174,7 +183,7 @@ impl Popup {
             1.3 - (k - 0.15) * 0.5
         };
         (
-            18.0 + 14.0 * (1.0 - fm::powi(1.0 - k, 2)),
+            self.tall.min(POPUP_MOST) + 2.0 + 14.0 * (1.0 - fm::powi(1.0 - k, 2)),
             pop * if self.tone == Tone::Hit { 1.0 } else { 1.4 },
         )
     }
@@ -185,10 +194,12 @@ impl Popup {
 }
 
 /// A zombie that has stopped: it topples over, lies there a while, then sinks into the dirt.
+#[derive(Clone)]
 pub struct Corpse {
     pub art: Art,
     /// Its own dead frames, per facing, and the way the body faces; they tip over in place of `art`.
     pub dead: Option<([Art; 3], [f32; 2])>,
+    pub style: Style,
     pub flip: bool,
     pub pos: [f32; 2],
     pub z: f32,
@@ -214,6 +225,7 @@ impl Corpse {
 }
 
 /// A ring rolling out across the ground from a blast or a level-up.
+#[derive(Clone)]
 pub struct Ring {
     pub center: [f32; 2],
     pub radius: f32,
@@ -230,6 +242,7 @@ impl Ring {
 }
 
 /// A brief light in the world, in map pixels with a height.
+#[derive(Clone)]
 pub struct Flash {
     pub pos: [f32; 2],
     pub z: f32,
@@ -247,6 +260,7 @@ impl Flash {
 }
 
 /// A muzzle flare: white-hot rays out of a gun's muzzle for a frame or two, in map pixels with a height.
+#[derive(Clone)]
 pub struct Flare {
     pub pos: [f32; 2],
     pub z: f32,
@@ -279,6 +293,7 @@ impl Flare {
 }
 
 /// A line of text across the top screen that slides in and fades out.
+#[derive(Clone)]
 pub struct Banner {
     pub text: String,
     pub color: [f32; 4],
@@ -289,6 +304,7 @@ pub struct Banner {
 }
 
 /// Money on its way from where it was picked up to the XP bar.
+#[derive(Clone)]
 pub struct Mote {
     pub pos: [f32; 2],
     pub age: f32,
@@ -296,12 +312,16 @@ pub struct Mote {
 
 pub const MOTE_TIME: f32 = 0.4;
 
+#[derive(Clone)]
 pub struct Juice {
     pub rng: Rng,
     /// What only shows draws from this, so a seed plays the same whatever the effects look like.
     pub fx: Rng,
     pub motes: Vec<Mote>,
     pub particles: Vec<Particle>,
+    /// Dirt thrown by burrowers, with its own random numbers. Kept apart: which `particles` are left steers `rng`.
+    pub flung: Vec<Particle>,
+    soil: Rng,
     pub popups: Vec<Popup>,
     pub corpses: Vec<Corpse>,
     pub rings: Vec<Ring>,
@@ -336,6 +356,8 @@ impl Juice {
             fx: Rng::new(seed ^ 0xF1A5_4E55),
             motes: Vec::new(),
             particles: Vec::new(),
+            flung: Vec::new(),
+            soil: Rng::new(seed ^ 0xD127_4E55),
             popups: Vec::new(),
             corpses: Vec::new(),
             rings: Vec::new(),
@@ -374,7 +396,7 @@ impl Juice {
 
     /// Everything that moves with the world, on world time.
     pub fn tick(&mut self, dt: f32) {
-        for p in &mut self.particles {
+        for p in self.particles.iter_mut().chain(&mut self.flung) {
             p.age += dt;
             if p.wander {
                 let a = fm::sin(p.age * 0.7 + p.pos[1] * 0.05) * TAU;
@@ -397,6 +419,7 @@ impl Juice {
             p.pos = [p.pos[0] + p.vel[0] * dt, p.pos[1] + p.vel[1] * dt];
         }
         self.particles.retain(|p| p.age < p.life);
+        self.flung.retain(|p| p.age < p.life);
         for p in &mut self.popups {
             p.age += dt;
         }
@@ -497,6 +520,44 @@ impl Juice {
             self.particles.swap_remove(0);
         }
         self.particles.push(p);
+    }
+
+    /// `n` clods of dirt heaved up around `at`, as something breaks out of the ground.
+    pub fn clods(&mut self, at: [f32; 2], n: usize) {
+        for _ in 0..n {
+            let a = self.soil.range(0.0, TAU);
+            let (out, v) = (self.soil.range(3.0, 7.0), self.soil.range(12.0, 42.0));
+            let shade = self.soil.range(0.35, 0.8);
+            let p = Particle {
+                fade: Fade::OPAQUE,
+                pos: [at[0] + fm::cos(a) * out, at[1] + fm::sin(a) * out],
+                z: 1.0,
+                vel: [fm::cos(a) * v, fm::sin(a) * v],
+                vz: self.soil.range(55.0, 120.0),
+                age: 0.0,
+                life: self.soil.range(0.6, 1.0),
+                color: dirt().map(|c| (c * shade).min(1.0)),
+                size: self.soil.range(1.2, 2.8),
+                shrink: false,
+                gravity: 260.0,
+                drag: 0.8,
+                glow: 0.0,
+                wander: false,
+                grow: 0.0,
+                art: None,
+            };
+            if self.flung.len() >= MAX_PARTICLES {
+                self.flung.swap_remove(0);
+            }
+            self.flung.push(p);
+        }
+    }
+
+    /// The clods something throws over `dt` seconds of climbing out of the ground at `at`.
+    pub fn dig(&mut self, at: [f32; 2], dt: f32) {
+        if self.soil.range(0.0, 1.0) < dt * CLODS_A_SECOND {
+            self.clods(at, 1);
+        }
     }
 
     /// `n` specks thrown out from `at` at `height`, spraying around `dir` (any way when zero) by up to `spread` radians.
@@ -692,7 +753,8 @@ impl Juice {
         }
     }
 
-    pub fn popup(&mut self, pos: [f32; 2], amount: f32, tone: Tone) {
+    /// Shows `amount` over the head of whoever stands `tall` at `pos`.
+    pub fn popup(&mut self, pos: [f32; 2], tall: f32, amount: f32, tone: Tone) {
         if matches!(tone, Tone::Hit | Tone::Crit) {
             self.dealt += amount;
             self.tally.add(amount);
@@ -703,6 +765,7 @@ impl Juice {
         let jitter = [self.fx.range(-4.0, 4.0), self.fx.range(-2.0, 2.0)];
         self.popups.push(Popup {
             pos: [pos[0] + jitter[0], pos[1] + jitter[1]],
+            tall,
             value: amount.round().max(1.0) as u32,
             tone,
             age: 0.0,
@@ -801,7 +864,7 @@ mod tests {
             0.3,
             1.0,
         );
-        a.popup([0.0; 2], 12.0, Tone::Hit);
+        a.popup([0.0; 2], 16.0, 12.0, Tone::Hit);
         assert_eq!(
             a.rng.next_u32(),
             b.rng.next_u32(),
@@ -860,6 +923,17 @@ mod tests {
             4,
             "a style with no impact sparks throws none"
         );
+    }
+
+    #[test]
+    fn a_number_rises_from_over_the_head_it_came_from() {
+        let mut a = Juice::new(1);
+        for tall in [16.0, 24.0, 30.0] {
+            a.popup([0.0; 2], tall, 12.0, Tone::Hit);
+            assert!(a.popups.last().unwrap().rise().0 > tall);
+        }
+        a.popup([0.0; 2], 60.0, 12.0, Tone::Hit);
+        assert!(a.popups.last().unwrap().rise().0 < 45.0, "still on screen");
     }
 
     #[test]
@@ -969,6 +1043,7 @@ mod tests {
         j.corpse(Corpse {
             art: Art(0),
             dead: None,
+            style: Style::default(),
             flip: false,
             pos: [0.0; 2],
             z: 0.0,

@@ -13,12 +13,13 @@ cargo run -p last-harvest-pack -- card sheet.png ghoul.txt ghoul.enemy.png     #
 cargo run -p last-harvest-pack -- player sheet.png jo.txt jo.player.png        # a player card
 cargo run -p last-harvest-pack -- prop sheet.png tank.txt rusty_tank.prop.png  # a prop
 cargo run -p last-harvest-pack -- mod <folder> ghoul.pak                       # a mod pack from a folder
+cargo run -p last-harvest-pack -- lay game_data.pak <folder> out.pak            # game_data.pak with a folder laid over it
 cargo run -p last-harvest-pack -- show ghoul.enemy.png                         # a card's frames, text and spawn mix
 cargo run -p last-harvest-pack -- show ghoul.pak                               # a pack's files, and whether the game takes it
 cargo run -p last-harvest-pack -- show old_farm.map.txt                        # whether a map reads, or its first mistake
 ```
 
-`card`, `player` and `prop` take an optional last argument, `2` or `4`, for the [detail](#detail). The packer refuses a mod pack whose tables the game would refuse.
+`card`, `player` and `prop` take an optional last argument, `2` or `4`, for the [detail](#detail). The packer refuses a mod pack whose tables the game would refuse. `lay` takes a mod pack's folder, writes a whole base pack that needs no mod beside it, and also refuses a file the game reads nothing from.
 
 ## Enemy cards
 
@@ -32,12 +33,16 @@ The image holds the frames in rows. Every frame is the same size, up to 64 pixel
 | 4 | A flash frame for each facing |
 | 5 | A hurt frame for each facing |
 | 6, optional | A dead frame for each facing. An uncompressed `last-harvest-rows` text chunk of `6` marks it. |
+| 7 to 9, optional | Attacking front, side and back. As many frames as the `attack` line says, 1 to 8. The sheet then has all nine rows, the dead row clear if unused, and a `last-harvest-rows` chunk of `9`. |
+| Under those, with `depth tops` or `tops+sides` | A [Top strip](#depth-and-outline) for each row, one under another at the left: a frame wide and 3 game pixels tall. A clear attack strip takes the same facing's walking one, and any other clear strip falls back to `edge`. |
 
 The game draws a fully clear flash or hurt frame from that facing's first walking frame. The flash is the figure's shape in one pale color. The hurt frame is the figure in reds, with its outline kept. A corpse tips its dead frame over, or the front hurt frame without one.
 
+A zombie with attack frames raises them as it closes in on a player: the first half of the frames, from 12 pixels outside its bite's reach. The rest swing over up to 0.3 seconds from the moment a bite lands. It also holds the raising frames while it climbs out of the ground. Attack frames only show; when and how hard it bites stays the same. A fully clear attack frame shows the facing's first walking frame. A game from before attack frames leaves such a card out.
+
 PNG chunks hold the rest:
 
-- `last-harvest-enemy`, a compressed `iTXt` chunk, holds the card's [`enemies.txt`](#enemiestxt) section, without `look`. Its optional `about` line holds one sentence, up to 80 printable ASCII characters.
+- `last-harvest-enemy`, a compressed `iTXt` chunk, holds the card's [`enemies.txt`](#enemiestxt) section, without `look`. Its optional `about` line holds one sentence, up to 80 Latin letters, digits and plain punctuation. `name.es` and `about.es` lines [translate them](#other-languages).
 - `lhSd`, an optional private chunk, holds the card's own death sound: a whole Ogg or WAV file of up to 512 KB. It plays as `kill-<id>` when the `sound` line names that cue. A sound file for the same cue in a pack or the sounds folder wins over it. A card whose sound is too big or damaged loads without it.
 - `last-harvest-detail`, optional and uncompressed. See [Detail](#detail).
 
@@ -48,9 +53,10 @@ Some apps strip a PNG's text chunks when they save it again. Share the file itse
 A player card, `<id>.player.png`, changes the player's look and can change the starting kit. It uses the same five-row sheet, with three walking frames a facing. Its `last-harvest-player` text chunk holds:
 
 - `[id]` and a `name` line.
-- An optional `about` line, up to 80 printable ASCII characters.
+- An optional `about` line, up to 80 Latin letters, digits and plain punctuation, and `name.es` and `about.es` lines that [translate them](#other-languages).
 - A `start DIFFICULTY WEAPON...` line for each difficulty whose starting weapons it sets, such as `start normal crows knife`. A weapon can be one the pack's own `powerups.txt` adds, or [this player's own](#a-players-own-weapons). A difficulty without a line keeps the game's own.
 - Optional `hp`, `speed` and `magnet` lines for the start of a run. The rest come from `tuning.txt`.
+- Optional `depth` and `outline` lines. See [Depth and outline](#depth-and-outline). With a painted depth, the sheet carries Top strips as [an enemy card](#enemy-cards)'s does.
 - An optional `farm ID` line: the [farm](#a-players-own-farm) this player's runs lay out and paint with. Without one, or when no pack brings that farm, the player plays on the game's.
 
 An optional uncompressed `last-harvest-worn` chunk says where the walking frames wear a ready grenade. Each `front`, `side` or `back` line gives `X Y` per frame, split by `;`, and the last pair carries on. `hide` leaves the grenade off. A facing without a line wears it on the right hip. The game's own player keeps the same in `grenade.txt` beside its frames.
@@ -74,6 +80,34 @@ A sprite can draw see-through. Its alpha is one number from 0.1 to 1, or one num
 - The game's own sprites take it from an `alpha.txt` beside their frames.
 - A sprite without one draws opaque, as does a prop from before the line.
 
+## Depth and outline
+
+The 3D view stands a flat sprite up with some depth behind it: 3 game pixels for a figure, and the N of its `prop N` stand for a prop. Two settings style that: `depth` colors the tops and sides behind the picture, and `outline` draws a near-black line around it. The map draws neither.
+
+| Depth | Colors the tops and sides |
+|---|---|
+| `edge` | From the frame's own edge pixels, except that a Top strip, if there is one, still colors the tops. The default. |
+| `black` | Near black |
+| `tops` | The tops from the Top strip, and the sides from the frame's edge |
+| `tops+sides` | The tops and the left and right sides from the Top strip |
+
+The Top strip is a picture as wide as a frame, with a row for each pixel of depth, the front row first. Each column colors every top in that column of the frame, such as a hat and the shoulder below it. With `tops+sides`, a side takes the column at its edge. A clear pixel falls back to `edge`, and undersides always do. All the frames share one strip. A strip with another number of rows stretches over the depth, so a single row colors all of it.
+
+| Outline | Draws |
+|---|---|
+| `none` | No line. The default. |
+| `thin` | A line half a game pixel wide |
+| `full` | A line one game pixel wide |
+
+The line runs around the face nearest the camera and outside the frame, so a figure can fill its frame. Nothing is drawn under its feet.
+
+- An enemy card, a zombie's `enemies.txt` section and a player card set them with `depth` and `outline` lines, such as `outline thin`. They cover all the figure's frames. A prop's lines are `depth_color` and `outline`.
+- The game's own sprites take them from `depth.txt`, `outline.txt` and `top.png` beside their frames, and a mod's change to one from the same files in its folder. A zombie's or player's part without a `depth.txt` or `outline.txt` takes its `_FRONT` sprite's. A line in `enemies.txt` wins over both.
+- Zombies, players, drones, the scarecrow, and anything that stands as a [`figure` or an unfolded `prop`](sprite-editor.md#stands) take them. Anything else ignores them.
+- A card keeps its strips only while its depth is `tops` or `tops+sides`.
+- A corpse lies flat, so it draws the line but has no depth.
+- A game from before these settings leaves out a card, prop or sprite folder that has one.
+
 ## Props
 
 A prop, `<id>.prop.png`, is a sprite for maps. Its frames sit side by side in one row, each up to 256 pixels a side. A map places it as `PROP_<ID>`, in upper case. A weapon's `icon`, an effect's `art`, a shot style's sprites and the random farm's scatter can also name it. The game draws props into the sprite texture after the cards.
@@ -95,6 +129,9 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `hp N` | Hit points before it breaks, 0 to 1000 | It never breaks |
 | `broken yes` | Its last frame shows once it breaks, and the rest animate | It vanishes |
 | `alpha N ...` | How opaque each frame draws. See [Alpha](#alpha). | Opaque |
+| `top N` | How many rows its [Top strip](#depth-and-outline) has, up to 256. The strip sits under the frames and any views, at the left. | None |
+| `depth_color edge`, `black`, `tops` or `tops+sides` | What colors the depth of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
+| `outline none`, `thin` or `full` | A line around a standing prop or figure in 3D | `none` |
 
 A prop that carves or turns keeps its south and east views under its frames, `views` pixels tall, then any north and west views. A carving's footprint and then its top follow the last frame.
 
@@ -131,6 +168,8 @@ A mod pack is a `.pak` file: a ZIP in the same layout as `game_data.pak`. The ga
 - a card in `enemies/` or `players/`
 - a prop in `props/` or a map in `maps/`
 - a [data file](#data-files), or a [farm](#a-players-own-farm) in `farms/`
+- [sections to add](#adding-to-a-data-file) to a data file, in `add/`
+- a file of a [change to the game's own sprite](#the-games-own-sprites) in `sprites/<NAME>/`
 
 A card in `data/enemies/` or `data/players/` replaces a pack's card with the same file name. A pack with an atlas works only with the game version it came from. The game leaves out a pack that would break it, and Stats counts the cards and packs that loaded.
 
@@ -145,6 +184,28 @@ format = 1
 
 For a card with its own death sound as a separate file, put `enemies/ghoul.enemy.png` and `sounds/kill-ghoul.ogg` in a folder and run the packer's `mod` command.
 
+## The game's own sprites
+
+A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite editor](sprite-editor.md) and the game's `art.txt` name it, such as `CAR_H`. The folder holds any of these, and each one left out keeps the game's:
+
+| File | Changes |
+|---|---|
+| `0.png`, `1.png` and so on | The frames, with none missing. Give as many as the game's sprite has, or a number that goes into it: frame N then repeats every that many frames. A frame is 1 to 256 pixels a side, at the game's sprite's [detail](#detail). |
+| `stand.txt` | How it stands in 3D: `prop N`, `fold N`, `slab N`, `slab N float N`, `figure`, `figure float N` or `ground`. See [stands](sprite-editor.md#stands). |
+| `clear.txt` | The colors the 3D view leaves out, as [No 3D](sprite-editor.md#no-3d) sets them: one hex color a line, such as `#5A6E3C`. An empty file leaves out none. |
+| `depth.txt` | What colors its [depth](#depth-and-outline): `edge`, `black`, `tops` or `tops+sides` |
+| `top.png` | Its Top strip, as wide as a frame |
+| `outline.txt` | Its [outline](#depth-and-outline): `none`, `thin` or `full` |
+
+- New frames keep the game's other colors out of 3D unless `clear.txt` says otherwise.
+- A sprite that carves or turns keeps its frames' size unless `stand.txt` gives it another stand, since its views are drawn to that size.
+- Sprites that share an identical frame in the game share its change.
+- Packs layer file by file, so a later pack's `stand.txt` replaces an earlier pack's and leaves its frames.
+- The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
+- A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
+
+The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames and the Top strip once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
+
 ## Sounds
 
 The game synthesizes every sound at runtime. A recorded Ogg Vorbis or WAV file replaces a cue when a pack's `sounds/` folder holds a file named after it. The developer build reads them from `assets/private/sounds/`.
@@ -154,13 +215,13 @@ The game synthesizes every sound at runtime. A recorded Ogg Vorbis or WAV file r
 - Ogg Vorbis is about a tenth the size of WAV and decodes once at start.
 - Every file plays a few percent sharp or flat at random. Explosions, rising, groans, crows and spit pan and fade with distance.
 - A weapon's `sound` line can name a group of its own, such as `sound rattle` for `rattle.ogg` and `rattle-2.ogg`. See [powerups.txt](#powerupstxt), which also covers `sound_every`, `sound_after` and `sound_hit`.
-- `music.ogg` replaces the synth drone and swells with the danger. `ambience.ogg`, `ambience-2.ogg` and `ambience-3.ogg` play quietly underneath and fade out during a pause. These stream and loop.
+- `music.ogg` replaces the synth drone. It plays quietly in the menus and swells with the danger in a night. `ambience.ogg`, `ambience-2.ogg` and `ambience-3.ogg` play quietly underneath and fade out during a pause. These stream and loop.
 
 | Cue | Plays when |
 |---|---|
 | `shot`, `blast`, `slash` | The pistol, shotgun or knife fires |
 | `thud`, `crit` | A hit lands, or a critical hit |
-| `kill-skinny`, `kill-kid`, `kill-big` | A zombie dies |
+| `kill-skinny`, `kill-kid`, `kill-big` | A Skinny, Little zombie or Big dies |
 | `throw`, `boom` | A grenade leaves the player's hand, or anything explodes |
 | `pickup` | The player collects a heart. Quick pickups play it higher, up a scale. |
 | `heal`, `hurt`, `heartbeat` | The player picks up health, takes a hit, or runs low on health |
@@ -206,7 +267,7 @@ A take's words file holds `tags`, `credit`, `license` and `note` lines. In the d
 
 ## Data files
 
-The game reads its rules from seven text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file.
+The game reads its rules from eight text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt` and `strings.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file, unless the pack [adds to them](#adding-to-a-data-file).
 
 | File | Sets |
 |---|---|
@@ -217,6 +278,28 @@ The game reads its rules from seven text files in `crates/game/`. The packer put
 | [`effects.txt`](#effectstxt) | Effects, bullets, shot styles and particle colors |
 | [`powerups.txt`](#powerupstxt) | Every weapon and passive |
 | [`enemies.txt`](#enemiestxt) | Every kind of zombie |
+| [`strings.txt`](#stringstxt) | The game's words in each language |
+
+### Adding to a data file
+
+A pack's `add/powerups.txt`, `add/effects.txt`, `add/ground.txt` or `add/props.txt` holds only the `[section]`s it brings, so the pack keeps up with the game's own file and works beside other packs. Each section joins the file under it, from the game or an earlier pack. A section with a name already there replaces it, and a new one goes at the end.
+
+```
+# add/powerups.txt
+[long_rake]
+name Long rake
+kind weapon
+does scythe
+icon ICON_SCYTHE
+max 1
+damage 20
+```
+
+- The lines before a file's first section, such as `slots`, can't be added. Put them in a whole file.
+- The game leaves out all of a pack's added sections if a data file won't read with them, keeps the rest of the pack, and the title screen says why.
+- The card editor imports a pack's added sections as the whole files they make, and exports whole files.
+- A game from before `add/` ignores the folder.
+- A new zombie needs no `add/enemies.txt`: an [enemy card](#enemy-cards) adds it.
 
 ### tuning.txt
 
@@ -227,7 +310,8 @@ The game reads its rules from seven text files in `crates/game/`. The packer put
 | `[player]` | Health, speed, heart magnet, critical-hit chance, pickup reach and footprint before upgrades, and turn speed. Once `merge_after` hearts lie on the ground, above 0, a new heart joins a resting one within `merge_reach`, which draws `merge_grow` bigger each time its hearts double, up to twice the size. |
 | `[night]` | The night's length, where zombies rise at dusk and dawn, how near home counts, the rare-card chance and the level-up push |
 | `[spawn]` | How fast zombies arrive. `rate` a second at dusk, `growth` more a second each minute, up to `top`. A horde every `horde_every` seconds, above 0, of `horde` plus `horde_growth` each minute. Zombies owed while `[zombies]` `max` are up bank, up to `bank`, and rise `release` a second once there's room. A zombie off screen and farther than `straggler` pixels from the player for `straggler_time` seconds rises again in the ring ahead of the player, with the same kind and health. The Harvester never does. Each player past the first adds `per_player` of the rate and of each horde. |
-| `[levelup]` | How a level-up deals its cards. `held_weight` makes a powerup the player holds that many times as likely as a new one, above 0, and 1 for even odds. `banish`, `reroll` and `favor` are how many of each a run gets, and 0 turns one off. A favored powerup is `favor_weight` times as likely for the rest of the run, on top of `held_weight`, and favor is offered from level `favor_level` on. A rare card for a powerup one level below its top raises it one past it, the level breaker: each stat adds `breaker` times its last step, and 0 turns it off. With `slots` in `powerups.txt`, these set how deep a run's build goes. |
+| `[levelup]` | How a level-up deals its cards. `held_weight` makes a powerup the player holds that many times as likely as a new one, above 0, and 1 for even odds. `new_share`, from 0 to below 1, raises that weight in each draw as far as it takes for that share of the cards to be for new powerups, so a save with many powerups unlocked deals held ones as often as a new save; 0 turns it off. `night_pool` deals each night from that many powerups: the starting kit, then the rest drawn from those unlocked by the run's seed, and 0 for all of them. `banish`, `reroll` and `favor` are how many of each a run gets, and 0 turns one off. A favored powerup is `favor_weight` times as likely for the rest of the run, on top of `held_weight`, and favor is offered from level `favor_level` on. A rare card for a powerup one level below its top raises it one past it, the level breaker: each stat adds `breaker` times its last step, and 0 turns it off. With `slots` in `powerups.txt`, these set how deep a run's build goes. |
+| `[daily]` | The [daily night](guides/GAME_MANUAL.md#daily-night). `pool` is how many powerups its cards deal from: its starting kit, then a draw by the day's seed from every powerup, unlocked or not; 0 is all of them. `unlock` is how many nights reached at dawn, over every difficulty, open it. Both are whole numbers. |
 | `[zombies]` | The most alive at once, and `per_player` of it more for each player past the first; `health_per_player`, the share of its health every zombie gains for each player past the first; rising time, with `rise_bite` multiplying each kind's `rise_bite` and `rise_bite_from` the share of the climb before it can bite; stagger, growth each minute, a leader's health, dawn's fury, footprint, walk speed, bite reach, `charge_reach`, spit speed and rate, `burrow_reach`, and chewing speed |
 | `[roam]` | Once the run is over, the dead wander: at `speed` times their walk, picking a new way about every `turn` seconds, after standing over the fallen player up to `after` seconds |
 | `[leader]` | With others still playing, a turned player leads the dead. Once their leader falls, `respawn_pick` seconds to pick where the next rises, at least `respawn_min_tiles` tiles from every living player, else it rises where a horde's leader would. The `swarm` that rises with each leader, the leader's walking `speed`, how near X's `call` reaches, and how near a living player a swarm zombie leaves the leader to `chase` them |
@@ -239,7 +323,7 @@ The game reads its rules from seven text files in `crates/game/`. The packer put
 | `[weapons]` | The view ahead and behind, the pistol's point-blank reach, crow and dog reach, how long fire burns, the ring at the end of a maul's crack past its top (`maul_shatter`, 0 turns it off), how far off a crowd a drone hovers, its gun's reach and its rounds' speed (`drone_hold`, `drone_reach`, `drone_bullet`), how near a burning soaked zombie sets soaked ones alight (`soak_spread`), and the burn a blast lights soaked zombies with (`soak_blast`); 0 turns either off |
 | `[blast]` | How much any blast hurts the player, how near counts, and how far past that a weapon's lobbed blast lands from its thrower (`clear`) |
 | `[map]` | The map's scale, how far the view sees zombies for the map, how long one out of sight takes to fade, the shade outside the view, and one-screen mode's corner map: `mini` its width in screen pixels (0 for none) and `mini_reach` how far it shows from the player |
-| `[photo]` | `walk`: how fast photo mode's camera walks, in pixels a second |
+| `[photo]` | `walk`: how fast photo mode's camera walks, in pixels a second. A won night's highlights: `highlights` how many (0 for none), `spacing` the seconds between them, `moment` the seconds a moment adds up over, its points for each kill, point of damage, kill of a blast that kills at least `blast_min`, scarecrow burst, big zombie down and close call (`kill`, `damage`, `blast`, `burst`, `heavy`, `close`), `close_hp` the share of a player's most HP a close call is, and `least` the fewest points a photo needs |
 
 #### Difficulties
 
@@ -294,9 +378,11 @@ A crop is three sprites stacked down a north-south run of its ground code. Corn 
 
 | Piece | Where it stands | Frames |
 |---|---|---|
-| TOP | The run's north end | Any number. Each cell picks one by its position, so a field mixes them. |
-| MIDDLE | Every cell between the ends | The first only |
-| BOTTOM | The run's south end | The first only |
+| TOP | The run's north end | Any number |
+| MIDDLE | Every cell between the ends | Any number |
+| BOTTOM | The run's south end | Any number |
+
+Each cell picks one of its piece's frames by its position, so a field mixes them and looks the same every time. Draw the edges so that any frame joins any other.
 
 A run of one cell is a TOP alone, and a run of two a TOP and a BOTTOM. Each piece stands upright on the cell, 2 pixels deep, whatever its own stand.
 
@@ -318,11 +404,11 @@ The game's own `ground.txt` names only sprites in `art.txt`. A crop of props tha
 
 Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with several frames puts down one at random. Any line but `[farm]`'s five counts can be left out, which keeps the game's own value; the game's `farm.txt` states each.
 
-- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, and `corpse` a corpse's sprite.
-- `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence, and `scarecrow NAME N` stands in one plain field in N.
+- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, and `corpse` a corpse's sprite.
+- `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence (TOP and BOTTOM have 3 frames, the left end, the middle and the right end, or more threes that the cells pick between; SIDE has 2), and `scarecrow NAME N` stands in one plain field in N.
 - `[road]` sets the road's `ground` code, `signs N NAME ...` on its shoulders, its `barrier`, and `wrecks LEAST MOST NAME` on it.
-- `[gas_station]` sets its `station`, `pump`, `car`, `truck` and the truck's `driver`.
-- `[windmill]` sets its `mill` and turning `fan`; `[graveyard]` its `tombstone` and `fence`.
+- `[gas_station]` sets its `station`, `pump`, `car`, `truck NAME [FPS]` and the truck's `driver NAME [FPS]`, each playing its frames at FPS a second, and `parked N`, the most tiles from the forecourt the truck and car park.
+- `[windmill]` sets its `mill` and turning `fan NAME [FPS]`; `[graveyard]` its `tombstone` and `fence`.
 - `[scatter]` lists props strewn on free ground, as a sprite and a count.
 - Every other section is a building. The first building that stands is home. Each takes these lines:
     - `sprites NAME ...`: the sprites it picks from at random.
@@ -432,7 +518,7 @@ A new weapon needs no code. Copy a weapon's section under a new id and change it
 - `does jumper_cables` drives a stake in behind the player every `cooldown`; each stands for `duration` seconds, and a player has at most `count` standing, the oldest pulled first. Current arcs from the player to each of their stakes within `range`, and every zombie on an arc, `area` wide, takes `damage` a second. With `teammate 1`, an arc also runs to the nearest living teammate within `range`; arcs never hurt players. Left out or 0, it reaches only stakes. The jumper cables have it on.
 - `does dog` runs `count` dogs at `speed` to the zombie nearest the player within `range`, each biting for `damage` every `cooldown`. With `kill_resets 1`, a bite that kills is ready again at once, so a dog runs straight on through weak zombies; left out or 0, every bite waits its `cooldown`. With `fetches 1`, a dog with nothing to bite picks up a heart lying past its player's magnet, within `range` (or `charge`, if farther), and carries it back; the heart counts for that dog's player. With `charge N`, a dog with nothing to bite or fetch runs into a horde up to N pixels from its player: a zombie with `[weapons]` `dog_horde` others within `dog_horde_spread` pixels. Dogs take no damage, so a charge costs only the time away. The farm dog has all three on, with `charge 160`.
 - `does sprayer` wets everything in a cone `range` long and `spread` degrees wide along the player's heading, for `damage` and `knockback`, once anything is in it. With `soak`, that wets it in fuel.
-- `does lob` throws `count` at a crowd within `range`. `lands` sets what happens there, with its `damage`, `area`, `duration` and `slow`: `blast` (the default), `fire`, `flare` or `tacks`. A blast lands far enough out that its thrower stands clear of its hurt, `tuning.txt`'s `[blast] near` of its radius plus `[blast] clear` pixels.
+- `does lob` throws `count` at a crowd within `range`. `lands` sets what happens there, with its `damage`, `area`, `duration` and `slow`: `blast` (the default), `fire`, `pool` (a ring of fires that burns as one pool, with a flash and a soft boom), `flare` (a lit patch that burns, ringed as it lands) or `tacks`. The Molotov lands as a pool and the Flare gun as a flare. `does molotov` is also a lob, with `lands pool` and `bullet molotov` unless the section says otherwise, and `does flare` one with `lands flare` and `bullet flare`; a `[molotov]` or `[flare]` section with no `does` is the same. A blast lands far enough out that its thrower stands clear of its hurt, `tuning.txt`'s `[blast] near` of its radius plus `[blast] clear` pixels.
 
 Any weapon's `soak` line wets each zombie its hits, bullets and burner flame reach, crows, dogs and drones included, for that many seconds. Fire pools, tacks, throws and blasts don't soak. Fire then burns a soaked zombie `soak_burn` times hotter and longer, credited to whoever lit it. A burning soaked zombie sets soaked zombies within `soak_spread` alight, and a blast lights the soaked ones it catches. The Kerosene sprayer is `does sprayer` with `soak`.
 
@@ -450,6 +536,8 @@ Any weapon can also take:
 | `sound_hit NAME` | A sound group its shots play where they hit a zombie, its shots' pops play, and its throws play where they land, in place of the thud or boom. A group with no clips plays nothing. |
 | `kick N`, `punch N`, `shake N` | The camera's kick back, punch in and shake on each attack |
 | `flash R G B REACH SECONDS` | A flash of light on each attack. A color above 1 is brighter than white. REACH is in tiles. |
+
+An `effect`, `bullet` or `patch` must name a section of the pack's own `effects.txt`, or of the game's when the pack has none. The packer and the editors refuse any other name, giving the `powerups.txt` line.
 
 #### A player's own weapons
 
@@ -472,7 +560,7 @@ Each `[id]` section is one kind of zombie:
 | Key | Sets |
 |---|---|
 | `name` | Its name on the Enemies page |
-| `about` | One sentence on what to expect, up to 80 printable ASCII characters |
+| `about` | One sentence on what to expect, up to 80 Latin letters, digits and plain punctuation |
 | `look` | Its sprites from the game's art. A card leaves this out. |
 | `walk` | On a card, walking frames per facing, 1 to 8. Default 3. |
 | `hp` | Health at dusk. It grows through the night. |
@@ -483,18 +571,54 @@ Each `[id]` section is one kind of zombie:
 | `gibs` | Blood specks when it dies |
 | `sound` | Its death sound. Default `kill-<id>`. |
 | `after` | The earliest minute it arrives |
-| `chance` | Its share of arrivals. Default 1. |
+| `chance` | It arrives on a roll under this, from 0 to 1, that no kind above it takes. Default 1. |
 | `per_minute` | Added to `chance` each minute |
 | `charge` | Its speed multiple within `tuning.txt`'s `charge_reach`. Default 1. |
 | `ranged` | How near it stops to spit, up to 160. Default 0, a biter. |
 | `burrow` | Seconds it stays up before it tunnels again, up to 60. Default 0, never. |
 | `rise_bite` | The share of its bite it lands while still climbing out, rooted, times `tuning.txt`'s `rise_bite`. 0 is harmless until it's out. Default 1. |
+| `depth`, `outline` | How its depth and outline draw in the 3D view. See [Depth and outline](#depth-and-outline). Its sprites' own when left out. |
 | `blood` | Its blood color as `RRGGBB`. Default: `effects.txt`'s `blood`. |
 | `heavy` | A crit or hard hit roots it, and its death shakes the screen |
 | `leader` | A horde's leader, which carries the chest, is one of these |
 | `harvester` | Dawn's Harvester wears its sprites |
 
-Each arriving zombie rolls a number from 0 to 1 and becomes the first kind, top to bottom, whose chance is above the roll. Put the rarest kinds first, and end on one with no chance. A fallen player rises as the last kind.
+Each arriving zombie rolls a number from 0 to 1 and becomes the first kind, top to bottom, whose chance is above the roll. So a kind's share of arrivals is what its chance adds past the highest chance above it: under a `[big]` of 0.15, a `chance` of 0.2 is 5% of them. The Enemies page shows each kind's share over the night. Put the rarest kinds first, and end on one with no chance. A fallen player rises as the last kind.
 
 - A `ranged` zombie walks in until it is that near with a clear shot, then stands and spits. Each spit does its `damage`, flies slower than the player walks, and splashes on cover. `effects.txt`'s `[spit]` sets its look.
-- A `burrow` zombie tunnels as a moving dirt mound that nothing can hit. Within `burrow_reach` of the player, it breaks out and climbs out over `rise` seconds, biting as its `rise_bite` allows. `[mound]` and `[mound_breaks]` in `effects.txt` set its look.
+- A `burrow` zombie tunnels as a moving dirt mound that nothing can hit, chewing through fences in its way and following lures and a swarm's leader as walking zombies do. Within `burrow_reach` of the player, it breaks out and climbs out over `rise` seconds, biting as its `rise_bite` allows. `[mound]` and `[mound_breaks]` in `effects.txt` set its look.
+
+### strings.txt
+
+The words the game itself says, in English and Spanish. The languages come first, then each `[section]` holds a line for each key in each language:
+
+```
+language en English
+language es Español
+
+[menu]
+play.en Play
+play.es Jugar
+```
+
+- A pack needs only the lines it changes. To add a language, add its `language CODE NAME` line and its lines for each key; Settings then lists it. A key the language lacks shows in English.
+- A line that changes a key's English drops the game's own translations of it, so your English shows in every language you don't translate it to, wherever the lines stand.
+- Like every data file, the last pack's `strings.txt` replaces an earlier pack's whole: two packs' words don't combine.
+- The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. In menus, `{A}` and `{B}` name the buttons that confirm and go back on that pad. Each language needs the same marks as English.
+- The fonts draw Latin letters, accents included; the big pixel titles draw only Spanish's accents. A label too long for its place shrinks.
+- It changes no rules: a replay plays in any language, and players in different languages can play online together. Online players still need the same mod packs, even one that changes only words.
+
+Both editors list it on their Data pages.
+
+### Other languages
+
+Names and sentences in the other files stay in those files. A line after the English one, with the language's code, translates it:
+
+| File | Lines |
+|---|---|
+| `powerups.txt`, and a difficulty in `tuning.txt` | `name.es`, `blurb.es` |
+| `enemies.txt`, enemy cards and player cards | `name.es`, `about.es` |
+
+Without one, the game's own translation still shows where the English is unchanged; otherwise the English shows. On a card's Stats page, the **EN** button switches Rename and About to the next of the game's own languages. For a language a pack adds, put `name.fr` and `about.fr` in the text the card is [made from](#the-packer).
+
+Maps, props and mod packs have one name in every language.

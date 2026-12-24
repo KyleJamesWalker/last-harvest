@@ -1,7 +1,7 @@
 //! The game in a web page: the keyboard and gamepads for its buttons, the pointer for touch, and the save in the
 //! browser's storage. By default it plays on one screen, as on a phone: the canvas fills the window and the game lays
-//! out the screens and its on-screen controls. With `?screens=2`, or the start overlay's Two screens, both screens
-//! share the canvas, top above bottom as on the device, and the pointer on the bottom half is the touch.
+//! out the screens and its on-screen controls. With `?screens=2`, both screens share the canvas, top above bottom as
+//! on the device, and the pointer on the bottom half is the touch.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -63,6 +63,8 @@ struct Touch {
 struct Web {
     game: Game,
     platform: crate::platform::Hooks,
+    /// The page was hidden or closed and has drawn no frame since, so its exit is already sent.
+    left: bool,
     tracker: InputTracker,
     ticker: clock::Ticker,
     gl: glow::Context,
@@ -96,8 +98,8 @@ struct Web {
     lost: bool,
     /// A gamepad without the standard layout has been logged.
     odd_pad: bool,
-    /// A pad had a button down or a stick pushed last frame.
-    pad_busy: bool,
+    /// The pads, by index, with a button down or a stick pushed last frame.
+    pad_busy: Vec<usize>,
     online: crate::online::Online,
     seats: Seats,
     motors: Motors,
@@ -120,12 +122,12 @@ fn key_button(code: &str) -> Option<Buttons> {
     last_harvest_game::key_button(code)
 }
 
-/// Each standard-layout pad by its index, and the labels of a pad with a button down or a stick pushed; the first
-/// pad without the standard layout is logged once, and `warned` remembers that.
-fn gamepads(warned: &mut bool) -> (Vec<Pad>, Option<PadFamily>) {
-    let (mut out, mut busy) = (Vec::new(), None);
+/// Each standard-layout pad by its index, `used` as it first has a button down or a stick pushed, which `busy` keeps
+/// by index; the first pad without the standard layout is logged once, and `warned` remembers that.
+fn gamepads(warned: &mut bool, busy: &mut Vec<usize>) -> Vec<Pad> {
+    let mut out = Vec::new();
     let Some(pads) = web_sys::window().and_then(|w| w.navigator().get_gamepads().ok()) else {
-        return (out, busy);
+        return out;
     };
     for pad in pads.iter().filter_map(|p| p.dyn_into::<Gamepad>().ok()) {
         if js_sys::Reflect::get(&pad, &"mapping".into())
@@ -156,6 +158,7 @@ fn gamepads(warned: &mut bool) -> (Vec<Pad>, Option<PadFamily>) {
             id: pad.index() as usize,
             stick: [live(0), live(1)],
             look: live(2),
+            family: PadFamily::detect(None, &pad.id()),
             ..Default::default()
         };
         for (i, b) in PAD {
@@ -168,11 +171,17 @@ fn gamepads(warned: &mut bool) -> (Vec<Pad>, Option<PadFamily>) {
             }
         }
         if state.held != Buttons::NONE || state.stick != [0.0; 2] || state.look != 0.0 {
-            busy = Some(PadFamily::detect(None, &pad.id()));
+            state.used = !busy.contains(&state.id);
+            if state.used {
+                busy.push(state.id);
+            }
+        } else {
+            busy.retain(|&id| id != state.id);
         }
+        state.held = state.family.mark(state.held);
         out.push(state);
     }
-    (out, busy)
+    out
 }
 
 /// Starts or stops the gamepad at `index` buzzing, where the browser gives it a vibration actuator.
@@ -251,23 +260,6 @@ impl Web {
                 y.min(1.0) * SCREEN_H,
             ]
         })
-    }
-
-    /// Plays on one screen, as on a phone, or on two stacked; the address keeps the choice for a reload.
-    fn set_screens(&mut self, one: bool) {
-        if one == self.phone {
-            return;
-        }
-        self.phone = one;
-        self.touches = Default::default();
-        show_screens(&self.document, &self.canvas, &self.overlay, one);
-        if let Some(history) = web_sys::window().and_then(|w| w.history().ok()) {
-            let _ = history.replace_state_with_url(
-                &JsValue::NULL,
-                "",
-                Some(if one { "?screens=1" } else { "?screens=2" }),
-            );
-        }
     }
 
     /// The first click or key: the page may now play sound.
@@ -468,15 +460,15 @@ impl Web {
 
     fn persist(&mut self) {
         let save = self.game.save();
-        if save == self.saved {
+        if *save == self.saved {
             return;
         }
         let Some(s) = &self.storage else {
-            self.saved = save;
+            self.saved = save.clone();
             return;
         };
         if s.set_item(SAVE_KEY, &save.to_text()).is_ok() {
-            self.saved = save;
+            self.saved = save.clone();
             self.refused = false;
         } else if !std::mem::replace(&mut self.refused, true) {
             web_sys::console::warn_1(
@@ -552,17 +544,14 @@ impl Web {
         self.last = t;
         self.measure(frame_ms);
         self.fit();
-        let (pads, busy) = gamepads(&mut self.odd_pad);
+        let pads = gamepads(&mut self.odd_pad, &mut self.pad_busy);
         self.seats
             .update(&pads, self.splits && self.game.at_title());
         self.game.set_players(self.seats.players());
         let seated = self.seats.inputs(&pads);
         let others = crate::seated_others(&seated, &mut self.trackers);
         let (pad, stick, look) = seated[0];
-        if let Some(family) = busy.filter(|_| !self.pad_busy) {
-            self.game.set_pad_family(family);
-        }
-        self.pad_busy = busy.is_some();
+        self.seats.name_buttons(&pads, &mut self.game);
         if self.locked && !self.game.mouse_look() {
             self.document.exit_pointer_lock();
         }
@@ -607,10 +596,12 @@ impl Web {
             self.game.update_all(&inputs, clock::STEP);
         }
         self.online.send(&mut self.game);
+        self.left = false;
+        // The first frame after the page was hidden spans all the time away, which isn't play.
         crate::platform::serve(
             &mut self.game,
             &mut self.platform,
-            (frame_ms / 1000.0) as f32,
+            (frame_ms / 1000.0).min(1.0) as f32,
         );
         let done = self.game.take_replays();
         if !done.is_empty() {
@@ -629,8 +620,9 @@ impl Web {
         self.persist();
         let sounds = self.game.take_sounds();
         if let Some(audio) = &self.audio {
-            audio.set_volume(self.game.volume());
             let outputs = self.game.outputs();
+            audio.follow_data();
+            audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));
@@ -665,8 +657,18 @@ impl Web {
         self.renderer.draw(&self.gl, &frame.bottom, [0, 0, w, h]);
     }
 
+    /// Sends the exit once each time the page goes away; closing it fires both `visibilitychange` and `pagehide`.
+    fn leave(&mut self) {
+        if !std::mem::replace(&mut self.left, true) {
+            self.platform.leaving();
+        }
+    }
+
     /// A hidden page draws no frames, so the music and ambience fade out until it shows again.
     fn hidden(&mut self) {
+        if self.document.hidden() {
+            self.leave();
+        }
         if let Some(audio) = &self.audio
             && self.document.hidden()
         {
@@ -753,8 +755,11 @@ fn start(
         .and_then(|s| s.get_item(SAVE_KEY).ok().flatten())
         .map(|t| Save::parse(&t))
         .unwrap_or_default();
+    if let Some(locale) = window.navigator().language() {
+        last_harvest_game::set_device_language(&locale);
+    }
     let mut game = Game::new(js_sys::Date::now() as u64);
-    game.load(saved);
+    game.load(saved.clone());
     game.set_mouse(
         web_sys::window()
             .and_then(|w| w.match_media("(any-pointer: fine)").ok().flatten())
@@ -797,10 +802,11 @@ fn start(
     } else if let Some(code) = param("join=") {
         game.join_online(&code);
     }
-    show_screens(&document, &canvas, &overlay, phone);
+    show_screens(&canvas, &overlay, phone);
     let web = Rc::new(RefCell::new(Web {
         game,
         platform: crate::platform::Hooks::new(crate::platform::backend(), None),
+        left: false,
         tracker: InputTracker::default(),
         ticker: clock::Ticker::default(),
         gl,
@@ -826,7 +832,7 @@ fn start(
         refused: false,
         lost: false,
         odd_pad: false,
-        pad_busy: false,
+        pad_busy: Vec::new(),
         online: Default::default(),
         seats: Seats::default(),
         motors: Motors::default(),
@@ -846,10 +852,6 @@ fn start(
             return;
         }
         e.prevent_default();
-        let picked = target.and_then(|t| t.closest("[data-screens]").ok().flatten());
-        if let Some(choice) = picked.and_then(|b| b.get_attribute("data-screens")) {
-            w.set_screens(choice != "2");
-        }
         w.begin();
         let _ = w.canvas.focus();
     });
@@ -897,6 +899,7 @@ fn start(
     listen(&window, "pagehide", &web, |w, _: &Event| {
         let raws = w.game.end_replays();
         w.keep_replays(raws);
+        w.leave();
     });
 
     let tick: Rc<RefCell<Option<Frame>>> = Rc::new(RefCell::new(None));
@@ -920,8 +923,8 @@ fn start(
 }
 
 /// Sizes the canvas and the start overlay for one screen, filling the window, or two stacked as the page's style
-/// sets them, and marks the overlay's matching button.
-fn show_screens(document: &Document, canvas: &HtmlCanvasElement, overlay: &HtmlElement, one: bool) {
+/// sets them.
+fn show_screens(canvas: &HtmlCanvasElement, overlay: &HtmlElement, one: bool) {
     for el in [canvas.unchecked_ref::<HtmlElement>(), overlay] {
         let style = el.style();
         if one {
@@ -931,15 +934,6 @@ fn show_screens(document: &Document, canvas: &HtmlCanvasElement, overlay: &HtmlE
         } else {
             let _ = style.remove_property("width");
             let _ = style.remove_property("height");
-        }
-    }
-    let Ok(buttons) = document.query_selector_all("[data-screens]") else {
-        return;
-    };
-    for i in 0..buttons.length() {
-        if let Some(b) = buttons.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-            let on = (b.get_attribute("data-screens").as_deref() == Some("2")) != one;
-            let _ = b.set_attribute("aria-pressed", if on { "true" } else { "false" });
         }
     }
 }
@@ -1031,7 +1025,9 @@ const EDITOR_MOD: &str = "card editor";
 /// editor's saved work goes over the added packs.
 #[wasm_bindgen]
 pub fn run(pak: Vec<u8>, mods: js_sys::Array, sounds: js_sys::Array) -> Result<(), String> {
-    std::panic::set_hook(Box::new(|info| fail(&info.to_string())));
+    std::panic::set_hook(Box::new(|info| {
+        fail(&pak::guarded_words(info).unwrap_or_else(|| info.to_string()));
+    }));
     let base = Pak::read(std::io::Cursor::new(pak)).map_err(|e| format!("game_data.pak: {e}"))?;
     let mut problems = Vec::new();
     let mut packs = Vec::new();

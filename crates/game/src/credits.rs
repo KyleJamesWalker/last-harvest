@@ -2,13 +2,25 @@
 
 use std::sync::OnceLock;
 
+use crate::sets::PerSet;
+
 use crate::draw::{Align, Canvas, Color};
 use crate::input::{Buttons, Input};
 use crate::menu::{BACK, back_button, fit_label, inside, wrapped};
+use crate::strings::tr;
 use crate::{DIM, Game, HOT, SCREEN_W, Sfx, WHITE};
 
 const ASSETS: &str = include_str!("../credits/assets.txt");
 const CRATES: &str = include_str!("../credits/crates.txt");
+
+/// The crate list of a build that links others than the released ones.
+static LINKED: OnceLock<&'static str> = OnceLock::new();
+
+/// Credits the crates in `list`, laid out as `credits/crates.txt`, in place of the released builds', and says their
+/// licenses are in this copy's folder. Call it before the game starts; only the first call counts.
+pub fn credit_crates(list: &'static str) {
+    let _ = LINKED.set(list);
+}
 
 /// The buttons either side of Back that turn the page.
 const PREV: [f32; 4] = [22.0, 660.0, 300.0, 76.0];
@@ -20,11 +32,12 @@ const SECTION: f32 = 36.0;
 const HEAD: f32 = 30.0;
 const BODY: f32 = 26.0;
 
+/// Each part's key in strings.txt and who made it.
 const PEOPLE: [(&str, &str); 4] = [
-    ("Programming", "Kyle James Walker"),
-    ("Zombie Apocalypse Tileset", "Ittai Manero"),
-    ("Template", "twinbit-ds"),
-    ("Atkinson Hyperlegible font", "Braille Institute of America"),
+    ("credits.programming", "Kyle James Walker"),
+    ("credits.tileset", "Ittai Manero"),
+    ("credits.template", "twinbit-ds"),
+    ("credits.font", "Braille Institute of America"),
 ];
 
 /// One credited work from `credits/assets.txt`.
@@ -63,9 +76,11 @@ fn assets() -> Vec<Asset> {
     out
 }
 
-/// Each licence in `credits/crates.txt` with the crates under it.
+/// Each licence in the crate list with the crates under it.
 fn crates() -> Vec<(&'static str, Vec<&'static str>)> {
-    CRATES
+    LINKED
+        .get()
+        .unwrap_or(&CRATES)
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .filter_map(|l| l.rsplit_once(": "))
@@ -96,8 +111,9 @@ impl Line {
 
 /// Every page after the first, which names the people; each section starts a page and a heading never ends one.
 fn pages() -> &'static [Vec<Line>] {
-    static PAGES: OnceLock<Vec<Vec<Line>>> = OnceLock::new();
-    PAGES.get_or_init(|| paginate(&flow()))
+    static PAGES: PerSet<Vec<OnceLock<Vec<Vec<Line>>>>> = PerSet::new();
+    let (now, all) = crate::strings::place_of_language();
+    PAGES.get_or_init(|| vec![OnceLock::new(); all])[now].get_or_init(|| paginate(&flow()))
 }
 
 fn body(text: &str) -> impl Iterator<Item = Line> {
@@ -107,12 +123,18 @@ fn body(text: &str) -> impl Iterator<Item = Line> {
 }
 
 fn flow() -> Vec<Line> {
-    let mut out = vec![Line::Section("Art, font and sounds".into())];
+    let mut out = vec![Line::Section(tr("credits.art").into())];
     let mut kind = "";
     for a in assets() {
         if a.kind != kind {
             kind = a.kind;
-            out.push(Line::Head(kind.to_string()));
+            let head = match kind {
+                "Art" => tr("credits.kind_art"),
+                "Font" => tr("credits.kind_font"),
+                "Sounds" => tr("credits.kind_sounds"),
+                _ => kind,
+            };
+            out.push(Line::Head(head.into()));
         }
         let by = [a.title, a.author, a.licence]
             .into_iter()
@@ -121,11 +143,12 @@ fn flow() -> Vec<Line> {
             .join(" - ");
         out.extend(body(&by));
     }
-    out.push(Line::Section("Open-source software".into()));
-    out.extend(body(
-        "Last Harvest is built with these Rust crates, each under the license named above it. \
-         The desktop, RG DS and web downloads carry the full texts in THIRD_PARTY_LICENSES.txt.",
-    ));
+    out.push(Line::Section(tr("credits.open").into()));
+    out.extend(body(tr(if LINKED.get().is_some() {
+        "credits.licenses_beside"
+    } else {
+        "credits.licenses"
+    })));
     for (licence, names) in crates() {
         out.push(Line::Head(licence.to_string()));
         out.extend(body(&names.join(", ")));
@@ -178,7 +201,14 @@ impl Game {
 
     pub(crate) fn draw_credits(&self, c: &mut Canvas) {
         let page = self.credits_page.min(page_count() - 1);
-        c.label("Credits", SCREEN_W / 2.0, 24.0, 48.0, WHITE, Align::Center);
+        c.label(
+            tr("menu.credits"),
+            SCREEN_W / 2.0,
+            24.0,
+            48.0,
+            WHITE,
+            Align::Center,
+        );
         c.label(
             format!("{} / {}", page + 1, page_count()),
             SCREEN_W - 24.0,
@@ -191,7 +221,7 @@ impl Game {
             None => {
                 for (i, (role, name)) in PEOPLE.iter().enumerate() {
                     let y = 116.0 + i as f32 * 132.0;
-                    c.label(*role, SCREEN_W / 2.0, y, 30.0, DIM, Align::Center);
+                    c.label(tr(role), SCREEN_W / 2.0, y, 30.0, DIM, Align::Center);
                     c.label(*name, SCREEN_W / 2.0, y + 40.0, 46.0, WHITE, Align::Center);
                 }
             }
@@ -205,7 +235,7 @@ impl Game {
             }
         }
         back_button(c);
-        for ([x, y, w, h], text) in [(PREV, "< Previous"), (NEXT, "Next >")] {
+        for ([x, y, w, h], text) in [(PREV, tr("credits.previous")), (NEXT, tr("credits.next"))] {
             c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
             c.label(
                 text,

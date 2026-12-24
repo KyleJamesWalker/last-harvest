@@ -30,11 +30,12 @@ const STYLE: Rect = Rect {
     h: 28.0,
 };
 /// The lines the pickers set, in order.
-const PICKS: [&str; 21] = [
+const PICKS: [&str; 22] = [
     "effect",
     "bullet",
-    "patch",
     "pattern",
+    "lands",
+    "patch",
     "aim",
     "homing",
     "through",
@@ -54,13 +55,14 @@ const PICKS: [&str; 21] = [
     "charge",
 ];
 /// The pickers' tabs and the slice of `PICKS` each shows.
-const PICK_TABS: [(&str, std::ops::Range<usize>); 6] = [
-    ("Shots", 0..4),
-    ("Aim", 4..8),
-    ("Flight", 8..12),
-    ("Sound", 12..15),
-    ("After", 15..17),
-    ("Player & dog", 17..21),
+const PICK_TABS: [(&str, std::ops::Range<usize>); 7] = [
+    ("Shots", 0..3),
+    ("Lob", 3..5),
+    ("Aim", 5..9),
+    ("Flight", 9..13),
+    ("Sound", 13..16),
+    ("After", 16..18),
+    ("Player & dog", 18..22),
 ];
 /// What `outside` steps through, in pixels; Own leaves a burst its whole range.
 const OUTSIDE: [&str; 9] = ["0", "10", "20", "30", "40", "50", "60", "80", "100"];
@@ -104,6 +106,14 @@ impl Weapon {
             tab: 0,
         }
     }
+}
+
+/// Tab `t`'s left edge and width, shared out by the length of the tabs' names.
+fn tab_span(t: usize) -> (f32, f32) {
+    let ems = |name: &str| name.chars().count().max(4) as f32;
+    let each = (CANVAS.w - 24.0) / PICK_TABS.iter().map(|(n, _)| ems(n)).sum::<f32>();
+    let before: f32 = PICK_TABS[..t].iter().map(|(n, _)| ems(n)).sum();
+    (CANVAS.x + 12.0 + before * each, ems(PICK_TABS[t].0) * each)
 }
 
 /// The tab that shows picker `pick`.
@@ -182,7 +192,7 @@ fn number(v: f32) -> String {
 }
 
 /// What a picker can name: effects.txt's sections, the weapon sounds and the sound groups found, how often and how
-/// late a sound plays, the patterns of a gun's shots, where it aims, how fast its shots turn and how big they pop,
+/// late a sound plays, the patterns of a gun's shots, what a lob lands as, where it aims, how fast its shots turn and how big they pop,
 /// which zombies a burst's shots go to, how far its later shots
 /// reach outside the view, whether a dog's killing bite is ready again at once, whether it fetches hearts, how far it
 /// runs into a horde, whether jumper cables arc to a teammate, or the player card whose own it is.
@@ -199,6 +209,11 @@ fn choices(store: &dyn Store, pick: usize, players: &[String]) -> Vec<String> {
         }
         "pattern" => {
             return last_harvest_game::weapon_patterns()
+                .map(str::to_string)
+                .to_vec();
+        }
+        "lands" => {
+            return last_harvest_game::weapon_lands()
                 .map(str::to_string)
                 .to_vec();
         }
@@ -355,10 +370,10 @@ impl Editor {
                 false,
             );
         }
-        let tab_w = (CANVAS.w - 24.0) / PICK_TABS.len() as f32;
         for (t, (name, _)) in PICK_TABS.iter().enumerate() {
+            let (x, tab_w) = tab_span(t);
             push(
-                CANVAS.x + 12.0 + t as f32 * tab_w,
+                x,
                 PICK_Y,
                 tab_w - 4.0,
                 PICK_H - 2.0,
@@ -595,6 +610,7 @@ impl Editor {
             let now = value(&d.table, &d.section, key);
             let own = match key {
                 "pattern" => "fan".into(),
+                "lands" => "blast".into(),
                 "aim" => "nearest".into(),
                 "homing" => "flies straight".into(),
                 "explode" => "never".into(),
@@ -920,6 +936,13 @@ mod tests {
             STAT_Y + STAT_H * last_harvest_game::weapon_stats().len() as f32 <= PICK_Y,
             "the stats end above the tabs"
         );
+        for (t, (name, _)) in PICK_TABS.iter().enumerate() {
+            let text = name.chars().count() as f32 * 0.56 * 18.0;
+            assert!(
+                tab_span(t).1 - 4.0 >= text.max(44.0),
+                "tab {name} holds its name and a finger"
+            );
+        }
         for (_, r) in PICK_TABS {
             let bottom = pick_y(r.end - 1) + PICK_H - 2.0;
             assert!(

@@ -93,7 +93,7 @@ fn fetch_ice(url: &str) -> IceConfig {
 
 /// Joins `url` as a page from `origin` would and returns the TURN server the relay sends, if any.
 async fn probe(url: &str, origin: Option<&str>) -> Result<Option<IceServer>, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    last_harvest_net::install_tls();
     let mut request = url.into_client_request().map_err(|e| e.to_string())?;
     if let Some(origin) = origin {
         request.headers_mut().insert(

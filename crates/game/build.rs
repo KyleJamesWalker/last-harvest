@@ -12,6 +12,11 @@ mod paint;
 #[allow(dead_code)]
 #[path = "src/alpha.rs"]
 mod alpha;
+#[path = "src/stand.rs"]
+mod stand;
+#[allow(dead_code)]
+#[path = "src/style.rs"]
+mod style;
 
 /// The reference sheet lays 16 px cells out with 1 px gaps across and 3 px gaps down.
 const ORIGIN: [u32; 2] = [17, 19];
@@ -111,12 +116,14 @@ fn decode(path: &Path) -> Result<Image, String> {
     buf.truncate(info.buffer_size());
     if info.color_type == png::ColorType::Rgb {
         buf = buf
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect();
     }
     // A few stray, nearly clear pixels would otherwise show as faint squares.
-    for px in buf.chunks_exact_mut(4) {
+    for px in buf.as_chunks_mut::<4>().0 {
         px[3] = if px[3] >= 128 { 255 } else { 0 };
     }
     Ok(Image {
@@ -160,7 +167,9 @@ fn cut(sheet: &Image, dir: &Path, frame: &str, line: usize) -> Vec<Image> {
                 );
                 let mut img = Image::new(8 * frames, 8);
                 img.rgba
-                    .chunks_exact_mut(4)
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
                     .for_each(|p| p.copy_from_slice(&[255, 0, 255, 255]));
                 img
             });
@@ -314,17 +323,7 @@ fn stand_for(
     cut_view: &dyn Fn(&str) -> Vec<Image>,
     coat: &dyn Fn(Image) -> Image,
 ) -> String {
-    if let Some(rest) = how.strip_prefix("turned") {
-        let rest = rest.trim();
-        let (depth, rest) = match rest
-            .split_once(char::is_whitespace)
-            .map_or((rest, ""), |(a, b)| (a, b.trim()))
-        {
-            (n, cut) if n.parse::<f32>().is_ok() => {
-                (format!("Some({:?})", n.parse::<f32>().unwrap()), cut)
-            }
-            _ => ("None".to_string(), rest),
-        };
+    if let Some((depth, rest)) = stand::turned(how) {
         let east = decode(&dir.join("east.png"))
             .ok()
             .or_else(|| {
@@ -335,7 +334,7 @@ fn stand_for(
             .map(coat);
         return match east {
             Some(east) => format!(
-                "Stand::Turned {{ east: Art({}), depth: {depth} }}",
+                "Stand::Turned {{ east: Art({}), depth: {depth:?} }}",
                 intern(east)
             ),
             None => {
@@ -429,6 +428,8 @@ struct Listed {
     detail: Vec<(usize, u8)>,
     /// Each see-through frame with its alpha as a byte, from its folder's `alpha.txt`.
     alpha: Vec<(usize, u8)>,
+    /// Each frame's style in the 3D view, from its folder's `depth.txt` and `outline.txt`.
+    style: Vec<(usize, style::Style)>,
 }
 
 /// Lists a sprite's frames, each once per coat of its paint, with how each coat stands, its top strip and its
@@ -492,7 +493,9 @@ fn list(
             let mut copy = drawn[i % drawn.len()].clone();
             for px in copy
                 .rgba
-                .chunks_exact_mut(4)
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
                 .filter(|p| p[3] > 0 && clear.contains(&[p[0], p[1], p[2]]))
             {
                 px.fill(0);
@@ -521,6 +524,18 @@ fn list(
             out.alpha
                 .push((id, alpha::to_byte(alpha::of_frame(&spec, i % drawn.len()))));
         }
+    }
+    let mut style = style::Style::default();
+    for key in ["depth", "outline"] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(format!("{key}.txt"))) {
+            style
+                .read(key, &text)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        }
+    }
+    if style != style::Style::default() {
+        out.style.extend(ids.iter().map(|&id| (id, style)));
     }
     out.entries.push((name.to_string(), ids));
 }
@@ -771,6 +786,23 @@ fn main() {
         src,
         "pub(crate) static ALPHA: [u8; {}] = {alpha_of:?};",
         alpha_of.len()
+    )
+    .unwrap();
+    let mut style_of = vec!["Style { depth: None, outline: None }".to_string(); images.len()];
+    for &(id, s) in &listed.style {
+        let depth = s
+            .depth
+            .map_or("None".into(), |d| format!("Some(crate::Depth::{d:?})"));
+        let outline = s
+            .outline
+            .map_or("None".into(), |o| format!("Some(crate::Outline::{o:?})"));
+        style_of[id] = format!("Style {{ depth: {depth}, outline: {outline} }}");
+    }
+    writeln!(
+        src,
+        "pub(crate) static STYLES: [Style; {}] = [{}];",
+        style_of.len(),
+        style_of.join(", ")
     )
     .unwrap();
     writeln!(src, "/// Every catalog entry with its frames, for the art gallery.\npub static ALL: &[(&str, &[Art])] = &[{}];", names.join(", ")).unwrap();

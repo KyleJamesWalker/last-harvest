@@ -1,6 +1,6 @@
 //! The game's fixed 60 Hz step and the input each step sees.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use last_harvest_game::{Buttons, Input};
 
@@ -88,6 +88,36 @@ impl Ticker {
     /// How far the time owed has come toward the next step, 0 to 1, for drawing between the last two.
     pub fn alpha(&self) -> f32 {
         self.clock.leftover()
+    }
+}
+
+/// Holds a loop to at most a frame rate by deadlines, so one late frame never pushes back the rest.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    next: Option<Instant>,
+}
+
+impl Pacer {
+    /// How long to wait at `now` before starting the next frame; under a millisecond is due, as Android's
+    /// looper sleeps in whole milliseconds and the rest would spin.
+    pub fn wait(&self, now: Instant) -> Duration {
+        let left = self
+            .next
+            .map_or(Duration::ZERO, |n| n.saturating_duration_since(now));
+        if left < Duration::from_millis(1) {
+            Duration::ZERO
+        } else {
+            left
+        }
+    }
+
+    /// Marks a frame started at `now`, under a cap of `fps`.
+    pub fn frame(&mut self, now: Instant, fps: u32) {
+        let period = Duration::from_nanos(1_000_000_000u64.div_ceil(fps.max(1) as u64));
+        self.next = Some(match self.next {
+            Some(n) if now.saturating_duration_since(n) < period => n + period,
+            _ => now + period,
+        });
     }
 }
 
@@ -185,6 +215,59 @@ mod tests {
         c.advance(ms(1000.0 + 8.0));
         assert!(c.leftover() < 1.0);
         assert_eq!(steps(&[0.0, 0.0]), [0, 0]);
+    }
+
+    /// One second of a loop under `fps` that takes `work` to draw a frame, as frames and the steps they ran.
+    fn paced_second(fps: u32, work: Duration) -> (u32, u32) {
+        let mut pacer = Pacer::default();
+        let mut ticker = Ticker::default();
+        let start = Instant::now();
+        let (mut now, mut last) = (start, start);
+        let (mut frames, mut steps) = (0, 0);
+        while now + pacer.wait(now) < start + Duration::from_secs(1) {
+            now += pacer.wait(now);
+            pacer.frame(now, fps);
+            steps += ticker.frame(now - last, Input::default()).len() as u32;
+            frames += 1;
+            last = now;
+            now += work;
+        }
+        steps += ticker
+            .frame(start + Duration::from_secs(1) - last, Input::default())
+            .len() as u32;
+        (frames, steps)
+    }
+
+    #[test]
+    fn a_frame_cap_draws_fewer_frames_but_runs_the_same_sixty_steps_a_second() {
+        let work = Duration::from_millis(5);
+        assert_eq!(paced_second(60, work), (60, 60));
+        assert_eq!(paced_second(30, work), (30, 60));
+        let (frames, steps) = paced_second(30, Duration::from_millis(40));
+        assert!(frames < 30 && steps == 60, "a slow device: {frames} frames");
+    }
+
+    #[test]
+    fn a_late_frame_keeps_the_pacers_beat_and_a_stall_starts_a_new_one() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        assert_eq!(p.wait(t0), Duration::ZERO);
+        p.frame(t0, 30);
+        let period = Duration::from_nanos(33_333_334);
+        assert_eq!(p.wait(t0), period);
+        p.frame(t0 + period + ms(3.0), 30);
+        assert_eq!(p.wait(t0 + period + ms(3.0)), period - ms(3.0));
+        let beat = t0 + period * 2;
+        assert_eq!(
+            p.wait(beat - ms(0.5)),
+            Duration::ZERO,
+            "under a millisecond is due"
+        );
+        p.frame(beat - ms(0.5), 30);
+        assert_eq!(p.wait(beat), period, "an early start keeps the beat");
+        let stalled = t0 + Duration::from_secs(2);
+        p.frame(stalled, 30);
+        assert_eq!(p.wait(stalled), period);
     }
 
     #[test]

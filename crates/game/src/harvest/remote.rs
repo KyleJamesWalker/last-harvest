@@ -25,10 +25,17 @@ pub(super) struct Client {
     cards: Vec<(f32, [(u8, u8); 3])>,
     over: f32,
     hp: Vec<f32>,
+    /// Each player's most health, as the host has it.
+    max_hp: Vec<f32>,
     looks: HashMap<u16, Effect>,
     /// The host's last ticket time, once one has come.
     ticket: Option<u32>,
     books: Vec<BookState>,
+    /// Kills the host credited to this device's first seat so far.
+    pub kills: u32,
+    /// The night's seconds and kills when this device joined it.
+    joined: Option<(f32, u32)>,
+    recorded: bool,
 }
 
 impl Client {
@@ -67,13 +74,28 @@ impl Harvest {
         else {
             return *input;
         };
-        let Some(p) = input.touch.filter(|_| input.touch_started) else {
-            return *input;
-        };
+        let released = self.card_released(input, true);
         let mut out = *input;
         let fillers = choices
             .iter()
             .all(|c| book().defs[c.up].kind == Card::Filler);
+        if let Some(i) = released.filter(|&i| i < choices.len()) {
+            let step = [Buttons::NONE, Buttons::DOWN, Buttons::UP]
+                [(i + choices.len() - selected) % choices.len()];
+            let act = if self.banishing {
+                Buttons::L1
+            } else if self.favoring {
+                Buttons::Y
+            } else {
+                Buttons::X
+            };
+            out.pressed |= step | act;
+            (self.banishing, self.favoring) = (false, false);
+            return out;
+        }
+        let Some(p) = input.touch.filter(|_| input.touch_started) else {
+            return out;
+        };
         match level_key(p, self.level) {
             Some(LevelKey::Reroll) => {
                 (self.banishing, self.favoring) = (false, false);
@@ -87,21 +109,7 @@ impl Harvest {
                 (self.favoring, self.banishing) =
                     (!self.favoring && self.can_favor() && !fillers, false)
             }
-            None => {
-                if let Some(i) = choice_row(p[1]).filter(|&i| i < choices.len()) {
-                    let step = [Buttons::NONE, Buttons::DOWN, Buttons::UP]
-                        [(i + choices.len() - selected) % choices.len()];
-                    let act = if self.banishing {
-                        Buttons::L1
-                    } else if self.favoring {
-                        Buttons::Y
-                    } else {
-                        Buttons::X
-                    };
-                    out.pressed |= step | act;
-                    (self.banishing, self.favoring) = (false, false);
-                }
-            }
+            None => {}
         }
         out
     }
@@ -135,6 +143,45 @@ impl Harvest {
     /// Whether the host holds every player in place just now.
     pub fn held(&self) -> bool {
         self.menu.is_some() || !matches!(self.phase, Phase::Playing)
+    }
+
+    /// Player `p`'s health as a share of its most: the host's word for it on a client.
+    pub(crate) fn hp_share(&self, p: PlayerId) -> f32 {
+        let most = match &self.net.client {
+            Some(c) => c.max_hp.get(p).copied().unwrap_or(0.0),
+            None => self.players[p].kit.max_hp(),
+        };
+        self.players[p].hp / most.max(1.0)
+    }
+
+    /// Kills credited to this device's first seat: the host's tally once a client has it, else the kills heard so
+    /// far.
+    pub(crate) fn own_kills(&self) -> u32 {
+        match &self.net.client {
+            Some(c) if c.books.is_empty() => c.kills,
+            _ => self.juice.tally.sum(ME).0,
+        }
+    }
+
+    /// What a client's own save keeps of this frame: its share of the night, once, when the night is over, and the
+    /// powerups its player found.
+    pub fn client_record(&mut self) -> (Option<Run>, u64) {
+        let found = std::mem::take(&mut self.found_now);
+        let (Phase::Over { won, .. }, Some(c)) = (&self.phase, self.net.client.as_mut()) else {
+            return (None, found);
+        };
+        // The host's tally comes just after the end; `client_wants_out` lets no one leave before this is up.
+        if c.recorded || c.books.is_empty() && c.over < 0.9 {
+            return (None, found);
+        }
+        c.recorded = true;
+        let (won, (from, kills)) = (*won, c.joined.unwrap_or_default());
+        let mut run = self.run(won);
+        run.secs = (self.t - from) as u32;
+        run.kills = run.kills.saturating_sub(kills);
+        let weapons = &self.me().kit.weapons;
+        run.broke = weapons.iter().any(|a| a.level > book().defs[a.def].max);
+        (Some(run), found)
     }
 
     /// A client leaves from its own pause menu's last row, or from the end screen.
@@ -191,12 +238,12 @@ impl Harvest {
                 let Some(s) = roster().enemies.get(kind as usize) else {
                     return;
                 };
-                let killer = self
-                    .net
-                    .client
-                    .as_ref()
-                    .and_then(|c| c.index(by as usize))
-                    .unwrap_or(ME);
+                let by = self.net.client.as_mut().and_then(|c| {
+                    let i = c.index(by as usize);
+                    c.kills += (i == Some(ME)) as u32;
+                    i
+                });
+                let killer = by.unwrap_or(ME);
                 let fall = norm(sub(pos, self.players[killer].pos));
                 self.gore(pos, fall, 0.0, fall, &s.look, s.gibs as usize, s.blood);
                 self.kill_bump = 0.0;
@@ -264,12 +311,11 @@ impl Harvest {
         self.bolts.retain(|b| b.age < BOLT_LIFE);
         self.feel(dt);
         for v in 1..self.views {
-            self.relabel(v);
-            self.feel_hp(dt);
-            self.relabel(v);
+            self.as_view(v, |h| h.feel_hp(dt));
         }
         self.flock(dt, &mut Vec::new());
         self.remember(dt);
+        self.veil(dt);
     }
 
     fn lay_players(&mut self, c: &mut Client, mirror: &Mirror, dt: f32, sounds: &mut Vec<Sfx>) {
@@ -290,6 +336,7 @@ impl Harvest {
         self.inputs.resize(self.players.len(), Input::default());
         c.kits.resize(self.players.len(), Vec::new());
         c.hp.resize(self.players.len(), f32::MAX);
+        c.max_hp.resize(self.players.len(), 0.0);
         for (i, &seat) in c.order.iter().enumerate() {
             let Some(ps) = mirror.player_state(seat) else {
                 continue;
@@ -313,7 +360,14 @@ impl Harvest {
             pl.view_yaw = yaw;
             pl.aim = [fm::cos(yaw), fm::sin(yaw)];
             pl.facing = Facing::of(pl.aim);
-            pl.hurt = ps.hurt as f32 / 100.0;
+            let hurt = ps.hurt as f32 / 100.0;
+            // A revive leaves them untouchable for longer than a hit does, and throws no recoil.
+            pl.recoil = if hurt > pl.hurt && hurt <= difficulty.hurt_time() {
+                super::RECOIL
+            } else {
+                (pl.recoil - dt).max(0.0)
+            };
+            pl.hurt = hurt;
             let was_down = pl.down.is_some();
             pl.down = (ps.flags & P_DOWN != 0).then_some(ps.down as f32 / 10.0);
             if i < self.views
@@ -350,7 +404,21 @@ impl Harvest {
                 pl.kit = pl.kit.rebuilt(&build, difficulty.tier());
                 c.kits[i] = ps.kit.clone();
             }
+            for a in pl
+                .kit
+                .weapons
+                .iter_mut()
+                .filter(|a| a.does() == powerups::Does::Crows)
+            {
+                if let Some(phase) = u8::try_from(a.def)
+                    .ok()
+                    .and_then(|d| mirror.crow_phase(seat, d))
+                {
+                    a.phase = phase;
+                }
+            }
             pl.hp = ps.hp as f32 / 4.0;
+            c.max_hp[i] = ps.max_hp as f32 / 4.0;
             if i < self.views && pl.hp < c.hp[i] - 0.5 && pl.down.is_none() {
                 self.ouch(i, 0.25);
                 sounds.push(Sfx::Hurt);
@@ -374,12 +442,13 @@ impl Harvest {
             let kind = Kind(s.kind);
             let full = kind.stats().hp;
             let rising = s.flags & Z_RISING != 0;
+            let tunneling = s.flags & Z_BURROWED != 0 && !rising;
             let mut z = old.remove(&s.id).unwrap_or_else(|| {
                 let mut z = Zombie::new(
                     kind,
                     pos,
                     full,
-                    if rising { 0.0 } else { 1.0 },
+                    if rising || tunneling { 0.0 } else { 1.0 },
                     s.id as f32 * 0.37,
                 );
                 z.id = s.id;
@@ -413,7 +482,19 @@ impl Harvest {
             };
             z.leader = s.flags & Z_LEADER != 0;
             z.boss = s.flags & Z_BOSS != 0;
-            z.rise = if rising { (z.rise + dt).min(0.95) } else { 1.0 };
+            if rising && s.flags & Z_BURROWED != 0 {
+                if z.rise == 0.0 {
+                    self.juice.clods(pos, CLODS_OUT);
+                }
+                self.juice.dig(pos, dt);
+            }
+            z.rise = if tunneling {
+                0.0
+            } else if rising {
+                (z.rise + dt).min(0.95)
+            } else {
+                1.0
+            };
             if s.flags & Z_BURROWED != 0 {
                 self.burrowed.push(z);
             } else {
@@ -442,16 +523,7 @@ impl Harvest {
                     let kind = match t.sub {
                         0 => Thrown::Grenade,
                         1 => Thrown::Bomblet,
-                        2 => Thrown::Molotov {
-                            dps: 0.0,
-                            radius: 0.0,
-                            life: 0.0,
-                        },
-                        3 => Thrown::Flare {
-                            dps: 0.0,
-                            radius: 0.0,
-                            life: 0.0,
-                        },
+                        2 | 3 => continue,
                         n => Thrown::Lob {
                             def: (n - 4) as usize,
                             damage: 0.0,
@@ -692,6 +764,7 @@ impl Harvest {
             self.kill_bump = 0.0;
         }
         self.kills = run.kills;
+        c.joined.get_or_insert((self.t, self.kills));
         self.chest = run.chest;
         self.woke = self.t >= dawn();
         self.menu = run.menu.checked_sub(1).map(usize::from);
@@ -752,6 +825,11 @@ impl Harvest {
                 t: *t,
                 picked: sc.picked.then_some(PICK_TIME),
             };
+            let took = choices[cards.selected];
+            if v == ME && sc.picked && took.found && !self.newly.contains(&took.up) {
+                self.newly.push(took.up);
+                self.found_now |= 1 << took.up;
+            }
             if v == ME {
                 mine = Some(cards);
                 (self.banishes, self.rerolls, self.favors) =

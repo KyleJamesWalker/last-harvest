@@ -1,4 +1,5 @@
 /// xorshift64*: deterministic, so tests and replays can seed it.
+#[derive(Clone)]
 pub struct Rng(u64);
 
 impl Rng {

@@ -6,6 +6,8 @@ Last Harvest is a zombie survivors-like for the ANBERNIC RG DS Plus. It also pla
 
 Your weapons fire on their own. You move, turn, throw grenades and pick upgrades.
 
+The camera follows behind you. Zombies and other players who get between it and you turn see-through while they hide you.
+
 ### Buttons and keys
 
 | Action | RG DS | Keyboard and mouse |
@@ -26,7 +28,7 @@ Your weapons fire on their own. You move, turn, throw grenades and pick upgrades
 | Back to the title | Back, or B after a run | Home, or R after a run |
 | Screenshot | R2 | F12 |
 | Frame-rate overlay | Select | F3 |
-| Volume | V+ and V- | `=` and `-` |
+| Music and effects volume, together | V+ and V- | `=` and `-` |
 | Quit | Hold Home for one second | Cmd+Q, or close the window |
 
 Keys in brackets are the right-hand set: IJKL walks as WASD does, and each key beside WASD has a twin beside IJKL, so you can hold the mouse in either hand. During a run the window keeps the mouse: moving it turns you, and Esc pauses and lets it go. In a browser, click the game once to hand it the mouse. Settings > Mouse speed sets how far a movement turns. In menus, on the level-up cards and in the pause menu, pointing at a row picks it, a click takes it, and the wheel steps through the rows. Once you click, the hints name the mouse buttons.
@@ -90,7 +92,17 @@ On the desktop and in a browser, a gamepad's face buttons map by position, as on
 | Select | Left of center | View | Share |
 | Start | Right of center | Menu | Options |
 
-The d-pad and left stick move you, and the right stick turns. On muOS, the hints keep the RG DS names. On Android, a pad's buttons go by the names printed on them, so A is the button marked A, and the hints name them that way: a handheld's own controls and Nintendo pads show the RG DS names, Sony pads show Cross, Circle, Square and Triangle, and other pads show Xbox names.
+During a run, each button does the job this manual gives its RG DS name. In menus, Xbox and PlayStation pads work the way their players expect:
+
+| In menus | RG DS, Nintendo and 8BitDo | Xbox | PlayStation |
+|---|---|---|---|
+| Choose or confirm (A in this manual) | A, right | A, bottom | Cross, bottom |
+| Go back (B in this manual) | B, bottom | B, right | Circle, right |
+| Take a level-up card | X, top | A, bottom, or Y | Cross, bottom, or Triangle |
+
+If you move Turn right or Turn around to another button in [Controls](#controls), your own choice decides in menus too. On a shared screen, each player's buttons and hints follow their own pad.
+
+The d-pad and left stick move you, and the right stick turns. On muOS, the hints keep the RG DS names. On Android, a pad's buttons go by the names printed on them, so A is the button marked A, and the hints name them that way: a handheld's own controls and Nintendo pads show the RG DS names, Sony pads show Cross, Circle, Square and Triangle, and other pads show Xbox names. There, A or Cross confirms, B or Circle goes back, and X or Square takes a level-up card.
 
 ## The night
 
@@ -100,7 +112,7 @@ A night lasts ten minutes, from dusk to dawn. A bell rings each minute.
 - **Cover:** shots fly past bushes, fences and signs. Buildings, vehicles and trees stop them.
 - **Hearts:** kills drop rotten zombie hearts, which flop out and settle. Offer enough of them and the ritual levels you up. When the ground is carpeted with them, new hearts gather into the nearest one, which grows. Each level-up offers three cards, and pushes nearby zombies back. Some cards are rare and count twice.
 - **Health:** some kills drop health instead of a heart. How often depends on the difficulty.
-- **Grenades:** you start with one, or two on Easy. Each recharges in 12 seconds.
+- **Grenades:** you start with one, or two on Stroll and Easy. Each recharges in 12 seconds.
 - **Barrels:** shooting a red barrel sets it off. Hold X, and your guns go for the barrels in view. A blast close to you hurts you too.
 - **Hordes** arrive during the night, each led by a gold-lit leader. The leader drops a chest.
 - **No outrunning them:** the dead you leave far behind rise again in your path. Once the farm holds all it can, the rest wait, and they climb out a few at a time as you thin the crowd.
@@ -126,6 +138,22 @@ When you fall or get home, the top screen sums up the run. It shows on one scree
 
 - **Damage:** each weapon you held, most damage first, with its damage and its damage a second over the time you held it. Grenades and barrels share a row. The last row is the whole run.
 - **Build:** the weapons you ended with over your passives, each with its level. A powerup at its top level shows in gold.
+- **Night in photos:** after a win, photos of the night's busiest moments cycle behind the summary. See [Night in photos](#night-in-photos).
+
+### Night in photos
+
+The game scores the night as you play it: kills and damage over a couple of seconds, many kills from one blast, a scarecrow bursting, big zombies, bosses and horde leaders going down, and dropping to a fifth of your HP or less. A won night keeps its busiest moments, up to five, at least 45 seconds apart, and pictures each as photo mode first frames it, with no HUD. A lost night keeps none.
+
+On the end screen after a win, the photos fill the top screen behind the summary, each for 7 seconds with a slow push-in and a dip through dark to the next. The summary stays readable over a dark backing. A small caption along the top names the photo, such as "31 down in one blast", with its time in the night.
+
+| Action | Pad | Keyboard | Touch |
+|---|---|---|---|
+| Previous or next photo | Left or Right | Left or Right arrow | Previous photo or Next photo on the bottom screen; on one screen, tap the picture's left or right third |
+| Save the photo | X or R1 | F or Space | Save photo on the bottom screen; on one screen, tap the picture's middle |
+
+Turning or saving holds the photo for 10 seconds before the cycle goes on. A and B still start the next night or go to the menu. A saved photo goes to `screenshots/` as photo mode's do, without the summary or caption. In a browser and on muOS, saving hides the summary and caption for your device's own screenshot instead, and saving again brings them back. The night's replay keeps its highlights, so watching it can jump between them.
+
+The number of photos, their spacing and how each kind of moment scores are in `tuning.txt`'s `[photo]`, on the Data pages of both editors.
 
 ### Difficulties
 
@@ -148,7 +176,7 @@ Each difficulty keeps its own records and unlocks: a powerup unlocked on Normal 
 
 Powerups are the weapons and passives on level-up cards. The first level-up takes 2 hearts, and each one after costs more.
 
-- Each level-up offers three cards, drawn from 17 weapons and 17 passives.
+- Each level-up offers three cards, drawn from the [weapons](#weapons) and [passives](#passives) below that you have unlocked.
 - A run carries at most six weapons and six passives. Once both are full, the cards only level what you carry.
 - When nothing remains to level, the cards offer a snack, an ammo crate or a spare heart.
 
@@ -162,7 +190,7 @@ Each weapon covers a zone, shown on its card:
 
 | Zone | Where it hits |
 |---|---|
-| Ahead | The view the top screen shows. The pistol also shoots anything within 70 pixels, whichever way you face. |
+| Ahead | The view the top screen shows. The pistol also shoots anything within 30 pixels, whichever way you face. |
 | Ahead, then all round | A burst's first shot goes ahead. Each later shot goes to the nearest zombie the burst hasn't hit, on any side. |
 | Around | A ring centered on you |
 | Behind | Behind you |
@@ -170,7 +198,7 @@ Each weapon covers a zone, shown on its card:
 
 ### Finds and unlocks
 
-Eleven powerups are open from the first night: six weapons, at least one for every zone, and five passives. Each of the rest has a condition: kills, a long enough night, a level, nights played, dawns survived, or a level breaker (a rare card that takes a weapon one level past its top), alone or followed by dawn in the same night. Kills and nights add up over every run on the same difficulty. Night length and level count your best single run on it.
+The weapons and passives marked "From the start" in the tables below are open from the first night, with at least one weapon for every zone. Each of the rest has a condition: kills, a long enough night, a level, nights played, dawns survived, or a level breaker (a rare card that takes a weapon one level past its top), alone or followed by dawn in the same night. Kills and nights add up over every run on the same difficulty. Night length and level count your best single run on it.
 
 Meeting a condition makes the powerup findable. A level-up may then offer it on a green FOUND card, and taking that card unlocks it for good.
 
@@ -258,42 +286,47 @@ The mix of zombies shifts minute by minute, and some kinds arrive only after a s
 | Zombie | Health | Speed | Bite | Hearts | Comes from minute | What to expect |
 |---|---|---|---|---|---|---|
 | Big | 90 | 12 | 32 | 5 | 2 | Slow and huge; it bites hard, shrugs off knockback and leads the hordes. |
-| Kid | 10 | 32 | 10 | 1 | 1 | Small and quick; it falls to a slap, but it reaches you first. |
+| Little zombie | 10 | 32 | 10 | 1 | 1 | Small and quick; one good hit drops it, but it reaches you first. |
 | Skinny | 20 | 20 | 15 | 1 | 0 | The common dead: slow, frail, and never alone for long. |
 
 <!-- /items -->
 
 ## Menus and settings
 
-The title's bottom screen lists Play, How to play, Settings, Stats, Credits and Online, and Quit where the game can quit. Up and Down choose a row, A or a tap opens it, and B goes back. The top screen shows the game's version.
+The title's bottom screen lists Play, How to play, Settings, Stats, Credits, Online and Daily, and Quit where the game can quit. Up and Down choose a row, A or a tap opens it, and B goes back. The top screen shows the game's version.
 
 - **Play** opens Play's page, which sets up the night. See [Play](#play).
 - **How to play** sums up the controls, hearts and level-ups, grenades, the map and the run home at dawn, in the buttons or touch controls you play with. A new save shows it at the first Start: A or a tap then starts the run, and B goes back to Play's page. Elsewhere A, B, Start or a tap closes it.
 - **Stats** lists the chosen difficulty's records, including the best damage a second over a whole run. It also counts the cards and mod packs that loaded.
-- **History**, from Stats with A or its button, shows the last 10 runs, newest first, five to a page. Each run lists its difficulty, Turned or Home at dawn, its time, level and damage a second, and the powerups it ended with. Left and Right turn the page.
-- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused, Right or Y steps one tick forward and Left one back; a step back plays the night again from its start, so late in a long night it can take a few seconds on a handheld. L1 and R1 switch whose view it follows in a night with more than one player. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
+- **History**, from Stats with A or its button, shows the last 10 runs, newest first, five to a page. Each run lists its difficulty, Turned or Home at dawn, its time, level and damage a second, and the powerups it ended with. Left and Right turn the page. A run on a difficulty this copy of the game doesn't have, such as a mod's, counts toward the 10 but isn't listed until the difficulty is back.
+- **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back. Held, Left and Right scrub back and forward, from a tick a frame to 8x speed after a second. On the strip, Slower and Faster become Back and Step, and holding one down scrubs the same way. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. A won night's replay marks its [highlights](#night-in-photos) on the strip's bar: Up or Next photo jumps to the next one and Down or Previous photo to the one before, paused on its moment. In photo mode over a replay, L1 with Right or Left, or the bottom screen's buttons, does the same and keeps photo mode open. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
 - **Credits** names who made the game, its art, its template and its font, then the source and license of the art, font and sounds, then every open-source crate built into the game under its license. Left and Right, L1 and R1, Up and Down, A, or the buttons beside Back turn the page.
 - **Online** hosts or joins a night with players on other devices. See [Online](#online).
+- **Daily** opens the day's daily night. See [Daily night](#daily-night).
 
 | Setting | What it does |
 |---|---|
 | Top brightness, Bottom brightness | Each screen's backlight. RG DS only. |
-| Volume, Rumble | Sound level, and the motor on and off |
+| Music, Effects | Each sound's level, 0 to 10. Music covers the soundtrack, the ambience and the drone; Effects covers everything else. The volume keys step both. |
+| Rumble | The motor on and off |
 | Mouse speed | How far a mouse movement turns you in a run. Shown on a computer, and in a browser with a mouse. |
 | Show FPS | The frame-rate overlay |
+| Frame rate | 60 or 30 frames a second. 30 saves battery; the game runs at the same speed either way. Android only. |
 | Screens | One or two screens for a run. Not shown on a phone. |
 | Corner map | On one screen, the small map in the top right corner of the view while you play. Shown only on one screen. |
 | Touch controls, Grenades | See [Touch](#touch). Shown only where the screen takes touches. |
 | Screen shake | Off holds the camera still: no shake, recoil or zoom punch on hits and blasts. |
 | Flashes | Off removes the light that shots and blasts throw on the ground, the rays from a gun's muzzle, the red flash over the screen and the lantern when you are hit, the lantern's flicker, and the white flash of a picked card or a screenshot. A hit zombie, prop or barrel still blinks, and the screen's edges still pulse red when you are nearly dead. |
+| Shapes for colors | On (off by default) adds a shape wherever only color tells things apart: a crown over a horde's leader, drops falling off a zombie soaked in fuel, DOWN beside a downed teammate's number, a line through each card while you banish, and a bar under a powerup at its top level. A spot your leader can't rise on is always an X, not a red cross. |
 | Text size | Large draws small text up to 30% bigger, as far as it still fits; titles keep their size. |
+| Language | English or Spanish. Until you choose, the game follows the device's language where it knows it, else English. Mod packs can add languages. |
 | Controls | Moves a button's jobs to another button. See [Controls](#controls). |
 | Enemies | Each kind of zombie, walking, with its numbers. A turns a kind on or off. At least one stays on. |
 | Mod packs | Each mod pack found, by name, with its file under it. A, Left, Right or a tap turns one on or off. Packs load as the game starts, so a change applies at the next start; until then the page marks each pack it will change. Shown only when there are packs. |
 | Game folder | Android only. See [Where files go](#where-files-go). |
 | Online relay | The relay online play connects through. See [Online](#online). |
 | Share play stats | Only in builds that can send play stats. Sends play time, how runs end, the builds taken and crash reports, with nothing that names you or the device. The game asks once, at first launch; off deletes anything not yet sent. |
-| Reset progress | Clears kills, records and found powerups after a second press. Settings stay. |
+| Reset progress | Clears kills, records and found powerups after a second press. Settings stay. With cloud saves, the reset reaches your other devices on their next launch. |
 
 Settings from the pause menu leave out Enemies, Mod packs, Game folder, Online relay and Reset progress. A list longer than the screen scrolls with Up and Down; the Up and Down buttons beside Back page it by touch.
 
@@ -308,6 +341,17 @@ Play opens a page with a row each for the player, the map and the difficulty, th
 - **Start**, A on it or Start anywhere on the page plays. B or Back goes back to the menu.
 
 In split-screen there is a player row for each seated player, and each player's own Left and Right change their card. Pads can join and leave here as on the title.
+
+### Daily night
+
+The daily night is the same night for every player with the same version of the game on a given UTC day: the same random farm, the same waves, the same starting weapons and the same powerups on the level-up cards. A new one starts at midnight UTC. The Daily page shows the date, the weapons the night starts with, your best run today and the day's board.
+
+- **Opening it:** Daily opens once you have reached dawn on 2 nights, counting every difficulty. Until then its page says how many dawns you have.
+- **The night:** Normal difficulty, as the farmer, alone. You start with the pistol and knife plus one weapon the day picks. The cards deal from 11 powerups: your three starting weapons and 8 the day draws from every powerup in the game, whether or not you have unlocked it. Nothing is found during a daily night.
+- **Score:** reaching dawn ranks first, then kills, then how long you lasted. Play as often as you like; your best run of the day counts, and the page forgets it the next day. A daily night also counts in your records like any other night.
+- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline". A run played with your own mods, cards, maps or farms isn't posted, then or later, and the Daily page and the end of the night say so; it still counts as your best on this device. A mod with only sounds, texts, a font or a tileset image doesn't stop a post.
+
+The night follows the device's clock, so a device set to the wrong date plays another day's night. Mod packs that change the rules also change the night.
 
 ### Controls
 
@@ -353,7 +397,9 @@ Each player plays on their own device, and one of them hosts the night. Online i
 3. In the lobby, A marks you ready. Each player plays the card they last picked on [Play's page](#play), and the host's map plays. The host picks the difficulty with Left and Right, or a tap on it at the top right. Once everyone is ready, the host's Start starts the night.
 4. B leaves the lobby. On the host, B closes the room.
 
-Every device needs the same release and the same mod packs turned on; a pack turned off in Settings > Mod packs doesn't count. The host turns away a player whose game differs and names the packs to install, turn on or off, or copy from the host. A player can also join a night already under way: they drop in beside the others.
+Every device needs the same release, from the same place where its game data differs, and the same mod packs turned on; a pack turned off in Settings > Mod packs doesn't count. The host turns away a player whose game differs and names the packs to install, turn on or off, or copy from the host. A player can also join a night already under way: they drop in beside the others.
+
+**A host with extra content:** some copies of the game have content that others don't. When you join a host with more than your copy, the game asks whether to get it, with its size. A gets it and joins; B leaves. You then play with everything the host has while you're in the room. It isn't saved on your device, and it's gone once you leave, though what you did that night stays in your stats. If you rejoin the same host before closing the game, it loads again without asking. Replays of such a night play only on a copy with that content.
 
 Settings &gt; Online relay, or Online &gt; Relay, sets the relay that connects the players:
 
@@ -370,6 +416,7 @@ During an online night:
 - **Pause:** Start on any device pauses the night for everyone. The host's Start takes the menu over, and a client's pause lifts on its own after 30 seconds. New farm is not offered online.
 - **The host leaves:** Quit to title or Back on the host ends the night for everyone. Each client returns to the Online page with "The host ended the night."
 - **A client leaves:** that farmer sinks into the ground and stays gone. The others play on, and the open seat takes a drop-in.
+- **Your own records:** each device keeps the night in its own stats, history and achievements once it ends, counted from when it joined, with the powerups its player found.
 - **A quiet player:** a level-up picks a card for a player who sends no input. The host unseats a client it has not heard from for 10 seconds. A client that hears nothing from the host for 10 seconds leaves with "Lost the connection to the host." On the RG DS and muOS, a client's shut lid keeps its seat while its farmer stands still, and the host's shut lid pauses the night.
 - **Soul harvest:** any player who reaches the Collector cashes in his tithe, and every heart flies to that player. Every device sees it.
 
@@ -431,10 +478,10 @@ A photo leaves out the HUD and the guides. It saves the top screen as `screensho
 
 ## Platforms
 
-- **Browser:** pick One screen or Two screens at the start. The top-left button fills the screen, where the browser allows it. Sound starts with your first click or key. The save stays in the browser. Screenshots, brightness and rumble do nothing, and neither do Esc and Home.
+- **Browser:** one screen, as on a phone. The top-left button fills the screen, where the browser allows it. Sound starts with your first click or key. The save stays in the browser. Screenshots, brightness and rumble do nothing, and neither do Esc and Home.
 - **Android:** one screen, locked to landscape, with the system bars hidden. A swipe from the edge shows them for a moment. On a dual-screen handheld, the second screen shows the bottom screen and plays as on the RG DS.
 - **muOS:** one screen, no touch. L2 aims grenades. Main menu > Quit, or holding Menu for a second, returns to muOS.
-- **Desktop:** one window that plays as on a phone. Menus show both screens side by side, or stacked in a narrow window. The mouse works the touch controls.
+- **Desktop:** one window that plays as on a phone. The night fills the window, and menus show one screen. The mouse works the touch controls. In Steam's Gaming Mode, as on the Steam Deck, the window fills the screen.
 
 ## Make your own
 
@@ -442,7 +489,7 @@ Cards change zombies and your look. Props and maps add your own sprites and farm
 
 ### Where files go
 
-The game reads your files from its `data/` folder, beside `game_data.pak`, when it starts.
+The game reads your files from its `data/` folder, beside `game_data.pak`, when it starts. A copy from Steam reads `data/` in your user data folder instead: `~/.local/share/last-harvest` on Linux, `%LOCALAPPDATA%\Last Harvest` on Windows and `~/Library/Application Support/Last Harvest` on macOS. Make the folders you need there.
 
 | Folder | Holds |
 |---|---|
@@ -471,15 +518,15 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | Export | Downloads the open card's or prop's PNG. On a map, downloads `<id>.pak` with the map and every prop it places. |
 | Export all | Downloads everything as one mod pack for the game's `data/mods`, named by the Pack name field beside it: Thanksgiving downloads `thanksgiving.pak`, which Settings > Mod packs lists as Thanksgiving. Without a name it is `my-cards.pak`. |
 | Sound | Gives an enemy card its own death sound: an Ogg, WAV or MP3, kept as an Ogg of up to 512 KB |
-| Delete | Removes the open card, prop or map. Press it twice. |
-| New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file and farm, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
+| Delete | Removes the open card, prop or map, or a change to the game's own sprite. Press it twice. |
+| New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file, farm and change to the game's sprites, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
 | Game data | Picks your own `game_data.pak`. See [Game data](#game-data). |
 | Help | A short guide to making a card |
 
 ### Make a card
 
 - Press **New** and type the card's id: letters, digits and `_`.
-- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them.
+- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them. Draw the three `ATK` parts to give an enemy an attack, or leave them clear for a plain bite.
 - Press **T** for the Stats page, and set the name and numbers.
 - Press **Save**, then **Export**.
 - Copy the PNG into the game's `data/enemies` or `data/players` folder and start the game. Settings > Enemies or Play's page shows it.
@@ -490,16 +537,18 @@ Other tools:
 - **Hurt** and **Kill** play a hit or a death on the figure in the previews.
 - **Detail** - and + redraw a card or prop 2x finer or coarser at the same size in the game. Use it sparingly, since the rest of the game uses plain pixels.
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
+- **Depth**, in the 2.5D view, colors the depth of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, tops or tops+sides. The last two open the **Top** strip to paint: as wide as a frame, with a row for each pixel of depth, the front first.
+- **Outline**, beside it, draws a dark line around the same: none, thin or full.
 - **Grenade** (W), on a player card's walking parts, places where you wear a ready grenade. **Hide** leaves it off that facing.
 
-The palette is PICO-8's 32 colors. **Palette file** loads a `.hex` palette, such as one downloaded from [Lospec](https://lospec.com/palette-list).
+The palette starts as the game's own colors. **Palette file** loads a `.hex` palette, such as one downloaded from [Lospec](https://lospec.com/palette-list).
 
 ### The Stats page
 
-Rename and About set the name and the one-sentence about line. For an enemy card, - and + step each number, ten times as far with Shift:
+Rename and About set the name and the one-sentence about line; **EN** switches them to another language, to translate the card. For an enemy card, - and + step each number, ten times as far with Shift:
 
 - Health, Speed, Bite, Hearts, Weight and Gibs.
-- Arrives after (minutes), Chance and Chance per minute.
+- Arrives after (minutes), Arrival roll and Arrival roll added a minute. Each zombie rolls a number from 0 to 1 and becomes the first kind in the list whose arrival roll is above it, so a kind's share is only what the kinds above it leave. The chart shows the shares.
 - Charge: its speed near you, as a multiple.
 - Spits from (pixels) and Burrows after (seconds). 0 turns either off.
 - Heavy, Leads hordes and Harvester toggles.
@@ -519,6 +568,8 @@ Three props can make a crop, such as wheat, that a ground code grows down a fiel
 Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it.
 
 A truck on a map brings its driver, the Collector, and with him the soul harvest. A map without a truck has none.
+
+The game's own sprites list under their own headings, such as Buildings and props. Open one to change it in your pack: it opens blank, so draw it anew, or leave it blank to keep the game's frames and change only its stand or **No 3D** colors. **Delete** brings back the game's own. See [the game's own sprites](../../docs/modding.md#the-games-own-sprites).
 
 | Tool | What it does |
 |---|---|
@@ -556,7 +607,7 @@ A weapon in `powerups.txt` opens as a weapon page:
 
 - **Does** picks its behavior.
 - Each stat shows its value at every level. Pick a level, then - and + step that level's value.
-- The pickers sit on six tabs: **Shots** (effect, bullet, pattern, `explode`), **Aim** (`aim`, `homing`, `through`, `teammate`), **Flight** (`arc`, targets, `outside`), **Sound** (sound, `sound_every`, `sound_hit`), **After** (`sound_after`, `sound_delay`) and **Player & dog** (player, `kill_resets`, `fetches`, `charge`).
+- The pickers sit on seven tabs: **Shots** (effect, bullet, pattern), **Lob** (`lands`, `patch`), **Aim** (`aim`, `homing`, `through`, `teammate`), **Flight** (`explode`, `arc`, targets, `outside`), **Sound** (sound, `sound_every`, `sound_hit`), **After** (`sound_after`, `sound_delay`) and **Player & dog** (player, `kill_resets`, `fetches`, `charge`).
 - < and > step its effect, bullet and sound (the six voices, then each sound group in your game data), how many rounds go by for each sound (`sound_every`), the sound its shots and throws make where they hit or land (`sound_hit`), a sound that follows it and how long it waits (`sound_after`, `sound_delay`), a gun's pattern, `aim` and targets, its `homing`, degrees a second its shots turn, `explode`, the pixels each pops in, `arc`, how high its shots climb before they dive onto their target, and `through`, 1 for shots that pass every zombie but their target, `outside`, how far a burst's later shots reach outside the view, a dog's `kill_resets`, 1 to bite again at once after a kill, its `fetches`, 1 to bring back hearts, and its `charge`, how far it runs into a horde, and jumper cables' `teammate`, 1 to arc to the nearest teammate too. **Own** goes back to the behavior's own.
 - **player** makes the weapon one player card's own: < and > step through the player cards, and **Everyone** gives it back to every player. Only that player is offered it, unlocks it or starts with it; see [a player's own weapons](../../docs/modding.md#a-players-own-weapons).
 - A panel plays the effect and bullet. **Style** opens the bullet's shot style, where **Paint** opens a sprite to draw.

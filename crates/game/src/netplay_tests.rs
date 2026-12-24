@@ -6,8 +6,8 @@ const DT: f32 = 1.0 / 60.0;
 const IDS: [u128; 2] = [11, 22];
 
 /// A host and a client game joined by a perfect wire.
-struct Pair {
-    games: [Game; 2],
+pub(crate) struct Pair {
+    pub(crate) games: [Game; 2],
     /// Drops everything a game sends on the unreliable channel, or on both when `all`.
     cut: [bool; 2],
     all: bool,
@@ -20,7 +20,7 @@ impl Pair {
             g.set_online(true);
             g.load(crate::Save {
                 how_to_seen: true,
-                ..g.save()
+                ..g.save().clone()
             });
         }
         Pair {
@@ -62,13 +62,13 @@ impl Pair {
         self.wire();
     }
 
-    fn idle(&mut self, secs: f32) {
+    pub(crate) fn idle(&mut self, secs: f32) {
         for _ in 0..(secs / DT) as u32 {
             self.step(Input::default(), Input::default());
         }
     }
 
-    fn press(&mut self, who: usize, b: Buttons) {
+    pub(crate) fn press(&mut self, who: usize, b: Buttons) {
         let p = Input {
             held: b,
             pressed: b,
@@ -82,7 +82,7 @@ impl Pair {
         self.idle(0.1);
     }
 
-    fn started() -> Self {
+    pub(crate) fn started() -> Self {
         let mut pair = Pair::new();
         pair.games[0].host_online(Some("ACDEF"));
         pair.wire();
@@ -450,6 +450,30 @@ fn back_on_the_host_closes_the_room_and_back_on_a_client_leaves_it() {
 }
 
 #[test]
+fn a_client_keeps_the_night_in_its_own_save_once() {
+    let mut pair = Pair::started();
+    pair.idle(3.0);
+    pair.press(1, Buttons::UP);
+    let nights = |p: &Pair| {
+        [0, 1].map(|i| {
+            let save = &p.games[i].save;
+            save.records(save.difficulty).nights
+        })
+    };
+    assert_eq!(nights(&pair), [0, 0]);
+    let host = host_harvest(&mut pair);
+    host.fall_for_test(0);
+    host.fall_for_test(1);
+    pair.idle(6.0);
+    assert_eq!(nights(&pair), [1, 1]);
+    let kept = pair.games[1].save.records(pair.games[1].save.difficulty);
+    assert!(kept.best >= 3, "{}", kept.best);
+    assert!(pair.games[1].save.history[0].is_some());
+    pair.idle(3.0);
+    assert_eq!(nights(&pair)[1], 1);
+}
+
+#[test]
 fn a_client_picks_its_level_up_card_with_a_tap() {
     let mut pair = Pair::started();
     pair.idle(1.0);
@@ -647,5 +671,105 @@ fn a_clients_end_screen_shows_the_hosts_tally_for_its_player() {
             .zip(&want)
             .all(|(g, w)| (g - w).abs() <= 0.5 + 0.01 * w.abs()),
         "the same numbers: {got:?} {want:?}"
+    );
+}
+
+#[test]
+fn scripted_teammates_on_both_ends_keep_together_and_pick_their_cards_over_the_wire() {
+    use crate::teammate::{Rule, Teammate};
+    let mut pair = Pair::started();
+    let mut bots = [Teammate::new(1), Teammate::new(2)];
+    let mut client_rules = std::collections::BTreeSet::new();
+    let mut apart_most: f32 = 0.0;
+    let (mut shown, mut went_on) = (false, false);
+    for t in 0..(40.0 / DT) as u32 {
+        if t == (5.0 / DT) as u32 {
+            host_harvest(&mut pair).level_up_for_test();
+        }
+        let host = pair.games[0].teammate_input(&mut bots[0], DT).unwrap().0;
+        let (client, rule) = pair.games[1].teammate_input(&mut bots[1], DT).unwrap();
+        client_rules.insert(rule);
+        pair.step(host, client);
+        let phase = host_harvest(&mut pair).phase_for_test();
+        shown |= phase == 1;
+        went_on |= shown && phase == 0;
+        let spots = pair.games[0].player_spots();
+        if t > (10.0 / DT) as u32 {
+            apart_most = apart_most.max(
+                (fm::powi(spots[0][0] - spots[1][0], 2) + fm::powi(spots[0][1] - spots[1][1], 2))
+                    .sqrt(),
+            );
+        }
+    }
+    assert!(client_rules.contains(&Rule::Cards), "{client_rules:?}");
+    assert!(bots[1].tally.cards >= 1, "the client's bot took its cards");
+    assert!(shown && went_on, "both picked, so the night went on");
+    assert!(
+        apart_most < 10.0 * 16.0,
+        "they never wandered far apart: {apart_most} px at most"
+    );
+    let report = pair.games[1].seat_report().unwrap();
+    assert!(!report.host && report.seat == 1, "{report:?}");
+    let credited = host_harvest(&mut pair).kills_for_test(1);
+    assert!(
+        credited > 0 && report.kills.abs_diff(credited) <= 2,
+        "the client heard its kills: {} of the host's {credited}",
+        report.kills
+    );
+    assert!(report.secs > 30.0, "{report:?}");
+    assert!(
+        report.prediction.worst > 0.0 && report.prediction.mean < 8.0,
+        "the client measured its own prediction: {:?}",
+        report.prediction
+    );
+    assert!(pair.games[0].seat_report().unwrap().host);
+}
+
+/// A started pair on a farm cleared for good, the host's player at the spawn and the client's `gap` to its east:
+/// after `stage` sets the host's night, the rule the client's teammate picks from what reached it.
+fn client_rule(
+    gap: f32,
+    stage: impl FnOnce(&mut crate::harvest::Harvest, [f32; 2]),
+) -> crate::teammate::Rule {
+    let mut pair = Pair::started();
+    let h = host_harvest(&mut pair);
+    let at = h.spawn_for_test();
+    h.stage_for_test(&[at, [at[0] + gap, at[1]]]);
+    stage(h, at);
+    pair.idle(1.0);
+    let mut bot = crate::teammate::Teammate::new(1);
+    pair.games[1].teammate_input(&mut bot, DT).unwrap().1
+}
+
+#[test]
+fn a_client_teammate_follows_its_rules_from_the_hosts_snapshots() {
+    use crate::teammate::Rule;
+    const TILE: f32 = 16.0;
+    assert_eq!(client_rule(12.0 * TILE, |_, _| {}), Rule::Regroup);
+    assert_eq!(client_rule(2.0 * TILE, |_, _| {}), Rule::Roam);
+    assert_eq!(
+        client_rule(5.0 * TILE, |h, at| h
+            .zombie_for_test([at[0], at[1] + 2.0 * TILE])),
+        Rule::Defend
+    );
+    assert_eq!(
+        client_rule(5.0 * TILE, |h, at| {
+            h.hurt_for_test(0, 0.25);
+            h.hurt_for_test(1, 0.5);
+            h.health_for_test([at[0] + 3.0 * TILE, at[1]]);
+        }),
+        Rule::Yield,
+        "the host's player is more hurt, so the drop is theirs"
+    );
+    assert_eq!(
+        client_rule(2.0 * TILE, |h, at| {
+            h.hurt_for_test(1, 0.25);
+            h.health_for_test([at[0] + 2.0 * TILE, at[1] - 7.0 * TILE]);
+        }),
+        Rule::Heal
+    );
+    assert_eq!(
+        client_rule(2.0 * TILE, |h, _| h.dawn_for_test()),
+        Rule::Home
     );
 }

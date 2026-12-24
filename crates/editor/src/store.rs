@@ -116,6 +116,21 @@ pub trait Store {
         Err("cards are removed from the enemies and players folders here".into())
     }
 
+    /// Every change to the game's own sprites, by its path in a pack, for the mod editor's Export all.
+    fn sprite_files(&self) -> Vec<(String, Vec<u8>)> {
+        Vec::new()
+    }
+
+    /// Takes in a pack's changes to the game's own sprites, by their paths in it; returns the sprites changed.
+    fn import_sprites(&self, _files: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
+        Err("the game's sprites are saved to the sprites folder here".into())
+    }
+
+    /// Drops the change to the game's sprite `name`, as the mod editor's Delete does.
+    fn delete_change(&self, _name: &str) -> Result<(), String> {
+        Err("the game's sprites go back by deleting their folder here".into())
+    }
+
     /// Removes a player's prop for good, by id.
     fn delete_prop(&self, _id: &str) -> Result<(), String> {
         Err("props are removed from the props folder here".into())
@@ -283,10 +298,12 @@ pub mod props {
                 [north_x + f.north as u32 * fw, fh, fh, vh],
             ),
         ];
+        let strip = (f.top > 0).then(|| (sprite::TOP_FILE, cut([0, fh + vh, fw, f.top])));
         let optional = optional
             .into_iter()
             .filter(|(on, ..)| carving && *on)
             .map(|(_, file, r)| (file, cut(r)))
+            .chain(strip)
             .collect();
         let views = carving.then(|| [cut([0, fh, fw, vh]), cut([fw, fh, fh, vh])]);
         Some((p.text, frames, views, optional, p.detail))
@@ -386,11 +403,12 @@ pub mod props {
         if views.is_none() {
             fields.by_views = None;
         }
-        let (sw, vh) = (
-            fields.sheet_w(w as u32, h as u32) as usize,
-            fields.views as usize,
-        );
-        let mut sheet = vec![0u8; sw * (h + vh) * 4];
+        let strip = (sprite.top.as_ref()).filter(|t| t.w == w && (1..=max).contains(&t.h));
+        fields.top = strip.map_or(0, |t| t.h as u32);
+        let sw = fields.sheet_w(w as u32, h as u32) as usize;
+        let vh = fields.views as usize;
+        let down = h + vh + fields.top as usize;
+        let mut sheet = vec![0u8; sw * down * 4];
         let mut put = |f: &Frame, x0: usize, y0: usize| {
             for y in 0..f.h {
                 for x in 0..f.w {
@@ -418,11 +436,14 @@ pub mod props {
         if let Some(f) = west {
             put(f, w + h + north.map_or(0, |_| w), h);
         }
+        if let Some(f) = strip {
+            put(f, 0, h + vh);
+        }
         prop::write_at(
             &last_harvest_game::prop_text(&fields),
             sprite.detail,
             sw as u32,
-            (h + vh) as u32,
+            down as u32,
             &sheet,
         )
     }
@@ -445,7 +466,7 @@ pub mod props {
             &last_harvest_game::prop_text(&fields),
             p.detail,
             fields.sheet_w(fw, fh),
-            fh + fields.views,
+            fh + fields.views + fields.top,
             &p.sheet,
         )
     }
@@ -459,6 +480,7 @@ pub mod props {
             stand: None,
             by_views: None,
             views: 0,
+            top: 0,
             footprint: false,
             roof: false,
             north: false,
@@ -468,45 +490,75 @@ pub mod props {
             hp: 0.0,
             broken: false,
             alpha: Vec::new(),
+            style: Default::default(),
             paint: Default::default(),
         }
     }
 }
 
-/// Enemy cards as the editor sees them: one PNG per card, opened as six part sprites of three frames each.
+/// Cards as the editor sees them: one PNG per card, opened as a part sprite for each row of its sheet.
 pub mod cards {
+    use last_harvest_game::{Depth, FIGURE_DEPTH};
     use last_harvest_pack::card;
 
-    use crate::sprite::{self, CARD_PART_FRAMES, CardKind, Frame, Sprite};
+    use crate::sprite::{self, CARD_ATTACK, CARD_PART_FRAMES, CardKind, Frame, Sprite};
     use last_harvest_game::worn::{self, Worn};
 
-    /// A card's text and its six rows of frames: walking front, side and back, then flash, hurt and dead, blank
-    /// when the card has no dead row.
-    pub fn rows(kind: CardKind, bytes: &[u8]) -> Option<(String, [Vec<Frame>; 6])> {
+    /// A card's text, its rows of frames by `sprite::card_parts`, and each row's Top strip, where drawn: walking front,
+    /// side and back, then flash, hurt and dead, then an enemy's attacks; blank where the card has no such row.
+    pub(super) type Rows = (String, Vec<Vec<Frame>>, Vec<Option<Frame>>);
+
+    pub(super) fn rows(kind: CardKind, bytes: &[u8]) -> Option<Rows> {
         let c = card::read_as(kind, "card", bytes).ok()?;
         let [w, h] = c.frame.map(|v| v as usize);
-        let walk = match kind {
-            CardKind::Enemy => last_harvest_game::card_fields(&c.text).map_or(3, |f| f.walk),
-            CardKind::Player => CARD_PART_FRAMES,
-        };
-        let cols = walk.max(3);
-        let have = c.sheet.len() / (w * cols * h * 4);
-        let cell = |col: usize, row: usize| {
-            if row >= have {
-                return Frame::blank(w, h);
-            }
+        let fields = (kind == CardKind::Enemy)
+            .then(|| last_harvest_game::card_fields(&c.text).ok())
+            .flatten();
+        let cols = fields.as_ref().map_or(CARD_PART_FRAMES, |f| f.cols());
+        let (walk, attack) = fields.map_or((CARD_PART_FRAMES, 0), |f| (f.walk, f.attack));
+        let tall = strip_rows(&c.text, c.detail);
+        let have = c.sheet.len() / (w * cols * (h + tall) * 4);
+        let cut = |x0: usize, y0: usize, h: usize| {
             let px = (0..h)
-                .flat_map(|y| (0..w).map(move |x| ((row * h + y) * w * cols + col * w + x) * 4))
+                .flat_map(|y| (0..w).map(move |x| ((y0 + y) * w * cols + x0 + x) * 4))
                 .map(|i| [c.sheet[i], c.sheet[i + 1], c.sheet[i + 2], c.sheet[i + 3]])
                 .collect();
             Frame { w, h, px }
         };
-        let rows = std::array::from_fn(|row| {
-            (0..if row < 3 { walk } else { CARD_PART_FRAMES })
-                .map(|col| cell(col, row))
-                .collect()
-        });
-        Some((c.text, rows))
+        let cell = |col: usize, row: usize| {
+            if row < have {
+                cut(col * w, row * h, h)
+            } else {
+                Frame::blank(w, h)
+            }
+        };
+        let parts = sprite::card_parts(kind).len();
+        let rows = (0..parts)
+            .map(|row| {
+                let across = match row {
+                    0..3 => walk,
+                    CARD_ATTACK.. if attack > 0 => attack,
+                    _ => CARD_PART_FRAMES,
+                };
+                (0..across).map(|col| cell(col, row)).collect()
+            })
+            .collect();
+        let strips = (0..parts)
+            .map(|row| {
+                let strip = (row < have && tall > 0).then(|| cut(0, have * h + row * tall, tall));
+                strip.filter(drawn)
+            })
+            .collect();
+        Some((c.text, rows, strips))
+    }
+
+    /// How many rows each Top strip of a card with this text has; 0 when it has none.
+    fn strip_rows(text: &str, detail: u8) -> usize {
+        if Depth::painted_in(text) {
+            FIGURE_DEPTH as usize * detail as usize
+        } else {
+            0
+        }
     }
 
     /// Where a card's walking rows wear a ready grenade, one list per facing; empty where it doesn't say.
@@ -517,11 +569,11 @@ pub mod cards {
         worn::parse_card(&text).unwrap_or_default()
     }
 
-    /// A file of a card's part, as `Store::read` hands it out: a frame of the part's row, the card's text, or where a
-    /// player's walking part wears its grenade.
+    /// A file of a card's part, as `Store::read` hands it out: a frame of the part's row, its Top strip, the card's
+    /// text, or where a player's walking part wears its grenade.
     pub fn file(bytes: &[u8], name: &str, file: &str) -> Option<Vec<u8>> {
         let kind = sprite::card_kind(name)?;
-        let (text, rows) = rows(kind, bytes)?;
+        let (text, rows, strips) = rows(kind, bytes)?;
         if file == sprite::CARD_FILE {
             return Some(text.into_bytes());
         }
@@ -537,14 +589,22 @@ pub mod cards {
                 .filter(|w| !w.is_empty())?;
             return Some(format!("{}\n", worn::spec(&facing)).into_bytes());
         }
+        if file == sprite::TOP_FILE {
+            return strips[row].as_ref().map(sprite::encode_png);
+        }
         let k: usize = file.strip_suffix(".png")?.parse().ok()?;
         rows[row].get(k).map(sprite::encode_png)
     }
 
+    fn drawn(f: &Frame) -> bool {
+        f.px.iter().any(|p| p[3] >= 128)
+    }
+
     /// The card with one part's frames and the card's text written in; a card that doesn't exist yet starts from
     /// the template. A part at a new detail redraws the rest of the card at it, a part of a new size resizes the rest
-    /// to match, and a walking part with a new number of frames gives the other two walking parts as many, repeating
-    /// their last frame or dropping the extra.
+    /// to match, and a walking or attack part with a new number of frames gives the other two of its kind as many,
+    /// repeating their last frame or dropping the extra. A card whose attack parts are all blank has none, and one
+    /// whose depth isn't painted drops its Top strips.
     pub fn with_part(existing: Option<&[u8]>, part: &Sprite) -> Result<Vec<u8>, String> {
         let (id, row) = sprite::card_part(&part.name).ok_or("not a card's part")?;
         let kind = sprite::card_kind(&part.name).ok_or("not a card's part")?;
@@ -561,7 +621,7 @@ pub mod cards {
         }
         let first = part.frames.first().ok_or("a card's part has frames")?;
         let (w, h) = (first.w, first.h);
-        let walking = row < 3 && kind == CardKind::Enemy;
+        let walking = !(3..CARD_ATTACK).contains(&row) && kind == CardKind::Enemy;
         let fits = if walking {
             (1..=last_harvest_game::MAX_WALK).contains(&part.frames.len())
         } else {
@@ -569,7 +629,7 @@ pub mod cards {
         };
         if !fits || part.frames.iter().any(|f| (f.w, f.h) != (w, h)) {
             return Err(format!(
-                "an enemy's walking part has 1 to {} frames and every other part {CARD_PART_FRAMES}, all one size",
+                "an enemy's walking and attack parts have 1 to {} frames and every other part {CARD_PART_FRAMES}, all one size",
                 last_harvest_game::MAX_WALK
             ));
         }
@@ -590,20 +650,29 @@ pub mod cards {
         if kind == CardKind::Player && row < 3 {
             facings[row] = part.worn.clone();
         }
-        let mut rows = match existing {
+        let (mut rows, mut strips) = match existing {
             Some(bytes) => {
-                rows(kind, bytes)
-                    .ok_or("the saved card can't be read, so saving would lose its other parts")?
-                    .1
+                let (_, rows, strips) = rows(kind, bytes)
+                    .ok_or("the saved card can't be read, so saving would lose its other parts")?;
+                (rows, strips)
             }
             None => {
                 let t = sprite::card_template();
-                std::array::from_fn(|r| {
-                    t[r * CARD_PART_FRAMES..(r + 1) * CARD_PART_FRAMES].to_vec()
-                })
+                let parts = sprite::card_parts(kind).len();
+                let rows = (0..parts)
+                    .map(|r| {
+                        t.chunks(CARD_PART_FRAMES).nth(r).map_or_else(
+                            || vec![Frame::blank(w, h); CARD_PART_FRAMES],
+                            <[_]>::to_vec,
+                        )
+                    })
+                    .collect();
+                (rows, vec![None; parts])
             }
         };
-        for f in rows.iter_mut().flatten().filter(|_| was != part.detail) {
+        strips[row] = None;
+        let old = rows.iter_mut().flatten().chain(strips.iter_mut().flatten());
+        for f in old.filter(|_| was != part.detail) {
             *f = f.redetailed(was, part.detail);
         }
         for f in rows.iter_mut().flatten() {
@@ -611,36 +680,60 @@ pub mod cards {
                 *f = f.resized(w, h);
             }
         }
-        let walk = if row < 3 {
-            part.frames.len()
-        } else {
-            rows[0].len()
-        };
-        for r in rows.iter_mut().take(3) {
-            let last = r.last().cloned().unwrap_or_else(|| Frame::blank(w, h));
-            r.resize(walk, last);
+        strips[row] = part.top.clone();
+        if !(3..CARD_ATTACK).contains(&row) {
+            let first = if row < 3 { 0 } else { CARD_ATTACK };
+            for r in &mut rows[first..first + 3] {
+                let last = r.last().cloned().unwrap_or_else(|| Frame::blank(w, h));
+                r.resize(part.frames.len(), last);
+            }
         }
         rows[row] = part.frames.clone();
+        let drawn = |r: &Vec<Frame>| r.iter().any(drawn);
+        let walk = rows[0].len();
+        let attack = match rows.get(CARD_ATTACK..) {
+            Some(r) if r.iter().any(drawn) => r[0].len(),
+            _ => 0,
+        };
         let text = match kind {
-            CardKind::Enemy => last_harvest_game::set_card_field(
-                text,
-                "walk",
-                (walk != 3).then(|| walk.to_string()).as_deref(),
-            ),
+            CardKind::Enemy => {
+                let count = |on: bool, n: usize| on.then(|| n.to_string());
+                let text = last_harvest_game::set_card_field(
+                    text,
+                    "walk",
+                    count(walk != 3, walk).as_deref(),
+                );
+                last_harvest_game::set_card_field(
+                    &text,
+                    "attack",
+                    count(attack > 0, attack).as_deref(),
+                )
+            }
             CardKind::Player => text.to_string(),
         };
-        let cols = walk.max(3);
-        let dead = rows[5].iter().any(|f| f.px.iter().any(|p| p[3] >= 128));
-        let height = if dead { 6 } else { 5 };
-        let mut sheet = vec![0u8; w * cols * h * height * 4];
-        for (r, frames) in rows.iter().take(height).enumerate() {
+        let cols = walk.max(attack).max(3);
+        let height = match drawn(&rows[5]) {
+            _ if attack > 0 => 9,
+            true => 6,
+            false => 5,
+        };
+        let tall = strip_rows(&text, part.detail);
+        let mut sheet = vec![0u8; w * cols * (h + tall) * height * 4];
+        let mut put = |f: &Frame, x0: usize, y0: usize| {
+            for (y, line) in f.px.chunks_exact(w).enumerate() {
+                let i = ((y0 + y) * w * cols + x0) * 4;
+                sheet[i..i + w * 4].copy_from_slice(line.as_flattened());
+            }
+        };
+        for (r, frames) in rows[..height].iter().enumerate() {
             for (col, f) in frames.iter().enumerate() {
-                for y in 0..h {
-                    for x in 0..w {
-                        let i = ((r * h + y) * w * cols + col * w + x) * 4;
-                        sheet[i..i + 4].copy_from_slice(&f.px[y * w + x]);
-                    }
-                }
+                put(f, col * w, r * h);
+            }
+        }
+        for (r, strip) in strips[..height].iter().enumerate() {
+            if let Some(f) = strip.as_ref().filter(|_| tall > 0) {
+                let f = f.resized(w, f.h).with_rows(tall);
+                put(&f, 0, height * h + r * tall);
             }
         }
         let bytes = card::write_as(
@@ -649,7 +742,7 @@ pub mod cards {
             &worn::card_text(&facings),
             part.detail,
             (w * cols) as u32,
-            (h * height) as u32,
+            ((h + tall) * height) as u32,
             height as u32,
             &sheet,
         )?;
@@ -702,10 +795,303 @@ pub mod cards {
     }
 }
 
+/// The mod editor's changes to the game's own sprites, kept as the files of a pack's `sprites/<NAME>/` folder: the
+/// frames and the Top strip when drawn, `stand.txt`, `depth.txt` and `outline.txt` when they differ from the game's,
+/// and `clear.txt`.
+pub mod own {
+    use last_harvest_game::art::{self, Art};
+    use last_harvest_pack::browser::{SPRITE_KEY, from_text, to_text};
+    use last_harvest_pack::{CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE, SPRITES, STAND_FILE};
+
+    use crate::sprite::{self, Frame, Sprite, TOP_FILE};
+
+    /// Text kept by key, as the browser's local storage keeps it.
+    pub trait Keyed {
+        fn get(&self, key: &str) -> Option<String>;
+        fn set(&self, key: &str, value: &str) -> Result<(), String>;
+        fn remove(&self, key: &str);
+        fn keys(&self) -> Vec<String>;
+    }
+
+    /// The game's sprite `name`'s frames, if it has one by that name.
+    pub fn frames(name: &str) -> Option<&'static [Art]> {
+        art::ALL
+            .iter()
+            .find(|(n, _)| *n == name && *n != "SCRATCH")
+            .map(|(_, f)| *f)
+    }
+
+    fn key(name: &str, file: &str) -> String {
+        format!("{SPRITE_KEY}{name}/{file}")
+    }
+
+    /// A file kept for the game's sprite `name`.
+    pub fn read(keyed: &dyn Keyed, name: &str, file: &str) -> Option<Vec<u8>> {
+        from_text(&keyed.get(&key(name, file))?)
+    }
+
+    /// Every game sprite with its change: the catalog, with whether each has one.
+    pub fn names(keyed: &dyn Keyed) -> Vec<(String, bool)> {
+        let changed = changed(keyed);
+        art::ALL
+            .iter()
+            .filter(|(n, _)| *n != "SCRATCH")
+            .map(|(n, _)| (n.to_string(), changed.iter().any(|c| c == n)))
+            .collect()
+    }
+
+    fn changed(keyed: &dyn Keyed) -> Vec<String> {
+        let mut names: Vec<String> = keyed
+            .keys()
+            .iter()
+            .filter_map(|k| Some(k.strip_prefix(SPRITE_KEY)?.split_once('/')?.0.to_string()))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The change as last saved, its frames blank where the game's own are kept: the mod editor never copies the
+    /// game's pixels into a mod.
+    pub fn load(keyed: &dyn Keyed, name: &str) -> Option<Sprite> {
+        let arts = frames(name)?;
+        let mut sprite = Sprite::load_from(name, |file| read(keyed, name, file))?;
+        if read(keyed, name, "0.png").is_none() {
+            sprite.frames = arts
+                .iter()
+                .map(|a| {
+                    let [_, _, w, h] = a.rect();
+                    Frame::blank(w as usize, h as usize)
+                })
+                .collect();
+        }
+        sprite.detail = arts[0].detail();
+        sprite.style = sprite.style.or(arts[0].style());
+        Some(sprite)
+    }
+
+    /// Keeps the frames and the Top strip, unless blank, `clear.txt`, and a style that differs from the game's.
+    pub fn save(keyed: &dyn Keyed, sprite: &Sprite) -> Result<(), String> {
+        let name = &sprite.name;
+        let arts = frames(name).ok_or_else(|| format!("the game has no sprite {name}"))?;
+        let painted = |f: &Frame| f.px.iter().any(|p| p[3] > 0);
+        let (drawn, strip) = (
+            sprite.frames.iter().any(painted),
+            sprite.top.iter().any(painted),
+        );
+        for k in keyed.keys() {
+            let file = k.strip_prefix(&key(name, ""));
+            if file.is_some_and(|f| {
+                f.ends_with(".png") || [CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE].contains(&f)
+            }) {
+                keyed.remove(&k);
+            }
+        }
+        for (file, bytes) in sprite.files() {
+            let png = file
+                .strip_suffix(".png")
+                .is_some_and(|n| n.parse::<usize>().is_ok());
+            if (png && drawn) || (file == TOP_FILE && strip) || file == CLEAR_FILE {
+                keyed.set(&key(name, &file), &to_text(&bytes))?;
+            }
+        }
+        let (style, was) = (sprite.style, arts[0].style());
+        let depth = (style.depth != was.depth).then(|| style.depth().name());
+        let outline = (style.outline != was.outline).then(|| style.outline().name());
+        for (file, name_of) in [(DEPTH_FILE, depth), (OUTLINE_FILE, outline)] {
+            if let Some(v) = name_of {
+                keyed.set(&key(name, file), &to_text(format!("{v}\n").as_bytes()))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How the game's sprite stands, as changed, else as the game stands it.
+    pub fn stand(keyed: &dyn Keyed, name: &str) -> Option<String> {
+        read(keyed, name, STAND_FILE)
+            .and_then(|b| String::from_utf8(b).ok())
+            .map(|t| t.trim().to_string())
+            .or_else(|| Some(sprite::stand_text(frames(name)?.first()?.stand()?)))
+    }
+
+    /// Keeps a stand that differs from the game's; one the same drops the change.
+    pub fn save_stand(keyed: &dyn Keyed, name: &str, how: &str) -> Result<(), String> {
+        let arts = frames(name).ok_or_else(|| format!("the game has no sprite {name}"))?;
+        let own = arts[0].stand().map(sprite::stand_text);
+        if own.as_deref() == Some(how) {
+            keyed.remove(&key(name, STAND_FILE));
+            return Ok(());
+        }
+        if sprite::parse_stand(how).is_none() {
+            return Err(
+                "a mod can stand the game's sprites as a prop, fold, slab, figure or ground".into(),
+            );
+        }
+        keyed.set(
+            &key(name, STAND_FILE),
+            &to_text(format!("{how}\n").as_bytes()),
+        )
+    }
+
+    /// Every change, by its path in a pack.
+    pub fn files(keyed: &dyn Keyed) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = keyed
+            .keys()
+            .iter()
+            .filter_map(|k| {
+                let path = k.strip_prefix(SPRITE_KEY)?;
+                Some((format!("{SPRITES}{path}"), read_key(keyed, k)?))
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn read_key(keyed: &dyn Keyed, k: &str) -> Option<Vec<u8>> {
+        from_text(&keyed.get(k)?)
+    }
+
+    /// Takes in a pack's changes, by their paths in it, each sprite's replacing what was kept; returns the sprites.
+    pub fn import(keyed: &dyn Keyed, files: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
+        let pak = last_harvest_pack::Pak::from_files(files.to_vec());
+        let names: Vec<String> = pak
+            .sprites()
+            .into_iter()
+            .map(|change| change.map(|c| c.name))
+            .collect::<Result<_, _>>()?;
+        for name in &names {
+            delete(keyed, name);
+        }
+        for (path, bytes) in files {
+            if let Some(rest) = path.strip_prefix(SPRITES) {
+                keyed.set(&format!("{SPRITE_KEY}{rest}"), &to_text(bytes))?;
+            }
+        }
+        Ok(names)
+    }
+
+    /// Drops the change, so the game's own sprite comes back.
+    pub fn delete(keyed: &dyn Keyed, name: &str) {
+        for k in keyed
+            .keys()
+            .iter()
+            .filter(|k| k.starts_with(&key(name, "")))
+        {
+            keyed.remove(k);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::cards::{from_text, to_text};
     use crate::sprite::{self, Frame, Sprite};
+
+    #[derive(Default)]
+    struct Mem(std::cell::RefCell<std::collections::BTreeMap<String, String>>);
+
+    impl super::own::Keyed for Mem {
+        fn get(&self, key: &str) -> Option<String> {
+            self.0.borrow().get(key).cloned()
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.0.borrow_mut().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, key: &str) {
+            self.0.borrow_mut().remove(key);
+        }
+        fn keys(&self) -> Vec<String> {
+            self.0.borrow().keys().cloned().collect()
+        }
+    }
+
+    #[test]
+    fn a_change_to_a_games_sprite_keeps_only_what_the_mod_set_and_packs_as_the_game_reads_it() {
+        use super::own;
+        use last_harvest_game::Stand;
+        let mem = Mem::default();
+        let (name, car) = *last_harvest_game::art::ALL
+            .iter()
+            .find(|(_, f)| matches!(f[0].stand(), Some(Stand::Prop { .. } | Stand::Slab { .. })))
+            .unwrap();
+        let file = |f: &str| format!("sprites/{name}/{f}");
+        let [_, _, w, h] = car[0].rect();
+        let mut sprite = own::load(&mem, name).unwrap();
+        assert_eq!(
+            (sprite.frames.len(), sprite.frames[0].w, sprite.frames[0].h),
+            (car.len(), w as usize, h as usize),
+            "blank at the game's size"
+        );
+        assert!(
+            sprite.frames.iter().all(|f| f.px.iter().all(|p| p[3] == 0)),
+            "never the game's pixels"
+        );
+        let games = own::stand(&mem, name).unwrap();
+        assert_eq!(
+            Some(games.as_str()),
+            car[0].stand().map(sprite::stand_text).as_deref()
+        );
+
+        let half = Some(last_harvest_game::Outline::Thin);
+        sprite.style.outline = half;
+        own::save(&mem, &sprite).unwrap();
+        assert_eq!(
+            own::files(&mem),
+            [(file("outline.txt"), b"thin\n".to_vec())]
+        );
+        assert_eq!(own::load(&mem, name).unwrap().style.outline, half);
+        sprite.style = car[0].style();
+        sprite.clear_in_3d = vec![[0x5A, 0x6E, 0x3C, 255]];
+        own::save(&mem, &sprite).unwrap();
+        own::save_stand(&mem, name, "ground").unwrap();
+        let paths =
+            |mem: &Mem| -> Vec<String> { own::files(mem).into_iter().map(|(p, _)| p).collect() };
+        assert_eq!(
+            paths(&mem),
+            [file("clear.txt"), file("stand.txt")],
+            "blank frames keep the game's"
+        );
+        assert_eq!(
+            own::names(&mem)
+                .iter()
+                .filter(|(_, changed)| *changed)
+                .count(),
+            1
+        );
+
+        sprite.frames[0].set(0, 0, [0x5A, 0x6E, 0x3C, 255]);
+        own::save(&mem, &sprite).unwrap();
+        own::save_stand(&mem, name, &games).unwrap();
+        assert_eq!(
+            paths(&mem),
+            (0..car.len())
+                .map(|i| file(&format!("{i}.png")))
+                .chain([file("clear.txt")])
+                .collect::<Vec<_>>(),
+            "the game's own stand needs no stand.txt"
+        );
+        assert!(own::save_stand(&mem, name, "carve").is_err());
+
+        let pak = last_harvest_pack::Pak::from_files(own::files(&mem));
+        let read = pak.sprites().remove(0).unwrap();
+        assert_eq!(read.name, name);
+        assert_eq!(read.frames[0].0, [w as u32, h as u32]);
+        assert_eq!(read.clear.as_deref(), Some("#5A6E3C\n"));
+
+        let other = Mem::default();
+        assert_eq!(own::import(&other, &own::files(&mem)).unwrap(), [name]);
+        assert_eq!(
+            own::files(&other),
+            own::files(&mem),
+            "Import takes back what Export gave"
+        );
+        let reopened = own::load(&other, name).unwrap();
+        assert_eq!(reopened.frames[0].get(0, 0), Some([0x5A, 0x6E, 0x3C, 255]));
+
+        own::delete(&other, name);
+        assert!(own::files(&other).is_empty());
+    }
 
     #[test]
     fn a_prop_keeps_its_views_and_stands_by_them() {
@@ -719,6 +1105,7 @@ mod tests {
         let blank = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: "PROP_POST".into(),
             frames: vec![frame.clone(); 2],
@@ -798,6 +1185,7 @@ mod tests {
             name: "PROP_STACK".into(),
             worn: Vec::new(),
             detail: 1,
+            style: Default::default(),
             alpha: Vec::new(),
             frames: vec![dot(4, 3, 0, 1)],
             views: Some([dot(4, 5, 1, 2), dot(3, 5, 2, 3)]),
@@ -844,6 +1232,49 @@ mod tests {
         assert_eq!(from_text("TQ=="), Some(b"M".to_vec()));
         assert_eq!(from_text("T!=="), None);
         assert_eq!(from_text("===="), None);
+    }
+
+    #[test]
+    fn drawing_an_attack_part_gives_a_card_attacks_and_clearing_them_takes_them_away() {
+        use super::cards::{file, rows, with_part};
+        use crate::sprite::{CardKind, Frame, Sprite, card_names_of};
+        let text = "[bat]\nhp 5\n";
+        let part = |name: &str, frames: Vec<Frame>| {
+            let mut s = Sprite::load_from("KID_FRONT", |_| None).unwrap();
+            (s.name, s.frames, s.card) = (name.into(), frames, Some(text.into()));
+            s
+        };
+        let solid = |n: usize| {
+            let px = vec![[90, 60, 40, 255]; 64];
+            vec![Frame { w: 8, h: 8, px }; n]
+        };
+        let plain = with_part(None, &part("CARD_BAT_FRONT", solid(3))).unwrap();
+        let read = |b: &[u8]| rows(CardKind::Enemy, b).unwrap();
+        assert!(!read(&plain).0.contains("attack"));
+        let armed = with_part(Some(&plain), &part("CARD_BAT_ATKSIDE", solid(5))).unwrap();
+        let (text_now, r, _) = read(&armed);
+        assert_eq!(last_harvest_game::card_fields(&text_now).unwrap().attack, 5);
+        assert_eq!(
+            r.iter().map(Vec::len).collect::<Vec<_>>(),
+            [3, 3, 3, 3, 3, 3, 5, 5, 5]
+        );
+        assert!(file(&armed, "CARD_BAT_ATKBACK", "4.png").is_some());
+        let walked = with_part(Some(&armed), &part("CARD_BAT_SIDE", solid(4))).unwrap();
+        let r = read(&walked).1;
+        assert_eq!(
+            (r[0].len(), r[7].len()),
+            (4, 5),
+            "the walk's count is its own"
+        );
+        assert_eq!(r[7], solid(5), "and the attack stays");
+        let cleared = with_part(
+            Some(&walked),
+            &part("CARD_BAT_ATKSIDE", vec![Frame::blank(8, 8); 5]),
+        )
+        .unwrap();
+        assert!(!read(&cleared).0.contains("attack"));
+        assert_eq!(card_names_of(CardKind::Player, "jo").unwrap().len(), 6);
+        assert!(crate::sprite::card_part("PLAYER_CARD_JO_ATKSIDE").is_none());
     }
 
     #[test]
@@ -1355,6 +1786,7 @@ mod fs {
                 return std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()));
             }
             last_harvest_game::check_own_table(file, text)?;
+            last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
             let path = self.catalog.with_file_name(file);
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
         }

@@ -475,6 +475,7 @@ impl Editor {
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
+            style: Default::default(),
         };
         (
             self.frame,

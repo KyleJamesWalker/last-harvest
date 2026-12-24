@@ -47,3 +47,77 @@ D98A3C
 # Skin and fruit
 E4A478
 B87A58
+
+# The ramps new art is drawn in, each dark to light. Draw with these, not the colors above, which go as the art
+# that needs them is redrawn.
+
+# Night and outlines
+0D0A10
+231C2B
+
+# Earth: ground, soil, leather and bare wood, dark to light
+35272F
+4C3A3B
+594540
+665048
+745C4E
+836A56
+A58B6A
+
+# Moss, grass and leaves
+2C3A35
+435341
+63704A
+8C9152
+B9B46B
+
+# Weathered wood, paint, stone and bone
+39343F
+544F58
+787074
+A1968F
+C9BCA6
+EBE0C6
+
+# Rust, brick and barn red
+4B1F2B
+752F33
+A3483A
+CC6E45
+E69A62
+
+# Denim, glass and slate shadow
+1F2A45
+33486C
+4F6E93
+83A3B9
+
+# Living skin
+8A4F45
+C08062
+E8B588
+
+# Dead skin
+3F5250
+64806F
+94A985
+C6CFA1
+
+# Straw, brass and lamplight
+7A5530
+B5863D
+E2BC5A
+F8E7A0
+
+# Blood and the hurt frames
+5E1526
+A3202F
+DB4A3C
+
+# Steel and slate
+4A5468
+76869A
+B4C4CB
+
+# Glints and hit flashes
+FBF6E6

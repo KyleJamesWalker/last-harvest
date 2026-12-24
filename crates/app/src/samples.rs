@@ -17,9 +17,10 @@ pub struct Clip {
 /// Sound files by name, like `shot-2.ogg`, with their bytes.
 pub type Files = Vec<(String, Vec<u8>)>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Bank {
-    clips: HashMap<String, Vec<Arc<Clip>>>,
+    /// Each cue's clips, by the file each came from.
+    clips: HashMap<String, Vec<(String, Arc<Clip>)>>,
 }
 
 /// The file name a cue looks for, and the playback rate it asks for. Pickups climb a pentatonic scale from one file.
@@ -111,6 +112,21 @@ pub fn read_files(dir: &Path, exts: &[&str]) -> Files {
 impl Bank {
     pub fn load(files: &[(String, Vec<u8>)], rate: f32) -> Self {
         let mut bank = Bank::default();
+        bank.add(files, rate, f32::MAX);
+        let mut names: Vec<&String> = bank.clips.keys().collect();
+        names.sort();
+        log!("audio: {} recorded cues: {names:?}", names.len());
+        bank
+    }
+
+    /// This bank with a host's `files` in place of its own of the same names, and no more than a set length of them.
+    pub fn over(&self, files: &[(String, Vec<u8>)], rate: f32) -> Self {
+        let mut bank = self.clone();
+        bank.add(files, rate, MAX_SHARED_SECONDS);
+        bank
+    }
+
+    fn add(&mut self, files: &[(String, Vec<u8>)], rate: f32, mut seconds: f32) {
         for (file, bytes) in files {
             let Some((stem, ext)) = file.rsplit_once('.') else {
                 continue;
@@ -130,32 +146,43 @@ impl Bank {
             {
                 continue;
             }
-            match if ext == "ogg" {
-                decode_ogg(bytes, rate)
-            } else {
-                decode(bytes, rate)
-            } {
-                Ok(clip) => bank
-                    .clips
-                    .entry(name.to_string())
-                    .or_default()
-                    .push(Arc::new(clip)),
+            let read = std::panic::catch_unwind(|| {
+                if ext == "ogg" {
+                    decode_ogg(bytes, rate)
+                } else {
+                    decode(bytes, rate)
+                }
+            });
+            match read.unwrap_or_else(|_| Err("it won't decode".into())) {
+                Ok(clip) => {
+                    seconds -= clip.frames.len() as f32 / rate;
+                    if seconds < 0.0 {
+                        break;
+                    }
+                    let clips = self.clips.entry(name.to_string()).or_default();
+                    let clip = (file.clone(), Arc::new(clip));
+                    match clips.iter_mut().find(|(f, _)| f == file) {
+                        Some(own) => *own = clip,
+                        None => clips.push(clip),
+                    }
+                }
+                Err(_) if last_harvest_game::data::is_shared() => {}
                 Err(e) => {
                     log!("audio: {file}: {e}");
                     last_harvest_game::data::note(format!("{file}: {e}"));
                 }
             }
         }
-        let mut names: Vec<&String> = bank.clips.keys().collect();
-        names.sort();
-        log!("audio: {} recorded cues: {names:?}", names.len());
-        bank
     }
 
     /// One of the cue's clips, chosen by `pick` in 0..1.
     pub fn get(&self, name: &str, pick: f32) -> Option<Arc<Clip>> {
         let clips = self.clips.get(name)?;
-        Some(clips[((pick * clips.len() as f32) as usize).min(clips.len() - 1)].clone())
+        Some(
+            clips[((pick * clips.len() as f32) as usize).min(clips.len() - 1)]
+                .1
+                .clone(),
+        )
     }
 }
 
@@ -263,6 +290,8 @@ pub fn decode_ogg(bytes: &[u8], rate: f32) -> Result<Clip, String> {
 }
 
 // A sound may come from anyone's mod: a made-up rate or length could ask for more frames than there's memory.
+/// All of a host's sound effects together, held in memory at the output's rate.
+const MAX_SHARED_SECONDS: f32 = 120.0;
 
 fn checked_rate(rate: f32) -> Result<f32, String> {
     if RATES.contains(&rate) {

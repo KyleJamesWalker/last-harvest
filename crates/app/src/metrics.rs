@@ -1,18 +1,30 @@
 //! Play stats and crash reports for a metrics backend outside this repository, kept and sent only while the player
 //! shares them (`Save::metrics`) and the backend has a sink (`Metrics::collects`).
 //!
-//! Every event carries `schema` (`SCHEMA`), `version` (the release) and `device` (`<os>-<arch>`), and no name or id
-//! of the player or the device. The events:
+//! Every event carries `schema` (`SCHEMA`), `version` (the release), `device` (`<os>-<arch>`) and `launch_id`, and no
+//! name or id of the player or the device. `launch_id` is random, made fresh each time the game starts and never kept
+//! past that run of the program, so one launch's events can be read together and no two launches can be tied. A
+//! night's `run_end` and `build_pick`s also share a `run_id`, made fresh for each night. The events:
 //!
 //! | Event | Sent | Fields |
 //! |---|---|---|
 //! | `install` | once, when the player first shares | the common ones |
-//! | `playtime` | each `PLAYTIME_CHUNK` seconds the game runs | `secs` |
+//! | `launch` | once a launch, as it starts sharing | `launches`, `lifetime_secs` |
+//! | `playtime` | each `PLAYTIME_CHUNK` seconds the game runs | `secs`, `lifetime_secs` |
+//! | `exit` | at a clean exit, such as Quit, or when a phone puts the game away or a web page is hidden or closed | `secs` (this launch's play), `launches`, `lifetime_secs` |
 //! | `run_end` | as a run ends | `difficulty`, `won`, `secs`, `kills`, `level`, `dps`, `broke`, `build` (`id:level` with spaces between) |
 //! | `build_pick` | as a run ends, one per powerup it ended with | `powerup`, `level`, `difficulty`, `won`, `secs` |
 //!
-//! `won` and `broke` are 1 or 0. Events wait in an outbox, `metrics.txt` in the store folder, so they outlast a
-//! night offline and a power-off (play time is written at most each `PLAYTIME_CHUNK`); the backend gets them a batch at a time, and each batch stays until the backend
+//! `launches` counts this install's launches since it began sharing, and `lifetime_secs` its play since then. Play
+//! time is kept to the second on the device but always sent rounded to the nearest minute (`ROUND_SECS`), every
+//! `lifetime_secs` and `secs`, so no sent time is precise enough to tell one player from another. A phone
+//! or page that puts the game away more than once sends one `exit` each time, the latest with the most. Both counts live
+//! only in the outbox, so they say how long one install has played without any id: turning sharing off deletes them,
+//! and they start again from zero. A browser keeps no outbox, so there they count one visit. At an exit the outbox
+//! gets up to `EXIT_WAIT` to send what it holds, so a player who never comes back still sends their `exit`. `won` and
+//! `broke` are 1 or 0.
+//!
+//! Events wait in an outbox, `metrics.txt` in the store folder, so they outlast a night offline and a power-off (play time is written at most each `PLAYTIME_CHUNK`); the backend gets them a batch at a time, and each batch stays until the backend
 //! answers its id. A panic writes a crash report into `crashes/` for the next start to send. Withdrawing consent
 //! deletes the outbox and every crash report not yet sent.
 
@@ -38,6 +50,10 @@ pub const PLAYTIME_CHUNK: f32 = 300.0;
 pub const FLUSH_EVERY: f32 = 60.0;
 /// Seconds before a batch the backend hasn't answered is sent again.
 pub const RETRY: f32 = 60.0;
+/// Play time is sent rounded to the nearest this many seconds: a minute.
+pub const ROUND_SECS: f64 = 60.0;
+/// Longest an exit waits for the backend to take what the outbox holds.
+pub const EXIT_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 const OUTBOX: &str = "metrics.txt";
 const CRASHES: &str = "crashes";
@@ -68,6 +84,14 @@ pub struct Telemetry {
     since_flush: f32,
     installed: bool,
     playtime: f32,
+    /// Seconds played while sharing, over every launch; kept in the outbox.
+    lifetime: f64,
+    /// Launches that shared; kept in the outbox.
+    launches: u64,
+    /// This launch has sent its `launch`.
+    launched: bool,
+    /// Seconds this launch has played while sharing.
+    this_launch: f64,
     loaded: bool,
     dirty: bool,
     purged: bool,
@@ -84,6 +108,10 @@ impl Telemetry {
             since_flush: 0.0,
             installed: false,
             playtime: 0.0,
+            lifetime: 0.0,
+            launches: 0,
+            launched: false,
+            this_launch: 0.0,
             loaded: false,
             dirty: false,
             purged: false,
@@ -111,19 +139,30 @@ impl Telemetry {
             self.push(Item::Event(install()));
             checkpoint = true;
         }
+        if !self.launched {
+            self.launched = true;
+            self.launches += 1;
+            self.push(Item::Event(launch(self.launches, self.lifetime)));
+            checkpoint = true;
+        }
         for ask in asks {
             if let Ask::RunEnded(run) = ask {
-                self.push(Item::Event(run_end(run)));
+                let id = random_id();
+                self.push(Item::Event(with_run(run_end(run), &id)));
                 for e in build_picks(run) {
-                    self.push(Item::Event(e));
+                    self.push(Item::Event(with_run(e, &id)));
                 }
+                // Players often leave as a run ends, so it doesn't wait for a fuller batch.
+                self.since_flush = FLUSH_EVERY;
                 checkpoint = true;
             }
         }
         self.playtime += dt;
+        self.lifetime += f64::from(dt);
+        self.this_launch += f64::from(dt);
         if self.playtime >= PLAYTIME_CHUNK {
             self.playtime -= PLAYTIME_CHUNK;
-            self.push(Item::Event(playtime(PLAYTIME_CHUNK)));
+            self.push(Item::Event(playtime(PLAYTIME_CHUNK, self.lifetime)));
             checkpoint = true;
         }
         checkpoint |= self.deliver(backend, dt);
@@ -132,11 +171,63 @@ impl Telemetry {
         }
     }
 
-    /// Keeps the outbox and the play time not yet sent, at a clean exit.
+    /// Notes the exit and keeps the outbox and the play time not yet sent, at a clean exit or when a phone puts the
+    /// game away.
     pub fn exiting(&mut self) {
+        if self.launched {
+            self.push(Item::Event(exit(
+                self.this_launch,
+                self.launches,
+                self.lifetime,
+            )));
+        }
         if self.loaded {
             self.dirty = true;
             self.write();
+        }
+    }
+
+    /// After `exiting`, gives `backend` up to `wait` to take what the outbox holds, a batch at a time, so an exit is
+    /// sent now rather than at the next launch, which may never come. What it doesn't take stays for the next launch.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn send_before_exit(&mut self, backend: &mut dyn Metrics, wait: std::time::Duration) {
+        if !self.loaded || !backend.collects() {
+            return;
+        }
+        let end = std::time::Instant::now() + wait;
+        while !self.items.is_empty() && std::time::Instant::now() < end {
+            self.since_flush = FLUSH_EVERY;
+            self.deliver(backend, 0.0);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.write();
+    }
+
+    /// Notes the exit and sends everything at once, for a web page that may never run again. What waits behind a batch
+    /// still in flight goes without waiting for its own answer, so it is lost if it doesn't arrive.
+    pub fn leaving(&mut self, backend: &mut dyn Metrics) {
+        if !self.launched || !backend.collects() {
+            return;
+        }
+        self.exiting();
+        self.deliver(backend, 0.0);
+        if let Some(f) = self.flight {
+            self.send(backend, f.id, f.items);
+            let behind: Vec<Event> = self
+                .items
+                .drain(f.items..)
+                .filter_map(|i| match i {
+                    Item::Event(e) => Some(e),
+                    Item::Crash(_) => None,
+                })
+                .collect();
+            for events in behind.chunks(BATCH) {
+                backend.send(self.next_id, events);
+                self.next_id += 1;
+            }
+        } else {
+            self.since_flush = FLUSH_EVERY;
+            self.deliver(backend, 0.0);
         }
     }
 
@@ -299,10 +390,12 @@ impl Telemetry {
 
     fn to_text(&self) -> String {
         let mut text = format!(
-            "schema={SCHEMA}\ninstalled={}\nnext={}\nplaytime={:.0}\n",
+            "schema={SCHEMA}\ninstalled={}\nnext={}\nplaytime={:.0}\nlifetime={:.0}\nlaunches={}\n",
             if self.installed { "yes" } else { "no" },
             self.next_id,
-            self.playtime
+            self.playtime,
+            self.lifetime,
+            self.launches
         );
         for item in &self.items {
             match item {
@@ -337,6 +430,15 @@ impl Telemetry {
                         .unwrap_or(0.0)
                         .clamp(0.0, PLAYTIME_CHUNK)
                 }
+                "lifetime" => {
+                    self.lifetime = value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|s| s.is_finite())
+                        .unwrap_or(0.0)
+                        .max(0.0)
+                }
+                "launches" => self.launches = value.parse().unwrap_or(0),
                 "event" => {
                     if let Some(e) = event_from_text(value) {
                         self.push(Item::Event(e));
@@ -356,7 +458,7 @@ impl Telemetry {
 }
 
 /// The SD card is vfat and may lose power at any moment, so sync a temp file, rename it, then sync the folder.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
     let mut f = fs::File::create(&tmp)?;
@@ -423,11 +525,48 @@ fn device() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
+/// 16 random hex digits, for ids that are never kept.
+pub fn random_id() -> String {
+    #[cfg(target_arch = "wasm32")]
+    let n = {
+        let half = || (js_sys::Math::random() * 4_294_967_296.0) as u64;
+        (half() << 32) | half()
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let n = {
+        use std::hash::{BuildHasher, Hasher};
+        use std::sync::atomic::AtomicU64;
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(COUNT.fetch_add(1, Ordering::Relaxed));
+        h.write_u32(std::process::id());
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos()),
+        );
+        h.finish()
+    };
+    format!("{n:016x}")
+}
+
+/// This launch's id: random, made at its first use and kept only in memory.
+pub fn launch_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(random_id)
+}
+
+fn with_run(mut e: Event, run_id: &str) -> Event {
+    e.fields.push(("run_id".into(), Field::Text(run_id.into())));
+    e
+}
+
 fn event(name: &str, fields: Vec<(&str, Field)>) -> Event {
     let mut all = vec![
         ("schema".to_string(), Field::Number(SCHEMA)),
         ("version".to_string(), Field::Text(crate::VERSION.into())),
         ("device".to_string(), Field::Text(device())),
+        ("launch_id".to_string(), Field::Text(launch_id().into())),
     ];
     all.extend(fields.into_iter().map(|(k, f)| (k.to_string(), f)));
     Event {
@@ -444,8 +583,40 @@ pub fn install() -> Event {
     event("install", vec![])
 }
 
-pub fn playtime(secs: f32) -> Event {
-    event("playtime", vec![("secs", number(secs.round()))])
+/// `secs` of play as sent: rounded to the nearest `ROUND_SECS`.
+fn rounded(secs: f64) -> Field {
+    number((secs.max(0.0) / ROUND_SECS).round() * ROUND_SECS)
+}
+
+pub fn playtime(secs: f32, lifetime: f64) -> Event {
+    event(
+        "playtime",
+        vec![
+            ("secs", number(secs.round())),
+            ("lifetime_secs", rounded(lifetime)),
+        ],
+    )
+}
+
+pub fn launch(launches: u64, lifetime: f64) -> Event {
+    event(
+        "launch",
+        vec![
+            ("launches", number(launches as f64)),
+            ("lifetime_secs", rounded(lifetime)),
+        ],
+    )
+}
+
+pub fn exit(secs: f64, launches: u64, lifetime: f64) -> Event {
+    event(
+        "exit",
+        vec![
+            ("secs", rounded(secs)),
+            ("launches", number(launches as f64)),
+            ("lifetime_secs", rounded(lifetime)),
+        ],
+    )
 }
 
 /// The powerups a run ended with, by id, and each one's level.
@@ -467,7 +638,7 @@ pub fn run_end(run: &Run) -> Event {
         vec![
             ("difficulty", Field::Text(run.difficulty.key().into())),
             ("won", number(u8::from(run.won))),
-            ("secs", number(run.secs)),
+            ("secs", rounded(run.secs.into())),
             ("kills", number(run.kills)),
             ("level", number(run.level)),
             ("dps", number(run.dps)),
@@ -488,7 +659,7 @@ pub fn build_picks(run: &Run) -> Vec<Event> {
                     ("level", number(level)),
                     ("difficulty", Field::Text(run.difficulty.key().into())),
                     ("won", number(u8::from(run.won))),
-                    ("secs", number(run.secs)),
+                    ("secs", rounded(run.secs.into())),
                 ],
             )
         })
@@ -498,10 +669,15 @@ pub fn build_picks(run: &Run) -> Vec<Event> {
 /// A crash report: the release, the device, the panic and a backtrace, cut to `CRASH_MAX` bytes.
 pub fn crash_report(panic: &str, backtrace: &str) -> String {
     let mut report = format!(
-        "version={}\ndevice={}\n{panic}\n{backtrace}\n",
+        "version={}\ndevice={}\nlaunch={}\n{panic}\n{backtrace}\n",
         crate::VERSION,
-        device()
+        device(),
+        launch_id()
     );
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        report = crate::user_folder::hide_player(report);
+    }
     if report.len() > CRASH_MAX {
         let mut cut = CRASH_MAX;
         while !report.is_char_boundary(cut) {
@@ -551,7 +727,7 @@ pub fn install_crash_hook(store: PathBuf) {
         std::panic::set_hook(Box::new(move |info| {
             if SHARING.load(Ordering::Relaxed) {
                 let report = crash_report(
-                    &info.to_string(),
+                    &crate::pak::guarded_words(info).unwrap_or_else(|| info.to_string()),
                     &std::backtrace::Backtrace::force_capture().to_string(),
                 );
                 stage_crash(&store, &report, crate::log::unix_now()).ok();
@@ -660,7 +836,7 @@ mod tests {
 
     #[test]
     fn a_batch_id_outlasts_a_power_off_so_the_next_start_never_reuses_it() {
-        let dir = temp("ids");
+        let dir = temp("batch-ids");
         let seen = Recorder::new();
         seen.set_online(false);
         let mut backend = seen.clone();
@@ -691,12 +867,208 @@ mod tests {
         t.frame(Consent::Yes, &[], &mut backend, FLUSH_EVERY);
         let got = seen.delivered();
         let names: Vec<&str> = got.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["install", "playtime"]);
-        assert_eq!(got[1].field("secs"), Some(&number(PLAYTIME_CHUNK)));
+        assert_eq!(names, ["install", "launch", "playtime"]);
+        assert_eq!(got[2].field("secs"), Some(&number(PLAYTIME_CHUNK)));
+        assert_eq!(got[2].field("lifetime_secs"), Some(&number(300)));
         for e in &got {
             assert_eq!(e.field("schema"), Some(&number(SCHEMA)));
             assert!(e.field("version").is_some() && e.field("device").is_some());
+            assert_eq!(e.field("launch_id"), Some(&Field::Text(launch_id().into())));
         }
+    }
+
+    #[test]
+    fn play_time_is_sent_to_the_nearest_minute_and_kept_to_the_second() {
+        assert_eq!(rounded(29.0), number(0));
+        assert_eq!(rounded(31.0), number(60));
+        assert_eq!(rounded(89.0), number(60));
+        assert_eq!(rounded(91.0), number(120));
+        assert_eq!(rounded(-5.0), number(0));
+
+        let dir = temp("exact");
+        let mut t = Telemetry::new(Some(dir.clone()));
+        t.frame(Consent::Yes, &[], &mut Recorder::new(), 0.0);
+        t.frame(Consent::Yes, &[], &mut Recorder::new(), 97.0);
+        t.exiting();
+        let t = {
+            let mut t = Telemetry::new(Some(dir.clone()));
+            t.load();
+            t
+        };
+        assert_eq!(t.lifetime, 97.0, "the device keeps the seconds");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ids_are_random_hex_and_never_kept() {
+        let a = random_id();
+        assert_eq!(a.len(), 16);
+        assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(a, random_id());
+        assert_eq!(launch_id(), launch_id(), "one id for the whole launch");
+
+        let dir = temp("ids");
+        let mut t = Telemetry::new(Some(dir.clone()));
+        t.frame(Consent::Yes, &[], &mut Recorder::new(), 0.0);
+        t.exiting();
+        let kept = fs::read_to_string(dir.join(OUTBOX)).unwrap();
+        let after_header: String = kept.lines().take(6).collect::<Vec<_>>().join("\n");
+        assert!(!after_header.contains("id"), "{after_header}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_quit_sends_its_exit_before_the_game_closes() {
+        let seen = Recorder::new();
+        let mut backend = seen.clone();
+        let mut t = Telemetry::new(Some(temp("quit")));
+        t.frame(Consent::Yes, &[], &mut backend, 0.0);
+        t.frame(Consent::Yes, &[], &mut backend, 90.0);
+        t.exiting();
+        // Ends once the outbox is empty; the long limit only lets a slow disk finish.
+        t.send_before_exit(&mut backend, std::time::Duration::from_secs(60));
+        let names: Vec<String> = seen.delivered().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["install", "launch", "exit"]);
+        assert!(t.items.is_empty());
+        fs::remove_dir_all(t.store.as_ref().unwrap()).ok();
+    }
+
+    /// Takes batches and answers nothing, as a page that is closing never hears back.
+    #[derive(Default)]
+    struct Silent(Vec<(u64, Vec<String>)>);
+
+    impl Metrics for Silent {
+        fn collects(&self) -> bool {
+            true
+        }
+
+        fn send(&mut self, batch: u64, events: &[Event]) {
+            self.0
+                .push((batch, events.iter().map(|e| e.name.clone()).collect()));
+        }
+    }
+
+    #[test]
+    fn a_page_going_away_sends_its_exit_at_once_even_behind_a_batch_in_flight() {
+        let mut quick = Silent::default();
+        let mut t = Telemetry::new(None);
+        t.frame(Consent::Yes, &[], &mut quick, 0.0);
+        t.frame(Consent::Yes, &[], &mut quick, 20.0);
+        assert!(quick.0.is_empty(), "nothing was due yet");
+        t.leaving(&mut quick);
+        assert_eq!(quick.0.len(), 1);
+        assert_eq!(quick.0[0].1, ["install", "launch", "exit"]);
+
+        let mut backend = Silent::default();
+        let mut t = Telemetry::new(None);
+        t.frame(Consent::Yes, &[], &mut backend, FLUSH_EVERY);
+        let first = backend.0[0].0;
+        backend.0.clear();
+        t.leaving(&mut backend);
+        assert_eq!(backend.0[0].0, first, "offered again under its own id");
+        assert_eq!(backend.0[1].1, ["exit"]);
+        assert_ne!(backend.0[1].0, first);
+
+        let mut unasked = Silent::default();
+        let mut t = Telemetry::new(None);
+        t.frame(Consent::Unasked, &[], &mut unasked, FLUSH_EVERY);
+        t.leaving(&mut unasked);
+        let mut off = Telemetry::new(None);
+        off.frame(Consent::Yes, &[], &mut unasked, 0.0);
+        off.frame(Consent::No, &[], &mut unasked, 0.0);
+        off.leaving(&mut unasked);
+        assert!(unasked.0.is_empty(), "nothing goes without consent");
+    }
+
+    #[test]
+    fn a_run_that_ends_is_sent_at_once_won_or_lost() {
+        for won in [true, false] {
+            let mut backend = Silent::default();
+            let mut t = Telemetry::new(None);
+            t.frame(Consent::Yes, &[], &mut backend, 0.0);
+            assert!(backend.0.is_empty());
+            let run = last_harvest_game::Run {
+                won,
+                ..Default::default()
+            };
+            t.frame(Consent::Yes, &[Ask::RunEnded(run)], &mut backend, 0.016);
+            assert_eq!(backend.0[0].1[..3], ["install", "launch", "run_end"]);
+        }
+    }
+
+    #[test]
+    fn launches_and_lifetime_play_outlast_a_restart_and_go_when_sharing_stops() {
+        let dir = temp("launches");
+        let seen = Recorder::new();
+        let mut backend = seen.clone();
+        let mut t = Telemetry::new(Some(dir.clone()));
+        t.frame(Consent::Yes, &[], &mut backend, 0.0);
+        t.frame(Consent::Yes, &[], &mut backend, 1000.0);
+        t.exiting();
+        drop(t);
+
+        let mut t = Telemetry::new(Some(dir.clone()));
+        t.frame(Consent::Yes, &[], &mut backend, 0.0);
+        t.frame(Consent::Yes, &[], &mut backend, 300.0);
+        t.exiting();
+        // A phone puts the game away and brings it back: the same launch, a later exit.
+        t.frame(Consent::Yes, &[], &mut backend, 300.0);
+        t.exiting();
+        t.frame(Consent::Yes, &[], &mut backend, FLUSH_EVERY);
+        t.frame(Consent::Yes, &[], &mut backend, FLUSH_EVERY);
+        let got = seen.delivered();
+        // Delivery is at least once: a batch sent just before an exit goes again after it.
+        let of = |name: &str| -> Vec<(Option<Field>, Option<Field>, Option<Field>)> {
+            let mut v: Vec<_> = got
+                .iter()
+                .filter(|e| e.name == name)
+                .map(|e| {
+                    (
+                        e.field("launches").cloned(),
+                        e.field("lifetime_secs").cloned(),
+                        e.field("secs").cloned(),
+                    )
+                })
+                .collect();
+            v.dedup();
+            v
+        };
+        assert_eq!(
+            of("launch"),
+            [
+                (Some(number(1)), Some(number(0)), None),
+                (Some(number(2)), Some(number(1020)), None),
+            ],
+            "counted across the restart, rounded to the minute; a phone's return is no new launch"
+        );
+        assert_eq!(
+            of("exit"),
+            [
+                (Some(number(1)), Some(number(1020)), Some(number(1020))),
+                (Some(number(2)), Some(number(1320)), Some(number(300))),
+                (Some(number(2)), Some(number(1620)), Some(number(600))),
+            ],
+            "each launch's own play, to the minute"
+        );
+        for e in &got {
+            let ids: Vec<&str> = e
+                .fields
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .filter(|k| k.contains("id"))
+                .collect();
+            assert_eq!(ids, ["launch_id"], "no id but the launch's: {}", e.name);
+        }
+
+        t.frame(Consent::No, &[], &mut backend, 1.0);
+        let mut t = Telemetry::new(Some(dir.clone()));
+        t.frame(Consent::Yes, &[], &mut backend, 0.0);
+        assert_eq!(
+            (t.launches, t.lifetime),
+            (1, 0.0),
+            "turning sharing off forgets them"
+        );
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

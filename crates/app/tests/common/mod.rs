@@ -5,7 +5,7 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use last_harvest_game::art;
+use last_harvest_game::{Buttons, Game, Input, art};
 use last_harvest_pack::{self as pack, Pak, card};
 
 pub type Files = Vec<(String, Vec<u8>)>;
@@ -16,6 +16,18 @@ pub fn temp_dir(name: &str) -> PathBuf {
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Plays the open night standing still and picking each level-up's first card, up to past dawn, until `done`.
+pub fn idle_until(game: &mut Game, mut done: impl FnMut(&mut Game) -> bool) -> bool {
+    (0..60 * 660).any(|tick| {
+        let mut input = Input::default();
+        if tick % 30 == 0 {
+            input.pressed = Buttons::X;
+        }
+        game.update(&input, 1.0 / 60.0);
+        done(game)
+    })
 }
 
 /// Points every folder the app reads beside the binary at an empty one, so nothing on this machine leaks in.
@@ -50,7 +62,7 @@ pub fn atlas() -> Vec<u8> {
     vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize]
 }
 
-/// A base pack's files: its manifest, a right-sized atlas and the game's own seven tables.
+/// A base pack's files: its manifest, a right-sized atlas and the game's own tables.
 pub fn base() -> Files {
     let mut files: Files = vec![
         (pack::MANIFEST.into(), pack::manifest().into_bytes()),

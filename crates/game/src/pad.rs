@@ -1,5 +1,6 @@
 //! What the player's own pad or keyboard calls each game button, so hints name the button under their thumb.
-//! The game's buttons are the RG DS's, and every platform maps a pad's face buttons to them by position.
+//! The game's buttons are the RG DS's, and every platform maps a pad's face buttons to them by position. In menus,
+//! Xbox and PlayStation pads confirm with the bottom button and go back with the right one instead.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -7,7 +8,8 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use crate::Buttons;
-use crate::controls::Controls;
+use crate::controls::{Controls, Scope};
+use crate::strings::tr;
 
 /// The labels printed on the pad that last sent input.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,13 +74,30 @@ impl PadFamily {
         }
     }
 
+    /// Whether the bottom button confirms in menus and the right one goes back.
+    pub fn bottom_confirms(self) -> bool {
+        matches!(self, Self::Xbox | Self::PlayStation)
+    }
+
+    /// `held`, read from a pad by position, with the right and bottom buttons marked where this family's do another
+    /// job in menus than in a run.
+    pub fn mark(self, mut held: Buttons) -> Buttons {
+        if self.bottom_confirms() {
+            for (game, marked) in [(Buttons::A, Buttons::EAST), (Buttons::B, Buttons::SOUTH)] {
+                held.set(marked, held.contains(game));
+                held.set(game, false);
+            }
+        }
+        held
+    }
+
     /// What the Controls page calls the family.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Nintendo => "Pad",
+            Self::Nintendo => tr("settings.by_pad"),
             Self::Xbox => "Xbox",
             Self::PlayStation => "PlayStation",
-            Self::Keyboard => "Keys",
+            Self::Keyboard => tr("controls.keys"),
         }
     }
 
@@ -87,7 +106,7 @@ impl PadFamily {
         use PadFamily::*;
         let i = NAMES.iter().position(|&(_, n)| n == b);
         let Some(i) = i else { return "" };
-        match self {
+        let label = match self {
             Nintendo => NAMES[i].0,
             Xbox => ["B", "A", "Y", "X", "LB", "RB", "LT", "RT", "View", "Menu"][i],
             PlayStation => [
@@ -96,6 +115,14 @@ impl PadFamily {
             Keyboard => [
                 "E", "R", "F", "Q", "Tab", "Space", "G", "F12", "F3", "Enter",
             ][i],
+        };
+        match label {
+            "Circle" => tr("pad.circle"),
+            "Cross" => tr("pad.cross"),
+            "Triangle" => tr("pad.triangle"),
+            "Square" => tr("pad.square"),
+            "Space" => tr("pad.space"),
+            _ => label,
         }
     }
 }
@@ -121,6 +148,7 @@ thread_local! {
     static CONTROLS: Cell<Controls> = Cell::new(Controls::default());
     static BY_NAME: Cell<bool> = const { Cell::new(false) };
     static MOUSE: Cell<bool> = const { Cell::new(false) };
+    static OTHER_SEAT: Cell<bool> = const { Cell::new(false) };
     static PLATFORM: RefCell<[Option<Rc<str>>; 10]> = const { RefCell::new([const { None }; 10]) };
 }
 
@@ -177,6 +205,9 @@ pub(crate) fn set_platform_labels<'a>(
 }
 
 fn platform(b: Buttons) -> Option<Rc<str>> {
+    if OTHER_SEAT.get() {
+        return None;
+    }
     let i = NAMES.iter().position(|&(_, n)| n == b)?;
     PLATFORM.with_borrow(|held| held[i].clone())
 }
@@ -232,6 +263,18 @@ pub(crate) fn set_active(family: PadFamily) {
     }
 }
 
+/// Runs `f` with labels for the player of another seat, on a `family` pad. The platform's labels name player 1's pad.
+pub(crate) fn as_seat<R>(family: Option<PadFamily>, f: impl FnOnce() -> R) -> R {
+    let Some(family) = family else { return f() };
+    let was = (ACTIVE.replace(family), PAD.replace(family));
+    OTHER_SEAT.set(true);
+    let out = f();
+    OTHER_SEAT.set(false);
+    ACTIVE.set(was.0);
+    PAD.set(was.1);
+    out
+}
+
 pub(crate) fn set_controls(controls: Controls) {
     CONTROLS.set(controls);
 }
@@ -255,9 +298,30 @@ pub fn label_as(family: PadFamily, b: Buttons) -> Label {
     shown(family, CONTROLS.get().physical(b))
 }
 
-/// A hint with each `{A}`, `{L1}`, `{Start}` and so on replaced by the active pad's label for that game button.
+fn label_in(scope: Scope, b: Buttons) -> Label {
+    let (family, controls) = (active(), CONTROLS.get());
+    let pad = if family.bottom_confirms() && !BY_NAME.get() {
+        controls.named(b, scope)
+    } else {
+        controls.physical(b)
+    };
+    shown(family, pad)
+}
+
+/// A hint with each `{A}`, `{L1}`, `{Start}` and so on replaced by the active pad's label for the button that sends
+/// that game button in a run.
 pub fn hint(text: &str) -> String {
-    fill(text, |b| shown(active(), CONTROLS.get().physical(b)))
+    fill(text, |b| label_in(Scope::Run, b))
+}
+
+/// `hint`, for what the buttons do in a menu.
+pub fn menu_hint(text: &str) -> String {
+    fill(text, |b| label_in(Scope::Menu, b))
+}
+
+/// `hint`, for what the buttons do on the level-up cards.
+pub(crate) fn card_hint(text: &str) -> String {
+    fill(text, |b| label_in(Scope::Cards, b))
 }
 
 fn fill(text: &str, name: impl Fn(Buttons) -> Label) -> String {
@@ -288,10 +352,16 @@ fn fill(text: &str, name: impl Fn(Buttons) -> Label) -> String {
 
 /// `hint(text)` and a size that keeps it as wide as the RG DS's names make it at `size`.
 pub fn hint_sized(text: &str, size: f32) -> (String, f32) {
-    let (shown, own) = (
-        hint(text),
-        fill(text, |b| Label::Own(PadFamily::Nintendo.label(b))),
-    );
+    fitted(text, hint(text), size)
+}
+
+/// `hint_sized`, for a menu.
+pub(crate) fn menu_hint_sized(text: &str, size: f32) -> (String, f32) {
+    fitted(text, menu_hint(text), size)
+}
+
+fn fitted(text: &str, shown: String, size: f32) -> (String, f32) {
+    let own = fill(text, |b| Label::Own(PadFamily::Nintendo.label(b)));
     let k = own.chars().count() as f32 / shown.chars().count().max(1) as f32;
     (shown, size * k.min(1.0))
 }

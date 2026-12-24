@@ -3,6 +3,7 @@
 # angles in radians. Any other [section] is a difficulty: name, blurb, kit (easy, normal or hard: whose starting
 # weapons and grenades), damage, hurt_time, health_drop and heal, and any section.key it changes, such as spawn.rate.
 # What it leaves out comes from its kit's difficulty and the sections above. The title lists them in this order.
+# name.es and blurb.es after a name and blurb say them in another language strings.txt has.
 
 [player]
 hp 100          # health before upgrades
@@ -42,6 +43,8 @@ per_player 0.8  # each player past the first adds this share of the rate and the
 
 [levelup]
 held_weight 1   # a card for a powerup the player holds is this many times as likely as one for a new powerup
+new_share 0.45  # ...or more, so this share of cards are for new powerups however many are unlocked; 0 is off, below 1
+night_pool 0    # each night deals from this many powerups, the starting kit and a seeded draw of the rest unlocked; 0 is all
 banish 2        # cards a run can banish: gone for the rest of the run, its place dealt again
 reroll 2        # times a run can deal all three cards again
 favor 1         # cards a run can favor: taken, and this many times as likely for the rest of the run...
@@ -49,9 +52,15 @@ favor_weight 4  # ...as favor_weight says, on top of held_weight
 favor_level 6   # the level from which favor is offered
 breaker 2       # a rare card one level below the top breaks one past it, adding this many of its last step; 0 is off
 
+[daily]
+pool 11         # powerups the daily night deals from: its starting kit, then a draw by the day's seed from every one, unlocked or not; 0 is all
+unlock 2        # dawns reached before Daily opens, counting every difficulty
+
 [stroll]
 name Stroll
+name.es Paseo
 blurb Slow nights and soft bites, for learning the farm
+blurb.es Noches lentas y mordiscos suaves, para conocer la granja
 kit easy
 damage 0.4
 hurt_time 0.8
@@ -68,7 +77,9 @@ camp.after 0
 
 [easy]
 name Easy
+name.es Fácil
 blurb Gentle bites and plenty of health, for a first night
+blurb.es Mordiscos suaves y mucha salud, para una primera noche
 damage 0.55     # multiplies the damage zombies deal
 hurt_time 0.7   # seconds a hit leaves the player safe from the next
 health_drop 60  # one kill in this many drops health; the rest drop hearts
@@ -77,7 +88,9 @@ zombies.rise_bite 0
 
 [normal]
 name Normal
+name.es Normal
 blurb Bites hurt and health is scarce
+blurb.es Los mordiscos duelen y la salud escasea
 damage 1
 hurt_time 0.5
 health_drop 200
@@ -85,7 +98,9 @@ heal 20
 
 [hard]
 name Hard
+name.es Difícil
 blurb Every bite counts; health almost never turns up
+blurb.es Cada mordisco cuenta; casi nunca aparece salud
 damage 1.4
 hurt_time 0.4
 health_drop 400
@@ -93,7 +108,9 @@ heal 15
 
 [brutal]
 name Brutal
+name.es Brutal
 blurb Hard's bites, with more of the dead and sooner
+blurb.es Los mordiscos de Difícil, con más muertos y antes
 kit hard
 spawn.rate 1
 spawn.growth 1.2
@@ -107,7 +124,9 @@ leader.speed 40
 
 [dead]
 name Don't wake the dead
+name.es No despiertes a los muertos
 blurb Thick hordes, a fast leader and next to no health
+blurb.es Hordas densas, un líder rápido y casi nada de salud
 kit hard
 damage 1.8
 hurt_time 0.35
@@ -240,3 +259,15 @@ mini_reach 96   # how far it shows from the player to its left and right edges
 
 [photo]
 walk 64         # how fast photo mode's camera walks, in pixels a second
+highlights 5    # a won night's busiest moments the dawn screen shows as photos; 0 for none
+spacing 45      # seconds at least between two of them, so they spread across the night
+moment 2        # seconds a moment's kills and damage add up over
+kill 1          # a moment's points for each kill
+damage 0.02     # and for each point of damage dealt
+blast 2         # and for each kill of one blast that kills at least blast_min
+blast_min 5     # the kills one blast needs to earn blast's points
+burst 10        # a moment's points for a scarecrow bursting
+heavy 8         # and for each big zombie, boss or horde leader killed
+close 15        # and for a player dropping to close_hp of their most HP or less
+close_hp 0.2    # what counts as a close call, as a share of a player's most HP
+least 12        # the fewest points a moment needs to be a photo

@@ -129,9 +129,9 @@ pub fn parse_props(text: &str) -> Result<PropBook, String> {
 
 /// The game's own props, read from `props.txt` the first time they're asked for.
 pub fn book() -> &'static PropBook {
-    static BOOK: std::sync::OnceLock<PropBook> = std::sync::OnceLock::new();
+    static BOOK: crate::sets::PerSet<PropBook> = crate::sets::PerSet::new();
     BOOK.get_or_init(|| {
-        parse_props(crate::data::props()).unwrap_or_else(|e| panic!("props.txt:{e}"))
+        parse_props(&crate::data::props()).unwrap_or_else(|e| panic!("props.txt:{e}"))
     })
 }
 
@@ -433,7 +433,7 @@ impl MapSource {
         let name: String = self
             .name
             .chars()
-            .filter(|&c| c != '#' && (' '..='~').contains(&c))
+            .filter(|&c| c != '#' && crate::font::drawable(c))
             .take(NAME_MAX)
             .collect();
         let mut s = format!(
@@ -513,7 +513,7 @@ impl MapSource {
             let (g, o) = (map.ground[i], map.overlay[i]);
             let crop = kinds.iter().find(|k| {
                 k.crop.is_some_and(|(top, mid, bottom)| {
-                    o.is_some_and(|o| o == mid || o == bottom || top.contains(&o))
+                    o.is_some_and(|o| [top, mid, bottom].iter().any(|p| p.contains(&o)))
                 })
             });
             let plain = || {
@@ -778,11 +778,9 @@ impl Map {
                 if g.cell != Cell::Open {
                     self.cells[i] = g.cell;
                 }
-                if let Some((top, middle, bottom)) = g.crop {
+                if let Some(crop) = g.crop {
                     let (up, down) = (code(x, y.wrapping_sub(1)) == c, code(x, y + 1) == c);
-                    self.overlay[i] = Some(super::ground::crop_piece(
-                        top, middle, bottom, x, y, up, down,
-                    ));
+                    self.overlay[i] = Some(super::ground::crop_piece(crop, [x, y], up, down));
                     self.standing[i] = g.stalk(x, y, up, down);
                 }
             }
@@ -851,7 +849,7 @@ impl Map {
                 if super::named("TRUCK").is_some_and(|t| t[0] == frames[0])
                     && let Some(driver) = super::named("TRUCK_DRIVER")
                 {
-                    self.drive(frames[0], driver, x, y);
+                    self.drive(frames[0], driver, 3.0, x, y);
                 }
             }
         }
@@ -990,34 +988,23 @@ mod tests {
         assert_eq!(map.tile(10, 5).0, art::ROAD_V[1]);
         assert_eq!(map.tile(11, 5).0, art::ROAD_V[2]);
         assert!(art::PATH.contains(&map.tile(6, 9).0), "paths autotile");
+        let piece = |y: usize| art::name(map.tile(15, y).1.unwrap());
         assert_eq!(
-            map.tile(15, 3).1,
-            Some(art::CORN_TOP[(15 * 7 + 3 * 13) % 2])
+            [3, 4, 5, 6].map(piece),
+            ["CORN_TOP", "CORN", "CORN", "CORN_BOTTOM"]
         );
-        assert_eq!(map.tile(15, 6).1, Some(art::CORN_BOTTOM));
-        let middle = (4..6)
-            .find(|&y| map.tile(15, y).1 == Some(art::CORN))
-            .expect("a middle on the map");
         let column = |y: usize| map.standing(15, y).unwrap().cards().collect::<Vec<_>>();
-        let cap = |y: usize| art::CORN_TOP[(15 * 7 + y * 13) % 2];
+        for y in 3..7 {
+            assert_eq!(
+                column(y).into_iter().map(art::name).collect::<Vec<_>>(),
+                ["CORN_BOTTOM", "CORN_BOTTOM", "CORN_TOP"],
+                "3D stands tall whole stalks under a top, at the ends too"
+            );
+        }
         assert_eq!(
-            column(middle),
-            [art::CORN_BOTTOM, art::CORN_BOTTOM, cap(middle)],
-            "3D stands tall whole stalks under the top's frame"
-        );
-        assert_eq!(
-            column(3),
-            [
-                art::CORN_BOTTOM,
-                art::CORN_BOTTOM,
-                map.tile(15, 3).1.unwrap()
-            ],
-            "the north end too, its own top capping it"
-        );
-        assert_eq!(
-            column(6),
-            [art::CORN_BOTTOM, art::CORN_BOTTOM, cap(6)],
-            "the cap picks by the cell, as a map's tops do"
+            column(3)[2],
+            map.tile(15, 3).1.unwrap(),
+            "the north end's cap is its top on the map"
         );
         assert!(map.props.iter().any(|p| p.frames[0] == art::HOUSE));
         assert!(
@@ -1106,7 +1093,7 @@ mod tests {
         let mut src = MapSource::parse(&farm("")).unwrap();
         for (name, reads) in [
             ("Pen #2", "Pen 2"),
-            ("Caf\u{e9} Farm", "Caf Farm"),
+            ("Caf\u{e9} \u{2014}Farm", "Caf\u{e9} Farm"),
             ("Old Mill", "Old Mill"),
         ] {
             src.name = name.into();
@@ -1170,9 +1157,9 @@ mod tests {
         assert!(err(&farm("").replace("spawn 4 11", "spawn 0 5")).contains("edge"));
         assert!(err(&farm("").replace("name Test", "wings 2")).starts_with("1: wings"));
         assert!(
-            err(&farm("").replace("name Test", "name Caf\u{e9}"))
-                .starts_with("1: name uses letters"),
-            "the font draws ASCII only"
+            err(&farm("").replace("name Test", "name Caf\u{2014}"))
+                .starts_with("1: name uses Latin letters"),
+            "the font draws Latin letters only"
         );
         assert!(
             err(&farm("").replace("name Test", &format!("name {}", "x".repeat(41))))

@@ -45,6 +45,8 @@ const W: u8 = 8;
 #[derive(Clone, Copy, Debug)]
 pub struct Prop {
     pub frames: &'static [Art],
+    /// The frame whose picture sets the ground it blocks, whichever of its sprite's it shows.
+    blocks_as: Art,
     pub fps: f32,
     /// Top-left in world pixels.
     pub x: f32,
@@ -89,6 +91,7 @@ impl Prop {
     fn new(frames: &'static [Art], fps: f32, x: f32, y: f32, base: f32, depth: f32) -> Self {
         Prop {
             frames,
+            blocks_as: frames[0],
             fps,
             x,
             y,
@@ -116,9 +119,9 @@ impl Prop {
         if !self.blocks(x, y) {
             return None;
         }
-        let outline = match self.frames[0].stand() {
-            Some(art::Stand::Slab { .. } | art::Stand::Turned { .. }) => self.frames[0],
-            Some(art::Stand::Carve { footprint, .. }) => footprint.unwrap_or(self.frames[0]),
+        let outline = match self.blocks_as.stand() {
+            Some(art::Stand::Slab { .. } | art::Stand::Turned { .. }) => self.blocks_as,
+            Some(art::Stand::Carve { footprint, .. }) => footprint.unwrap_or(self.blocks_as),
             _ => return Some(clip(self.area, x, y)).filter(|b| b[2] > b[0] && b[3] > b[1]),
         };
         let (cx, cy) = (x as f32 * TILE - self.x, y as f32 * TILE - self.y);
@@ -164,7 +167,7 @@ const CHEW_HP_PER_STEP: f32 = 8.0;
 const MAX_STEP: usize = 15;
 
 /// Room a flow field rebuild reuses: its ring of buckets and the two queues of cells at the current distance.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Steps {
     ring: [Vec<u32>; MAX_STEP + 1],
     now: Vec<u32>,
@@ -175,7 +178,8 @@ pub struct Steps {
 pub const MAX_HP: f32 = 1000.0;
 const NO_OWNER: u32 = u32::MAX;
 
-/// The pieces of one fence style: top row left, middle, right; side posts left, right; bottom row likewise.
+/// The pieces of one fence style: top row left, middle, right, and any more such threes; side posts left, right; bottom
+/// row as the top.
 #[derive(Clone, Copy, Debug)]
 struct Fence {
     top: &'static [Art],
@@ -197,6 +201,12 @@ const PICKET: Fence = Fence {
     bottom: &art::PICKET_BOTTOM,
     gate_post: Some(&art::SKULL_FENCE),
 };
+
+/// Piece `k` of a fence's row, 0 left, 1 middle, 2 right, from the three that the cell at `at` picks.
+fn row_piece(row: &'static [Art], k: usize, at: [usize; 2]) -> &'static [Art] {
+    let k = k + 3 * (ground::scramble(at) % (row.len() / 3));
+    &row[k..k + 1]
+}
 
 /// How a placed prop stands in the way: whether it stops shots, its hit points, 0 if it doesn't break, and what
 /// shows once it does.
@@ -936,7 +946,7 @@ impl Map {
         let Some(g) = ground::ground().iter().find(|g| g.code == code) else {
             return;
         };
-        let Some((top, middle, bottom)) = g.crop else {
+        let Some(crop) = g.crop else {
             return;
         };
         let ([ax, ay], [w, h]) = (at, [self.w, self.h]);
@@ -957,7 +967,7 @@ impl Map {
             let (up, down) = (y > 0 && sown(x, y - 1), sown(x, y + 1));
             let i = self.i(x, y);
             self.ground[i] = g.tile(x, y, up, down);
-            self.overlay[i] = Some(crop_piece(top, middle, bottom, x, y, up, down));
+            self.overlay[i] = Some(crop_piece(crop, [x, y], up, down));
             self.standing[i] = g.stalk(x, y, up, down);
         }
     }
@@ -1106,7 +1116,8 @@ impl Map {
         self.place_near(rng, frames, at, self.w.max(self.h) / 2, 0);
     }
 
-    /// Props around the edge, as `farm.txt` rings it, keep everyone on the map.
+    /// Props around the edge, as `farm.txt` rings it, keep everyone on the map. Each shows the frame its cell picks but
+    /// blocks as its sprite's first, so more frames never change where anyone walks.
     fn border(&mut self) {
         let (w, h) = (self.w, self.h);
         let border = &farm::farm().border;
@@ -1114,7 +1125,13 @@ impl Map {
             .flat_map(|x| [(x, 0), (x, h - 1)])
             .chain((1..h - 1).flat_map(|y| [(0, y), (w - 1, y)]));
         for (n, (x, y)) in ring.enumerate() {
-            self.prop(&border[n % border.len()][..1], 0.0, x, y);
+            let set = border[n % border.len()];
+            self.prop(&set[..1], 0.0, x, y);
+            let k = ground::pick([x, y], 0, set.len());
+            let same = (set[k].w(), set[k].h()) == (set[0].w(), set[0].h());
+            if let Some(p) = self.props.last_mut().filter(|_| same) {
+                p.frames = &set[k..k + 1];
+            }
         }
     }
 
@@ -1133,7 +1150,10 @@ impl Map {
     }
 
     fn gas_station(&mut self, rng: &mut Rng, road: usize) {
-        let s = &farm::farm().station;
+        self.gas_station_of(rng, road, &farm::farm().station);
+    }
+
+    fn gas_station_of(&mut self, rng: &mut Rng, road: usize, s: &farm::Station) {
         let station = one_of(rng, s.station);
         let (tw, th) = (tiles(station[0].w()), tiles(station[0].h()));
         let left = rng.below(2) == 0 && road > tw + 3;
@@ -1150,27 +1170,27 @@ impl Map {
                     self.prop(pump, 0.0, px, y + th);
                 }
                 if let Some((tx, ty, _, _)) =
-                    self.place_near(rng, s.truck, [x + tw / 2, y + th + 3], 4, 0)
+                    self.place_near(rng, s.truck, [x + tw / 2, y + th + 3], s.parked, 0)
                 {
                     let last = self.props.len() - 1;
-                    self.props[last].fps = 3.0;
-                    self.drive(s.truck[0], s.driver, tx, ty);
+                    self.props[last].fps = s.truck_fps;
+                    self.drive(s.truck[0], s.driver, s.driver_fps, tx, ty);
                 }
                 let car = one_of(rng, s.car);
-                self.place_near(rng, car, [x + tw / 2, y + th + 2], 4, 0);
+                self.place_near(rng, car, [x + tw / 2, y + th + 2], s.parked, 0);
                 return;
             }
         }
     }
 
     /// Leans the truck's driver on the back of `truck`, placed at tile (x, y), smoking, his feet on its ground line.
-    fn drive(&mut self, truck: Art, driver: &'static [Art], x: usize, y: usize) {
+    fn drive(&mut self, truck: Art, driver: &'static [Art], fps: f32, x: usize, y: usize) {
         let h = driver[0].h();
         let (px, py) = (
             x as f32 * TILE + truck.w() - 2.0,
             y as f32 * TILE + truck.h() - h,
         );
-        self.props.push(Prop::new(driver, 3.0, px, py, py + h, 2.0));
+        self.props.push(Prop::new(driver, fps, px, py, py + h, 2.0));
         self.driver = Some([px + driver[0].w() / 2.0, py + h]);
     }
 
@@ -1180,7 +1200,8 @@ impl Map {
         if let Some((x, y, _, _)) = self.place_near(rng, mill, at, 8, 1) {
             let (px, py) = (x as f32 * TILE, y as f32 * TILE - 6.0);
             let base = py + 6.0 + mill[0].h() + 0.1;
-            self.props.push(Prop::new(w.fan, 8.0, px, py, base, 2.0));
+            self.props
+                .push(Prop::new(w.fan, w.fan_fps, px, py, base, 2.0));
         }
     }
 
@@ -1295,22 +1316,16 @@ impl Map {
                     } else {
                         under
                     };
-                    let Some((g, (top, middle, bottom))) = crop else {
+                    let Some((g, pieces)) = crop else {
                         continue;
                     };
-                    let (flat, pick) = match yy {
-                        _ if yy == y => {
-                            let k = rng.below(top.len());
-                            (top[k], k)
-                        }
-                        _ if yy == y + fh - 1 => (bottom, xx * 7 + yy * 13),
-                        _ => (middle, xx * 7 + yy * 13),
-                    };
                     let (up, down) = (yy > y, yy + 1 < y + fh);
-                    self.overlay[i] = Some(flat);
-                    self.standing[i] = g
-                        .standing()
-                        .map(|p| Stalk::of(p, pick, up, down, g.tall, g.sway));
+                    if !up {
+                        // Nothing reads this draw, but without it every seed's farm would change.
+                        rng.next_u32();
+                    }
+                    self.overlay[i] = Some(crop_piece(pieces, [xx, yy], up, down));
+                    self.standing[i] = g.stalk(xx, yy, up, down);
                 }
             }
             self.claim(x, y, fw, fh, Cell::Taken);
@@ -1353,7 +1368,7 @@ impl Map {
             } else {
                 1
             };
-            self.prop_as(&style.top[k..k + 1], 0.0, xx, y, 0, tough);
+            self.prop_as(row_piece(style.top, k, [xx, y]), 0.0, xx, y, 0, tough);
             let post = gate.is_some_and(|g| xx + 1 == g || xx == g + 2) && k == 1;
             match style.gate_post {
                 Some(posts) if post => {
@@ -1361,7 +1376,8 @@ impl Map {
                     self.prop_as(&posts[p..p + 1], 0.0, xx, y + h - 1, 0, tough);
                 }
                 _ if !gate.is_some_and(|g| xx == g || xx == g + 1) => {
-                    self.prop_as(&style.bottom[k..k + 1], 0.0, xx, y + h - 1, 0, tough);
+                    let piece = row_piece(style.bottom, k, [xx, y + h - 1]);
+                    self.prop_as(piece, 0.0, xx, y + h - 1, 0, tough);
                 }
                 _ => {}
             }
@@ -1553,10 +1569,21 @@ mod tests {
             map.cells
         );
         for p in &map.props {
+            let one = [p.blocks_as];
             write!(
                 s,
                 "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
-                p.frames, p.fps, p.x, p.y, p.base, p.depth, p.hp, p.cells, p.area, p.reach, p.cover
+                if p.frames.len() == 1 { &one } else { p.frames },
+                p.fps,
+                p.x,
+                p.y,
+                p.base,
+                p.depth,
+                p.hp,
+                p.cells,
+                p.area,
+                p.reach,
+                p.cover
             )
             .unwrap();
         }
@@ -1566,9 +1593,22 @@ mod tests {
             map.decals, map.barrels, map.barrel_hp, map.spawn, map.home
         )
         .unwrap();
-        s.bytes().fold(0xcbf29ce484222325, |h, b| {
+        by_name(&s).bytes().fold(0xcbf29ce484222325, |h, b| {
             (h ^ b as u64).wrapping_mul(0x100000001b3)
         })
+    }
+
+    /// `s` with each `Art(n)` as its sprite's name, since redrawing any sprite can renumber them all.
+    fn by_name(s: &str) -> String {
+        let mut parts = s.split("Art(");
+        let mut out = parts.next().unwrap().to_string();
+        for part in parts {
+            let (n, rest) = part.split_once(')').unwrap();
+            let a = Art(n.parse().unwrap());
+            out += art::name(a);
+            out += rest;
+        }
+        out
     }
 
     #[test]
@@ -1581,13 +1621,67 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x216474493fffbe8,
-                0x624ac506f4a60258,
-                0xea8adc850f90fb5a,
-                0x662b956b01708bac
+                0xe13b02d401ae5629,
+                0x26fdc4d3d3bfb79b,
+                0xb8ffd155e8f95270,
+                0xcadf8b45a7dfbf08
             ],
             "{hashes:#x?}"
         );
+    }
+
+    #[test]
+    fn the_edge_mixes_a_sprites_frames_and_blocks_as_its_first_whichever_it_shows() {
+        let _lock = art::test_lock();
+        let map = Map::open_field(&mut Rng::new(3), 72, 54);
+        let trees: Vec<&Prop> = map
+            .props
+            .iter()
+            .filter(|p| art::DEAD_TREE.contains(&p.frames[0]))
+            .collect();
+        for a in art::DEAD_TREE {
+            let n = trees.iter().filter(|p| p.frames[0] == a).count();
+            assert!(n * 5 > trees.len(), "{n} of {}", trees.len());
+        }
+        for p in trees {
+            let [x, y] = [p.x, p.y].map(|v| (v / TILE) as usize);
+            let mut plain = Map::blank(72, 54);
+            plain.prop(&art::DEAD_TREE[..1], 0.0, x, y);
+            assert_eq!(
+                (p.cells, p.area),
+                (plain.props[0].cells, plain.props[0].area)
+            );
+            assert_eq!(map.shape[map.i(x, y)], plain.shape[plain.i(x, y)]);
+        }
+        let again = Map::open_field(&mut Rng::new(9), 72, 54);
+        assert!(
+            map.props
+                .iter()
+                .zip(&again.props)
+                .all(|(a, b)| a.frames == b.frames),
+            "the same ring for every seed"
+        );
+    }
+
+    #[test]
+    fn a_fences_row_mixes_its_threes_and_blocks_the_same_whichever_it_lays() {
+        let three = [art::PICKET_TOP[0], art::PICKET_TOP[1], art::PICKET_TOP[2]];
+        let row: &'static [Art] = Vec::leak([three, [art::BARRIER; 3]].concat());
+        let laid: Vec<Art> = (0..64).map(|x| row_piece(row, 1, [x, 4])[0]).collect();
+        let plain = laid.iter().filter(|a| **a == three[1]).count();
+        assert!((16..48).contains(&plain), "{plain} of 64 the first middle");
+        assert!((0..64).all(|x| row_piece(&row[..3], 2, [x, 4]) == [three[2]]));
+        for f in [&RAIL, &PICKET] {
+            for row in [f.top, f.bottom] {
+                for (k, a) in row.iter().enumerate() {
+                    assert_eq!(
+                        opaque_bounds(*a),
+                        opaque_bounds(row[k % 3]),
+                        "which one a cell lays must not change where anyone walks"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1624,6 +1718,28 @@ mod tests {
             "rows between its ends"
         );
         assert!(map.props.is_empty(), "no fence, and no scarecrow in a crop");
+    }
+
+    #[test]
+    fn the_gas_station_parks_and_plays_as_its_rule_says() {
+        let rule = farm::parse(&format!(
+            "{}\n[gas_station]\ntruck TRUCK 12\ndriver TRUCK_DRIVER 5\nparked 0",
+            crate::harvest::built_in_table("farm.txt").unwrap()
+        ))
+        .unwrap()
+        .station;
+        let (mut stood, mut seed) = (false, 0);
+        while !stood && seed < 20 {
+            let mut map = Map::blank(40, 30);
+            map.gas_station_of(&mut Rng::new(seed), 10, &rule);
+            let fps = |a: Art| map.props.iter().find(|p| p.frames[0] == a).map(|p| p.fps);
+            if let Some(truck) = fps(rule.truck[0]) {
+                assert_eq!((truck, fps(rule.driver[0])), (12.0, Some(5.0)));
+                stood = true;
+            }
+            seed += 1;
+        }
+        assert!(stood, "a truck parked with no room to move");
     }
 
     #[test]

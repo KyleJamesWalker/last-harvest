@@ -20,18 +20,18 @@ const KEYS: [&str; 10] = [
     "a", "b", "x", "y", "l1", "r1", "l2", "r2", "select", "start",
 ];
 
-/// Each game button's job, in the order the Controls page lists them.
+/// Each game button's job by its key in strings.txt, in the order the Controls page lists them.
 pub const ACTIONS: [(Buttons, &str); 10] = [
-    (Buttons::Y, "Turn left, favor"),
-    (Buttons::A, "Turn right, choose"),
-    (Buttons::B, "Turn around, back"),
-    (Buttons::X, "Pick, aim at barrels"),
-    (Buttons::L1, "Map, banish"),
-    (Buttons::L2, "Aim a grenade"),
-    (Buttons::R1, "Throw ahead, reroll"),
-    (Buttons::R2, "Screenshot"),
-    (Buttons::START, "Pause"),
-    (Buttons::SELECT, "Frame rate"),
+    (Buttons::Y, "action.turn_left"),
+    (Buttons::A, "action.turn_right"),
+    (Buttons::B, "action.turn_around"),
+    (Buttons::X, "action.pick"),
+    (Buttons::L1, "action.map"),
+    (Buttons::L2, "action.aim"),
+    (Buttons::R1, "action.throw"),
+    (Buttons::R2, "action.screenshot"),
+    (Buttons::START, "action.pause"),
+    (Buttons::SELECT, "action.rate"),
 ];
 
 fn index(b: Buttons) -> Option<usize> {
@@ -40,6 +40,15 @@ fn index(b: Buttons) -> Option<usize> {
 
 fn all() -> Buttons {
     BINDABLE.into_iter().fold(Buttons::NONE, |a, b| a | b)
+}
+
+/// What a press works, which decides what the bottom and right buttons of a pad whose bottom one confirms send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Run,
+    Menu,
+    /// The level-up cards, where X takes one.
+    Cards,
 }
 
 /// For each game button in `BINDABLE` order, the index of the pad button that sends it.
@@ -67,6 +76,29 @@ impl Controls {
             }
         }
         out
+    }
+
+    /// The game button that `pad`, the right button (A) or the bottom one (B) of a pad whose bottom one confirms,
+    /// sends in `scope`. Once the player moves either job to another button, their table alone decides.
+    pub(crate) fn sends(self, pad: Buttons, scope: Scope) -> Buttons {
+        let moved = [Buttons::A, Buttons::B]
+            .iter()
+            .any(|&b| self.physical(b) != b);
+        match scope {
+            _ if moved => self.apply(pad),
+            Scope::Run => pad,
+            _ if pad == Buttons::A => Buttons::B,
+            Scope::Menu => Buttons::A,
+            Scope::Cards => Buttons::X,
+        }
+    }
+
+    /// The button of such a pad that hints in `scope` name for game button `game`.
+    pub(crate) fn named(self, game: Buttons, scope: Scope) -> Buttons {
+        [Buttons::A, Buttons::B]
+            .into_iter()
+            .find(|&pad| self.sends(pad, scope) == game)
+            .unwrap_or_else(|| self.physical(game))
     }
 
     /// Makes pad button `pad` send game button `game`. The game button that `pad` sent before takes `game`'s old pad

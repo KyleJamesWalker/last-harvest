@@ -93,6 +93,7 @@ impl PadState {
             held,
             stick: self.stick,
             look: self.look,
+            ..Pad::default()
         }
     }
 }
@@ -149,6 +150,7 @@ fn run() -> Result<(), String> {
     let mut platform =
         last_harvest::platform::Hooks::new(last_harvest::platform::backend(), last_harvest::home());
     saver.fetch(platform.backend.as_mut());
+    last_harvest::use_device_language();
     let mut game = Game::new(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -311,8 +313,9 @@ fn run() -> Result<(), String> {
         online.send(&mut game);
         let sounds = game.take_sounds();
         if let Some(audio) = &audio {
-            audio.set_volume(game.volume());
             let outputs = game.outputs();
+            audio.follow_data();
+            audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));

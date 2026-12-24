@@ -2,6 +2,8 @@
 
 use std::sync::RwLock;
 
+use crate::sets::PerSet;
+
 use super::Fence;
 use crate::art::{self, Art};
 
@@ -16,7 +18,7 @@ pub struct Farm {
     pub ground: u8,
     pub tufted: u8,
     pub patch: u8,
-    /// The props ringing the map's edge in turn, each its first frame.
+    /// The props ringing the map's edge in turn, each a frame its place picks.
     pub border: Vec<&'static [Art]>,
     /// The frames a corpse on the ground picks from.
     pub corpse: &'static [Art],
@@ -80,12 +82,19 @@ pub struct Station {
     pub car: &'static [Art],
     pub truck: &'static [Art],
     pub driver: &'static [Art],
+    /// Frames a second the truck and its driver play at.
+    pub truck_fps: f32,
+    pub driver_fps: f32,
+    /// How many tiles from the forecourt the truck and car may park.
+    pub parked: usize,
 }
 
 #[derive(Clone, Debug)]
 pub struct Windmill {
     pub mill: &'static [Art],
     pub fan: &'static [Art],
+    /// Frames a second the fan turns at.
+    pub fan_fps: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +154,8 @@ const MAX_FIELD: usize = 40;
 const MAX_WRECKS: usize = 64;
 const MAX_SIGNS: usize = 64;
 const MAX_WEIGHT: usize = 1000;
+const MAX_FPS: usize = 60;
+const MAX_PARKED: usize = 16;
 
 /// The sections that aren't buildings.
 const SECTIONS: [&str; 7] = [
@@ -216,10 +227,14 @@ impl Default for Farm {
                 car: own("CAR_V"),
                 truck: own("TRUCK"),
                 driver: own("TRUCK_DRIVER"),
+                truck_fps: 3.0,
+                driver_fps: 3.0,
+                parked: 4,
             },
             windmill: Windmill {
                 mill: own("WINDMILL"),
                 fan: own("WINDMILL_FAN"),
+                fan_fps: 8.0,
             },
             graveyard: Graveyard {
                 tombstone: own("TOMBSTONE"),
@@ -250,11 +265,11 @@ fn sprite(n: usize, name: &str) -> Result<Option<&'static [Art]>, String> {
     }
 }
 
-/// A fence style: its top row's three frames, its sides' two, its bottom row's three, and a gate post's, if any.
+/// A fence style: its top row's threes of frames, its sides' two, its bottom row's threes, and a gate post's, if any.
 fn fence(n: usize, key: &str, words: &[&str], into: &mut Fence) -> Result<(), String> {
     let bad = || {
         format!(
-            "{n}: {key} is TOP SIDE BOTTOM and a GATE post if any: sprites of 3, 2 and 3 frames"
+            "{n}: {key} is TOP SIDE BOTTOM and a GATE post if any: sprites of 3, 2 and 3 frames, or more threes for TOP and BOTTOM"
         )
     };
     let ([top, side, bottom], gate) = match *words {
@@ -264,14 +279,11 @@ fn fence(n: usize, key: &str, words: &[&str], into: &mut Fence) -> Result<(), St
     };
     let (top, side, bottom) = (sprite(n, top)?, sprite(n, side)?, sprite(n, bottom)?);
     let gate = gate.map(|g| sprite(n, g)).transpose()?;
-    if [
-        top.map(<[Art]>::len),
-        side.map(<[Art]>::len),
-        bottom.map(<[Art]>::len),
-    ]
-    .iter()
-    .zip([3, 2, 3])
-    .any(|(l, want)| l.is_some_and(|l| l != want))
+    if [top, bottom]
+        .iter()
+        .flatten()
+        .any(|row| row.is_empty() || !row.len().is_multiple_of(3))
+        || side.is_some_and(|s| s.len() != 2)
     {
         return Err(bad());
     }
@@ -375,6 +387,25 @@ pub fn parse(text: &str) -> Result<Farm, String> {
             let [name] = words[..] else {
                 return Err(format!("{n}: {key} is one sprite"));
             };
+            if let Some(set) = sprite(n, name)? {
+                *into = set;
+            }
+            Ok(())
+        };
+        let animated = |into: &mut &'static [Art], fps: &mut f32| -> Result<(), String> {
+            let bad = || {
+                format!("{n}: {key} is a sprite and its frames a second if any, up to {MAX_FPS}")
+            };
+            let (name, rate) = match words[..] {
+                [name] => (name, None),
+                [name, rate] => (name, Some(rate)),
+                _ => return Err(bad()),
+            };
+            if let Some(rate) = rate {
+                let [rate] =
+                    numbers::<1>(n, key, &[rate], MAX_FPS, "a sprite and its frames a second")?;
+                *fps = rate as f32;
+            }
             if let Some(set) = sprite(n, name)? {
                 *into = set;
             }
@@ -535,17 +566,21 @@ pub fn parse(text: &str) -> Result<Farm, String> {
                 "station" => one(&mut f.station.station)?,
                 "pump" => one(&mut f.station.pump)?,
                 "car" => one(&mut f.station.car)?,
-                "truck" => one(&mut f.station.truck)?,
-                "driver" => one(&mut f.station.driver)?,
+                "truck" => animated(&mut f.station.truck, &mut f.station.truck_fps)?,
+                "driver" => animated(&mut f.station.driver, &mut f.station.driver_fps)?,
+                "parked" => {
+                    [f.station.parked] =
+                        numbers::<1>(n, key, &words, MAX_PARKED, "how many tiles")?;
+                }
                 _ => {
                     return Err(format!(
-                        "{n}: {key} isn't something [gas_station] sets; there's station, pump, car, truck and driver"
+                        "{n}: {key} isn't something [gas_station] sets; there's station, pump, car, truck, driver and parked"
                     ));
                 }
             },
             "windmill" => match key {
                 "mill" => one(&mut f.windmill.mill)?,
-                "fan" => one(&mut f.windmill.fan)?,
+                "fan" => animated(&mut f.windmill.fan, &mut f.windmill.fan_fps)?,
                 _ => {
                     return Err(format!(
                         "{n}: {key} isn't something [windmill] sets; there's mill and fan"
@@ -667,7 +702,7 @@ pub fn check_codes(f: &Farm, ground: &[super::ground::Ground]) -> Result<(), Str
     }
 }
 
-static FARM: RwLock<Option<&'static Farm>> = RwLock::new(None);
+static FARM: PerSet<RwLock<Option<&'static Farm>>> = PerSet::new();
 
 /// How the random farm lays itself out: the farm in use's, else as an editor last set it, else `farm.txt`, read the
 /// first time it's asked for.
@@ -675,11 +710,16 @@ pub fn farm() -> &'static Farm {
     if let Some(f) = super::farms::active_farm() {
         return f;
     }
-    if let Some(f) = *FARM.read().unwrap_or_else(|e| e.into_inner()) {
+    if let Some(f) = *FARM
+        .get_or_default()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+    {
         return f;
     }
-    let f = parse(crate::data::farm()).unwrap_or_else(|e| panic!("farm.txt:{e}"));
-    FARM.write()
+    let f = parse(&crate::data::farm()).unwrap_or_else(|e| panic!("farm.txt:{e}"));
+    FARM.get_or_default()
+        .write()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert(Box::leak(Box::new(f)))
 }
@@ -687,7 +727,10 @@ pub fn farm() -> &'static Farm {
 /// Replaces the random farm's rules with `text`, as an editor does once a mod's `farm.txt` changes.
 pub fn set(text: &str) -> Result<(), String> {
     let f = parse(text)?;
-    *FARM.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::leak(Box::new(f)));
+    *FARM
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Box::leak(Box::new(f)));
     Ok(())
 }
 
@@ -817,6 +860,16 @@ mod tests {
             f.windmill.fan, today.windmill.fan,
             "a prop that isn't loaded keeps the sprite"
         );
+        let f = parse(&format!(
+            "{base}[gas_station]\ntruck CAR_V 12\ndriver TRUCK_DRIVER\nparked 9\n[windmill]\nfan WINDMILL_FAN 0"
+        ))
+        .unwrap();
+        assert_eq!(
+            (f.station.truck, f.station.truck_fps, f.station.driver_fps),
+            (&[art::CAR_V][..], 12.0, today.station.driver_fps),
+            "a sprite with no rate keeps today's"
+        );
+        assert_eq!((f.station.parked, f.windmill.fan_fps), (9, 0.0));
         for (text, error) in [
             ("[fields]\ncrops c", "8: crops is ground codes"),
             ("[fields]\ncrops cc 1", "8: crops is a ground code"),
@@ -838,6 +891,13 @@ mod tests {
                 "[gas_station]\npump GAS_PUMP CAR_V",
                 "8: pump is one sprite",
             ),
+            ("[gas_station]\ntruck TRUCK 61", "8: truck is a sprite"),
+            (
+                "[gas_station]\ndriver TRUCK_DRIVER 3 4",
+                "8: driver is a sprite",
+            ),
+            ("[gas_station]\nparked 17", "8: parked is how many tiles"),
+            ("[windmill]\nfan WINDMILL_FAN fast", "8: fan is a sprite"),
             (
                 "[windmill]\nsail WINDMILL",
                 "8: sail isn't something [windmill] sets",

@@ -7,7 +7,7 @@ use last_harvest_game::{Ask, Consent, Game, Save};
 #[test]
 fn a_night_sends_its_end_and_one_pick_per_powerup_it_ended_with() {
     let night = sandbox::night(&Plan {
-        until: Some(20.0),
+        until: Some(40.0),
         ..Plan::new(sandbox::parse_build("pistol:3,knife:2").unwrap())
     });
     let seen = Recorder::new();
@@ -30,6 +30,13 @@ fn a_night_sends_its_end_and_one_pick_per_powerup_it_ended_with() {
         end.field("build"),
         Some(&Field::Text("pistol:3 knife:2".into()))
     );
+    assert_eq!(night.run.secs, 40);
+    assert!(
+        got.iter()
+            .filter(|e| e.name == "run_end" || e.name == "build_pick")
+            .all(|e| e.field("secs") == Some(&Field::Number(60.0))),
+        "a night's length goes out to the nearest minute: {got:?}"
+    );
     let picks: Vec<_> = got
         .iter()
         .filter(|e| e.name == "build_pick")
@@ -42,6 +49,29 @@ fn a_night_sends_its_end_and_one_pick_per_powerup_it_ended_with() {
             (Some(Field::Text("knife".into())), Some(Field::Number(2.0))),
         ]
     );
+    let run = end.field("run_id").cloned().expect("a run id");
+    assert!(
+        got.iter()
+            .filter(|e| e.name == "build_pick")
+            .all(|e| e.field("run_id") == Some(&run)),
+        "a night's picks share its run id"
+    );
+
+    t.frame(Consent::Yes, &[Ask::RunEnded(night.run)], &mut backend, 0.0);
+    t.frame(
+        Consent::Yes,
+        &[],
+        &mut backend,
+        last_harvest::metrics::FLUSH_EVERY,
+    );
+    let ends: Vec<_> = seen
+        .delivered()
+        .into_iter()
+        .filter(|e| e.name == "run_end")
+        .map(|e| e.field("run_id").cloned())
+        .collect();
+    assert_eq!(ends.len(), 2);
+    assert_ne!(ends[0], ends[1], "each night gets its own");
 }
 
 fn played(metrics: Consent) -> Game {
@@ -76,5 +106,5 @@ fn serve_sends_nothing_until_the_player_shares_and_then_their_install() {
         platform::serve(&mut game, &mut hooks, 60.0);
     }
     let names: Vec<String> = seen.delivered().into_iter().map(|e| e.name).collect();
-    assert_eq!(names, ["install"]);
+    assert_eq!(names, ["install", "launch"]);
 }

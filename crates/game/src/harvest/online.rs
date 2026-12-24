@@ -49,6 +49,22 @@ pub(super) struct Net {
     pub remote_pause: f32,
 }
 
+/// A copy plays offline or as host: a client's link to its host stays with the original.
+impl Clone for Net {
+    fn clone(&self) -> Self {
+        Self {
+            role: self.role,
+            drawn: self.drawn,
+            seats: self.seats.clone(),
+            placed: self.placed.clone(),
+            blasts: self.blasts.clone(),
+            client: None,
+            away: self.away.clone(),
+            remote_pause: self.remote_pause,
+        }
+    }
+}
+
 impl Harvest {
     /// Hosts an online night: the first `local` players play here, and the rest, each with a view of their own on a
     /// client, by the input `steer` gives them.
@@ -573,6 +589,13 @@ impl Extract {
                     .chain(pl.kit.passives.iter().copied())
                     .map(|(d, l)| (d.min(255) as u8, l.min(255) as u8))
                     .collect(),
+                crows: pl
+                    .kit
+                    .weapons
+                    .iter()
+                    .filter(|a| a.does() == super::powerups::Does::Crows && a.def <= 255)
+                    .map(|a| (a.def as u8, q_angle(a.phase)))
+                    .collect(),
             })
             .collect();
         let mut zombies = Vec::with_capacity(h.zombies.len() + h.burrowed.len());
@@ -590,7 +613,7 @@ impl Extract {
                 | bit(z.boss, Z_BOSS)
                 | bit(z.hurt > 0.0, Z_HURT)
                 | bit(z.burn > 0.0, Z_BURNING)
-                | bit(z.rise < 1.0, Z_RISING)
+                | bit(z.rise < 1.0 && !(under && z.rise == 0.0), Z_RISING)
                 | bit(z.slow > 0.0, Z_SLOWED)
                 | bit(z.soak > 0.0, Z_SOAKED);
             zombies.push(ZombieState {
@@ -608,8 +631,6 @@ impl Extract {
             let sub = match g.kind {
                 Thrown::Grenade => 0,
                 Thrown::Bomblet => 1,
-                Thrown::Molotov { .. } => 2,
-                Thrown::Flare { .. } => 3,
                 Thrown::Lob { def, .. } => 4 + def.min(250) as u8,
             };
             let to = q_pos(g.to);
@@ -834,7 +855,7 @@ pub struct Drift {
     pub worst: f32,
 }
 
-fn drift(mut d: Vec<f32>) -> Drift {
+pub fn drift(mut d: Vec<f32>) -> Drift {
     if d.is_empty() {
         return Drift::default();
     }
@@ -888,6 +909,7 @@ pub fn net_sim(plan: &Plan, net: NetSim) -> NetReport {
     }
     h.undying = !plan.mortal;
     h.progress.everything = plan.unlocked;
+    h.progress.found = plan.found;
     const CLIENT: PlayerId = 1;
     let ticks = |ms: u32| (ms as f32 / 1000.0 * TICK_HZ as f32).round() as u32;
     let mut down: Pipe<Vec<u8>> = Pipe::new(
@@ -1058,7 +1080,7 @@ fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::super::powerups::book;
-    use super::super::{Drop, Fetch, len, sub};
+    use super::super::{CLODS_OUT, Drop, Fetch, RECOIL, len, sub};
     use super::*;
 
     #[test]
@@ -1355,6 +1377,106 @@ mod tests {
     }
 
     #[test]
+    fn a_client_draws_a_tunneling_zombie_underground_until_it_climbs_out() {
+        let mut h = Harvest::calm(3).with_players(2).hosting(1);
+        let kind = super::super::Kind::named("skinny");
+        let at = [h.players[0].pos[0] + 60.0, h.players[0].pos[1]];
+        let mut z = super::super::Zombie::new(kind, at, 20.0, 0.0, 0.0);
+        z.id = 77;
+        h.burrowed.push(z);
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let mut shown = Vec::new();
+        for tick in 1..=120u32 {
+            h.burrowed[0].rise = if tick < 60 { 0.0 } else { 0.5 };
+            if tick.is_multiple_of(SEND_EVERY) {
+                for p in host.snapshot(extract.world(&h, tick, &[0, 0])) {
+                    if let Some(part) = link.receive(&p) {
+                        mirror.apply(&part);
+                    }
+                }
+                let (s, e) = link.ack();
+                host.ack(s, e);
+            }
+            mirror.advance(STEP);
+            client.client_frame(&mirror, STEP, &mut Vec::new());
+            shown.push(client.burrowed.first().map(|z| z.rise));
+        }
+        let seen: Vec<f32> = shown.into_iter().flatten().collect();
+        assert!(seen.len() > 60, "the client has it underground");
+        assert!(
+            seen[..30].iter().all(|&r| r == 0.0),
+            "a tunneler shows as its mound"
+        );
+        assert!(*seen.last().unwrap() > 0.0, "then climbs out");
+        assert!(client.zombies.is_empty());
+    }
+
+    #[test]
+    fn a_client_sees_an_attack_raised_swung_and_the_dirt_of_one_climbing_out() {
+        let mut h = Harvest::calm(3).with_players(2).hosting(1);
+        let kind = super::super::Kind::named("skinny");
+        let at = h.players[0].pos;
+        let mut z = super::super::Zombie::new(kind, [at[0] + 6.0, at[1]], 20.0, 1.0, 0.0);
+        z.id = 77;
+        h.zombies.push(z.clone());
+        (z.id, z.rise) = (78, 0.0);
+        z.pos = [at[0] + 60.0, at[1]];
+        h.burrowed.push(z);
+        let safe = h.difficulty.hurt_time();
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let (mut swing, mut dirt, mut recoil) = (Vec::new(), Vec::new(), Vec::new());
+        for tick in 1..=180u32 {
+            h.players[0].hurt = (safe - (tick as f32 - 90.0) * STEP).clamp(0.0, safe)
+                * if tick < 90 { 0.0 } else { 1.0 };
+            h.burrowed[0].rise = if tick < 90 { 0.0 } else { 0.5 };
+            if tick.is_multiple_of(SEND_EVERY) {
+                for p in host.snapshot(extract.world(&h, tick, &[0, 0])) {
+                    if let Some(part) = link.receive(&p) {
+                        mirror.apply(&part);
+                    }
+                }
+                let (s, e) = link.ack();
+                host.ack(s, e);
+            }
+            mirror.advance(STEP);
+            client.client_frame(&mirror, STEP, &mut Vec::new());
+            swing.extend(client.zombies.first().and_then(|z| client.attack_of(z)));
+            dirt.push(client.juice.flung.len());
+            recoil.push(client.players.iter().any(|p| p.recoil > 0.0));
+        }
+        let first = swing.iter().position(|&k| k >= 1.0).expect("it swings");
+        let recoiled = recoil.iter().filter(|&&r| r).count() as f32 * STEP;
+        assert_eq!(recoil.windows(2).filter(|r| !r[0] && r[1]).count(), 1);
+        assert!((recoiled - RECOIL).abs() < 0.05, "for {recoiled} s");
+        assert!(
+            swing[..first].iter().all(|&k| k > 0.9),
+            "raised until the bite"
+        );
+        assert!(
+            swing[first..].windows(2).any(|k| k[0] >= 1.0 && k[1] < 0.2),
+            "then ready to raise it again"
+        );
+        assert!(
+            dirt[..80].iter().all(|&n| n == 0) && dirt.iter().max() >= Some(&CLODS_OUT),
+            "{dirt:?}"
+        );
+    }
+
+    #[test]
     fn a_client_draws_a_merged_heart_with_its_hearts() {
         let mut h = Harvest::calm(3).with_players(2);
         let at = [h.players[0].pos[0] + 80.0, h.players[0].pos[1]];
@@ -1377,6 +1499,73 @@ mod tests {
                 .iter()
                 .any(|t| t.1.kind == T_MONEY && t.1.data[..2] == [9, 5]),
             "its XP and its hearts"
+        );
+    }
+
+    #[test]
+    fn a_client_draws_every_players_crows_circling_where_the_host_has_them() {
+        use super::super::powerups::Does;
+        use std::f32::consts::PI;
+        let crows = book().index("crows").unwrap();
+        let mut h = Harvest::calm(3).with_players(2);
+        for (pl, level) in h.players.iter_mut().zip([3, 8]) {
+            pl.kit = Kit::forced(&[(crows, level)], h.difficulty.tier());
+        }
+        let phase = |kit: &Kit| {
+            kit.weapons
+                .iter()
+                .find(|a| a.does() == Does::Crows)
+                .unwrap()
+                .phase
+        };
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let (mut sounds, mut host_phases, mut tick, mut drawn) =
+            (Vec::new(), HashMap::new(), 1000u32, Vec::new());
+        for k in 0..40 {
+            for _ in 0..SEND_EVERY {
+                h.update(&crate::Input::default(), STEP, &mut sounds);
+                tick += 1;
+                host_phases.insert(tick, [phase(&h.players[0].kit), phase(&h.players[1].kit)]);
+            }
+            for p in host.snapshot(extract.world(&h, tick, &[0, 0])) {
+                if let Some(part) = link.receive(&p) {
+                    mirror.apply(&part);
+                }
+            }
+            let (s, e) = link.ack();
+            host.ack(s, e);
+            mirror.advance(SEND_EVERY as f32 / TICK_HZ as f32);
+            client.client_frame(&mirror, SEND_EVERY as f32 / TICK_HZ as f32, &mut sounds);
+            if k < 10 {
+                continue;
+            }
+            let at = mirror.render_tick().round() as u32;
+            for (seat, shown) in [(1, 0), (0, 1)] {
+                let want = host_phases[&at][seat];
+                let got = phase(&client.players[shown].kit);
+                let off = (got - want + PI).rem_euclid(TAU) - PI;
+                assert!(
+                    off.abs() < 0.07,
+                    "snapshot {k}, seat {seat}: drawn at {got}, the host had {want}"
+                );
+            }
+            let now = client.crows();
+            assert_eq!(now.len(), 2 + 5, "level 3's 2 crows and level 8's 5");
+            drawn.push(now);
+        }
+        assert!(
+            drawn.windows(2).all(|w| w[0]
+                .iter()
+                .zip(&w[1])
+                .all(|(a, b)| len(sub(a.0, b.0)) > 1.0)),
+            "every crow circles"
         );
     }
 

@@ -949,17 +949,25 @@ fn start() -> Result<(), String> {
                 .unwrap_or_default();
             if name.ends_with(".pak") {
                 match modding::cards_in(&bytes) {
-                    Ok((cards, _, maps, props))
+                    Ok((cards, _, maps, props, sprites))
                         if cards.is_empty() && maps.is_empty() && props.is_empty() =>
                     {
+                        if sprites.is_empty() {
+                            w.studio
+                                .editor
+                                .say(format!("{name} holds no cards, maps, props or data"))
+                        } else {
+                            w.studio.editor.import_sprites(&name, sprites)
+                        }
+                    }
+                    Ok((cards, sounds, maps, props, sprites)) => {
+                        if !sprites.is_empty() {
+                            w.studio.editor.import_sprites(&name, sprites);
+                        }
                         w.studio
                             .editor
-                            .say(format!("{name} holds no cards, maps, props or data"))
+                            .import_all(&name, cards, sounds, maps, props)
                     }
-                    Ok((cards, sounds, maps, props)) => w
-                        .studio
-                        .editor
-                        .import_all(&name, cards, sounds, maps, props),
                     Err(e) => w.studio.editor.say(format!("{name}: {e}")),
                 }
             } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
@@ -1196,16 +1204,16 @@ mod modding {
             None => (None, None),
         };
         data::install(Data {
-            atlas: Some(atlas.unwrap_or_else(plain_ground)),
+            atlas: Some(atlas.unwrap_or_else(plain_ground).into()),
             ..Data::default()
         })?;
         Ok(note)
     }
 
     /// An atlas with nothing of the tileset in it but flat colors where the ground tiles go, so a card in the
-    /// previews walks on a plain floor rather than in the dark.
+    /// previews walks on a plain floor rather than in the dark, and the white square 3D outlines are drawn with.
     fn plain_ground() -> Vec<u8> {
-        const GROUND: [(&str, [u8; 3]); 7] = [
+        const FLAT: [(&str, [u8; 3]); 8] = [
             ("DIRT", [74, 60, 44]),
             ("DIRT_TUFTS", [74, 60, 44]),
             ("GRASS", [66, 84, 52]),
@@ -1213,10 +1221,11 @@ mod modding {
             ("ROAD_V", [52, 52, 58]),
             ("ROAD_H", [52, 52, 58]),
             ("SOIL", [88, 64, 44]),
+            ("WHITE", [255, 255, 255]),
         ];
         let mut atlas = vec![0; (ATLAS_W * ATLAS_H * 4) as usize];
         for (name, frames) in art::ALL {
-            let Some((_, [r, g, b])) = GROUND.iter().find(|(n, _)| n == name) else {
+            let Some((_, [r, g, b])) = FLAT.iter().find(|(n, _)| n == name) else {
                 continue;
             };
             for a in frames.iter() {
@@ -1224,7 +1233,9 @@ mod modding {
                 for row in y..y + h {
                     for px in atlas
                         [(row * ATLAS_W as usize + x) * 4..(row * ATLAS_W as usize + x + w) * 4]
-                        .chunks_exact_mut(4)
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
                     {
                         px.copy_from_slice(&[*r, *g, *b, 255]);
                     }
@@ -1260,9 +1271,10 @@ mod modding {
     type Files = Vec<(String, Vec<u8>)>;
 
     /// The cards in a mod pack, the sounds beside them, its maps with any data files it changes, and its props, by
-    /// file name, for Import.
-    pub fn cards_in(bytes: &[u8]) -> Result<(Files, Files, Files, Files), String> {
-        let mut pak = Pak::read(std::io::Cursor::new(bytes))?;
+    /// file name, then its changes to the game's own sprites by path, for Import.
+    pub fn cards_in(bytes: &[u8]) -> Result<(Files, Files, Files, Files, Files), String> {
+        let mut pak = Pak::empty();
+        pak.overlay(Pak::read(std::io::Cursor::new(bytes))?)?;
         let mut cards = pak.take_dir(last_harvest_pack::ENEMY_CARDS);
         cards.extend(pak.take_dir(last_harvest_pack::PLAYER_CARDS));
         let mut maps = pak.take_dir(last_harvest_pack::MAPS);
@@ -1276,11 +1288,21 @@ mod modding {
                 .into_iter()
                 .map(|(name, bytes)| (format!("{}{name}", last_harvest_pack::FARMS), bytes)),
         );
+        let sprites = pak
+            .paths()
+            .into_iter()
+            .filter(|p| p.starts_with(last_harvest_pack::SPRITES))
+            .map(String::from)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|p| Some((p.clone(), pak.take(&p)?)))
+            .collect();
         Ok((
             cards,
             pak.take_dir(last_harvest_pack::SOUNDS),
             maps,
             pak.take_dir(last_harvest_pack::PROPS),
+            sprites,
         ))
     }
 

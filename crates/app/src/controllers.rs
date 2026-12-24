@@ -1,6 +1,6 @@
 //! One controller's state, by a stable id, every pad's combined as one player's, and which player each pad plays as.
 
-use last_harvest_game::Buttons;
+use last_harvest_game::{Buttons, Game, PadFamily};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pad {
@@ -8,6 +8,10 @@ pub struct Pad {
     pub held: Buttons,
     pub stick: [f32; 2],
     pub look: f32,
+    /// The labels printed on it.
+    pub family: PadFamily,
+    /// It just pressed a button or pushed a stick, so player 1's hints name its buttons.
+    pub used: bool,
 }
 
 /// Every pad's buttons, left stick and right stick's sideways push, as one.
@@ -21,6 +25,29 @@ pub fn combine(pads: &[Pad]) -> (Buttons, [f32; 2], f32) {
                 add(look, p.look),
             )
         })
+}
+
+/// The virtual pad Steam Input plays through, by USB vendor and product.
+const STEAM_VIRTUAL: (u16, u16) = (0x28DE, 0x11FF);
+
+/// The pads, by vendor and product, that Steam's virtual pad among `here` already plays for, from the value of
+/// `SDL_GAMECONTROLLER_IGNORE_DEVICES` that Steam sets, such as `0x054c/0x0ce6,0x28de/0x1205`.
+pub fn doubled_by_steam(ignore: &str, here: &[(u16, u16)]) -> Vec<(u16, u16)> {
+    if !here.contains(&STEAM_VIRTUAL) {
+        return Vec::new();
+    }
+    let hex = |s: &str| {
+        let s = s.trim();
+        u16::from_str_radix(s.strip_prefix("0x").unwrap_or(s), 16).ok()
+    };
+    ignore
+        .split(',')
+        .filter_map(|pair| {
+            let (vendor, product) = pair.split_once('/')?;
+            Some((hex(vendor)?, hex(product)?))
+        })
+        .filter(|id| *id != STEAM_VIRTUAL && here.contains(id))
+        .collect()
 }
 
 /// The most players who share one screen.
@@ -90,6 +117,16 @@ impl Seats {
             .iter()
             .position(|&id| id == pad)
             .map_or(0, |i| i + 1)
+    }
+
+    /// Tells the game whose labels each player's hints use: player 1's last used pad, and each other player's own.
+    pub fn name_buttons(&self, pads: &[Pad], game: &mut Game) {
+        for p in pads {
+            let seat = self.player(p.id);
+            if seat > 0 || p.used {
+                game.set_seat_family(seat, p.family);
+            }
+        }
     }
 
     /// Each player's buttons and sticks, from their pads combined.
@@ -194,6 +231,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pad_steam_plays_through_its_virtual_one_counts_once() {
+        let (steam, sony, xbox) = (STEAM_VIRTUAL, (0x054C, 0x0CE6), (0x045E, 0x028E));
+        let ignore = "0x054c/0x0ce6,0x28de/0x11ff,junk,0x28DE/0x1205";
+        assert_eq!(doubled_by_steam(ignore, &[sony, steam, xbox]), [sony]);
+        assert!(
+            doubled_by_steam(ignore, &[sony, xbox]).is_empty(),
+            "without the virtual pad the real one plays"
+        );
+        assert!(doubled_by_steam("", &[sony, steam]).is_empty());
+    }
+
+    #[test]
     fn no_pads_is_nothing_held() {
         assert_eq!(combine(&[]), (Buttons::NONE, [0.0; 2], 0.0));
     }
@@ -205,6 +254,7 @@ mod tests {
             held: Buttons::A | Buttons::UP,
             stick: [0.5, -0.25],
             look: 0.75,
+            ..Default::default()
         };
         assert_eq!(combine(&[p]), (p.held, p.stick, p.look));
     }
@@ -538,5 +588,41 @@ mod tests {
             "pad 1's Start claimed player 1 rather than joining"
         );
         assert_eq!([1, 2].map(|id| seats.player(id)), [0, 1]);
+    }
+
+    #[test]
+    fn hints_name_player_ones_last_used_pad_and_each_other_players_own() {
+        use last_harvest_game::pad;
+        let mut game = Game::new(1);
+        let mut seats = Seats::default();
+        let ids = [0, 1, 2];
+        let read = |used: usize, start: Option<usize>| {
+            ids.map(|id| Pad {
+                id,
+                held: if start == Some(id) {
+                    Buttons::START
+                } else {
+                    Buttons::NONE
+                },
+                family: [PadFamily::Nintendo, PadFamily::Xbox, PadFamily::PlayStation][id],
+                used: used == id,
+                ..Default::default()
+            })
+        };
+        let mut step = |used, start| {
+            let pads = read(used, start);
+            seats.update(&pads, true);
+            seats.name_buttons(&pads, &mut game);
+            pad::active()
+        };
+        assert_eq!(step(0, Some(0)), PadFamily::Nintendo);
+        assert_eq!(step(1, None), PadFamily::Xbox, "player 1 took another pad");
+        assert_eq!(
+            step(2, Some(2)),
+            PadFamily::Xbox,
+            "a joining pad is not theirs"
+        );
+        assert_eq!(step(2, None), PadFamily::Xbox);
+        assert_eq!(step(0, None), PadFamily::Nintendo);
     }
 }

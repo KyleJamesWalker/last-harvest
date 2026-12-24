@@ -16,12 +16,15 @@
 //! hp 40           # hit points before zombies or shots break it, up to 1000; it doesn't break when left out
 //! broken yes      # the last frame shows once it breaks, and the rest animate; it goes when left out
 //! alpha 1 0.6     # how opaque each frame draws, 0.1 to 1, the last carrying on; opaque when left out
+//! top 8           # rows of its Top strip, drawn under its frames and any views, which colors a prop's or figure's depth in 3D
+//! depth_color tops  # what colors that depth: edge, black, tops or tops+sides; edge when left out
+//! outline thin    # a line around a prop or figure in 3D: none, thin or full; none when left out
 //! paint 91765F    # colors that are paint, light to dark, and a coat line for each coat they come in,
 //! coat 4A6FA5     # as `crate::paint` says
 //! ```
 //!
 //! The sheet holds its frames side by side along the top, then the footprint and the roof, and under them the south,
-//! east, north and west views.
+//! east, north and west views, then the Top strip.
 
 use std::sync::RwLock;
 
@@ -29,6 +32,8 @@ use super::map::MAX_HP;
 use crate::art::{ATLAS_W, Art, Stand};
 use crate::data::Card;
 use crate::paint::{Paint, hex};
+use crate::sets::PerSet;
+use crate::style::Style;
 
 /// What a prop's sprite name starts with, so it never clashes with the game's own.
 pub const PREFIX: &str = "PROP_";
@@ -47,6 +52,8 @@ pub struct PropFields {
     pub by_views: Option<ByViews>,
     /// How tall the south and east views are; 0 for none.
     pub views: u32,
+    /// How many rows its Top strip has, in the sheet's pixels; 0 for none.
+    pub top: u32,
     pub footprint: bool,
     pub roof: bool,
     pub north: bool,
@@ -58,6 +65,7 @@ pub struct PropFields {
     pub broken: bool,
     /// How opaque its frames draw, as `crate::alpha` reads it; empty for opaque.
     pub alpha: Vec<f32>,
+    pub style: Style,
     /// Its paint colors and the coats each frame comes in.
     pub paint: Paint,
 }
@@ -102,10 +110,10 @@ impl PropFields {
 
     /// Each frame's size in a sheet `w` by `h`, laid out as the module says, or None when it can't be.
     pub fn frame_in(&self, w: u32, h: u32) -> Option<[u32; 2]> {
+        let fh = h.checked_sub(self.views + self.top).filter(|&v| v > 0)?;
         if self.views == 0 {
-            return w.is_multiple_of(self.frames).then(|| [w / self.frames, h]);
+            return w.is_multiple_of(self.frames).then(|| [w / self.frames, fh]);
         }
-        let fh = h.checked_sub(self.views).filter(|&v| v > 0)?;
         let cells = self.cells();
         let by_views = w.saturating_sub((1 + self.west as u32) * fh) / (1 + self.north as u32);
         [w / cells, by_views]
@@ -135,6 +143,7 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
         stand: None,
         by_views: None,
         views: 0,
+        top: 0,
         footprint: false,
         roof: false,
         north: false,
@@ -144,6 +153,7 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
         hp: 0.0,
         broken: false,
         alpha: Vec::new(),
+        style: Style::default(),
         paint: Paint::default(),
     };
     for (i, raw) in text.lines().enumerate() {
@@ -183,6 +193,7 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
             "stand" if value.starts_with("turned") => f.by_views = Some(ByViews::Turned { depth: turned_depth(value).ok_or_else(|| format!("{n}: turned takes a depth from 1 to 64 pixels, or none"))? }),
             "stand" => f.stand = Some(parse_stand(value).ok_or_else(|| format!("{n}: a stand is prop N, fold N, slab N, slab N float N, figure, ground, carve or turned"))?),
             "views" => f.views = Some(number()? as u32).filter(|v| *v <= MAX_FRAME).ok_or_else(|| format!("{n}: views is 0 to {MAX_FRAME} pixels"))?,
+            "top" => f.top = Some(number()? as u32).filter(|v| *v <= MAX_FRAME).ok_or_else(|| format!("{n}: top is 0 to {MAX_FRAME} rows"))?,
             "footprint" => f.footprint = yes_no(value).ok_or_else(|| format!("{n}: footprint is yes or no"))?,
             "roof" => f.roof = yes_no(value).ok_or_else(|| format!("{n}: roof is yes or no"))?,
             "north" => f.north = yes_no(value).ok_or_else(|| format!("{n}: north is yes or no"))?,
@@ -191,6 +202,8 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
             "hp" => f.hp = Some(number()?).filter(|v| *v <= MAX_HP).ok_or_else(|| format!("{n}: hp is a number from 0 to {MAX_HP}"))?,
             "broken" => f.broken = yes_no(value).ok_or_else(|| format!("{n}: broken is yes or no"))?,
             "alpha" => f.alpha = crate::alpha::parse(value).map_err(|e| format!("{n}: {e}"))?,
+            "depth_color" => f.style.read("depth", value).unwrap_or(Ok(())).map_err(|e| format!("{n}: {e}"))?,
+            "outline" => f.style.read(key, value).unwrap_or(Ok(())).map_err(|e| format!("{n}: {e}"))?,
             "clear" if !value.is_empty() => f.clear = value.split_whitespace().map(hex).collect::<Option<_>>().ok_or_else(|| format!("{n}: clear lists colors such as 5A6E3C"))?,
             "clear" => return Err(format!("{n}: clear lists colors such as 5A6E3C, without a #")),
             "paint" | "coat" => f.paint.read(key, value).unwrap_or(Ok(())).map_err(|e| format!("{n}: {e}"))?,
@@ -235,6 +248,9 @@ pub fn prop_text(f: &PropFields) -> String {
     if f.views > 0 {
         s += &format!("views {}\n", f.views);
     }
+    if f.top > 0 {
+        s += &format!("top {}\n", f.top);
+    }
     if f.views > 0 && f.footprint {
         s += "footprint yes\n";
     }
@@ -255,6 +271,12 @@ pub fn prop_text(f: &PropFields) -> String {
     if let Some(a) = crate::alpha::text(&f.alpha) {
         s += &format!("alpha {a}\n");
     }
+    if let Some(d) = f.style.depth {
+        s += &format!("depth_color {}\n", d.name());
+    }
+    if let Some(o) = f.style.outline {
+        s += &format!("outline {}\n", o.name());
+    }
     if !f.clear.is_empty() {
         s += &format!(
             "clear {}\n",
@@ -270,14 +292,8 @@ pub fn prop_text(f: &PropFields) -> String {
 
 /// The depth `turned` or `turned N` gives: Some(None) for none said, None when N isn't a depth.
 pub fn turned_depth(text: &str) -> Option<Option<f32>> {
-    match text.strip_prefix("turned")?.trim() {
-        "" => Some(None),
-        n => n
-            .parse::<f32>()
-            .ok()
-            .filter(|d| (1.0..=64.0).contains(d))
-            .map(Some),
-    }
+    let (depth, cut) = crate::turned(text)?;
+    (cut.is_empty() && depth.is_none_or(|d| (1.0..=64.0).contains(&d))).then_some(depth)
 }
 
 fn yes_no(word: &str) -> Option<bool> {
@@ -288,7 +304,7 @@ fn yes_no(word: &str) -> Option<bool> {
     }
 }
 
-fn parse_stand(text: &str) -> Option<Stand> {
+pub(super) fn parse_stand(text: &str) -> Option<Stand> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let size = || {
         words
@@ -359,6 +375,7 @@ pub struct Named {
     pub broken: Option<&'static [Art]>,
     /// How opaque each frame draws, as `crate::alpha` reads it.
     pub alpha: Vec<f32>,
+    pub style: Style,
 }
 
 impl Named {
@@ -395,7 +412,7 @@ impl Named {
 pub type Coat = (Vec<Art>, Option<Stand>);
 
 /// Props from packs, set once the game draws them in, and the editor's, set as it packs them.
-static NAMED: RwLock<Vec<Named>> = RwLock::new(Vec::new());
+static NAMED: PerSet<RwLock<Vec<Named>>> = PerSet::new();
 
 /// Sets the props maps can place by name, each with its coats. Leaks each call's frames: call it only when they
 /// change.
@@ -405,7 +422,10 @@ pub fn set_props(props: Vec<(PropFields, Vec<Coat>)>) {
         .filter(|(_, coats)| coats.iter().all(|(arts, _)| !arts.is_empty()) && !coats.is_empty())
         .map(|(f, coats)| named(&f, coats))
         .collect();
-    *NAMED.write().unwrap_or_else(|e| e.into_inner()) = named;
+    *NAMED
+        .get_or_default()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = named;
 }
 
 fn named(f: &PropFields, coats: Vec<Coat>) -> Named {
@@ -428,12 +448,14 @@ fn named(f: &PropFields, coats: Vec<Coat>) -> Named {
         hp: f.hp,
         broken: (!broken.is_empty()).then_some(broken),
         alpha: f.alpha.clone(),
+        style: f.style,
     }
 }
 
 /// A prop by its sprite name, such as `PROP_RUSTY_TANK`.
 pub fn prop(name: &str) -> Option<Named> {
     NAMED
+        .get_or_default()
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
@@ -443,7 +465,11 @@ pub fn prop(name: &str) -> Option<Named> {
 
 /// Every prop maps can place by name, in the order set.
 pub fn props() -> Vec<Named> {
-    NAMED.read().unwrap_or_else(|e| e.into_inner()).clone()
+    NAMED
+        .get_or_default()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 /// How an added sprite stands, if a prop set it.
@@ -453,7 +479,7 @@ pub(crate) fn stand_of(art: Art) -> Option<Stand> {
 
 /// How opaque an added sprite draws, if it is a prop's frame.
 pub(crate) fn alpha_of(art: Art) -> Option<f32> {
-    let named = NAMED.read().ok()?;
+    let named = NAMED.get_or_default().read().ok()?;
     let n = named
         .iter()
         .find(|n| n.frames.contains(&art) || n.broken.is_some_and(|b| b.contains(&art)))?;
@@ -465,9 +491,19 @@ pub(crate) fn alpha_of(art: Art) -> Option<f32> {
     Some(crate::alpha::of_frame(&n.alpha, frame))
 }
 
+/// An added sprite's style in the 3D view, if it is a prop's frame.
+pub(crate) fn style_of(art: Art) -> Option<Style> {
+    let named = NAMED.get_or_default().read().ok()?;
+    named
+        .iter()
+        .find(|n| n.frames.contains(&art) || n.broken.is_some_and(|b| b.contains(&art)))
+        .map(|n| n.style)
+}
+
 /// The prop an added sprite is a frame of.
 pub(crate) fn named_of(art: Art) -> Option<Named> {
     NAMED
+        .get_or_default()
         .read()
         .ok()?
         .iter()
@@ -479,24 +515,26 @@ pub(crate) fn named_of(art: Art) -> Option<Named> {
 /// packer does; returns a line for each left out. Once a run: the sprites it adds can't be added again.
 pub fn load_for_checks(props: &[Card]) -> Vec<String> {
     let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-    let (notes, rects, detail, named, _) = pack(
+    let (notes, rects, detail, named, _, tops) = pack(
         props,
         &mut atlas,
         &mut super::enemies::start(),
         crate::art::RECTS.len(),
     );
     crate::art::set_added(rects, detail);
+    crate::art::set_added_tops(&tops);
     set_props(named);
     notes
 }
 
-/// A line for each prop left out, the rects drawn with their details, the props drawn with their coats, and each
-/// frame with its copy for the 3D view.
+/// A line for each prop left out, the rects drawn with their details, the props drawn with their coats, each
+/// frame with its copy for the 3D view, and with its Top strip.
 type Packed = (
     Vec<String>,
     Vec<[u16; 4]>,
     Vec<u8>,
     Vec<(PropFields, Vec<Coat>)>,
+    Vec<(Art, Art)>,
     Vec<(Art, Art)>,
 );
 
@@ -509,6 +547,7 @@ pub(super) fn pack(
 ) -> Packed {
     let (mut notes, mut rects, mut details, mut kept, mut solids) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut tops = Vec::new();
     for card in cards {
         let fields = match prop_fields(&card.text) {
             Ok(f) => f,
@@ -521,7 +560,7 @@ pub(super) fn pack(
         let (sw, vh) = (fields.sheet_w(fw, fh), fields.views);
         if !(1..=MAX_FRAME).contains(&fw)
             || !(1..=MAX_FRAME).contains(&fh)
-            || card.sheet.len() != (sw * (fh + vh) * 4) as usize
+            || card.sheet.len() != (sw * (fh + vh + fields.top) * 4) as usize
         {
             notes.push(format!(
                 "{}: frames are 1 to {MAX_FRAME} pixels, {} across",
@@ -543,8 +582,8 @@ pub(super) fn pack(
             ));
             continue;
         }
-        // Each picture as its top-left in the sheet and its size: the frames, footprint and roof, then the views, then
-        // the frames again for the 3D view, without the colors it clears; all of them again for each coat.
+        // Each picture as its top-left in the sheet and its size: the frames, footprint and roof, then the views and
+        // the Top strip, then the frames again for the 3D view, without the colors it clears; all of them again for each coat.
         let mut pictures: Vec<[u32; 4]> =
             (0..fields.cells()).map(|k| [k * fw, 0, fw, fh]).collect();
         if vh > 0 {
@@ -557,6 +596,7 @@ pub(super) fn pack(
                     .then_some([x + fields.north as u32 * fw, fh, fh, vh]),
             );
         }
+        pictures.extend((fields.top > 0).then_some([0, fh + vh, fw, fields.top]));
         let copies = if fields.clear.is_empty() {
             0
         } else {
@@ -610,6 +650,9 @@ pub(super) fn pack(
                 let (arts, in_3d) = coat.split_at(plain);
                 solids.extend(arts.iter().copied().zip(in_3d.iter().copied()));
                 let (frames, views) = arts.split_at(fields.frames as usize);
+                if let Some(&strip) = views.last().filter(|_| fields.top > 0) {
+                    tops.extend(frames.iter().map(|&a| (a, strip)));
+                }
                 let mut f = fields.clone();
                 f.stand_by(views);
                 (frames.to_vec(), f.stand)
@@ -617,7 +660,7 @@ pub(super) fn pack(
             .collect();
         kept.push((fields, coats));
     }
-    (notes, rects, details, kept, solids)
+    (notes, rects, details, kept, solids, tops)
 }
 
 #[cfg(test)]
@@ -669,7 +712,7 @@ mod tests {
             sheet: vec![255; 2 * 2 * 2 * 4],
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-        let (notes, rects, _, kept, solids) =
+        let (notes, rects, _, kept, solids, _) =
             pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(
@@ -702,7 +745,7 @@ mod tests {
             sheet,
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-        let (notes, rects, _, kept, _) =
+        let (notes, rects, _, kept, ..) =
             pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
         assert!(notes.is_empty(), "{notes:?}");
         let color = |a: Art| {
@@ -732,6 +775,38 @@ mod tests {
     }
 
     #[test]
+    fn a_props_frames_share_its_strip_once_a_coat() {
+        let text = "[car]\nframes 2\nstand prop 3\ntop 3\ndepth_color tops\nclear FFFFFF\npaint 102030\ncoat 405060\ncoat 708090";
+        let paint = [0x10, 0x20, 0x30, 255];
+        let mut card = Card {
+            detail: 2,
+            worn: String::new(),
+            name: "car.prop.png".into(),
+            text: text.into(),
+            frame: [2, 2],
+            sheet: paint.repeat(4 * (2 + 3)),
+        };
+        let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut cursor = super::super::enemies::start();
+        let (notes, rects, _, kept, _, tops) =
+            pack(std::slice::from_ref(&card), &mut atlas, &mut cursor, 0);
+        assert!(notes.is_empty(), "{notes:?}");
+        let coats = &kept[0].1;
+        let of = |a: Art| tops.iter().find(|t| t.0 == a).unwrap().1;
+        for (k, color) in [[0x40, 0x50, 0x60], [0x70, 0x80, 0x90]].iter().enumerate() {
+            let strip = of(coats[k].0[0]);
+            assert_eq!(strip, of(coats[k].0[1]));
+            let [x, y, w, h] = rects[strip.0 as usize].map(usize::from);
+            assert_eq!([w, h], [2, 3]);
+            let i = ((y + 2) * ATLAS_W as usize + x) * 4;
+            assert_eq!(&atlas[i..i + 3], color);
+        }
+        card.sheet.truncate(4 * 2 * 4);
+        let (notes, ..) = pack(&[card], &mut atlas, &mut cursor, 0);
+        assert_eq!(notes.len(), 1, "it says it has a strip");
+    }
+
+    #[test]
     fn a_carved_prop_packs_its_roof_after_any_footprint_and_its_north_and_west_after_its_views() {
         let a = |k: u16| Some(Art(k));
         for (text, footprint, roof, north, west) in [
@@ -757,7 +832,7 @@ mod tests {
                 sheet,
             };
             let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-            let (notes, rects, _, kept, _) =
+            let (notes, rects, _, kept, ..) =
                 pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
             assert!(notes.is_empty(), "{notes:?}");
             let views = fields.cells() as u16;
@@ -796,7 +871,7 @@ mod tests {
             sheet: vec![255; (sw * (fh + vh) * 4) as usize],
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-        let (notes, rects, _, kept, _) =
+        let (notes, rects, _, kept, ..) =
             pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(
@@ -845,6 +920,7 @@ mod tests {
                 }),
                 by_views: None,
                 views: 0,
+                top: 0,
                 footprint: false,
                 roof: false,
                 north: false,
@@ -854,6 +930,7 @@ mod tests {
                 hp: 40.0,
                 broken: true,
                 alpha: Vec::new(),
+                style: Style::default(),
                 paint: Paint::default()
             }
         );
@@ -911,6 +988,20 @@ mod tests {
                 .unwrap_err()
                 .contains("a stand is")
         );
+        let lined = prop_fields("[a]\nstand figure\noutline thin\ndepth_color black").unwrap();
+        assert_eq!(lined.style.outline, Some(crate::Outline::Thin));
+        assert_eq!(lined.style.depth, Some(crate::Depth::Black));
+        assert_eq!(prop_fields(&prop_text(&lined)).unwrap(), lined);
+        assert!(
+            prop_fields("[a]\noutline thick")
+                .unwrap_err()
+                .starts_with("2: outline is none, thin or full")
+        );
+        let strip = prop_fields("[a]\nstand prop 8\ntop 8\ndepth_color tops+sides").unwrap();
+        assert_eq!((strip.top, strip.frame_in(5, 14)), (8, Some([5, 6])));
+        assert_eq!(prop_fields(&prop_text(&strip)).unwrap(), strip);
+        let both = prop_fields("[a]\nstand carve\nviews 4\ntop 8").unwrap();
+        assert_eq!(both.frame_in(both.sheet_w(5, 6), 18), Some([5, 6]));
         assert!(prop_fields("[a]\nfps nan").is_err());
         assert!(
             prop_fields("[a]\ncover maybe")
@@ -984,7 +1075,7 @@ mod tests {
             card("b.prop.png", "[a]", [8, 8], 1),
             card("c.prop.png", "[c]\nframes 3", [8, 8], 2),
         ];
-        let (notes, rects, _, kept, _) =
+        let (notes, rects, _, kept, ..) =
             pack(&cards, &mut atlas, &mut super::super::enemies::start(), 100);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].1, [(vec![Art(100), Art(101)], None)]);

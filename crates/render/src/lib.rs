@@ -186,6 +186,8 @@ pub struct Renderer {
     atlas: atlas::Atlas,
     texture: glow::Texture,
     art: glow::Texture,
+    /// The data set the art texture was loaded from.
+    art_set: u32,
     /// The card shader by [tinted][flash]: most cards are neither, and the device's GPU is short on fill rate,
     /// so the plain variant skips the per-pixel tint and the flash lighting.
     card_programs: [[CardProgram; 2]; 2],
@@ -202,14 +204,16 @@ pub struct Renderer {
 }
 
 /// One frame's cards as the renderer draws them: opaque vertices, plain cards first, then the see-through cards'
-/// sorted farthest from the eye first. Kept between frames so building one allocates nothing.
+/// sorted farthest from the eye first, veiled figures' last. Kept between frames so building one allocates nothing.
 #[derive(Default)]
 pub struct CardBatch {
     pub opaque: Vec<f32>,
     /// Opaque cards with no tint or glow, at the front of `opaque`.
     pub plain: usize,
     pub clear: Vec<f32>,
-    order: Vec<(f32, u32)>,
+    /// How many see-through cards, at the end of `clear`, are veiled figures'.
+    pub veiled: usize,
+    order: Vec<(bool, f32, u32)>,
 }
 
 impl CardBatch {
@@ -238,11 +242,13 @@ impl CardBatch {
         }
         for (i, card) in cards.iter().enumerate().filter(|(_, c)| c.alpha < 1.0) {
             let [a, b, c, d] = card.corners;
-            self.order
-                .push((((a + b + c + d) * 0.25).distance_squared(eye), i as u32));
+            let far = ((a + b + c + d) * 0.25).distance_squared(eye);
+            self.order.push((card.veil, far, i as u32));
         }
-        self.order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        for &(_, i) in &self.order {
+        self.veiled = self.order.iter().filter(|o| o.0).count();
+        self.order
+            .sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        for &(_, _, i) in &self.order {
             push_card(
                 &mut self.clear,
                 &cards[i as usize],
@@ -498,7 +504,7 @@ impl Renderer {
                 0,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(art::pixels())),
+                glow::PixelUnpackData::Slice(Some(&art::pixels())),
             );
             for (param, value) in [
                 (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
@@ -523,6 +529,7 @@ impl Renderer {
                 atlas,
                 texture,
                 art,
+                art_set: last_harvest_game::data::set_number(),
                 card_programs,
                 card_vao,
                 card_vbo,
@@ -556,6 +563,15 @@ impl Renderer {
         }
     }
 
+    /// Loads the sprites again once another data set is in use.
+    fn follow_data(&mut self, gl: &glow::Context) {
+        let now = last_harvest_game::data::set_number();
+        if now != self.art_set {
+            self.art_set = now;
+            self.set_art(gl, &art::pixels());
+        }
+    }
+
     /// Draws one screen's canvas into `viewport` (x, y, w, h in framebuffer pixels, GL origin).
     pub fn draw(&mut self, gl: &glow::Context, canvas: &Canvas, viewport: [i32; 4]) {
         self.paint(gl, canvas, viewport, viewport, [1.0; 2]);
@@ -584,6 +600,7 @@ impl Renderer {
         flat: [i32; 4],
         widen: [f32; 2],
     ) {
+        self.follow_data(gl);
         self.verts.clear();
         self.clip = None;
         for shape in &canvas.shapes {
@@ -754,8 +771,27 @@ impl Renderer {
                 let p = &self.clear_programs[flash];
                 gl.use_program(Some(p.program));
                 p.set(gl, scene, &view_proj);
-                gl.draw_elements(glow::TRIANGLES, (clear * 6) as i32, glow::UNSIGNED_INT, 0);
+                let veiled = self.batch.veiled;
+                let plain = clear - veiled;
+                let draw = |from: usize, count: usize| {
+                    gl.draw_elements(
+                        glow::TRIANGLES,
+                        (count * 6) as i32,
+                        glow::UNSIGNED_INT,
+                        (from * 6 * 4) as i32,
+                    )
+                };
+                if plain > 0 {
+                    draw(0, plain);
+                }
                 gl.depth_mask(true);
+                if veiled > 0 {
+                    // Depth alone first, so each pixel blends one figure's nearest face and no other.
+                    gl.color_mask(false, false, false, false);
+                    draw(plain, veiled);
+                    gl.color_mask(true, true, true, true);
+                    draw(plain, veiled);
+                }
             }
             gl.disable(glow::DEPTH_TEST);
         }
@@ -955,6 +991,27 @@ mod tests {
         );
         let alpha_of = |k: usize| batch.clear[k * 4 * CLEAR_FLOATS + CARD_FLOATS];
         assert_eq!([0, 1, 2].map(alpha_of), [0.8, 0.3, 0.5]);
+    }
+
+    #[test]
+    fn veiled_cards_draw_after_every_other_see_through_one() {
+        let veiled = |z: f32| Card {
+            veil: true,
+            ..card_at(z, 0.5)
+        };
+        let mut batch = CardBatch::default();
+        batch.build(
+            &[
+                veiled(-9.0),
+                card_at(-1.0, 0.5),
+                veiled(-3.0),
+                card_at(-5.0, 0.5),
+            ],
+            Vec3::ZERO,
+        );
+        assert_eq!((batch.clear_cards(), batch.veiled), (4, 2));
+        let z_of = |k: usize| batch.clear[k * 4 * CLEAR_FLOATS + 2];
+        assert_eq!([0, 1, 2, 3].map(z_of), [-5.0, -1.0, -9.0, -3.0]);
     }
 
     #[test]

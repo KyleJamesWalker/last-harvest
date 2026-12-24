@@ -25,7 +25,8 @@ fn with_records(mut save: Save, d: Difficulty, r: Records) -> Save {
 /// This device's save: its own settings, and some progress on normal and hard.
 fn local() -> Save {
     let mut save = Save {
-        volume: 2,
+        music: 2,
+        effects: 3,
         how_to_seen: true,
         mods_off: last_harvest_game::ModsOff::parse("this_device"),
         ..Save::default()
@@ -85,7 +86,7 @@ fn with_no_cloud_copy_the_local_save_stays_and_is_stored() {
     let mut cloud = seen.clone();
     let (game, sync, arrived) = launch(local(), &mut cloud);
     assert!(arrived);
-    assert_eq!(game.save(), local());
+    assert_eq!(*game.save(), local());
     assert_eq!(stored(&seen), [local().to_text().into_bytes()]);
     sync.store(b"next write", &mut cloud);
     assert_eq!(
@@ -99,7 +100,8 @@ fn with_no_cloud_copy_the_local_save_stays_and_is_stored() {
 fn a_newer_cloud_copy_brings_its_progress_and_leaves_this_devices_settings() {
     let mut newer = with_records(
         Save {
-            volume: 9,
+            music: 9,
+            effects: 9,
             mods_off: last_harvest_game::ModsOff::parse("other_device"),
             how_to_seen: true,
             ..Save::default()
@@ -118,10 +120,11 @@ fn a_newer_cloud_copy_brings_its_progress_and_leaves_this_devices_settings() {
     seen.put_cloud(NAME, newer.to_text().as_bytes());
     let mut cloud = seen.clone();
     let fresh = Save {
-        volume: 4,
+        music: 4,
+        effects: 5,
         ..Save::default()
     };
-    let (game, _, arrived) = launch(fresh, &mut cloud);
+    let (game, _, arrived) = launch(fresh.clone(), &mut cloud);
     assert!(arrived);
     let got = game.save();
     assert_eq!(
@@ -130,7 +133,11 @@ fn a_newer_cloud_copy_brings_its_progress_and_leaves_this_devices_settings() {
     );
     assert_eq!(got.history, newer.history);
     assert!(got.how_to_seen);
-    assert_eq!(got.volume, 4, "settings stay this device's");
+    assert_eq!(
+        (got.music, got.effects),
+        (4, 5),
+        "settings stay this device's"
+    );
     assert_eq!(
         got.mods_off, fresh.mods_off,
         "and so does the mods-off list"
@@ -194,17 +201,35 @@ fn when_each_copy_holds_progress_the_other_lacks_nothing_is_lost() {
         got.records(Difficulty::EASY),
         other.records(Difficulty::EASY)
     );
-    assert_eq!(
-        got.history
-            .iter()
-            .flatten()
-            .map(|r| r.secs)
-            .collect::<Vec<_>>(),
-        [120, 480]
-    );
-    assert_eq!(got.volume, local().volume);
+    assert_eq!(got.runs().map(|r| r.secs).collect::<Vec<_>>(), [120, 480]);
+    assert_eq!((got.music, got.effects), (local().music, local().effects));
     assert_eq!(stored(&seen), [got.to_text().into_bytes()]);
     assert!(!sync.poll(&mut game, &mut cloud), "it merges once");
+}
+
+#[test]
+fn progress_from_a_newer_build_stays_in_the_cloud_when_this_build_syncs() {
+    let seen = Recorder::new();
+    seen.put_cloud(
+        NAME,
+        b"record.normal=kills:3 fish:12 found:zap_v9\nrun=abyss,lost,2,60,5,1,zap_v9:2\n",
+    );
+    let mut cloud = seen.clone();
+    for _ in 0..2 {
+        let (game, _, _) = launch(local(), &mut cloud);
+        let text = String::from_utf8(seen.cloud(NAME).unwrap()).unwrap();
+        assert_eq!(text, game.save().to_text());
+        let record = text
+            .lines()
+            .find(|l| l.starts_with("record.normal="))
+            .unwrap();
+        assert!(record.contains("kills:100 ") && record.ends_with(",zap_v9 fish:12"));
+        assert_eq!(
+            text.matches("run=abyss,lost,2,60,5,1,zap_v9:2\n").count(),
+            1
+        );
+        assert_eq!(game.save().history.iter().flatten().count(), 2);
+    }
 }
 
 /// A backend whose fetch never answers.
@@ -232,7 +257,7 @@ fn a_fetch_that_never_answers_leaves_the_game_as_it_was_and_the_cloud_untouched(
     for _ in 0..600 {
         assert!(!sync.poll(&mut game, &mut cloud));
     }
-    assert_eq!(game.save(), local(), "the game starts on the local save");
+    assert_eq!(*game.save(), local(), "the game starts on the local save");
     sync.store(local().to_text().as_bytes(), &mut cloud);
     assert_eq!(seen.calls(), [Call::Fetch(NAME.into())]);
     assert_eq!(

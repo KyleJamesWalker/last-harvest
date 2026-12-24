@@ -2,6 +2,7 @@
 //! with it, and once it falls, pick where the next one rises.
 
 use crate::fmath as fm;
+use crate::strings::{tr, trf};
 use std::f32::consts::{PI, TAU};
 
 use super::map::TILE;
@@ -116,11 +117,8 @@ impl Harvest {
                 });
             }
         }
-        self.juice.banner(
-            format!("PLAYER {} LEADS THE DEAD", self.number(p)),
-            RED,
-            2.4,
-        );
+        self.juice
+            .banner(trf("leader.other", &[&self.number(p)]), RED, 2.4);
     }
 
     /// Each turned player steers their leader, or moves the cursor where the next one rises; ME by `input`.
@@ -174,6 +172,7 @@ impl Harvest {
         for z in self
             .zombies
             .iter_mut()
+            .chain(self.burrowed.iter_mut())
             .filter(|z| z.led.is_none() && !z.boss && len(sub(z.pos, at)) <= reach)
         {
             z.led = Some(p);
@@ -391,7 +390,7 @@ impl Harvest {
         c.anchor([0.5, 0.0]);
         c.rect(0.0, 184.0, SCREEN_W, 96.0, [0.0, 0.0, 0.0, 0.5]);
         c.label(
-            "YOU LEAD THE DEAD",
+            tr("leader.you"),
             SCREEN_W / 2.0,
             190.0,
             36.0,
@@ -399,7 +398,7 @@ impl Harvest {
             Align::Center,
         );
         c.hint(
-            "Hunt the living.   {X}: call the dead near you",
+            tr("leader.hunt"),
             SCREEN_W / 2.0,
             234.0,
             26.0,
@@ -441,8 +440,17 @@ impl Harvest {
             (at[0] - cam[0]) * map_scale(),
             (at[1] - cam[1]) * map_scale(),
         );
-        c.rect(x - 18.0, y - 3.0, 36.0, 6.0, mark);
-        c.rect(x - 3.0, y - 18.0, 6.0, 36.0, mark);
+        if ok {
+            c.rect(x - 18.0, y - 3.0, 36.0, 6.0, mark);
+            c.rect(x - 3.0, y - 18.0, 6.0, 36.0, mark);
+        } else {
+            // A spot it can't rise on is a cross on its side, not only red.
+            for k in -6..=6 {
+                let d = k as f32 * 2.5;
+                c.circle(x + d, y + d, 3.5, mark);
+                c.circle(x + d, y - d, 3.5, mark);
+            }
+        }
         c.anchor([-1.0, 0.0]);
         c.rect(0.0, 0.0, SCREEN_W, 10.0, [0.0, 0.0, 0.0, 0.6]);
         c.rect(
@@ -455,17 +463,14 @@ impl Harvest {
         c.anchor([0.5, 0.0]);
         c.rect(0.0, 20.0, SCREEN_W, 100.0, [0.0, 0.0, 0.0, 0.55]);
         c.label(
-            format!("YOUR LEADER FELL  -  RISE AGAIN  {}", clock(left.ceil())),
+            trf("leader.fell", &[&clock(left.ceil())]),
             SCREEN_W / 2.0,
             28.0,
             36.0,
             RED,
             Align::Center,
         );
-        let how = format!(
-            "Move the cross, {{A}}: rise there, {} m or more from the living",
-            t.leader_min_tiles
-        );
+        let how = trf("leader.rise", &[&t.leader_min_tiles]);
         c.hint(
             &how,
             SCREEN_W / 2.0,
@@ -574,6 +579,10 @@ mod tests {
             leader(&h, ME).pos,
             "the turned player is where their leader is"
         );
+        let at = leader(&h, ME).pos;
+        let mut z = Zombie::new(Kind::common(), [at[0], at[1] + 30.0], 1000.0, 0.0, 0.0);
+        z.id = 9998;
+        h.burrowed.push(z);
         step(
             &mut h,
             Input {
@@ -588,6 +597,7 @@ mod tests {
             Some(ME),
             "called into the swarm"
         );
+        assert_eq!(h.burrowed[0].led, Some(ME), "a tunneling one too");
     }
 
     #[test]
@@ -697,10 +707,7 @@ mod tests {
     #[test]
     fn a_scripted_player_leads_at_the_nearest_living_player() {
         let mut h = pair().with_bots(0);
-        h.bots = vec![(
-            1,
-            super::super::sandbox::Bot::new(super::super::sandbox::Walk::Avoid, 0.25, 0.0, 0.0),
-        )];
+        h.bots = vec![(1, super::super::player::Brain::mate(1))];
         h.players[1].pos = [30.5 * TILE + 200.0, 30.5 * TILE];
         h.players[1].hp = 0.0;
         step(&mut h, Input::default(), TURNED + 0.1);
@@ -746,27 +753,6 @@ mod tests {
         assert!(
             !says(&f.top, "LEVEL UP") && !says(&f.bottom, "Offer your hearts"),
             "the dead get no cards"
-        );
-    }
-
-    #[test]
-    fn relabeling_swaps_the_swarm_with_its_player() {
-        let mut h = pair();
-        turned(&mut h, 1);
-        h.relabel(1);
-        assert!(
-            h.me().lead.is_some()
-                && h.zombies
-                    .iter()
-                    .filter(|z| z.led.is_some())
-                    .all(|z| z.led == Some(ME))
-        );
-        h.relabel(1);
-        assert!(
-            h.zombies
-                .iter()
-                .filter(|z| z.led.is_some())
-                .all(|z| z.led == Some(1))
         );
     }
 }

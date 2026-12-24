@@ -250,7 +250,7 @@ async fn run(
     shared: SharedRef,
     mut commands: UnboundedReceiver<Command>,
 ) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::install_tls();
     let (outgoing, outgoing_rx) = unbounded_channel::<String>();
     let (incoming, mut incoming_rx) = unbounded_channel::<Event>();
     let (close_signaling, close_rx) = oneshot::channel();

@@ -5,6 +5,7 @@ use super::single::Aiming;
 use super::{Choice, Harvest, Phase};
 use crate::Input;
 use crate::sfx::Sfx;
+use crate::strings::trf;
 
 /// Seconds a remote player's pause holds the night before it lifts on its own.
 const REMOTE_PAUSE_MOST: f32 = 30.0;
@@ -31,6 +32,7 @@ pub(super) struct Local {
     since_throw: f32,
     touch_map: bool,
     queued_touch: Option<[f32; 2]>,
+    card_press: Option<usize>,
     hp_shown: f32,
     dealt: [f32; 3],
     card_levels: [(u32, u32); 3],
@@ -87,75 +89,33 @@ impl Harvest {
         }
     }
 
-    /// Players 0 and `v` trade places everywhere a player is named, so the run reads as `v` saw it from ME; again
-    /// trades them back.
-    pub(super) fn relabel(&mut self, v: PlayerId) {
+    /// Runs `f` as view `v`'s, between `enter_view` and `leave_view`.
+    pub(super) fn as_view<R>(&mut self, v: PlayerId, f: impl FnOnce(&mut Self) -> R) -> R {
         if v == ME || v >= self.players.len() {
-            return;
+            return f(self);
         }
-        let swap = |p: &mut PlayerId| {
-            if *p == ME {
-                *p = v;
-            } else if *p == v {
-                *p = ME;
-            }
-        };
-        self.players.swap(ME, v);
-        if v < self.inputs.len() {
-            self.inputs.swap(ME, v);
-        }
-        for (p, _) in &mut self.bots {
-            swap(p);
-        }
-        for z in self.zombies.iter_mut().chain(self.burrowed.iter_mut()) {
-            swap(&mut z.burn_owner);
-            if let Some(q) = &mut z.led {
-                swap(q);
-            }
-        }
-        for t in &mut self.tells {
-            if let Some(q) = &mut t.led {
-                swap(q);
-            }
-        }
-        for b in &mut self.bullets {
-            swap(&mut b.owner);
-        }
-        for d in &mut self.drops {
-            swap(&mut d.to);
-        }
-        for g in &mut self.thrown {
-            swap(&mut g.owner);
-        }
-        for b in &mut self.barrels {
-            swap(&mut b.by);
-        }
-        for p in &mut self.patches {
-            p.relabel(v);
-        }
-        for d in &mut self.decoys {
-            d.relabel(v);
-        }
-        for s in &mut self.stakes {
-            s.relabel(v);
-        }
-        swap(&mut self.actor);
-        swap(&mut self.paused_by);
-        self.juice.tally.relabel(v);
-        self.trade(v);
-        self.swapped = if self.swapped == v { ME } else { v };
+        self.enter_view(v);
+        let out = f(self);
+        self.leave_view();
+        out
     }
 
-    /// The number a player goes by, from 1, whoever is ME just now.
+    /// Puts view `v`'s controls, cards and camera in the fields ME's live in, and names its player in `viewer` and
+    /// `actor`.
+    pub(super) fn enter_view(&mut self, v: PlayerId) {
+        debug_assert_eq!(self.viewer, ME, "views don't nest");
+        self.trade(v);
+        (self.viewer, self.actor) = (v, v);
+    }
+
+    /// Puts the view `enter_view` opened back.
+    pub(super) fn leave_view(&mut self) {
+        self.trade(self.viewer);
+        (self.viewer, self.actor) = (ME, ME);
+    }
+
+    /// The number a player goes by, from 1.
     pub(super) fn number(&self, p: PlayerId) -> usize {
-        let s = self.swapped;
-        let p = if p == ME {
-            s
-        } else if p == s {
-            ME
-        } else {
-            p
-        };
         self.net.seats.get(p).copied().unwrap_or(p) + 1
     }
 
@@ -174,6 +134,7 @@ impl Harvest {
         std::mem::swap(&mut self.since_throw, &mut l.since_throw);
         std::mem::swap(&mut self.touch_map, &mut l.touch_map);
         std::mem::swap(&mut self.queued_touch, &mut l.queued_touch);
+        std::mem::swap(&mut self.card_press, &mut l.card_press);
         std::mem::swap(&mut self.hp_shown, &mut l.hp_shown);
         std::mem::swap(&mut self.dealt, &mut l.dealt);
         std::mem::swap(&mut self.card_levels, &mut l.card_levels);
@@ -208,17 +169,29 @@ impl Harvest {
 
     /// Runs `f` on player `p`'s camera feel: shake, kick, punch and the red flash; nothing for a player without a view.
     pub(super) fn feel_for(&mut self, p: PlayerId, f: impl FnOnce(&mut super::juice::Juice)) {
-        if p == ME {
+        let Some(k) = self.kept(p) else {
             return f(&mut self.juice);
-        }
-        if p >= self.views {
+        };
+        if p >= self.views || k >= self.locals.len() {
             return;
         }
         let mine = self.juice.feel();
-        self.juice.set_feel(self.locals[p].feel);
+        self.juice.set_feel(self.locals[k].feel);
         f(&mut self.juice);
-        self.locals[p].feel = self.juice.feel();
+        self.locals[k].feel = self.juice.feel();
         self.juice.set_feel(mine);
+    }
+
+    /// Where player `p`'s own controls, cards and camera are kept: None for the fields ME's live in, which hold the
+    /// viewer's inside `as_view`, else their place in `locals`.
+    fn kept(&self, p: PlayerId) -> Option<PlayerId> {
+        if p == self.viewer {
+            None
+        } else if p == ME {
+            Some(self.viewer)
+        } else {
+            Some(p)
+        }
     }
 
     /// Photo mode, worked by the player who opened it from the pause menu, with their own camera.
@@ -233,10 +206,8 @@ impl Harvest {
             *i = *input;
         }
         let v = self.paused_by;
-        self.relabel(v);
-        let own = self.inputs.get(ME).copied().unwrap_or_default();
-        self.photo(&own, dt, sounds, flow);
-        self.relabel(v);
+        let own = self.inputs.get(v).copied().unwrap_or_default();
+        self.as_view(v, |h| h.photo(&own, dt, sounds, flow));
     }
 
     /// The player whose Start opened the pause menu, and so works it, Settings and photo mode, by place in `players`.
@@ -266,15 +237,9 @@ impl Harvest {
     /// Draws view `v` of a co-op run: what its player sees, or once turned, a living teammate's view under a banner.
     pub fn draw_view(&mut self, v: PlayerId, f: &mut crate::Frame, clean: bool) {
         let seen = self.followed(v);
-        let traded = seen != ME && seen < self.locals.len();
-        if traded {
-            self.trade(seen);
-        }
-        let actor = std::mem::replace(&mut self.actor, seen);
-        self.viewer = seen;
-        self.draw(f, clean);
+        self.as_view(seen, |h| h.draw(f, clean));
         if seen != v {
-            let name = format!("YOU TURNED  -  WATCHING P{}", seen + 1);
+            let name = trf("run.watching", &[&(seen + 1)]);
             f.top.anchor([0.5, 0.0]);
             f.top
                 .rect(0.0, 150.0, crate::SCREEN_W, 56.0, [0.0, 0.0, 0.0, 0.5]);
@@ -287,30 +252,25 @@ impl Harvest {
                 crate::Align::Center,
             );
         }
-        (self.viewer, self.actor) = (ME, actor);
-        if traded {
-            self.trade(seen);
-        }
     }
 
     /// Whether player `p` holds X, so their aimed weapons go for barrels first.
     pub(super) fn targeting_of(&self, p: PlayerId) -> bool {
-        if p == ME {
-            self.targeting
-        } else {
-            self.locals.get(p).is_some_and(|l| l.targeting)
+        match self.kept(p) {
+            None => self.targeting,
+            Some(k) => self.locals.get(k).is_some_and(|l| l.targeting),
         }
     }
 
     /// Player `p`'s turn buttons count once let go after the A that started the run or ended a level-up.
     pub(super) fn turn_ready_mut(&mut self, p: PlayerId) -> Option<&mut bool> {
-        if p == ME {
-            Some(&mut self.turn_ready)
-        } else {
-            self.locals
-                .get_mut(p)
+        match self.kept(p) {
+            None => Some(&mut self.turn_ready),
+            Some(k) => self
+                .locals
+                .get_mut(k)
                 .filter(|_| p < self.views)
-                .map(|l| &mut l.turn_ready)
+                .map(|l| &mut l.turn_ready),
         }
     }
 
@@ -338,9 +298,7 @@ impl Harvest {
         }
         let views = self.views;
         for v in 0..views {
-            self.relabel(v);
-            self.quick_off();
-            self.relabel(v);
+            self.as_view(v, Self::quick_off);
         }
         if let Some(at) = self.menu {
             let here = self.views();
@@ -391,17 +349,12 @@ impl Harvest {
         self.glory = (self.glory - dt).max(0.0);
         match self.phase {
             Phase::Playing => {
-                self.drive_bots(sounds);
+                self.drive_bots(dt, sounds);
                 for v in 0..views {
-                    self.relabel(v);
-                    let own = self.inputs[ME];
-                    let own = if self.single {
-                        self.single_input(&own, dt, sounds).0
-                    } else {
-                        own
-                    };
-                    self.inputs[ME] = own;
-                    self.relabel(v);
+                    if self.single {
+                        let own = self.inputs[v];
+                        self.inputs[v] = self.as_view(v, |h| h.single_input(&own, dt, sounds).0);
+                    }
                 }
                 let own = self.inputs[ME];
                 self.play(&own, dt, sounds, &mut flow);
@@ -425,14 +378,20 @@ impl Harvest {
                 let ready = if won { 1.0 } else { super::TURNED + 0.6 };
                 let pressed =
                     (0..self.views()).fold(crate::Buttons::NONE, |b, v| b | self.inputs[v].pressed);
-                if t > ready
+                let all = Input {
+                    pressed,
+                    ..self.inputs[ME]
+                };
+                let reeling = self.reel_input(&all, dt, sounds, &mut flow);
+                let ready = t > ready && !reeling;
+                if ready
                     && self.net.role != super::online::Role::Off
                     && pressed.any(crate::Buttons::A | crate::Buttons::START | crate::Buttons::B)
                 {
                     flow.quit = true;
-                } else if t > ready && pressed.any(crate::Buttons::A | crate::Buttons::START) {
+                } else if ready && pressed.any(crate::Buttons::A | crate::Buttons::START) {
                     self.restart(sounds);
-                } else if t > ready && pressed.contains(crate::Buttons::B) {
+                } else if ready && pressed.contains(crate::Buttons::B) {
                     flow.quit = true;
                 }
             }
@@ -444,7 +403,16 @@ impl Harvest {
     /// Player `p`'s level-up cards as a client draws them, while they have some.
     pub(super) fn cards_of(&self, p: PlayerId) -> Option<crate::netsync::snapshot::SeatCards> {
         use crate::netsync::snapshot::{CARD_FOUND, CARD_RARE, SeatCards};
-        let (choices, selected, picked, counts) = if p == ME {
+        let (choices, selected, picked, counts) = if let Some(k) = self.kept(p) {
+            let l = self.locals.get(k)?;
+            let c = l.cards?;
+            (
+                c.choices,
+                c.selected,
+                c.picked,
+                (l.banishes, l.rerolls, l.favors),
+            )
+        } else {
             let Phase::LevelUp {
                 choices,
                 selected,
@@ -459,15 +427,6 @@ impl Harvest {
                 selected,
                 picked,
                 (self.banishes, self.rerolls, self.favors),
-            )
-        } else {
-            let l = self.locals.get(p)?;
-            let c = l.cards?;
-            (
-                c.choices,
-                c.selected,
-                c.picked,
-                (l.banishes, l.rerolls, l.favors),
             )
         };
         let card = |c: Choice| {
@@ -494,9 +453,7 @@ impl Harvest {
             if !self.players[v].alive() {
                 continue;
             }
-            self.relabel(v);
-            let choices = self.roll_choices(&[]);
-            self.relabel(v);
+            let choices = self.as_view(v, |h| h.roll_choices(&[]));
             let l = &mut self.locals[v];
             (l.dealt, l.banishing, l.favoring) = ([0.0; 3], false, false);
             l.cards = Some(Cards {
@@ -515,18 +472,16 @@ impl Harvest {
             if !self.players[v].alive() || (v != ME && self.locals[v].cards.is_none()) {
                 continue;
             }
-            let away = self.away(v);
-            self.relabel(v);
-            let mut own = self.inputs[ME];
-            if away || self.bots.iter().any(|(b, _)| *b == ME) {
-                own = bot_pick(self);
-            }
-            self.choose(&own, dt, sounds);
-            let Phase::LevelUp { picked, .. } = self.phase else {
-                unreachable!("choose keeps the cards up in co-op")
-            };
-            done &= picked.is_some_and(|p| p >= super::PICK_TIME);
-            self.relabel(v);
+            let away = self.away(v) || self.bots.iter().any(|(b, _)| *b == v);
+            let input = self.inputs[v];
+            done &= self.as_view(v, |h| {
+                let own = if away { bot_pick(h) } else { input };
+                h.choose(&own, dt, sounds);
+                let Phase::LevelUp { picked, .. } = h.phase else {
+                    unreachable!("choose keeps the cards up in co-op")
+                };
+                picked.is_some_and(|p| p >= super::PICK_TIME)
+            });
         }
         if done {
             self.phase = Phase::Playing;
@@ -617,39 +572,43 @@ mod tests {
     }
 
     #[test]
-    fn relabeling_twice_puts_every_player_back() {
+    fn player_twos_quick_throw_and_card_are_their_own() {
         let mut h = pair();
-        h.thrown.push(Grenade {
-            from: [0.0; 2],
-            to: [0.0; 2],
-            t: 0.0,
-            kind: Thrown::Grenade,
-            by: None,
-            owner: 1,
-        });
-        h.juice.tally.book_mut(1).hearts = 7;
-        let (a, b) = (h.players[0].pos, h.players[1].pos);
-        h.relabel(1);
+        let (one, two) = (h.players[0].grenades, h.players[1].grenades);
+        step(&mut h, Buttons::NONE, Buttons::R1);
+        step(&mut h, Buttons::NONE, Buttons::NONE);
+        assert_eq!(h.thrown.len(), 1, "player 2 threw");
+        assert_eq!(h.thrown[0].owner, 1);
+        assert!(h.players[1].grenades < two);
+        assert_eq!(h.players[0].grenades, one, "player 1 kept theirs");
+        level_up(&mut h);
+        step(&mut h, Buttons::X, Buttons::NONE);
+        let kits = |h: &Harvest| [h.players[0].kit.clone(), h.players[1].kit.clone()];
+        let [p1, p2] = kits(&h);
+        step(&mut h, Buttons::NONE, Buttons::X);
+        let [q1, q2] = kits(&h);
         assert_eq!(
-            (
-                h.players[0].pos,
-                h.thrown[0].owner,
-                h.juice.tally.book(ME).hearts,
-                h.number(ME),
-                h.number(1)
-            ),
-            (b, ME, 7, 2, 1)
+            format!("{p1:?}"),
+            format!("{q1:?}"),
+            "player 2's card left player 1's kit alone"
         );
-        h.relabel(1);
+        assert_ne!(format!("{p2:?}"), format!("{q2:?}"), "and went to player 2");
+        assert_eq!((h.viewer, h.actor), (ME, ME), "nothing stays in a view");
+    }
+
+    #[test]
+    fn player_twos_one_screen_aim_throws_as_player_two() {
+        let mut h = pair();
+        h.set_one_screen(true);
+        let (one, two) = (h.players[0].grenades, h.players[1].grenades);
+        step(&mut h, Buttons::NONE, Buttons::L2);
+        assert!(h.locals[1].aiming.is_some(), "player 2 aims");
+        step(&mut h, Buttons::NONE, Buttons::NONE);
+        assert_eq!(h.thrown.len(), 1);
+        assert_eq!(h.thrown[0].owner, 1);
         assert_eq!(
-            (
-                h.players[0].pos,
-                h.players[1].pos,
-                h.thrown[0].owner,
-                h.juice.tally.book(1).hearts,
-                h.number(ME)
-            ),
-            (a, b, 1, 7, 1)
+            (h.players[0].grenades < one, h.players[1].grenades < two),
+            (false, true)
         );
     }
 
@@ -707,11 +666,7 @@ mod tests {
             h.zoom,
         );
         assert_eq!(before, after);
-        assert_eq!(
-            (h.viewer, h.actor, h.swapped),
-            (ME, ME, ME),
-            "nothing stays traded"
-        );
+        assert_eq!((h.viewer, h.actor), (ME, ME), "nothing stays traded");
     }
 
     #[test]
@@ -1062,12 +1017,12 @@ mod tests {
             !h.juice.frozen() && h.juice.trauma == 0.0,
             "player 1's camera is still"
         );
-        h.relabel(1);
-        assert!(
-            h.juice.trauma > 0.0 && h.juice.hurt > 0.0,
-            "player 2's shakes and flashes red"
-        );
-        h.relabel(1);
+        h.feel_for(1, |j| {
+            assert!(
+                j.trauma > 0.0 && j.hurt > 0.0,
+                "player 2's shakes and flashes red"
+            );
+        });
         let t = h.t;
         idle(&mut h, 0.1);
         assert!(h.t > t + 0.05);

@@ -131,11 +131,12 @@ if d:
                 continue
             cells.append({"w": w, "p": p, "kills": round(r["kills"]), "base": round(single[w]["kills"]),
                           "gain": round(r["kills"] - single[w]["kills"]),
-                          "gain_pct": round(100 * (r["kills"] / single[w]["kills"] - 1), 1),
+                          "gain_pct": round(100 * (r["kills"] / single[w]["kills"] - 1), 1) if single[w]["kills"] else None,
                           "fell_gain": round(fell(r) - fell(single[w]))})
     by_p = defaultdict(list)
     for c in cells:
-        by_p[c["p"]].append(c["gain_pct"])
+        if c["gain_pct"] is not None:
+            by_p[c["p"]].append(c["gain_pct"])
     res["t3_passives_pressure"] = {"cells": cells,
                                    "passive_mean_pct": {p: round(sum(v) / len(v), 1) for p, v in by_p.items()}}
 

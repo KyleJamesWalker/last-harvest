@@ -338,6 +338,9 @@ impl Editor {
             (Some(id), _, _) => (format!("card {id}"), None),
             (None, Some(_), _) => (name.clone(), None),
             (None, None, Some(id)) => (name.clone(), Some(id)),
+            _ if self.modding && crate::store::own::frames(&name).is_some() => {
+                (format!("the change to {name}"), None)
+            }
             _ => return self.say("Open a card, a prop or a map to delete it"),
         };
         if self.delete_armed <= 0.0 {
@@ -348,6 +351,9 @@ impl Editor {
         let gone = match (&map, crate::store::props::id(&name)) {
             (Some(id), _) => self.store.delete_map(id),
             (None, Some(id)) => self.store.delete_prop(&id),
+            (None, None) if crate::store::own::frames(&name).is_some() => {
+                self.store.delete_change(&name)
+            }
             (None, None) => self.store.delete_card(&name),
         };
         if let Err(e) = gone {
@@ -355,6 +361,20 @@ impl Editor {
         }
         self.close_open();
         self.say(format!("Deleted {what}"));
+    }
+
+    /// Takes in a pack's changes to the game's own sprites, by their paths in it, and says how many came in.
+    pub fn import_sprites(&mut self, source: &str, files: Files) {
+        match self.store.import_sprites(&files) {
+            Ok(names) => {
+                self.names = self.all_names();
+                self.say(format!(
+                    "Took in changes to {} of the game's sprites from {source}",
+                    names.len()
+                ));
+            }
+            Err(e) => self.say(format!("{source}: {e}")),
+        }
     }
 
     /// Opens New pack's dialog, which asks before everything this browser keeps goes.
@@ -387,6 +407,7 @@ impl Editor {
         self.sprite = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: String::new(),
             frames: vec![Frame::blank(16, 16)],
@@ -514,7 +535,15 @@ impl Editor {
                 .ok()
                 .map(|f| (f.name, f.about))?
         };
-        Some(if line == Line::Name { name } else { about })
+        let words = if line == Line::Name { name } else { about };
+        Some(
+            match last_harvest_game::languages().get(self.card_language) {
+                Some((code, _)) if self.card_language > 0 => {
+                    words.line(code).unwrap_or_default().to_string()
+                }
+                _ => words.base().to_string(),
+            },
+        )
     }
 
     /// The Rename and About buttons beside a card's name.
@@ -541,10 +570,21 @@ impl Editor {
             "About",
             typing(Line::About),
         );
+        if let Some((code, _)) = last_harvest_game::languages().get(self.card_language) {
+            push(
+                CANVAS.x + 476.0,
+                CANVAS.y + 2.0,
+                64.0,
+                26.0,
+                Action::CardLanguage,
+                &code.to_uppercase(),
+                self.card_language > 0,
+            );
+        }
     }
 
     /// A card's name and its about under it, wrapped to two lines, with a caret on whichever is being typed.
-    fn draw_lines(&self, c: &mut Canvas, name: &str, about: &str) {
+    fn draw_lines(&self, c: &mut Canvas) {
         const ABOUT_ACROSS: usize = 66;
         let x = CANVAS.x + 20.0;
         let caret = if (self.clock * 2.0) as i32 % 2 == 0 {
@@ -552,13 +592,18 @@ impl Editor {
         } else {
             " "
         };
-        let typed = |line: Line, saved: &str| match &self.naming {
+        let typed = |line: Line| match &self.naming {
             Some((l, t)) if *l == line => (format!("{t}{caret}"), HOT),
-            _ => (saved.to_string(), TEXT),
+            _ => (self.card_line(line).unwrap_or_default(), TEXT),
         };
-        let (name, ink) = typed(Line::Name, name);
+        let (name, ink) = typed(Line::Name);
+        let (name, ink) = if name.is_empty() && ink == TEXT {
+            ("Not translated".to_string(), DIM)
+        } else {
+            (name, ink)
+        };
         c.label(name, x, CANVAS.y + 32.0, 26.0, ink, Align::Left);
-        let (about, ink) = typed(Line::About, about);
+        let (about, ink) = typed(Line::About);
         let (about, ink) = if about.trim().is_empty() && ink == TEXT {
             (
                 "No about yet: a sentence on what to expect, for the game's menus".to_string(),
@@ -570,7 +615,9 @@ impl Editor {
         let split = if about.chars().count() <= ABOUT_ACROSS {
             about.len()
         } else {
-            about[..=ABOUT_ACROSS].rfind(' ').unwrap_or(ABOUT_ACROSS)
+            let most = about.char_indices().nth(ABOUT_ACROSS + 1);
+            let most = most.map_or(about.len(), |(end, _)| end);
+            about[..most].rfind(' ').unwrap_or(most)
         };
         for (i, part) in [&about[..split], about[split..].trim_start()]
             .into_iter()
@@ -625,17 +672,19 @@ impl Editor {
                 let source = sprite::card_names_of(card, &from).unwrap_or_default();
                 let mut parts = Vec::new();
                 for (src, name) in source.iter().zip(&names) {
-                    let (frames, worn) = if *src == self.sprite.name {
-                        (self.sprite.frames.clone(), self.sprite.worn.clone())
+                    let (frames, worn, top) = if *src == self.sprite.name {
+                        let s = &self.sprite;
+                        (s.frames.clone(), s.worn.clone(), s.top.clone())
                     } else {
                         self.store
                             .load(src)
-                            .map(|s| (s.frames, s.worn))
+                            .map(|s| (s.frames, s.worn, s.top))
                             .unwrap_or_default()
                     };
                     parts.push(Sprite {
                         detail: self.sprite.detail,
                         alpha: Vec::new(),
+                        style: Default::default(),
                         worn,
                         name: name.clone(),
                         frames,
@@ -644,7 +693,7 @@ impl Editor {
                         roof: None,
                         north: None,
                         west: None,
-                        top: None,
+                        top,
                         card: Some(text.clone()),
                         clear_in_3d: Vec::new(),
                         paint: Default::default(),
@@ -664,6 +713,7 @@ impl Editor {
                     .map(|(name, f)| Sprite {
                         detail: 1,
                         alpha: Vec::new(),
+                        style: Default::default(),
                         worn: Vec::new(),
                         name: name.clone(),
                         frames: f.to_vec(),
@@ -690,7 +740,7 @@ impl Editor {
         self.reveal();
         self.say(format!(
             "Made card {id}: its parts are {}",
-            sprite::CARD_PARTS.join(", ")
+            sprite::card_parts(card).join(", ")
         ));
     }
 
@@ -698,7 +748,9 @@ impl Editor {
     pub(super) fn frame_limits(&self) -> Option<(usize, usize)> {
         let player = sprite::card_kind(&self.sprite.name) == Some(sprite::CardKind::Player);
         match sprite::card_part(&self.sprite.name) {
-            Some((_, row)) if row < 3 && !player => Some((1, last_harvest_game::MAX_WALK)),
+            Some((_, row)) if !(3..sprite::CARD_ATTACK).contains(&row) && !player => {
+                Some((1, last_harvest_game::MAX_WALK))
+            }
             Some(_) => Some((sprite::CARD_PART_FRAMES, sprite::CARD_PART_FRAMES)),
             None => last_harvest_game::frame_limits(&self.sprite.name),
         }
@@ -728,12 +780,20 @@ impl Editor {
             Action::AddFrame if n >= hi => Some(if lo == hi {
                 fixed()
             } else {
-                format!("A walk has at most {hi} frames")
+                format!("{} has at most {hi} frames", self.sprite.name)
             }),
             Action::DeleteFrame if n <= lo => Some(if lo == hi {
                 fixed()
             } else {
-                "A walk keeps at least one frame".into()
+                format!(
+                    "{} keeps at least {}",
+                    self.sprite.name,
+                    if lo == 1 {
+                        "one frame".into()
+                    } else {
+                        format!("{lo} frames")
+                    }
+                )
             }),
             Action::MoveFrame(_) if stills => Some(format!(
                 "{}'s frames go front, side, back",
@@ -772,7 +832,7 @@ impl Editor {
             DIM,
             Align::Left,
         );
-        self.draw_lines(c, &fields.name, &fields.about);
+        self.draw_lines(c);
         for (d, difficulty) in last_harvest_game::Tier::ALL.into_iter().enumerate() {
             let top = START_TOP + d as f32 * START_BLOCK;
             let how = if fields.start[d].is_some() {
@@ -868,7 +928,7 @@ impl Editor {
             if replaces.is_some() { HOT } else { DIM },
             Align::Left,
         );
-        self.draw_lines(c, &f.name, &f.about);
+        self.draw_lines(c);
         for (i, ((_, v), (label, _))) in f.numbers.iter().zip(STAT_ROWS).enumerate() {
             let y = STAT_TOP + i as f32 * STAT_ROW;
             c.label(label, x, y + 3.0, 16.0, DIM, Align::Left);
@@ -997,7 +1057,7 @@ impl Editor {
             let y = m.y + i as f32 * 18.0;
             let total = mix.shares.iter().map(|s| s[i]).sum::<f32>() / mix.shares.len() as f32;
             c.rect(lx, y + 3.0, 10.0, 10.0, color(i));
-            let label: String = name.chars().take(10).collect();
+            let label: String = name.chars().take(13).collect();
             c.label(
                 label,
                 lx + 14.0,
@@ -1052,10 +1112,10 @@ impl Editor {
         let parts = names.and_then(|names| {
             names
                 .iter()
-                .map(|n| self.store.load(n).map(|s| s.frames))
+                .map(|n| self.store.load(n).map(|s| (s.frames, s.top)))
                 .collect::<Option<Vec<_>>>()
         });
-        self.card_parts = parts.unwrap_or_default();
+        (self.card_parts, self.card_tops) = parts.unwrap_or_default().into_iter().unzip();
     }
 
     /// The open card's parts, with the open part's unsaved frames.
@@ -1075,7 +1135,7 @@ impl Editor {
             .map(|r| r.first().cloned())
             .collect::<Option<_>>()?;
         let mut out = stand.clone();
-        for (row, frames) in rows.iter().enumerate().skip(3) {
+        for (row, frames) in rows.iter().enumerate().take(sprite::CARD_ATTACK).skip(3) {
             for (facing, s) in stand.iter().enumerate() {
                 let f = frames
                     .get(facing)
@@ -1092,7 +1152,7 @@ impl Editor {
     pub(super) fn still_row(&self) -> Option<usize> {
         sprite::card_part(&self.sprite.name)
             .map(|(_, row)| row)
-            .filter(|&r| r >= 3)
+            .filter(|r| (3..sprite::CARD_ATTACK).contains(r))
     }
 
     /// The row a game sprite's name gives it when it is a figure's flash, hurt or dead frames beside walking

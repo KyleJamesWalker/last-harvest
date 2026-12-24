@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 
-use last_harvest_game::art;
+use last_harvest_game::data::Origin;
+use last_harvest_game::{Words, art, drawable, languages};
+
+use crate::card::Kind;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
@@ -12,6 +15,8 @@ pub const FORMAT: u32 = 1;
 /// The most a pack's file, and a whole pack, can hold once unpacked.
 const MAX_FILE: u64 = 32 << 20;
 const MAX_PACK: u64 = 128 << 20;
+/// Most characters in where content says it comes from.
+const FROM_MAX: usize = 40;
 pub const MANIFEST: &str = "manifest.toml";
 pub const ATLAS: &str = "art/atlas.rgba";
 pub const FONT: &str = "fonts/AtkinsonHyperlegible-Regular.ttf";
@@ -22,11 +27,23 @@ pub const TUNING: &str = "tuning.txt";
 pub const EFFECTS: &str = "effects.txt";
 pub const GROUND: &str = "ground.txt";
 pub const FARM: &str = "farm.txt";
+pub const STRINGS: &str = "strings.txt";
 /// A pack's own farms: `farms/<id>.txt` and `farms/<id>.ground.txt`.
 pub const FARMS: &str = last_harvest_game::FARM_DIR;
 pub const SOUNDS: &str = "sounds/";
 pub const ENEMY_CARDS: &str = "enemies/";
 pub const PLAYER_CARDS: &str = "players/";
+/// Changes to the game's own sprites: `sprites/<NAME>/0.png`, `1.png` and so on, `stand.txt`, `clear.txt`,
+/// `depth.txt`, `outline.txt` and `top.png`.
+pub const SPRITES: &str = "sprites/";
+pub const STAND_FILE: &str = "stand.txt";
+pub const DEPTH_FILE: &str = "depth.txt";
+pub const OUTLINE_FILE: &str = "outline.txt";
+/// A sprite's Top strip, which its `depth.txt` colors its depth from.
+pub const TOP_FILE: &str = "top.png";
+pub const CLEAR_FILE: &str = "clear.txt";
+/// Sections a mod adds to the table of the same name, such as `add/powerups.txt`.
+pub const ADD: &str = "add/";
 
 /// The manifest of a mod pack named `id`.
 pub fn mod_manifest(id: &str) -> String {
@@ -89,7 +106,43 @@ pub fn write(out: impl Write + Seek, files: &[(String, Vec<u8>)]) -> zip::result
     Ok(())
 }
 
+/// Unpacks every file, none over `max_file` and no more than `max_all` together.
+pub(crate) fn unzip(
+    r: impl Read + Seek,
+    max_file: u64,
+    max_all: u64,
+) -> Result<HashMap<String, Vec<u8>>, String> {
+    let mut zip = ZipArchive::new(r).map_err(|e| e.to_string())?;
+    let mut files = HashMap::new();
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
+        total = total.saturating_add(entry.size());
+        if entry.size() > max_file || total > max_all {
+            return Err(format!(
+                "{name} makes the pack bigger than the game reads: {} MB a file, {} MB in all",
+                max_file >> 20,
+                max_all >> 20
+            ));
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        // A pack may come from anyone: read no more than a file declares, whatever its data would unpack to.
+        let declared = entry.size();
+        (&mut entry)
+            .take(declared)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{name}: {e}"))?;
+        files.insert(name, bytes);
+    }
+    Ok(files)
+}
+
 /// A pack read into memory, its files by path.
+#[derive(Clone)]
 pub struct Pak {
     files: HashMap<String, Vec<u8>>,
 }
@@ -101,32 +154,10 @@ impl Pak {
 
     /// Reads every file and checks the manifest: its format, and that an atlas was built for this binary's sprite layout.
     pub fn read(r: impl Read + Seek) -> Result<Self, String> {
-        let mut zip = ZipArchive::new(r).map_err(|e| e.to_string())?;
-        let mut files = HashMap::new();
-        let mut total = 0u64;
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-            if entry.is_dir() {
-                continue;
-            }
-            let name = entry.name().map_err(|e| e.to_string())?.into_owned();
-            total += entry.size();
-            if entry.size() > MAX_FILE || total > MAX_PACK {
-                return Err(format!(
-                    "{name} makes the pack bigger than the game reads: {} MB a file, {} MB in all",
-                    MAX_FILE >> 20,
-                    MAX_PACK >> 20
-                ));
-            }
-            let mut bytes = Vec::with_capacity(entry.size() as usize);
-            // A pack may come from anyone: read no more than a file declares, whatever its data would unpack to.
-            let declared = entry.size();
-            (&mut entry)
-                .take(declared)
-                .read_to_end(&mut bytes)
-                .map_err(|e| format!("{name}: {e}"))?;
-            files.insert(name, bytes);
-        }
+        Self::of(unzip(r, MAX_FILE, MAX_PACK)?)
+    }
+
+    pub(crate) fn of(files: HashMap<String, Vec<u8>>) -> Result<Self, String> {
         let text = files.get(MANIFEST).ok_or("no manifest.toml")?;
         let text = std::str::from_utf8(text).map_err(|_| "manifest.toml is not UTF-8")?;
         let format = value(text, "", "format")
@@ -159,10 +190,77 @@ impl Pak {
         }
     }
 
-    /// Lays a mod over this pack: each of its files replaces the one at the same path, all but its manifest.
-    pub fn overlay(&mut self, mut top: Pak) {
+    /// Lays a mod over this pack, all but its manifest; on an error only its `add/` sections are left out.
+    pub fn overlay(&mut self, mut top: Pak) -> Result<(), String> {
         top.files.remove(MANIFEST);
-        self.files.extend(top.files);
+        let (add, files) = top.files.into_iter().partition(|(p, _)| p.starts_with(ADD));
+        self.files.extend(files);
+        self.add_sections(add)
+    }
+
+    fn add_sections(&mut self, add: HashMap<String, Vec<u8>>) -> Result<(), String> {
+        let mut add: Vec<(String, Vec<u8>)> = add.into_iter().collect();
+        sort_by_name(&mut add);
+        let mut tables = HashMap::new();
+        for (path, sections) in &add {
+            let file = &path[ADD.len()..];
+            let own = self.get(file).map_or(Ok(None), |b| {
+                std::str::from_utf8(b)
+                    .map(Some)
+                    .map_err(|_| format!("{file} is not UTF-8"))
+            })?;
+            let base = own
+                .or(last_harvest_game::built_in_table(file))
+                .unwrap_or_default();
+            let sections =
+                std::str::from_utf8(sections).map_err(|_| format!("{path} is not UTF-8"))?;
+            let whole = last_harvest_game::table_with(file, base, sections)
+                .map_err(|e| format!("{path}: {e}"))?;
+            tables.insert(file.to_string(), whole.into_bytes());
+        }
+        if tables.contains_key(POWERUPS) || tables.contains_key(EFFECTS) {
+            let table = |file: &str| {
+                let own = tables.get(file).map(Vec::as_slice).or(self.get(file));
+                own.and_then(|b| std::str::from_utf8(b).ok())
+                    .or(last_harvest_game::built_in_table(file))
+                    .unwrap_or_default()
+            };
+            last_harvest_game::check_effect_names(table(POWERUPS), table(EFFECTS))?;
+        }
+        self.files.extend(tables);
+        Ok(())
+    }
+
+    /// The paths the game reads nothing from, such as a card with a misspelt ending.
+    pub fn unread(&self) -> Vec<&str> {
+        let read = |path: &str| {
+            let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
+            let ends = |exts: &[&str]| exts.iter().any(|e| name.ends_with(e));
+            match dir {
+                "" => path == MANIFEST || last_harvest_game::TABLES.contains(&path),
+                "art" | "fonts" => [ATLAS, FONT].contains(&path),
+                "add" => last_harvest_game::ADDABLE.contains(&name),
+                "enemies" => ends(&[Kind::Enemy.extension()]),
+                "players" => ends(&[Kind::Player.extension()]),
+                "props" => ends(&[crate::prop::EXTENSION]),
+                "maps" => ends(&[last_harvest_game::MAP_EXTENSION]),
+                "sounds" => ends(&[".ogg", ".wav"]),
+                "farms" => last_harvest_game::farm_of_file(path).is_some(),
+                _ => path.starts_with(SPRITES),
+            }
+        };
+        self.paths().into_iter().filter(|p| !read(p)).collect()
+    }
+
+    /// Whether a mod may change what a night plays. Only sounds, texts, the font and the atlas's pixels can't: a sprite
+    /// or a card also sets sizes, and may bring rules.
+    pub fn changes_play(&self) -> bool {
+        let unread = self.unread();
+        self.paths().into_iter().any(|p| {
+            ![MANIFEST, STRINGS, FONT, ATLAS].contains(&p)
+                && !p.starts_with(SOUNDS)
+                && !unread.contains(&p)
+        })
     }
 
     /// Whether a mod's files that replace the game's own would read: its atlas the right size, its tables UTF-8 that
@@ -177,6 +275,13 @@ impl Pak {
         if let Some((_, e)) = self.table_problems().into_iter().next() {
             return Err(e);
         }
+        let mut tables = Pak::empty();
+        for (path, bytes) in &self.files {
+            if path.starts_with(ADD) || last_harvest_game::ADDABLE.contains(&path.as_str()) {
+                tables.files.insert(path.clone(), bytes.clone());
+            }
+        }
+        Pak::empty().overlay(tables)?;
         self.farms()
             .into_iter()
             .find_map(Result::err)
@@ -219,6 +324,71 @@ impl Pak {
             .collect()
     }
 
+    /// The pack's changes to the game's own sprites, by name, each one or why it won't read. Reads none of the game's
+    /// data.
+    pub fn sprites(&self) -> Vec<Result<last_harvest_game::data::SpriteFiles, String>> {
+        let mut names: Vec<&str> = self
+            .files
+            .keys()
+            .filter_map(|p| Some(p.strip_prefix(SPRITES)?.split_once('/')?.0))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names.into_iter().map(|name| self.sprite(name)).collect()
+    }
+
+    fn sprite(&self, name: &str) -> Result<last_harvest_game::data::SpriteFiles, String> {
+        let dir = format!("{SPRITES}{name}/");
+        if !art::ALL.iter().any(|(n, _)| *n == name) {
+            return Err(format!("{dir}: the game has no sprite {name}"));
+        }
+        let text = |file: &str| -> Result<Option<String>, String> {
+            self.get(&format!("{dir}{file}"))
+                .map(|b| {
+                    String::from_utf8(b.to_vec()).map_err(|_| format!("{dir}{file} is not UTF-8"))
+                })
+                .transpose()
+        };
+        let mut frames = Vec::new();
+        while let Some(bytes) = self.get(&format!("{dir}{}.png", frames.len())) {
+            let path = format!("{dir}{}.png", frames.len());
+            frames.push(crate::card::decode_plain(
+                &path,
+                bytes,
+                last_harvest_game::SPRITE_MAX_FRAME,
+            )?);
+        }
+        let known = |file: &str| {
+            [TOP_FILE, STAND_FILE, CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE].contains(&file)
+                || file
+                    .strip_suffix(".png")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .is_some_and(|n| n < frames.len())
+        };
+        if let Some(stray) = self.files.keys().find(|p| {
+            p.strip_prefix(dir.as_str())
+                .is_some_and(|file| !known(file))
+        }) {
+            return Err(format!(
+                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {TOP_FILE}, {STAND_FILE}, {CLEAR_FILE}, {DEPTH_FILE} and {OUTLINE_FILE}"
+            ));
+        }
+        Ok(last_harvest_game::data::SpriteFiles {
+            name: name.to_string(),
+            frames,
+            stand: text(STAND_FILE)?,
+            clear: text(CLEAR_FILE)?,
+            depth: text(DEPTH_FILE)?,
+            outline: text(OUTLINE_FILE)?,
+            top: Some(format!("{dir}{TOP_FILE}"))
+                .and_then(|path| Some((self.get(&path)?, path)))
+                .map(|(b, path)| {
+                    crate::card::decode_plain(&path, b, last_harvest_game::SPRITE_MAX_FRAME)
+                })
+                .transpose()?,
+        })
+    }
+
     /// Each of the game's tables in this pack that wouldn't read, and why, so a base pack can leave out just those.
     /// Reads none of the game's data, so it can run before `data::install`.
     pub fn table_problems(&self) -> Vec<(&'static str, String)> {
@@ -229,7 +399,7 @@ impl Pak {
             };
             Some((file, e))
         };
-        [
+        let mut problems: Vec<(&'static str, String)> = [
             PROPS_TABLE,
             POWERUPS,
             ENEMIES,
@@ -237,10 +407,34 @@ impl Pak {
             GROUND,
             FARM,
             TUNING,
+            STRINGS,
         ]
         .into_iter()
         .filter_map(check)
-        .collect()
+        .collect();
+        let refused = |file| problems.iter().any(|(f, _)| *f == file);
+        if !refused(POWERUPS)
+            && let Some(Ok(powerups)) = self.get(POWERUPS).map(std::str::from_utf8)
+        {
+            let effects = match self.get(EFFECTS).map(std::str::from_utf8) {
+                Some(Ok(text)) if !refused(EFFECTS) => text,
+                _ => last_harvest_game::built_in_table(EFFECTS).unwrap_or_default(),
+            };
+            if let Err(e) = last_harvest_game::check_effect_names(powerups, effects) {
+                problems.push((POWERUPS, e));
+            }
+        }
+        problems
+    }
+
+    /// Empties each sound file, keeping its name, for a pack kept only for its data.
+    pub fn without_sounds(mut self) -> Self {
+        for (path, bytes) in &mut self.files {
+            if path.starts_with(SOUNDS) {
+                *bytes = Vec::new();
+            }
+        }
+        self
     }
 
     /// Every file's path, sorted.
@@ -263,6 +457,25 @@ impl Pak {
         self.manifest_value("name").filter(|v| !v.is_empty())
     }
 
+    /// Where content says it comes from: `from`, with `from_es` and the like, and `steam_app`.
+    pub fn origin(&self) -> Option<Origin> {
+        let said = |key: &str| {
+            let text = self.manifest_value(key)?;
+            let fits = text.chars().count() <= FROM_MAX && text.chars().all(drawable);
+            (fits && !text.is_empty()).then(|| text.to_string())
+        };
+        let mut from = Words::from(said("from")?.as_str());
+        for (code, _) in languages() {
+            if let Some(text) = said(&format!("from_{code}")) {
+                from.set(Some(code), text);
+            }
+        }
+        let steam_app = self
+            .manifest_value("steam_app")
+            .and_then(|n| n.parse().ok());
+        Some(Origin { from, steam_app })
+    }
+
     fn manifest_value(&self, key: &str) -> Option<&str> {
         value(std::str::from_utf8(self.get(MANIFEST)?).ok()?, "", key)
     }
@@ -273,6 +486,16 @@ impl Pak {
 
     pub fn take(&mut self, path: &str) -> Option<Vec<u8>> {
         self.files.remove(path)
+    }
+
+    /// The names of the files right inside `dir`.
+    pub fn names(&self, dir: &str) -> Vec<String> {
+        let inside = |p: &String| Some(p.strip_prefix(dir)?.to_string());
+        self.files
+            .keys()
+            .filter_map(inside)
+            .filter(|n| !n.is_empty() && !n.contains('/'))
+            .collect()
     }
 
     /// Takes every file directly under `dir`, by its name within it, sorted by name.
@@ -329,6 +552,116 @@ mod tests {
         let mut buf = Cursor::new(Vec::new());
         write(&mut buf, &files).unwrap();
         buf.into_inner()
+    }
+
+    fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(rgba)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn a_mod_changes_play_unless_it_holds_only_sounds_texts_the_font_or_the_atlas() {
+        let changes = |paths: &[&str]| {
+            let files = paths.iter().map(|p| (p.to_string(), b"x".to_vec()));
+            Pak::from_files(files.collect()).changes_play()
+        };
+        assert!(!changes(&[
+            MANIFEST,
+            STRINGS,
+            FONT,
+            ATLAS,
+            "sounds/shot.ogg",
+            "read me.md"
+        ]));
+        for path in [
+            TUNING,
+            "add/powerups.txt",
+            "enemies/a.enemy.png",
+            "players/a.player.png",
+            "props/a.prop.png",
+            "maps/a.map.txt",
+            "sprites/fence/0.png",
+        ] {
+            assert!(changes(&[MANIFEST, path]), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_sprites_change_round_trips_and_a_later_pack_replaces_it_file_by_file() {
+        let frame = [0x5A, 0x6E, 0x3C, 255, 0, 0, 0, 0];
+        let first = pack(&[
+            (MANIFEST, mod_manifest("first").as_bytes()),
+            ("sprites/CAR_H/0.png", &png(2, 1, &frame)),
+            ("sprites/CAR_H/stand.txt", b"prop 4\n"),
+        ]);
+        let mut base = Pak::read(Cursor::new(first)).unwrap();
+        let car = base.sprites().remove(0).unwrap();
+        assert_eq!(
+            car,
+            last_harvest_game::data::SpriteFiles {
+                name: "CAR_H".into(),
+                frames: vec![([2, 1], frame.to_vec())],
+                stand: Some("prop 4\n".into()),
+                clear: None,
+                ..Default::default()
+            }
+        );
+        let strip = png(2, 1, &frame);
+        let later = pack(&[
+            (MANIFEST, mod_manifest("later").as_bytes()),
+            ("sprites/CAR_H/stand.txt", b"slab 2\n"),
+            ("sprites/CAR_H/clear.txt", b"#5A6E3C\n"),
+            ("sprites/CAR_H/outline.txt", b"thin\n"),
+            ("sprites/CAR_H/depth.txt", b"tops\n"),
+            ("sprites/CAR_H/top.png", &strip),
+        ]);
+        base.overlay(Pak::read(Cursor::new(later)).unwrap())
+            .unwrap();
+        let car = base.sprites().remove(0).unwrap();
+        assert_eq!(car.frames.len(), 1, "the first pack's frame stays");
+        assert_eq!(
+            (
+                car.stand.as_deref(),
+                car.clear.as_deref(),
+                car.outline.as_deref()
+            ),
+            (Some("slab 2\n"), Some("#5A6E3C\n"), Some("thin\n"))
+        );
+        assert_eq!(car.depth.as_deref(), Some("tops\n"));
+        assert_eq!(car.top, Some(([2, 1], frame.to_vec())));
+    }
+
+    #[test]
+    fn a_sprites_change_that_wont_read_is_left_out_and_the_pack_kept() {
+        for (path, says) in [
+            ("sprites/NO_SUCH_SPRITE/stand.txt", "the game has no sprite"),
+            ("sprites/CAR_H/1.png", "none missing"),
+            ("sprites/CAR_H/roof.png", "none missing"),
+            ("sprites/CAR_H/top.png", "PNG"),
+        ] {
+            let bytes = pack(&[
+                (MANIFEST, mod_manifest("bad").as_bytes()),
+                (path, b"ground"),
+                ("sprites/HOUSE/stand.txt", b"ground"),
+            ]);
+            let pak = Pak::read(Cursor::new(bytes)).unwrap();
+            assert!(pak.check_mod().is_ok(), "{path}");
+            let read = pak.sprites();
+            let e = read.iter().find_map(|r| r.clone().err()).unwrap();
+            assert!(e.contains(says), "{path}: {e}");
+            assert!(
+                read.iter()
+                    .any(|r| r.as_ref().is_ok_and(|s| s.name == "HOUSE"))
+            );
+        }
     }
 
     #[test]
@@ -423,7 +756,7 @@ mod tests {
             ("sounds/kill-ghoul.ogg", b"new"),
         ]);
         let mut pak = Pak::read(Cursor::new(base)).unwrap();
-        pak.overlay(Pak::read(Cursor::new(top)).unwrap());
+        pak.overlay(Pak::read(Cursor::new(top)).unwrap()).unwrap();
         assert_eq!(pak.take(POWERUPS), Some(b"base".to_vec()));
         assert_eq!(
             pak.take_dir(SOUNDS),
@@ -436,6 +769,104 @@ mod tests {
             pak.version(),
             Some(VERSION),
             "the base keeps its own manifest"
+        );
+    }
+
+    #[test]
+    fn a_mods_added_sections_join_the_tables_under_it() {
+        let gun =
+            "[test_gun]\nname Test gun\nkind weapon\nicon WHITE\ndoes gun\nbullet test_shot\n";
+        let mut pak = Pak::from_files(vec![(
+            POWERUPS.into(),
+            include_bytes!("../../game/powerups.txt").to_vec(),
+        )]);
+        let first = Pak::from_files(vec![
+            ("add/powerups.txt".into(), gun.into()),
+            (
+                "add/effects.txt".into(),
+                b"[test_shot]\nlength 9\n".to_vec(),
+            ),
+        ]);
+        assert_eq!(first.check_mod(), Ok(()));
+        pak.overlay(first).unwrap();
+        pak.overlay(Pak::from_files(vec![(
+            "add/powerups.txt".into(),
+            b"# A comment may come first.\n[test_hat]\nname Hat\nkind passive\nicon WHITE\narmor 1\n".to_vec(),
+        )]))
+        .unwrap();
+        let text = |file| std::str::from_utf8(pak.get(file).unwrap()).unwrap();
+        for id in ["[pistol]", "[test_gun]", "[test_hat]"] {
+            assert_eq!(text(POWERUPS).matches(id).count(), 1, "{id}");
+        }
+        assert!(text(EFFECTS).contains("[test_shot]") && text(EFFECTS).contains("[bullet]"));
+        assert!(pak.paths().iter().all(|p| !p.starts_with(ADD)));
+        assert_eq!(pak.table_problems(), []);
+    }
+
+    #[test]
+    fn added_sections_that_wont_read_name_their_own_line_and_change_nothing() {
+        for (file, text, says) in [
+            (
+                "add/powerups.txt",
+                "\n[test_hat]\nkind passive\nicon WHITE\nmax none\n",
+                "add/powerups.txt: 5: ",
+            ),
+            (
+                "add/powerups.txt",
+                "slots weapons 9\n[test_hat]\nkind passive\n",
+                "add/powerups.txt: 1: only sections",
+            ),
+            (
+                "add/effects.txt",
+                "# none\n",
+                "add/effects.txt: no [section]",
+            ),
+            (
+                "add/effects.txt",
+                "[a]\nart WHITE\n[a]\nart WHITE\n",
+                "add/effects.txt: 3: [a] appears twice",
+            ),
+            (
+                "add/powerups.txt",
+                "[test_gun]\nkind weapon\nicon WHITE\ndoes gun\nbullet nowhere\n",
+                "no [nowhere] in effects.txt",
+            ),
+            ("add/enemies.txt", "[x]\n", "add/enemies.txt: only "),
+        ] {
+            let top = || Pak::from_files(vec![(file.into(), text.into())]);
+            let e = top().check_mod().unwrap_err();
+            assert!(e.contains(says), "{file}: {e}");
+            let mut pak = Pak::empty();
+            assert_eq!(pak.overlay(top()), Err(e));
+            assert!(pak.paths().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_file_the_game_reads_nothing_from_is_named() {
+        let files = [
+            MANIFEST,
+            POWERUPS,
+            "add/powerups.txt",
+            "enemies/ghoul.enemy.png",
+            "farms/kd.ground.txt",
+            "sprites/CAR_H/0.png",
+            "README.md",
+            "add/tuning.txt",
+            "enemies/ghoul.png",
+            "enemies/more/ghoul.enemy.png",
+            "enemy/ghoul.enemy.png",
+        ];
+        let pak = Pak::from_files(files.map(|p| (p.to_string(), Vec::new())).to_vec());
+        assert_eq!(
+            pak.unread(),
+            [
+                "README.md",
+                "add/tuning.txt",
+                "enemies/ghoul.png",
+                "enemies/more/ghoul.enemy.png",
+                "enemy/ghoul.enemy.png",
+            ]
         );
     }
 
@@ -476,6 +907,27 @@ mod tests {
                 .unwrap_err()
                 .contains("UTF-8")
         );
+        let powerups = include_str!("../../game/powerups.txt");
+        let typo = powerups.replacen("bullet    pistol_shot", "bullet    pistol_shoot", 1);
+        let line = 1 + typo
+            .lines()
+            .position(|l| l.contains("pistol_shoot"))
+            .unwrap();
+        assert_eq!(
+            check(&[(POWERUPS, typo.as_bytes())]),
+            Err(format!(
+                "powerups.txt:{line}: bullet pistol_shoot: no [pistol_shoot] in effects.txt"
+            ))
+        );
+        let effects = format!(
+            "{}\n[pistol_shoot]\nart BULLET",
+            include_str!("../../game/effects.txt")
+        );
+        assert!(
+            check(&[(POWERUPS, typo.as_bytes()), (EFFECTS, effects.as_bytes())]).is_ok(),
+            "a mod's bullet may fly as its own effects.txt's section"
+        );
+        assert!(check(&[(POWERUPS, powerups.as_bytes())]).is_ok());
     }
 
     #[test]

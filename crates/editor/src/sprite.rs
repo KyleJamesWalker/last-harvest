@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use last_harvest_game::art::{self, ATLAS_W, Art};
 use last_harvest_game::paint::{self, Paint};
 use last_harvest_game::worn::{self, Worn};
-use last_harvest_game::{Stand, alpha};
+use last_harvest_game::{Depth, Outline, Stand, Style, alpha};
 
 pub type Rgba = [u8; 4];
 pub const CLEAR: Rgba = [0, 0, 0, 0];
@@ -75,11 +75,23 @@ impl Frame {
         paint.repaint(k, &mut bytes);
         Self {
             px: bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| [p[0], p[1], p[2], p[3]])
                 .collect(),
             ..self.clone()
         }
+    }
+
+    /// The same with `h` rows: its last row repeated, or those past it dropped.
+    pub fn with_rows(&self, h: usize) -> Self {
+        let mut px = self.px.clone();
+        px.resize_with(self.w * h, || CLEAR);
+        for i in self.px.len()..px.len() {
+            px[i] = px[i - self.w];
+        }
+        Self { h, px, w: self.w }
     }
 
     /// Left to right reversed, as a view from the opposite side sees it.
@@ -182,7 +194,8 @@ pub struct Sprite {
     /// leaves theirs.
     pub north: Option<Frame>,
     pub west: Option<Frame>,
-    /// One row whose colors cap a figure's columns in the 3D view; a clear pixel leaves that column's own.
+    /// Its Top strip, which colors a figure's or prop's depth in the 3D view, its front row first; a clear pixel leaves
+    /// that column's own.
     pub top: Option<Frame>,
     /// An enemy card's `enemies.txt` section, when this is one of a card's parts.
     pub card: Option<String>,
@@ -196,13 +209,14 @@ pub struct Sprite {
     pub detail: u8,
     /// How opaque each frame draws, the last carrying on, as `alpha::parse` reads it; empty for opaque.
     pub alpha: Vec<f32>,
+    /// How its depth and outline draw in the 3D view; a card or prop keeps its own in its text.
+    pub style: Style,
 }
 
 pub const FOOTPRINT_FILE: &str = "footprint.png";
 pub const ROOF_FILE: &str = "roof.png";
 pub const NORTH_FILE: &str = "north.png";
 pub const WEST_FILE: &str = "west.png";
-pub const TOP_FILE: &str = "top.png";
 pub const CARD_FILE: &str = "enemy.txt";
 /// The colors a sprite clears in 3D, one hex color a line.
 pub const CLEAR_FILE: &str = "clear.txt";
@@ -213,9 +227,10 @@ pub const DETAIL_FILE: &str = "detail.txt";
 /// How opaque a sprite's frames draw, as `alpha::parse` reads it.
 pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
+pub use last_harvest_pack::{DEPTH_FILE, OUTLINE_FILE, TOP_FILE};
 
-/// A card lists as six sprites, like the game's own zombies: `CARD_<ID>_FRONT` and so on for an enemy card, or
-/// `PLAYER_CARD_<ID>_FRONT` for a player card, each a row of the card's sheet.
+/// An enemy card lists as nine sprites and a player card as the first six: `CARD_<ID>_FRONT` and so on, or
+/// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
 pub const CARD_PREFIX: &str = "CARD_";
 pub const PLAYER_CARD_PREFIX: &str = "PLAYER_CARD_";
 pub const PLAYER_SECTION: &str = "Player cards";
@@ -231,9 +246,12 @@ pub fn redetailed_worn(worn: &[Worn], from: u8, to: u8) -> Vec<Worn> {
         .collect()
 }
 
-pub const CARD_PARTS: [&str; 6] = ["FRONT", "SIDE", "BACK", "FLASH", "HURT", "DEAD"];
+pub const CARD_PARTS: [&str; 9] = [
+    "FRONT", "SIDE", "BACK", "FLASH", "HURT", "DEAD", "ATKFRONT", "ATKSIDE", "ATKBACK",
+];
+/// The first attack row, and how many rows a card without attacks has.
+pub const CARD_ATTACK: usize = 6;
 pub const CARD_PART_FRAMES: usize = 3;
-pub const CARD_FRAMES: usize = CARD_PARTS.len() * CARD_PART_FRAMES;
 pub const CARD_SECTION: &str = "Enemy cards";
 /// The biggest frame a card can have, as the game reads cards.
 pub const CARD_MAX_FRAME: usize = 64;
@@ -251,11 +269,19 @@ fn split_kind(name: &str) -> Option<(CardKind, &str)> {
     rest(CardKind::Player).or_else(|| rest(CardKind::Enemy))
 }
 
+/// The parts a card of `kind` has: a player bites nobody, so has no attack.
+pub fn card_parts(kind: CardKind) -> &'static [&'static str] {
+    match kind {
+        CardKind::Enemy => &CARD_PARTS,
+        CardKind::Player => &CARD_PARTS[..CARD_ATTACK],
+    }
+}
+
 /// The card a sprite name is a part of and the part's row, such as `ghoul` and 1 for `CARD_GHOUL_SIDE`.
 pub fn card_part(name: &str) -> Option<(String, usize)> {
-    let (_, rest) = split_kind(name)?;
+    let (kind, rest) = split_kind(name)?;
     let (id, part) = rest.rsplit_once('_')?;
-    let row = CARD_PARTS.iter().position(|p| *p == part)?;
+    let row = card_parts(kind).iter().position(|p| *p == part)?;
     (!id.is_empty()).then(|| (id.to_ascii_lowercase(), row))
 }
 
@@ -279,13 +305,16 @@ pub fn card_wanted(name: &str) -> Option<(CardKind, String)> {
 }
 
 /// The part names an enemy card id lists under, when the id is one a sprite name can carry.
-pub fn card_names(id: &str) -> Option<[String; 6]> {
+pub fn card_names(id: &str) -> Option<Vec<String>> {
     card_names_of(CardKind::Enemy, id)
 }
 
 /// The part names a card of `kind` lists under, when the id is one a sprite name can carry.
-pub fn card_names_of(kind: CardKind, id: &str) -> Option<[String; 6]> {
-    let names = CARD_PARTS.map(|p| format!("{}{}_{p}", prefix(kind), id.to_ascii_uppercase()));
+pub fn card_names_of(kind: CardKind, id: &str) -> Option<Vec<String>> {
+    let names: Vec<String> = card_parts(kind)
+        .iter()
+        .map(|p| format!("{}{}_{p}", prefix(kind), id.to_ascii_uppercase()))
+        .collect();
     (!id.is_empty()
         && id
             .bytes()
@@ -340,31 +369,26 @@ pub fn card_frame_name(row: usize, i: usize) -> String {
     let facing = ["Facing front", "Facing side", "Facing back"];
     if row < 3 {
         format!("Walking, step {}", i + 1)
+    } else if row >= CARD_ATTACK {
+        format!("Attacking, frame {}", i + 1)
     } else {
         facing.get(i).unwrap_or(&"").to_string()
     }
 }
 
-/// A top strip as the 3D view colors a figure's top without one: each column's first solid pixel, or the one
-/// below it when that is outline-dark.
-pub fn top_strip(f: &Frame) -> Frame {
+/// One row of a Top strip as the 3D view colors a sprite's top without one: each column's first solid pixel, or the
+/// nearest below it that isn't outline-dark. `d` is its detail. A `deep` sprite, a prop, looks farther down.
+pub fn top_strip(f: &Frame, d: u8, deep: bool) -> Frame {
     let mut strip = Frame::blank(f.w, 1);
-    let dark = |p: Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
+    let far = d as i32 * if deep { 4 } else { 2 };
+    let dark = |p: &Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
     for x in 0..f.w as i32 {
-        let Some(y) = (0..f.h as i32).find(|&y| f.get(x, y).is_some_and(|p| p[3] > 0)) else {
+        let solid = |y: i32| f.get(x, y).filter(|p| p[3] > 0);
+        let Some(y) = (0..f.h as i32).find(|&y| solid(y).is_some()) else {
             continue;
         };
-        let below = f.get(x, y + 1).filter(|p| p[3] > 0 && !dark(*p));
-        let edge = f.get(x, y).unwrap_or(CLEAR);
-        strip.set(
-            x,
-            0,
-            if dark(edge) {
-                below.unwrap_or(edge)
-            } else {
-                edge
-            },
-        );
+        let lit = (y..y + far).filter_map(solid).find(|p| !dark(p));
+        strip.set(x, 0, lit.or(solid(y)).unwrap_or(CLEAR));
     }
     strip
 }
@@ -443,6 +467,7 @@ pub fn section(name: &str) -> &'static str {
             Some("FARMS") => "Data/farms",
             Some("POWERUPS") => "Data/powerups",
             Some("ENEMIES") => "Data/enemies",
+            Some("STRINGS") => "Data/strings",
             _ => "Data",
         };
     }
@@ -636,6 +661,11 @@ impl Sprite {
         let alpha = read(ALPHA_FILE)
             .and_then(|b| alpha::parse(&String::from_utf8(b).ok()?).ok())
             .unwrap_or_default();
+        let text = |file| read(file).and_then(|b| String::from_utf8(b).ok());
+        let style = Style {
+            depth: text(DEPTH_FILE).and_then(|t| Depth::parse(&t).ok()),
+            outline: text(OUTLINE_FILE).and_then(|t| Outline::parse(&t).ok()),
+        };
         let sprite = Self {
             name: name.to_string(),
             frames,
@@ -651,6 +681,7 @@ impl Sprite {
             worn,
             detail,
             alpha,
+            style,
         };
         (!broken.get()).then_some(sprite)
     }
@@ -690,6 +721,10 @@ impl Sprite {
         let alpha = self
             .alpha_text()
             .map(|t| (ALPHA_FILE.to_string(), t.into_bytes()));
+        let style = self
+            .style_texts()
+            .into_iter()
+            .filter_map(|(n, t)| Some((n.to_string(), t?.into_bytes())));
         pngs.chain(
             self.card
                 .iter()
@@ -700,6 +735,7 @@ impl Sprite {
         .chain(worn)
         .chain(detail)
         .chain(alpha)
+        .chain(style)
         .collect()
     }
 
@@ -722,6 +758,15 @@ impl Sprite {
     /// `alpha.txt` as written, or None when every frame is opaque.
     pub fn alpha_text(&self) -> Option<String> {
         alpha::text(&self.alpha).map(|t| format!("{t}\n"))
+    }
+
+    /// `depth.txt` and `outline.txt` as written, each None when it leaves that to its figure's front walk.
+    pub fn style_texts(&self) -> [(&'static str, Option<String>); 2] {
+        [
+            (DEPTH_FILE, self.style.depth.map(|d| d.name())),
+            (OUTLINE_FILE, self.style.outline.map(|o| o.name())),
+        ]
+        .map(|(file, name)| (file, name.map(|n| format!("{n}\n"))))
     }
 
     /// `grenade.txt` as written, or None when the game picks where its frames wear one.
@@ -776,7 +821,10 @@ impl Sprite {
             (WORN_FILE, self.worn_text().unwrap_or_default()),
             (DETAIL_FILE, self.detail_text().unwrap_or_default()),
             (ALPHA_FILE, self.alpha_text().unwrap_or_default()),
-        ] {
+        ]
+        .into_iter()
+        .chain(self.style_texts().map(|(f, t)| (f, t.unwrap_or_default())))
+        {
             if text.is_empty() {
                 let _ = std::fs::remove_file(path.join(file));
             } else {
@@ -873,7 +921,14 @@ pub fn read_stand(dir: &Path, catalog: &Path, name: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 /// Writes how a sprite stands: on its catalog line when it has one, which git keeps, else in its folder.
 /// A carved sprite's stand always goes in its folder, beside the views it needs.
+/// A turned one keeps the cut it names, which stands it up where its saved views are missing.
 pub fn save_stand(dir: &Path, catalog: &Path, name: &str, how: &str) -> Result<(), String> {
+    let was = read_stand(dir, catalog, name).unwrap_or_default();
+    let cut = |t| last_harvest_game::turned(t).map(|(_, cut)| cut);
+    let how = &match (cut(how), cut(&was)) {
+        (Some(""), Some(kept)) => format!("{how} {kept}").trim_end().to_string(),
+        _ => how.to_string(),
+    };
     let text =
         std::fs::read_to_string(catalog).map_err(|e| format!("{}: {e}", catalog.display()))?;
     let line = catalog_line(&text, name).filter(|_| how != "carve");
@@ -914,11 +969,15 @@ pub fn decode_png(bytes: &[u8]) -> Result<Frame, String> {
     let buf = &buf[..info.buffer_size()];
     let px = match info.color_type {
         png::ColorType::Rgba => buf
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], p[3]])
             .collect(),
         png::ColorType::GrayscaleAlpha => buf
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         other => return Err(format!("unsupported {other:?}")),
@@ -1172,6 +1231,7 @@ mod tests {
         let mut s = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: "TEST_THING".into(),
             frames: vec![Frame::blank(3, 2), Frame::blank(3, 2), Frame::blank(3, 2)],
@@ -1204,6 +1264,7 @@ mod tests {
         let mut s = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: "THING".into(),
             frames: vec![Frame::blank(3, 2); 2],
@@ -1358,6 +1419,13 @@ mod tests {
             Some("figure")
         );
         assert_eq!(read_stand(&dir, &catalog, "MISSING"), None);
+        std::fs::write(dir.join("NEW_ONE/stand.txt"), "turned 2 cell 20 4\n").unwrap();
+        save_stand(&dir, &catalog, "NEW_ONE", "turned 5").unwrap();
+        assert_eq!(
+            read_stand(&dir, &catalog, "NEW_ONE").as_deref(),
+            Some("turned 5 cell 20 4"),
+            "a new depth keeps the cut"
+        );
         save_stand(&dir, &catalog, "CAR_H", "carve").unwrap();
         assert_eq!(
             read_stand(&dir, &catalog, "CAR_H").as_deref(),

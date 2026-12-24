@@ -3,11 +3,12 @@
 use std::sync::OnceLock;
 
 use super::powerups::{Progress, Unlock};
+use crate::strings::{Words, language_line};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Achievement {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     pub when: Unlock,
 }
 
@@ -26,7 +27,7 @@ pub fn parse(text: &str) -> Result<Vec<Achievement>, String> {
     let mut whens: Vec<Option<Unlock>> = Vec::new();
     let finish = |out: &[Achievement], whens: &[Option<Unlock>]| match (out.last(), whens.last()) {
         (Some(a), Some(None)) => Err(format!("[{}] has no when line", a.id)),
-        (Some(a), _) if a.name.is_empty() => Err(format!("[{}] has no name", a.id)),
+        (Some(a), _) if a.name.base().is_empty() => Err(format!("[{}] has no name", a.id)),
         _ => Ok(()),
     };
     for (i, line) in text.lines().enumerate() {
@@ -51,7 +52,7 @@ pub fn parse(text: &str) -> Result<Vec<Achievement>, String> {
             }
             out.push(Achievement {
                 id: id.into(),
-                name: String::new(),
+                name: Words::default(),
                 when: Unlock::Start,
             });
             whens.push(None);
@@ -63,8 +64,9 @@ pub fn parse(text: &str) -> Result<Vec<Achievement>, String> {
         let (key, rest) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(k, r)| (k, r.trim()));
+        let (word, code) = language_line(key);
         match key {
-            "name" if !rest.is_empty() => a.name = rest.into(),
+            _ if word == "name" && !rest.is_empty() => a.name.set(code, rest.into()),
             "when" => {
                 let w = Unlock::parse(key, rest).map_err(|e| format!("{n}: {e}"))?;
                 if w == Unlock::Start {
@@ -78,6 +80,22 @@ pub fn parse(text: &str) -> Result<Vec<Achievement>, String> {
     }
     finish(&out, &whens).map_err(|e| format!("end: {e}"))?;
     Ok(out)
+}
+
+/// Checks the game's own `achievements.txt`: at least one, each named in every language.
+#[cfg(test)]
+pub(super) fn check_whole(text: &str) -> Result<(), String> {
+    let all = parse(text)?;
+    if all.is_empty() {
+        return Err("no achievements".into());
+    }
+    match all
+        .iter()
+        .find_map(|a| Some((&a.id, *a.name.missing().first()?)))
+    {
+        Some((id, code)) => Err(format!("[{id}] has no name.{code}")),
+        None => Ok(()),
+    }
 }
 
 /// The game's own achievements.
@@ -125,10 +143,26 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_shown_in_the_language_drawn_else_in_english() {
+        let two = "[a]\nname Dawn\nname.es Alba\nwhen dawns 1\n[b]\nname Dusk\nwhen dawns 2";
+        let a = parse(two).unwrap();
+        crate::strings::speak(crate::Language::new("es"));
+        assert_eq!((a[0].name.show(), a[1].name.show()), ("Alba", "Dusk"));
+        crate::strings::speak(crate::Language::new("en"));
+        assert_eq!(a[0].name.show(), "Dawn");
+        assert_eq!(check_whole(two), Err("[b] has no name.es".into()));
+        assert_eq!(
+            parse("[a]\nname.es Alba\nwhen dawns 1").unwrap_err(),
+            "end: [a] has no name"
+        );
+        assert!(parse("[a]\nname Dawn\nname.es").is_err());
+    }
+
+    #[test]
     fn only_records_that_meet_a_condition_reach_it() {
         let a = parse("[k]\nname K\nwhen kills 10\n[l]\nname L # level\nwhen level 3").unwrap();
         assert_eq!(
-            (a[1].name.as_str(), a[0].about()),
+            (a[1].name.base(), a[0].about()),
             ("L", Unlock::Kills(10).text())
         );
         assert_eq!(reached(&Progress::default()).count(), 0);

@@ -14,9 +14,41 @@ thread_local! {
     static FRAME: Cell<u32> = const { Cell::new(0) };
 }
 
-/// The public build's backend, which does nothing.
+/// The public build's backend: it does nothing, except send play stats when the build names a metrics Worker
+/// (`sink.rs`) and the player shares them.
 pub fn backend() -> Box<dyn Platform> {
-    Box::new(NoOp)
+    match crate::sink::WorkerMetrics::from_build() {
+        Some(sink) => Box::new(Public(sink)),
+        None => Box::new(NoOp),
+    }
+}
+
+/// The public backend with a metrics sink: every other hook does nothing, as in `NoOp`.
+struct Public(crate::sink::WorkerMetrics);
+
+impl Achievements for Public {}
+impl CloudSaves for Public {}
+impl StoreOverlay for Public {}
+impl InputGlyphs for Public {}
+impl Leaderboards for Public {}
+impl Platform for Public {}
+
+impl Metrics for Public {
+    fn collects(&self) -> bool {
+        self.0.collects()
+    }
+    fn on_by_default(&self) -> bool {
+        true
+    }
+    fn send(&mut self, batch: u64, events: &[Event]) {
+        self.0.send(batch, events);
+    }
+    fn send_crash(&mut self, batch: u64, report: &str) {
+        self.0.send_crash(batch, report);
+    }
+    fn poll_sent(&mut self) -> Option<u64> {
+        self.0.poll_sent()
+    }
 }
 
 /// The backend, and the outbox that holds play stats for it.
@@ -34,9 +66,19 @@ impl Hooks {
         }
     }
 
-    /// Keeps what hasn't been sent; every shell calls it as it exits.
+    /// Notes the exit and keeps what hasn't been sent, giving the backend a moment to take it first; every shell calls
+    /// it as it exits.
     pub fn exiting(&mut self) {
         self.metrics.exiting();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.metrics
+            .send_before_exit(self.backend.as_mut(), crate::metrics::EXIT_WAIT);
+    }
+
+    /// Notes the exit and sends it without waiting, as a web page is hidden or closed.
+    #[cfg(target_arch = "wasm32")]
+    pub fn leaving(&mut self) {
+        self.metrics.leaving(self.backend.as_mut());
     }
 }
 
@@ -44,18 +86,34 @@ impl Hooks {
 pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
     let platform = hooks.backend.as_mut();
     platform.tick();
+    game.set_clock(unix_secs());
+    while let Some(board) = platform.poll_board() {
+        game.set_daily_board(&board.day, board.entries);
+    }
     game.set_overlay(platform.overlay_open());
     let frame = FRAME.get();
     FRAME.set(frame.wrapping_add(1));
     if frame.is_multiple_of(GLYPH_EVERY) {
         glyphs(game, platform);
     }
+    game.set_opens_links(crate::links::can_open());
     game.set_metrics_offered(platform.collects());
+    game.set_metrics_on_by_default(platform.on_by_default());
     let asks = game.take_asks();
     hooks
         .metrics
         .frame(game.save().metrics, &asks, platform, dt);
     hand(asks, platform);
+}
+
+/// Seconds from the Unix epoch by the device's clock; `SystemTime` panics on wasm32-unknown-unknown.
+fn unix_secs() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    return (js_sys::Date::now() / 1000.0) as u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Hands the game the platform's label for each of its buttons.
@@ -84,6 +142,9 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
         match ask {
             Ask::Unlock(id) => platform.unlock(id),
             Ask::RunEnded(_) => {}
+            Ask::DailyScore(day, score) => platform.submit_daily(&day.key(), score.packed()),
+            Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
+            Ask::StorePage(app) => crate::links::open_steam_page(app),
         }
     }
 }

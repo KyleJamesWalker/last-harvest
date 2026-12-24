@@ -71,7 +71,7 @@ impl Paint {
             return;
         }
         let shades = self.shades(k);
-        for px in rgba.chunks_exact_mut(4).filter(|p| p[3] > 0) {
+        for px in rgba.as_chunks_mut::<4>().0.iter_mut().filter(|p| p[3] > 0) {
             if let Some(i) = self.colors.iter().position(|c| c[..] == px[..3]) {
                 px[..3].copy_from_slice(&shades[i]);
             }
@@ -287,7 +287,7 @@ mod tests {
                 .unwrap_err()
                 .starts_with("2: red")
         );
-        assert_eq!(palette().len(), 34);
+        assert_eq!(palette().len(), 81);
         assert!(lospec_name("endesga-32") && !lospec_name("../x") && !lospec_name("Endesga"));
     }
 

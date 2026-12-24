@@ -1,7 +1,9 @@
 //! Sprites from the Zombie Apocalypse Tileset, packed at build time from `art.txt`.
 
-use std::sync::{OnceLock, RwLock};
+use std::sync::RwLock;
 
+use crate::sets::{Held, PerSet};
+use crate::style::Style;
 use crate::worn::Worn;
 
 /// Sprites the editor adds while it runs, numbered after the packed ones: rects in the scratch area,
@@ -17,6 +19,10 @@ struct Live {
     detail: Vec<u8>,
     /// Each live sprite's alpha, by place, as `Art::alpha` says.
     alpha: Vec<f32>,
+    /// Each live sprite's style, by place, as `Art::style` says.
+    style: Vec<Style>,
+    /// Each live frame's Top strip, by place, as `Art::top` says.
+    tops: Vec<Option<Art>>,
 }
 
 static LIVE: RwLock<Live> = RwLock::new(Live {
@@ -26,6 +32,8 @@ static LIVE: RwLock<Live> = RwLock::new(Live {
     worn: Vec::new(),
     detail: Vec::new(),
     alpha: Vec::new(),
+    style: Vec::new(),
+    tops: Vec::new(),
 });
 
 /// Counts `set_live` calls, so work done from the live sprites can be kept until they change.
@@ -39,33 +47,79 @@ pub(crate) fn live_generation() -> u64 {
 pub const DETAILS: [u8; 3] = [1, 2, 4];
 
 /// Sprites from enemy cards, drawn into the texture's free rows at startup and numbered after the packed ones.
-static ADDED: OnceLock<Vec<[u16; 4]>> = OnceLock::new();
+static ADDED: PerSet<Vec<[u16; 4]>> = PerSet::new();
 
 fn added() -> &'static [[u16; 4]] {
     ADDED.get().map_or(&[], Vec::as_slice)
 }
 
 /// Added sprites paired with the copies the 3D view stands up in their place, as `Art::solid` says.
-static ADDED_SOLIDS: OnceLock<Vec<(Art, Art)>> = OnceLock::new();
+static ADDED_SOLIDS: PerSet<Vec<(Art, Art)>> = PerSet::new();
 
 pub(crate) fn set_added_solids(solids: Vec<(Art, Art)>) {
-    ADDED_SOLIDS.set(solids).ok();
+    ADDED_SOLIDS.set(solids);
+}
+
+/// Each added frame's Top strip, by place, as `Art::top` says.
+static ADDED_TOPS: PerSet<Vec<Option<Art>>> = PerSet::new();
+
+/// Sets the added frames' Top strips, given as each frame with its own.
+pub(crate) fn set_added_tops(pairs: &[(Art, Art)]) {
+    let mut tops = Vec::new();
+    for &(a, strip) in pairs {
+        let i = a.0 as usize - RECTS.len();
+        tops.resize(tops.len().max(i + 1), None);
+        tops[i] = Some(strip);
+    }
+    ADDED_TOPS.set(tops);
 }
 
 /// Where added sprites wear a ready grenade, as `Art::worn` says.
-static ADDED_WORN: OnceLock<Vec<(Art, Worn)>> = OnceLock::new();
+static ADDED_WORN: PerSet<Vec<(Art, Worn)>> = PerSet::new();
 
 pub(crate) fn set_added_worn(worn: Vec<(Art, Worn)>) {
-    ADDED_WORN.set(worn).ok();
+    ADDED_WORN.set(worn);
 }
 
 /// Each added sprite's detail, by place, as `Art::detail` says.
-static ADDED_DETAIL: OnceLock<Vec<u8>> = OnceLock::new();
+static ADDED_DETAIL: PerSet<Vec<u8>> = PerSet::new();
+
+/// A pack's change to one packed sprite, by place: its frame drawn elsewhere, its stand, and its copy for the 3D view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Over {
+    pub rect: Option<[u16; 4]>,
+    pub stand: Option<Stand>,
+    /// Itself when the 3D view clears no color.
+    pub solid: Option<Art>,
+    pub style: Style,
+    pub top: Option<Art>,
+}
+
+static OVER: PerSet<Vec<Over>> = PerSet::new();
+
+/// Sets the packs' changes to packed sprites, by place; the texture must already hold their pixels.
+pub(crate) fn set_over(over: Vec<Over>) {
+    OVER.set(over);
+}
+
+fn over(i: usize) -> Option<&'static Over> {
+    OVER.get()?.get(i)
+}
+
+/// Whether the set in use draws this sprite as the game's own does, so what was worked out for that one still holds.
+pub(crate) fn as_own(art: Art) -> bool {
+    let i = art.0 as usize;
+    let changed = |over: Option<&'static Vec<Over>>| {
+        over.and_then(|v| v.get(i))
+            .is_some_and(|o| *o != Over::default())
+    };
+    crate::sets::is_own() || i < RECTS.len() && !changed(OVER.get()) && !changed(OVER.own().get())
+}
 
 /// Sets the added sprites' rects and details; the texture the game reads must already hold their pixels.
 pub(crate) fn set_added(rects: Vec<[u16; 4]>, detail: Vec<u8>) {
-    ADDED.set(rects).ok();
-    ADDED_DETAIL.set(detail).ok();
+    ADDED.set(rects);
+    ADDED_DETAIL.set(detail);
 }
 
 /// Packed and added sprites, every one but the editor's live ones.
@@ -95,6 +149,8 @@ pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
         worn: Vec::new(),
         detail: Vec::new(),
         alpha: Vec::new(),
+        style: Vec::new(),
+        tops: Vec::new(),
     };
     LIVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     arts
@@ -120,12 +176,22 @@ pub fn set_live_alpha(alpha: Vec<f32>) {
     LIVE.write().unwrap().alpha = alpha;
 }
 
+/// Sets the live sprites' styles, by place; those left out have none.
+pub fn set_live_style(style: Vec<Style>) {
+    LIVE.write().unwrap().style = style;
+}
+
+/// Sets the live frames' Top strips, by place; those left out have none.
+pub fn set_live_tops(tops: Vec<Option<Art>>) {
+    LIVE.write().unwrap().tops = tops;
+}
+
 /// Runs `f` on the texture a sprite's pixels live in.
 pub(crate) fn with_pixels<T>(art: Art, f: impl FnOnce(&[u8]) -> T) -> T {
     if art.is_live() {
         f(&LIVE.read().unwrap().pixels)
     } else {
-        f(self::pixels())
+        f(&self::pixels())
     }
 }
 
@@ -145,6 +211,12 @@ pub(crate) fn with_outline<T>(
             [w.div_ceil(d), h.div_ceil(d)],
         )
     })
+}
+
+/// The name of the packed sprite a frame is of.
+#[cfg(test)]
+pub(crate) fn name(art: Art) -> &'static str {
+    ALL.iter().find(|(_, f)| f.contains(&art)).unwrap().0
 }
 
 /// Held by tests that set the live sprites or the players' props, which every test in the run shares.
@@ -181,7 +253,7 @@ pub(crate) fn live_detailed(arts: &[Art], d: u16) -> Vec<Art> {
 }
 
 /// The packed texture, `ATLAS_W` by `ATLAS_H` RGBA.
-pub fn pixels() -> &'static [u8] {
+pub fn pixels() -> Held<u8> {
     crate::data::atlas()
 }
 
@@ -225,6 +297,9 @@ impl Art {
     /// Pixel rect in the texture: x, y, w, h.
     pub fn rect(self) -> [u16; 4] {
         let i = self.0 as usize;
+        if let Some(r) = over(i).and_then(|o| o.rect) {
+            return r;
+        }
         match RECTS.get(i).or_else(|| added().get(i - RECTS.len())) {
             Some(&r) => r,
             None => LIVE.read().unwrap().rects[i - count()],
@@ -233,15 +308,28 @@ impl Art {
 
     /// How the catalog says this sprite stands, if it says.
     pub fn stand(self) -> Option<Stand> {
+        if let Some(s) = over(self.0 as usize).and_then(|o| o.stand) {
+            return Some(s);
+        }
         match STANDS.get(self.0 as usize) {
             Some(s) => *s,
             None => crate::harvest::stand_of(self),
         }
     }
 
-    /// The top strip drawn for this sprite in the editor: one row whose colors cap its columns in the 3D view.
+    /// Its Top strip: as wide as it is, its rows color the depth over each column from front to back.
     pub fn top(self) -> Option<Art> {
-        TOPS.get(self.0 as usize).copied().flatten()
+        let i = self.0 as usize;
+        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.top.is_some()) {
+            return o.top;
+        }
+        if let Some(&top) = TOPS.get(i) {
+            return top;
+        }
+        if self.is_live() {
+            return LIVE.read().unwrap().tops.get(i - count()).copied()?;
+        }
+        ADDED_TOPS.get()?.get(i - RECTS.len()).copied()?
     }
 
     /// What the 3D view stands up for this sprite: a copy without the colors the editor clears in 3D, else itself.
@@ -254,6 +342,9 @@ impl Art {
                 .iter()
                 .find(|(a, _)| *a == self)
                 .map_or(self, |&(_, s)| s);
+        }
+        if let Some(s) = over(self.0 as usize).and_then(|o| o.solid) {
+            return s;
         }
         match SOLIDS.get(self.0 as usize) {
             Some(s) => s.unwrap_or(self),
@@ -337,6 +428,19 @@ impl Art {
             .get(i - count())
             .copied()
             .unwrap_or(1.0)
+    }
+
+    /// Its own style in the 3D view: its folder's `depth.txt` and `outline.txt`, its prop's lines, or the editor's.
+    pub fn style(self) -> Style {
+        let i = self.0 as usize;
+        if let Some(&s) = STYLES.get(i) {
+            return over(i).map_or(s, |o| o.style.or(s));
+        }
+        if i < count() {
+            return crate::harvest::style_of(self).unwrap_or_default();
+        }
+        let live = LIVE.read().unwrap();
+        live.style.get(i - count()).copied().unwrap_or_default()
     }
 
     /// Width in game pixels: its texture pixels over its detail.

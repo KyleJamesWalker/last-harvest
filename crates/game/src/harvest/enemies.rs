@@ -1,17 +1,18 @@
 //! The kinds of zombie, read from `enemies.txt` and from enemy cards.
 
-use std::sync::OnceLock;
-
 use super::Look;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::data::Card;
+use crate::sets::PerSet;
+use crate::strings::{Words, language_line};
+use crate::style::{Depth, FIGURE_DEPTH, Style};
 
 #[derive(Clone)]
 pub struct Enemy {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// A sentence on what to expect of it, for the Enemies page; empty when it has none.
-    pub about: String,
+    pub about: Words,
     pub look: Look,
     pub hp: f32,
     pub speed: f32,
@@ -35,8 +36,10 @@ pub struct Enemy {
     /// Its own blood color, else effects.txt's.
     pub blood: Option<[u8; 3]>,
     pub heavy: bool,
-    /// It came from an enemy card rather than the game's own file.
+    /// It came from an enemy card rather than `enemies.txt`.
     pub from_card: bool,
+    /// The game's own pack brought it, not a mod or a card the player added.
+    pub built_in: bool,
 }
 
 impl Enemy {
@@ -44,6 +47,14 @@ impl Enemy {
     pub fn arrives(&self, minutes: f32, roll: f32) -> bool {
         minutes >= self.after && roll < self.chance + self.per_minute * minutes
     }
+}
+
+/// A kind's part in a night, by `Roster::arrivals`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arrivals {
+    pub from: f32,
+    pub least: f32,
+    pub most: f32,
 }
 
 pub struct Roster {
@@ -56,6 +67,8 @@ pub struct Roster {
 const MAX_KINDS: usize = 64;
 /// The most frames a walk cycle can have.
 pub const MAX_WALK: usize = 8;
+/// What a sprite of each facing's attack frames is called, after its zombie's name.
+pub const ATTACK_PARTS: [&str; 3] = ["ATKFRONT", "ATKSIDE", "ATKBACK"];
 /// The most pixels a side of a card's frame can be.
 pub const MAX_FRAME: u32 = 64;
 /// A card frame's most texture pixels a side, so a detailed card still fits the atlas's card rows.
@@ -83,9 +96,12 @@ pub(super) fn about(text: &str) -> Result<String, String> {
 /// A line of text `key` sets, checked: at most `max` of the characters the game's font draws, without the `#` that
 /// would start a comment when it's written back.
 pub(super) fn font_line(key: &str, text: &str, max: usize) -> Result<String, String> {
-    if let Some(c) = text.chars().find(|c| !(' '..='~').contains(c) || *c == '#') {
+    if let Some(c) = text
+        .chars()
+        .find(|&c| !crate::font::drawable(c) || c == '#')
+    {
         return Err(format!(
-            "{key} uses letters, digits, spaces and plain punctuation, not {c:?}"
+            "{key} uses Latin letters, digits, spaces and plain punctuation, not {c:?}"
         ));
     }
     match text.chars().count() {
@@ -146,6 +162,27 @@ impl Roster {
         out
     }
 
+    /// When kind `i` starts to arrive over a night of `night` minutes and its least and most share of spawns from
+    /// then on, or None when it never does.
+    pub fn arrivals(&self, i: usize, night: f32, off: u64) -> Option<Arrivals> {
+        const STEPS: usize = 120;
+        let mut minutes: Vec<f32> = (0..=STEPS)
+            .map(|k| k as f32 * night / STEPS as f32)
+            .chain(self.enemies.iter().map(|e| e.after).filter(|&m| m < night))
+            .collect();
+        minutes.sort_by(f32::total_cmp);
+        let shares: Vec<(f32, f32)> = minutes
+            .into_iter()
+            .map(|m| (m, self.shares(m, off)[i]))
+            .skip_while(|&(_, s)| s <= 0.0)
+            .collect();
+        let &(from, first) = shares.first()?;
+        let (least, most) = shares
+            .iter()
+            .fold((first, first), |(l, m), &(_, s)| (l.min(s), m.max(s)));
+        Some(Arrivals { from, least, most })
+    }
+
     /// The last kind, which the list ends on for every roll the others miss.
     pub fn common(&self) -> usize {
         self.enemies.len() - 1
@@ -194,15 +231,19 @@ pub fn off_ids(off: u64) -> String {
         .join(",")
 }
 
-static CARDS: OnceLock<Vec<Entry>> = OnceLock::new();
+static CARDS: PerSet<Vec<Entry>> = PerSet::new();
 
 /// The zombies in the shipped file, with the installed cards.
 pub fn roster() -> &'static Roster {
-    static ROSTER: OnceLock<Roster> = OnceLock::new();
+    static ROSTER: PerSet<Roster> = PerSet::new();
     ROSTER.get_or_init(|| {
-        let base = parse(crate::data::enemies()).unwrap_or_else(|e| panic!("enemies.txt:{e}"));
+        let base = parse(&crate::data::enemies()).unwrap_or_else(|e| panic!("enemies.txt:{e}"));
         base.with(CARDS.get().map_or(&[], Vec::as_slice))
     })
+}
+
+pub fn kind_ids() -> Vec<String> {
+    roster().enemies.iter().map(|e| e.id.clone()).collect()
 }
 
 fn frames<const N: usize>(name: &str) -> Result<[Art; N], String> {
@@ -234,23 +275,33 @@ fn look(prefix: &str) -> Result<Look, String> {
         flash: frames(&format!("{prefix}_FLASH"))?,
         hurt: frames(&format!("{prefix}_HURT"))?,
         dead: frames(&format!("{prefix}_DEAD")).ok(),
+        blink: Default::default(),
+        attack: match ATTACK_PARTS.map(walk) {
+            [Ok(front), Ok(side), Ok(back)] => [front, side, back],
+            _ => Default::default(),
+        },
+        style: Style::default(),
     })
 }
 
-/// How many frames the editor should let a sprite have, when the game needs a set number or range: the player's
-/// sprites and each zombie's flash and hurt hold one per facing, and a zombie's walk has 1 to `MAX_WALK`.
+/// How many frames the editor should let a sprite have, when the game needs a set number or range: a hurt,
+/// dead or zombie's flash sprite holds one per facing, a walk and an attack have 1 to `MAX_WALK`, and the player's flash
+/// has one per facing or per walking frame.
 pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
     let (prefix, part) = name.rsplit_once('_')?;
     let zombie = || {
-        entries(crate::data::enemies())
+        entries(&crate::data::enemies())
             .ok()?
             .into_iter()
             .find(|e| e.look.as_ref().is_some_and(|(_, p)| p == prefix))
     };
     match part {
+        "FLASH" if prefix == "PLAYER" => Some((3, 3 * MAX_WALK)),
         "FLASH" | "HURT" | "DEAD" if prefix == "PLAYER" || zombie().is_some() => Some((3, 3)),
-        "FRONT" | "SIDE" | "BACK" if prefix == "PLAYER" => Some((3, 3)),
-        "FRONT" | "SIDE" | "BACK" if zombie().is_some() => Some((1, MAX_WALK)),
+        "FRONT" | "SIDE" | "BACK" if prefix == "PLAYER" || zombie().is_some() => {
+            Some((1, MAX_WALK))
+        }
+        p if ATTACK_PARTS.contains(&p) && zombie().is_some() => Some((1, MAX_WALK)),
         _ => None,
     }
 }
@@ -264,6 +315,10 @@ struct Entry {
     harvester: bool,
     /// Walk frames per facing on a card's sheet.
     walk: usize,
+    /// Attack frames per facing on a card's sheet, 0 for none.
+    attack: usize,
+    /// The card's file name, empty for a kind in `enemies.txt`.
+    card: String,
 }
 
 fn entries(text: &str) -> Result<Vec<Entry>, String> {
@@ -283,11 +338,14 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 flash: [art::WHITE; 3],
                 hurt: [art::WHITE; 3],
                 dead: None,
+                blink: Default::default(),
+                attack: Default::default(),
+                style: Style::default(),
             };
             let enemy = Enemy {
                 id: id.to_string(),
-                name: id.to_string(),
-                about: String::new(),
+                name: id.into(),
+                about: Words::default(),
                 look: blank,
                 hp: 10.0,
                 speed: 20.0,
@@ -306,6 +364,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 blood: None,
                 heavy: false,
                 from_card: false,
+                built_in: true,
             };
             entries.push(Entry {
                 enemy,
@@ -313,6 +372,8 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 leader: false,
                 harvester: false,
                 walk: 3,
+                attack: 0,
+                card: String::new(),
             });
             continue;
         }
@@ -324,6 +385,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             .split_once(char::is_whitespace)
             .map(|(k, r)| (k, r.trim()))
             .unwrap_or((line, ""));
+        let (word, code) = language_line(key);
         let number = || {
             rest.parse::<f32>()
                 .ok()
@@ -331,8 +393,11 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 .ok_or_else(|| format!("{n}: {key} is a number, not {rest:?}"))
         };
         match key {
-            "name" => e.name = rest.to_string(),
-            "about" => e.about = about(rest).map_err(|err| format!("{n}: {err}"))?,
+            _ if word == "name" => e.name.set(code, rest.to_string()),
+            _ if word == "about" => {
+                let text = about(rest).map_err(|err| format!("{n}: {err}"))?;
+                e.about.set(code, text);
+            }
             "look" => entry.look = Some((n, rest.to_string())),
             "hp" => e.hp = number()?,
             "speed" => e.speed = number()?,
@@ -348,6 +413,10 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             "ranged" => e.ranged = number()?.min(RANGED_MAX),
             "burrow" => e.burrow = number()?.min(BURROW_MAX),
             "rise_bite" => e.rise_bite = number()?,
+            "depth" | "outline" => {
+                let read = e.look.style.read(key, rest).unwrap_or(Ok(()));
+                read.map_err(|err| format!("{n}: {err}"))?;
+            }
             "blood" => {
                 e.blood = Some(
                     crate::paint::hex(rest)
@@ -357,12 +426,17 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                         })?,
                 )
             }
-            "walk" => {
-                entry.walk = rest
+            "walk" | "attack" => {
+                let frames = rest
                     .parse()
                     .ok()
                     .filter(|n| (1..=MAX_WALK).contains(n))
-                    .ok_or_else(|| format!("{n}: walk is 1 to {MAX_WALK} frames, not {rest:?}"))?;
+                    .ok_or_else(|| format!("{n}: {key} is 1 to {MAX_WALK} frames, not {rest:?}"))?;
+                if key == "walk" {
+                    entry.walk = frames;
+                } else {
+                    entry.attack = frames;
+                }
             }
             "heavy" if rest.is_empty() => e.heavy = true,
             "leader" if rest.is_empty() => entry.leader = true,
@@ -392,7 +466,10 @@ pub fn parse(text: &str) -> Result<Roster, String> {
     } in entries
     {
         let (n, prefix) = at.ok_or_else(|| format!(" [{}] has no look", enemy.id))?;
-        enemy.look = look(&prefix).map_err(|err| format!("{n}:{err}"))?;
+        enemy.look = Look {
+            style: enemy.look.style,
+            ..look(&prefix).map_err(|err| format!("{n}:{err}"))?
+        };
         enemies.push(enemy);
     }
     Ok(Roster {
@@ -425,7 +502,7 @@ pub struct SpawnMix {
 /// The spawn mix through the night with `cards` added to the enemy file, at each of `minutes`. Horde leaders
 /// and kinds a player turns off aren't counted.
 pub fn spawn_mix(cards: &[&str], minutes: &[f32]) -> Result<SpawnMix, String> {
-    let base = parse(crate::data::enemies()).map_err(|e| format!("enemies.txt:{e}"))?;
+    let base = parse(&crate::data::enemies()).map_err(|e| format!("enemies.txt:{e}"))?;
     let entries = cards
         .iter()
         .map(|t| card_entry(t))
@@ -440,7 +517,7 @@ pub fn spawn_mix(cards: &[&str], minutes: &[f32]) -> Result<SpawnMix, String> {
         kinds: r
             .enemies
             .iter()
-            .map(|e| (e.id.clone(), e.name.clone()))
+            .map(|e| (e.id.clone(), e.name.show().to_string()))
             .collect(),
         replaced,
         shares: minutes.iter().map(|&m| r.shares(m, 0)).collect(),
@@ -450,18 +527,29 @@ pub fn spawn_mix(cards: &[&str], minutes: &[f32]) -> Result<SpawnMix, String> {
 /// A card's settings as the game reads them, defaults filled in, for an editor to show.
 pub struct CardFields {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// Empty when the card has no `about`.
-    pub about: String,
+    pub about: Words,
     /// Every number a card sets, by key, in `NUMBERS` order.
     pub numbers: Vec<(&'static str, f32)>,
     pub sound: String,
     /// Its own blood color, or None for effects.txt's.
     pub blood: Option<[u8; 3]>,
+    /// Its style in the 3D view.
+    pub style: Style,
     /// Every flag a card sets, by key, in `FLAGS` order.
     pub flags: Vec<(&'static str, bool)>,
     /// Walk frames per facing.
     pub walk: usize,
+    /// Attack frames per facing, 0 for none.
+    pub attack: usize,
+}
+
+impl CardFields {
+    /// How many frames across the card's sheet is: its longest row.
+    pub fn cols(&self) -> usize {
+        self.walk.max(self.attack).max(3)
+    }
 }
 
 pub const NUMBERS: [&str; 13] = [
@@ -507,11 +595,13 @@ pub fn card_fields(text: &str) -> Result<CardFields, String> {
         numbers: NUMBERS.into_iter().zip(numbers).collect(),
         sound: e.sound.clone(),
         blood: e.blood,
+        style: e.look.style,
         flags: FLAGS
             .into_iter()
             .zip([e.heavy, entry.leader, entry.harvester])
             .collect(),
         walk: entry.walk,
+        attack: entry.attack,
     })
 }
 
@@ -563,30 +653,45 @@ pub(super) fn place(cursor: &mut [u16; 3], [w, h]: [u16; 2]) -> Option<[u16; 2]>
 }
 
 /// Draws each enemy and player card's frames into the free rows of `atlas` and keeps its kind for the roster and
-/// its look for the player; `base` is the enemy file the enemy cards join. Returns a line for each card left out.
+/// its look for the player; `base` is the enemy file the enemy cards join, and `built_in` names the ones that come with
+/// the game. Returns a line for each card left out.
 pub(crate) fn install_cards(
     cards: &[Card],
     players: &[Card],
     props: &[Card],
-    base: &str,
+    sprites: &[crate::data::SpriteFiles],
+    (base, built_in): (&str, &[String]),
     atlas: &mut [u8],
 ) -> Vec<String> {
     let mut cursor = start();
-    let (mut notes, mut rects, mut details, kept) = pack(cards, base, atlas, &mut cursor);
+    let (mut notes, mut rects, mut details, mut kept, mut tops) =
+        pack(cards, base, atlas, &mut cursor);
     let packed = super::players::pack(players, atlas, &mut cursor, art::RECTS.len() + rects.len());
     notes.extend(packed.notes);
     rects.extend(packed.rects);
     details.extend(packed.detail);
     art::set_added_worn(packed.worn);
-    let (more, prop_rects, prop_details, named, solids) =
+    tops.extend(packed.tops);
+    let (more, prop_rects, prop_details, named, solids, prop_tops) =
         super::props::pack(props, atlas, &mut cursor, art::RECTS.len() + rects.len());
     art::set_added_solids(solids);
+    tops.extend(prop_tops);
+    art::set_added_tops(&tops);
     notes.extend(more);
     details.extend(prop_details);
     rects.extend(prop_rects);
     super::props::set_props(named);
+    let (more, over_rects, over_details, over) =
+        super::overrides::pack(sprites, atlas, &mut cursor, art::RECTS.len() + rects.len());
+    notes.extend(more);
+    rects.extend(over_rects);
+    details.extend(over_details);
+    art::set_over(over);
     art::set_added(rects, details);
-    CARDS.set(kept).ok();
+    for entry in &mut kept {
+        entry.enemy.built_in = built_in.contains(&entry.card);
+    }
+    CARDS.set(kept);
     super::players::install(packed.looks);
     notes
 }
@@ -596,24 +701,73 @@ pub(super) fn start() -> [u16; 3] {
     [PAD, art::free_top() + PAD, 0]
 }
 
-/// How many rows a card's sheet has, five or six with a dead row, if its frames are a size the game draws.
+/// How many rows a card's sheet has, five, six with a dead row or nine with attack rows, if its frames are a size the
+/// game draws.
 pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
     let [fw, fh] = card.frame;
-    let row = (fw * cols * fh * 4) as usize;
+    let row = fw * cols * 4;
     let most = if art::DETAILS.contains(&card.detail) {
         card_frame_most(card.detail)
     } else {
-        0
+        return None;
     };
     let fits = (1..=most).contains(&fw) && (1..=most).contains(&fh);
-    [5, 6]
+    let down = fh + strip_rows(card);
+    [5, 6, 9]
         .into_iter()
-        .find(|&rows| fits && card.sheet.len() == row * rows as usize)
+        .find(|rows| fits && card.sheet.len() == (row * down * rows) as usize)
+}
+
+/// How many of a card's pixels tall each of its Top strips is; 0 for a card without.
+fn strip_rows(card: &Card) -> u32 {
+    if Depth::painted_in(&card.text) {
+        FIGURE_DEPTH * card.detail as u32
+    } else {
+        0
+    }
+}
+
+/// Draws the Top strips a card's rows have, each the row's own or, for an attack row without one, its walking row's.
+/// Returns each row's place in `rects`, which the caller numbers, or None when there's no room.
+pub(super) fn draw_strips(
+    card: &Card,
+    (cols, rows): (u32, u32),
+    cursor: &mut [u16; 3],
+    atlas: &mut [u8],
+    rects: &mut Vec<[u16; 4]>,
+) -> Option<Vec<Option<usize>>> {
+    let ([fw, fh], tall) = (card.frame, strip_rows(card));
+    let mut at: Vec<Option<usize>> = Vec::new();
+    for row in 0..rows {
+        let pixel = |px: u32, py: u32| {
+            let i = ((rows * fh + row * tall + py) * fw * cols + px) as usize * 4;
+            &card.sheet[i..i + 4]
+        };
+        if !(0..tall).any(|py| (0..fw).any(|px| pixel(px, py)[3] >= 128)) {
+            at.push(if row >= 6 { at[row as usize - 6] } else { None });
+            continue;
+        }
+        let [x, y] = place(cursor, [fw as u16, tall as u16])?;
+        for py in 0..tall {
+            for px in 0..fw {
+                let p = pixel(px, py);
+                let d = (((y as u32 + py) * ATLAS_W + x as u32 + px) * 4) as usize;
+                atlas[d..d + 4].copy_from_slice(&if p[3] >= 128 {
+                    [p[0], p[1], p[2], 255]
+                } else {
+                    [0; 4]
+                });
+            }
+        }
+        at.push(Some(rects.len()));
+        rects.push([x, y, fw as u16, tall as u16]);
+    }
+    Some(at)
 }
 
 /// Whether a card draws its own dead frames: a sixth row with something in it.
 pub(super) fn has_dead(card: &Card, cols: u32) -> bool {
-    rows(card, cols) == Some(6) && (0..3).any(|col| !blank(card, cols, col, 5))
+    rows(card, cols).is_some_and(|r| r >= 6) && (0..3).any(|col| !blank(card, cols, col, 5))
 }
 
 fn blank(card: &Card, cols: u32, col: u32, row: u32) -> bool {
@@ -654,7 +808,8 @@ const OUTLINE: u32 = 40;
 
 /// Copies the cell at `col` and `row` of a sheet `cols` frames wide into the atlas at `at`, with nearly clear
 /// pixels made clear so they don't show as faint squares. A blank flash or hurt cell is drawn from that facing's
-/// first walking frame instead, and a blank dead cell beside drawn ones as the hurt frame.
+/// first walking frame instead, a blank dead cell beside drawn ones as the hurt frame, and a blank attack cell as the
+/// first walking frame itself.
 pub(super) fn draw_cell(
     card: &Card,
     cols: u32,
@@ -675,9 +830,13 @@ pub(super) fn draw_cell(
             let d = (((y as u32 + py) * ATLAS_W + x as u32 + px) * 4) as usize;
             let solid = match (blank, row) {
                 (true, 3) => flash_pixel(pixel(0, col, px, py)),
-                (true, _) => hurt_pixel(pixel(0, col, px, py)),
+                (true, 4 | 5) => hurt_pixel(pixel(0, col, px, py)),
                 _ => {
-                    let p = pixel(col, row, px, py);
+                    let p = if blank {
+                        pixel(0, row - 6, px, py)
+                    } else {
+                        pixel(col, row, px, py)
+                    };
                     if p[3] >= 128 {
                         [p[0], p[1], p[2], 255]
                     } else {
@@ -690,19 +849,23 @@ pub(super) fn draw_cell(
     }
 }
 
-/// The cards' kinds with their sprites drawn into `atlas` from `cursor` on, the rects drawn, and a line for each
-/// card left out.
-fn pack(
-    cards: &[Card],
-    base: &str,
-    atlas: &mut [u8],
-    cursor: &mut [u16; 3],
-) -> (Vec<String>, Vec<[u16; 4]>, Vec<u8>, Vec<Entry>) {
+/// A line for each card left out, the rects drawn with their details, the cards' kinds, and frames with their Top
+/// strips.
+type Kinds = (
+    Vec<String>,
+    Vec<[u16; 4]>,
+    Vec<u8>,
+    Vec<Entry>,
+    Vec<(Art, Art)>,
+);
+
+/// The cards' kinds with their sprites drawn into `atlas` from `cursor` on.
+fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> Kinds {
     let mut ids: Vec<String> = entries(base)
         .map(|es| es.into_iter().map(|e| e.enemy.id).collect())
         .unwrap_or_default();
-    let (mut notes, mut rects, mut details, mut kept) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut notes, mut rects, mut details, mut kept, mut tops) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for card in cards {
         let mut entry = match card_entry(&card.text) {
             Ok(e) => e,
@@ -712,18 +875,29 @@ fn pack(
             }
         };
         let [fw, fh] = card.frame;
-        let (walk, cols) = (entry.walk, entry.walk.max(3) as u32);
-        let Some(rows) = rows(card, cols) else {
+        let (walk, attack) = (entry.walk, entry.attack);
+        let cols = walk.max(attack).max(3) as u32;
+        let Some(rows) = rows(card, cols).filter(|&r| (r == 9) == (attack > 0)) else {
+            let down = if attack > 0 { "nine" } else { "five or six" };
             notes.push(format!(
-                "{}: frames are 1 to {MAX_FRAME} game pixels, {cols} across and five or six down",
+                "{}: frames are 1 to {MAX_FRAME} game pixels, {cols} across and {down} down",
                 card.name
             ));
             continue;
         };
-        // Each walking row's frames, then a flash, a hurt and maybe a dead frame per facing, by column and row.
-        let rows = if has_dead(card, cols) { rows } else { 5 };
+        // Each walking row's frames, then a flash, a hurt and maybe a dead frame per facing, then each attack row's, by
+        // column and row.
+        let dead = has_dead(card, cols);
         let cells: Vec<(u32, u32)> = (0..rows)
-            .flat_map(|row| (0..if row < 3 { walk as u32 } else { 3 }).map(move |col| (col, row)))
+            .filter(|&row| row != 5 || dead)
+            .flat_map(|row| {
+                let across = match row {
+                    0..3 => walk,
+                    3..6 => 3,
+                    _ => attack,
+                };
+                (0..across as u32).map(move |col| (col, row))
+            })
             .collect();
         let new = !ids.contains(&entry.enemy.id);
         if new && ids.len() >= MAX_KINDS {
@@ -738,7 +912,10 @@ fn pack(
             .iter()
             .map(|_| place(&mut try_cursor, [fw as u16, fh as u16]))
             .collect();
-        let Some(spots) = spots else {
+        let mut strips = Vec::new();
+        let size = (cols, rows);
+        let strip_of = draw_strips(card, size, &mut try_cursor, atlas, &mut strips);
+        let (Some(spots), Some(strip_of)) = (spots, strip_of) else {
             notes.push(format!("{}: no room left in the sprite texture", card.name));
             continue;
         };
@@ -750,24 +927,41 @@ fn pack(
             details.push(card.detail);
         }
         let at = |k: usize| Art((first + k) as u16);
+        details.extend(strips.iter().map(|_| card.detail));
+        rects.extend(strips);
+        tops.extend(
+            cells.iter().enumerate().filter_map(|(k, &(_, row))| {
+                Some((at(k), at(cells.len() + strip_of[row as usize]?)))
+            }),
+        );
         let still = 3 * walk;
+        let swing = still + if dead { 9 } else { 6 };
         entry.enemy.look = Look {
             walk: std::array::from_fn(|f| (f * walk..(f + 1) * walk).map(at).collect()),
             flash: [at(still), at(still + 1), at(still + 2)],
             hurt: [at(still + 3), at(still + 4), at(still + 5)],
-            dead: (rows == 6).then(|| [at(still + 6), at(still + 7), at(still + 8)]),
+            dead: dead.then(|| [at(still + 6), at(still + 7), at(still + 8)]),
+            blink: Default::default(),
+            attack: std::array::from_fn(|f| {
+                (swing + f * attack..swing + (f + 1) * attack)
+                    .map(at)
+                    .collect()
+            }),
+            style: entry.enemy.look.style.whole(),
         };
         if new {
             ids.push(entry.enemy.id.clone());
         }
+        entry.card = card.name.clone();
         kept.push(entry);
     }
-    (notes, rects, details, kept)
+    (notes, rects, details, kept, tops)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::Outline;
 
     #[test]
     fn the_shipped_file_parses() {
@@ -782,9 +976,33 @@ mod tests {
         assert_eq!(big.sound, "kill-big");
         assert_eq!(r.common(), r.index("skinny").unwrap());
         assert!(
-            r.enemies.iter().all(|e| !e.about.is_empty()),
+            r.enemies.iter().all(|e| !e.about.base().is_empty()),
             "every kind says what to expect of it"
         );
+    }
+
+    #[test]
+    fn style_lines_read_on_a_card_and_in_the_file_over_the_sprites_own() {
+        let fields = |line: &str| card_fields(&format!("[ghoul]\n{line}\n"));
+        assert_eq!(fields("").unwrap().style, Style::default());
+        let half = fields("outline thin").unwrap().style;
+        assert_eq!((half.depth, half.outline), (None, Some(Outline::Thin)));
+        assert_eq!(fields("depth black").unwrap().style.depth(), Depth::Black);
+        assert!(
+            fields("outline thick")
+                .err()
+                .unwrap()
+                .starts_with("line 2: outline is none")
+        );
+        let file = |line: &str| parse(&format!("[big]\nlook BIG\n{line}\n")).unwrap();
+        for (line, of) in [
+            ("", art::BIG_FRONT[0].style().outline()),
+            ("outline full", Outline::Full),
+            ("outline none", Outline::None),
+        ] {
+            let look = &file(line).enemies[0].look;
+            assert_eq!(look.style_of(look.hurt[1]).outline(), of, "{line:?}");
+        }
     }
 
     #[test]
@@ -809,6 +1027,7 @@ mod tests {
             card_fields(&format!("[a]\nabout {}", "x".repeat(ABOUT_MAX)))
                 .unwrap()
                 .about
+                .base()
                 .len(),
             ABOUT_MAX
         );
@@ -832,10 +1051,11 @@ mod tests {
                     .map(|f| f.about),
             ];
             for about in reads.into_iter().flatten() {
+                let about = about.base();
                 assert!(
                     !about.is_empty()
                         && about.chars().count() <= ABOUT_MAX
-                        && about.chars().all(|c| (' '..='~').contains(&c)),
+                        && about.chars().all(crate::font::drawable),
                     "{about:?}"
                 );
             }
@@ -902,10 +1122,58 @@ mod tests {
     }
 
     #[test]
+    fn a_painted_cards_rows_take_their_strips_and_an_attack_without_one_its_walks() {
+        for detail in [1u8, 2, 4] {
+            let (d, side) = (detail as usize, 2 * detail as usize);
+            let line = side * 3 * 4;
+            let mut c = card(
+                "[ghoul]\nname Ghoul\nattack 1\ndepth tops",
+                [side as u32; 2],
+            );
+            c.detail = detail;
+            c.sheet = vec![255; 9 * side * line];
+            let strips = c.sheet.len();
+            c.sheet.extend(vec![0; 9 * 3 * d * line]);
+            let base = include_str!("../../enemies.txt");
+            let packed = |c: &Card| {
+                let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+                let all = pack(std::slice::from_ref(c), base, &mut atlas, &mut start());
+                (all, atlas)
+            };
+            let ((notes, _, _, _, tops), _) = packed(&c);
+            assert!(notes.is_empty() && tops.is_empty(), "{notes:?}");
+            // The side walk's strip, its middle row red.
+            let at = strips + (3 * d + d) * line;
+            c.sheet[at..at + 4].copy_from_slice(&[200, 0, 0, 255]);
+            let ((_, rects, details, kept, tops), atlas) = packed(&c);
+            let look = &kept[0].enemy.look;
+            let of = |a: Art| tops.iter().find(|t| t.0 == a).map(|t| t.1);
+            let strip = of(look.walk[1][0]).unwrap();
+            assert_eq!(of(look.walk[1][2]), Some(strip), "every frame of the row");
+            assert_eq!(of(look.attack[1][0]), Some(strip));
+            for a in [
+                look.walk[0][0],
+                look.hurt[1],
+                look.flash[1],
+                look.attack[0][0],
+            ] {
+                assert_eq!(of(a), None);
+            }
+            let i = strip.0 as usize - art::RECTS.len();
+            let [x, y, w, h] = rects[i];
+            assert_eq!((w as usize, h as usize, details[i]), (side, 3 * d, detail));
+            let i = (((y as u32 + d as u32) * ATLAS_W + x as u32) * 4) as usize;
+            assert_eq!(atlas[i..i + 8], [200, 0, 0, 255, 0, 0, 0, 0]);
+            c.sheet.truncate(strips);
+            assert_eq!(packed(&c).0.0.len(), 1, "painted, but without its strips");
+        }
+    }
+
+    #[test]
     fn a_card_adds_a_kind_before_the_last_and_draws_its_frames() {
         let base = include_str!("../../enemies.txt");
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-        let (notes, rects, _, kept) = pack(
+        let (notes, rects, _, kept, _) = pack(
             &[card("[ghoul]\nname Ghoul\nhp 40\nleader", [12, 20])],
             base,
             &mut atlas,
@@ -950,7 +1218,7 @@ mod tests {
         c.sheet[3 * row_bytes..].fill(0);
         c.sheet[..4].copy_from_slice(&[0, 0, 0, 255]);
         c.sheet[4..8].copy_from_slice(&[255, 255, 255, 255]);
-        let (_, rects, _, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, &mut atlas, &mut start());
         let px = |r: [u16; 4], dx: u32| {
             let i = (((r[1] as u32) * ATLAS_W + r[0] as u32 + dx) * 4) as usize;
             <[u8; 4]>::try_from(&atlas[i..i + 4]).unwrap()
@@ -974,7 +1242,7 @@ mod tests {
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(255, 3 * 4 * 4 * 4));
-        let (notes, rects, _, kept) = pack(&[c], base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 18);
         assert_eq!(
@@ -983,7 +1251,7 @@ mod tests {
         );
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(0, 3 * 4 * 4 * 4));
-        let (_, rects, _, kept) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
         assert_eq!(
             (rects.len(), kept[0].enemy.look.dead),
             (15, None),
@@ -998,7 +1266,7 @@ mod tests {
         let c = card("[ghoul]\nname Ghoul", [4, 4]);
         let first = (4 * 4 * 3 * 4 * 4) as usize;
         let want: [u8; 4] = c.sheet[first..first + 4].try_into().unwrap();
-        let (_, rects, _, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, &mut atlas, &mut start());
         let i = (((rects[12][1] as u32) * ATLAS_W + rects[12][0] as u32) * 4) as usize;
         assert_eq!(atlas[i..i + 4], want);
     }
@@ -1017,7 +1285,7 @@ mod tests {
             frame: [w, h],
             sheet,
         };
-        let (notes, rects, _, kept) = pack(&[card], base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&[card], base, &mut atlas, &mut start());
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 5 * 3 + 6);
         let look = &kept[0].enemy.look;
@@ -1034,8 +1302,54 @@ mod tests {
     }
 
     #[test]
-    fn frame_limits_hold_the_player_and_stills_to_three_and_walks_to_a_range() {
-        assert_eq!(frame_limits("PLAYER_FRONT"), Some((3, 3)));
+    fn a_card_with_an_attack_line_draws_its_three_attack_rows() {
+        let base = include_str!("../../enemies.txt");
+        let [w, h] = [8u32, 8];
+        let row = (w * 5 * h * 4) as usize;
+        let mut sheet = vec![255u8; row * 9];
+        sheet[row * 5..row * 6].fill(0);
+        sheet[..4].copy_from_slice(&[9, 8, 7, 255]);
+        sheet[row * 6..row * 7].fill(0);
+        let card = |text: &str, rows: usize| Card {
+            detail: 1,
+            worn: String::new(),
+            name: "x.enemy.png".into(),
+            text: text.into(),
+            frame: [w, h],
+            sheet: sheet[..row * rows].to_vec(),
+        };
+        let packed = |c: Card| {
+            let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+            let (notes, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
+            (notes, rects, kept, atlas)
+        };
+        let (notes, rects, kept, atlas) = packed(card("[x]\nattack 5", 9));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(rects.len(), 9 + 6 + 15, "a blank dead row packs nothing");
+        let look = &kept[0].enemy.look;
+        assert!(look.dead.is_none() && look.attack.iter().all(|a| a.len() == 5));
+        let first = look.attack[0][0].0 as usize - art::RECTS.len();
+        assert_eq!(first, 15);
+        let [x, y, ..] = rects[first].map(u32::from);
+        let i = ((y * ATLAS_W + x) * 4) as usize;
+        assert_eq!(
+            atlas[i..i + 4],
+            [9, 8, 7, 255],
+            "a blank one stands as the walk does"
+        );
+        assert!(packed(card("[x]\nwalk 5\nattack 5", 5)).0[0].contains("nine down"));
+        assert!(packed(card("[x]\nwalk 5", 9)).0[0].contains("five or six down"));
+        let old = packed(card("[x]\nwalk 5", 5)).2;
+        assert!(old[0].enemy.look.attack.iter().all(Vec::is_empty));
+        assert!(card_fields("[x]\nattack 9").is_err() && card_fields("[x]\nattack 0").is_err());
+        assert_eq!(frame_limits("KID_ATKSIDE"), Some((1, MAX_WALK)));
+    }
+
+    #[test]
+    fn frame_limits_hold_stills_to_three_and_walks_to_a_range() {
+        assert_eq!(frame_limits("PLAYER_FRONT"), Some((1, MAX_WALK)));
+        assert_eq!(frame_limits("PLAYER_FLASH"), Some((3, 3 * MAX_WALK)));
+        assert_eq!(frame_limits("PLAYER_HURT"), Some((3, 3)));
         assert_eq!(frame_limits("KID_HURT"), Some((3, 3)));
         assert_eq!(frame_limits("BIG_SIDE"), Some((1, MAX_WALK)));
         assert_eq!(frame_limits("BARREL"), None);
@@ -1046,7 +1360,7 @@ mod tests {
     fn a_card_with_a_known_id_replaces_that_kind() {
         let base = include_str!("../../enemies.txt");
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-        let (_, _, _, kept) = pack(
+        let (_, _, _, kept, _) = pack(
             &[card("[kid]\nname Imp\nspeed 50", [16, 16])],
             base,
             &mut atlas,
@@ -1055,7 +1369,7 @@ mod tests {
         let r = parse(base).unwrap().with(&kept);
         assert_eq!(r.enemies.len(), 3);
         assert_eq!(
-            (r.enemies[1].name.as_str(), r.enemies[1].speed),
+            (r.enemies[1].name.base(), r.enemies[1].speed),
             ("Imp", 50.0)
         );
     }
@@ -1073,7 +1387,7 @@ mod tests {
             short,
             card("[a]", [64, 64]),
         ];
-        let (notes, rects, _, kept) = pack(&cards, base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&cards, base, &mut atlas, &mut start());
         assert_eq!(kept.len(), 1, "{notes:?}");
         assert_eq!(
             rects.len(),
@@ -1104,7 +1418,7 @@ mod tests {
         let text = "# my ghoul\n[ghoul]\nname Ghoul\nhp 40\nheavy\n";
         let f = card_fields(text).unwrap();
         assert_eq!(
-            (f.id.as_str(), f.name.as_str(), f.sound.as_str()),
+            (f.id.as_str(), f.name.base(), f.sound.as_str()),
             ("ghoul", "Ghoul", "kill-ghoul")
         );
         assert_eq!(f.numbers[0], ("hp", 40.0));
@@ -1207,7 +1521,7 @@ mod tests {
         assert!(close(&at(1.5), &[0.0, 0.35, 0.65]));
         assert!(
             close(&at(5.0), &[0.11, 0.24, 0.65]),
-            "bigs take 0.06 + 0.01 a minute out of the kids' share"
+            "bigs take 0.06 + 0.01 a minute out of the little zombies' share"
         );
         for m in [0.0, 3.0, 9.9] {
             assert!((at(m).iter().sum::<f32>() - 1.0).abs() < 1e-5);
@@ -1235,6 +1549,32 @@ mod tests {
     }
 
     #[test]
+    fn arrivals_give_the_shares_a_kind_really_takes_from_its_first_minute() {
+        let text = include_str!("../../enemies.txt").replace(
+            "[skinny]",
+            "[mole]\nlook SKINNY\nafter 3\nchance 0.43\n\n[rat]\nlook SKINNY\nchance 0.2\nafter 4\n\n[skinny]",
+        );
+        let r = parse(&text).unwrap();
+        let close = |i: usize, off: u64, want: [f32; 3]| {
+            let a = r.arrivals(i, 10.0, off).expect("it arrives");
+            for (got, want) in [a.from, a.least, a.most].iter().zip(want) {
+                assert!((got - want).abs() < 1e-4, "{i}: {a:?}");
+            }
+        };
+        close(0, 0, [2.0, 0.08, 0.16]);
+        close(1, 0, [1.0, 0.19, 0.35]);
+        close(2, 0, [3.0, 0.08, 0.08]);
+        assert_eq!(
+            r.arrivals(3, 10.0, 0),
+            None,
+            "the kinds above take its rolls"
+        );
+        close(4, 0, [0.0, 0.57, 1.0]);
+        close(2, 0b10, [3.0, 0.27, 0.34]);
+        assert_eq!(r.arrivals(2, 10.0, 0b100), None, "turned off");
+    }
+
+    #[test]
     fn a_card_with_chance_one_takes_the_last_kinds_share() {
         let mix = spawn_mix(&["[ghoul]\nname Ghoul"], &[0.0, 5.0]).unwrap();
         let ids: Vec<&str> = mix.kinds.iter().map(|(id, _)| id.as_str()).collect();
@@ -1245,7 +1585,7 @@ mod tests {
         assert_eq!(mix.replaced, ["kid"]);
         assert!(
             (mix.shares[0][1] - 0.0).abs() < 1e-5,
-            "a kid below the bigs' chance is crowded out"
+            "a little zombie below the bigs' chance is crowded out"
         );
         assert!(spawn_mix(&["[a]\nwings 2"], &[0.0]).is_err());
     }

@@ -46,6 +46,8 @@ fn sprite_file(file: &str) -> bool {
                 | "grenade.txt"
                 | "detail.txt"
                 | "alpha.txt"
+                | "depth.txt"
+                | "outline.txt"
         )
 }
 
@@ -489,6 +491,7 @@ mod tests {
         let mut sprite = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: "BARREL".into(),
             frames: vec![Frame::blank(4, 3); 3],
@@ -601,6 +604,7 @@ mod tests {
         let mut part = Sprite {
             detail: 1,
             alpha: Vec::new(),
+            style: Default::default(),
             worn: Vec::new(),
             name: "CARD_GHOUL_HURT".into(),
             frames: vec![Frame::blank(16, 16); 3],

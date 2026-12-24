@@ -12,27 +12,61 @@ extern crate self as last_harvest;
 #[cfg(target_os = "android")]
 mod android;
 pub mod audio;
+pub mod channel;
 pub mod clock;
 pub mod cloud;
 pub mod controllers;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod desktop;
+pub mod links;
 pub mod log;
 mod loops;
 pub mod metrics;
 pub mod online;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod output;
 pub mod pak;
 pub mod platform;
 pub mod replays;
 pub mod samples;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod separate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shot;
+pub mod sink;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod user_folder;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-/// The folder the game keeps its data, save and screenshots in: the binary's, or the one holding its app bundle on
-/// macOS, as a bundle is replaced whole on an update.
+/// Plays in the language the environment names until the player picks one.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn use_device_language() {
+    if let Some(locale) = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+    {
+        last_harvest_game::set_device_language(&locale);
+    }
+}
+
+/// The language in the two bytes Android's configuration holds, or none for a three-letter code, which it packs into
+/// them with the high bit set.
+#[cfg(any(test, target_os = "android"))]
+fn android_language(bytes: [u8; 2]) -> Option<String> {
+    bytes
+        .iter()
+        .all(u8::is_ascii_alphabetic)
+        .then(|| bytes.map(char::from).iter().collect())
+}
+
+/// The folder the game keeps its data, save and screenshots in: the one `user_folder::keep_files_in` named, else the
+/// binary's, or the one holding its app bundle on macOS, as a bundle is replaced whole on an update.
 pub fn home() -> Option<std::path::PathBuf> {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if let Some(dir) = user_folder::chosen() {
+        return Some(dir);
+    }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let bundle = dir.ancestors().nth(2).filter(|app| {
@@ -44,6 +78,16 @@ pub fn home() -> Option<std::path::PathBuf> {
             .unwrap_or(dir)
             .to_path_buf(),
     )
+}
+
+/// The folder one player's save, replays, screenshots and unsent play stats go in: the one
+/// `user_folder::keep_player_in` named, else `home`.
+pub fn player_home() -> Option<std::path::PathBuf> {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if let Some(dir) = user_folder::player() {
+        return Some(dir);
+    }
+    home()
 }
 
 /// The release this binary was built for, or `dev` and its commit.
@@ -86,10 +130,10 @@ pub fn lay_out_views(game: &mut last_harvest_game::Game, splits: bool, [w, h]: [
     } else {
         1
     };
-    game.set_view_sizes(
+    game.set_view_rects(
         last_harvest_render::split::split(views, [w, h])
             .iter()
-            .map(|r| [r[2] as f32, r[3] as f32])
+            .map(|r| r.map(|v| v as f32))
             .collect(),
     );
     views
@@ -148,7 +192,7 @@ pub fn draw_phone(
                 rw.round() as i32,
                 rh.round() as i32,
             ];
-            renderer.draw(gl, canvas, [x, h - y - rh, rw, rh]);
+            renderer.draw_view(gl, canvas, [x, h - y - rh, rw, rh]);
         }
     }
     renderer.draw(gl, &phone.pad, [0, 0, w, h]);
@@ -156,6 +200,18 @@ pub fn draw_phone(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_android_language_of_three_letters_is_none_rather_than_a_crash() {
+        assert_eq!(super::android_language(*b"es").as_deref(), Some("es"));
+        assert_eq!(super::android_language([0, 0]), None, "unset");
+        // As Android packs them: the high bit, then five bits a letter, the last letter first.
+        for code in ["fil", "haw", "yue", "gsw"] {
+            let [a, b, c] = [0, 1, 2].map(|i| code.as_bytes()[i] - b'a');
+            let packed = [0x80 | (c << 2) | (b >> 3), (b << 5) | a];
+            assert_eq!(super::android_language(packed), None, "{code}");
+        }
+    }
+
     #[test]
     fn split_views_take_two_to_four() {
         assert_eq!(

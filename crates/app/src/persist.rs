@@ -1,4 +1,4 @@
-//! Save file and crash log, kept next to the binary. `LAST_HARVEST_SAVE` moves the save, and the replays and screenshots with it.
+//! The save, replays and screenshots, kept in `last_harvest::player_home()`, and the crash log, in `last_harvest::home()`. `LAST_HARVEST_SAVE` moves the save, and the replays and screenshots with it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -17,13 +17,18 @@ fn home() -> PathBuf {
     last_harvest::home().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The folder replays and screenshots go in: the save's, else the binary's.
+/// The folder one player's files go in.
+fn player_home() -> PathBuf {
+    last_harvest::player_home().unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The folder replays and screenshots go in: the save's, else the game's own.
 fn dir() -> PathBuf {
     folder_of(
         std::env::var_os("LAST_HARVEST_SAVE")
             .as_deref()
             .map(Path::new),
-        home(),
+        player_home(),
     )
 }
 
@@ -75,7 +80,8 @@ pub struct Saver {
 }
 
 fn save_path() -> PathBuf {
-    std::env::var_os("LAST_HARVEST_SAVE").map_or_else(|| home().join("save.txt"), PathBuf::from)
+    std::env::var_os("LAST_HARVEST_SAVE")
+        .map_or_else(|| player_home().join("save.txt"), PathBuf::from)
 }
 
 /// The keys of the mod packs the save turns off.
@@ -96,7 +102,7 @@ impl Saver {
         (
             Self {
                 path,
-                written: save,
+                written: save.clone(),
                 changed_at: None,
                 cloud: CloudSave::default(),
             },
@@ -109,16 +115,18 @@ impl Saver {
         self.cloud.fetch(cloud);
     }
 
-    /// Merges the cloud copy into `game` the frame it arrives, and writes the result.
-    pub fn sync(&mut self, game: &mut Game, cloud: &mut dyn CloudSaves) {
-        if self.cloud.poll(game, cloud) {
+    /// Merges the cloud copy into `game` the frame it arrives, and writes the result; true on that frame.
+    pub fn sync(&mut self, game: &mut Game, cloud: &mut dyn CloudSaves) -> bool {
+        let arrived = self.cloud.poll(game, cloud);
+        if arrived {
             self.write(game.save());
         }
+        arrived
     }
 
     /// Writes `save` once it has stopped changing, or right away with `now`, and stores it in the cloud.
-    pub fn update(&mut self, save: Save, now: bool, cloud: &mut dyn CloudSaves) {
-        if save == self.written {
+    pub fn update(&mut self, save: &Save, now: bool, cloud: &mut dyn CloudSaves) {
+        if *save == self.written {
             self.changed_at = None;
             return;
         }
@@ -131,13 +139,18 @@ impl Saver {
         }
     }
 
-    fn write(&mut self, save: Save) -> bool {
-        if save == self.written {
+    /// Whether `save` is on disk.
+    pub fn holds(&self, save: &Save) -> bool {
+        *save == self.written
+    }
+
+    fn write(&mut self, save: &Save) -> bool {
+        if *save == self.written {
             return false;
         }
         match write_atomic(&self.path, save.to_text().as_bytes()) {
             Ok(()) => {
-                self.written = save;
+                self.written = save.clone();
                 true
             }
             Err(e) => {
@@ -191,16 +204,22 @@ pub fn install_crash_log() {
     let path = home().join("crash.log");
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let words = last_harvest::pak::guarded_words(info);
         let report = format!(
-            "--- crash at unix {}\n{info}\n{}\n",
+            "--- crash at unix {}\n{}\n{}\n",
             log::unix_now(),
+            words.as_deref().unwrap_or(&info.to_string()),
             std::backtrace::Backtrace::force_capture()
         );
+        let report = last_harvest::user_folder::hide_player(report);
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
             f.write_all(report.as_bytes()).ok();
             f.sync_all().ok();
         }
-        default(info);
+        match words {
+            Some(words) => eprintln!("{words}"),
+            None => default(info),
+        }
     }));
 }
 
@@ -232,19 +251,19 @@ mod tests {
         let (mut saver, save) = Saver::at(path.clone());
         game.load(save);
         saver.fetch(&mut cloud);
-        let louder = |volume| Save {
-            volume,
+        let louder = |music| Save {
+            music,
             ..Save::default()
         };
 
-        saver.update(louder(9), true, &mut cloud);
+        saver.update(&louder(9), true, &mut cloud);
         assert_eq!(
             seen.calls(),
             [Call::Fetch("save.txt".into())],
             "held until the answer"
         );
         saver.sync(&mut game, &mut cloud);
-        saver.update(louder(3), true, &mut cloud);
+        saver.update(&louder(3), true, &mut cloud);
         let stored: Vec<String> = seen
             .calls()
             .iter()
@@ -259,6 +278,112 @@ mod tests {
         assert_eq!(stored.len(), 2, "the merged save, then the write after it");
         assert_eq!(stored[1], louder(3).to_text());
         assert_eq!(fs::read_to_string(&path).unwrap(), louder(3).to_text());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    use last_harvest::platform::Recorder;
+    use last_harvest_game::Difficulty;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lh-{name}-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// One launch on the device whose save is at `path`: fetch, and sync if `online`.
+    fn launch(path: &Path, cloud: &mut Recorder, online: bool) -> (Saver, Game) {
+        let mut game = Game::new(1);
+        let (mut saver, save) = Saver::at(path.to_path_buf());
+        game.load(save);
+        saver.fetch(cloud);
+        if online {
+            saver.sync(&mut game, cloud);
+        }
+        (saver, game)
+    }
+
+    fn play(saver: &mut Saver, game: &mut Game, kills: u32, cloud: &mut Recorder) {
+        let mut save = game.save().clone();
+        save.records_mut(Difficulty::NORMAL).unwrap().kills += kills;
+        game.load(save);
+        saver.update(game.save(), true, cloud);
+    }
+
+    fn reset(saver: &mut Saver, game: &mut Game, cloud: &mut Recorder) {
+        game.load(game.save().without_progress());
+        saver.update(game.save(), true, cloud);
+    }
+
+    fn kills(game: &Game) -> u32 {
+        game.save().records(Difficulty::NORMAL).kills
+    }
+
+    fn cloud_kills(seen: &Recorder) -> u32 {
+        let text = String::from_utf8(seen.cloud(crate::cloud::NAME).unwrap()).unwrap();
+        Save::parse(&text).records(Difficulty::NORMAL).kills
+    }
+
+    #[test]
+    fn a_reset_made_offline_reaches_the_cloud_on_the_next_launch_and_the_old_copy_doesnt_undo_it() {
+        let dir = folder("cloud-reset-offline");
+        let path = dir.join("save.txt");
+        let seen = Recorder::new();
+        let mut cloud = seen.clone();
+        let (mut saver, mut game) = launch(&path, &mut cloud, true);
+        play(&mut saver, &mut game, 50, &mut cloud);
+        assert_eq!(cloud_kills(&seen), 50);
+
+        let (mut saver, mut game) = launch(&path, &mut cloud, false);
+        let stores = seen.calls().len();
+        reset(&mut saver, &mut game, &mut cloud);
+        assert_eq!(seen.calls().len(), stores, "held until the cloud answers");
+        assert_eq!(cloud_kills(&seen), 50);
+
+        let (_, game) = launch(&path, &mut cloud, true);
+        assert_eq!(
+            kills(&game),
+            0,
+            "the older cloud copy doesn't bring the kills back"
+        );
+        assert_eq!(game.save().reset, 1);
+        assert_eq!(cloud_kills(&seen), 0, "the reset is stored");
+        assert_eq!(fs::read_to_string(&path).unwrap(), game.save().to_text());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_reset_on_one_device_reaches_the_other_and_progress_after_it_merges_both_ways() {
+        let dir = folder("cloud-reset-two");
+        let (a_path, b_path) = (dir.join("a.txt"), dir.join("b.txt"));
+        let seen = Recorder::new();
+        let mut cloud = seen.clone();
+        let (mut a, mut a_game) = launch(&a_path, &mut cloud, true);
+        play(&mut a, &mut a_game, 50, &mut cloud);
+        let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
+        assert_eq!(kills(&b_game), 50);
+        let mut louder = b_game.save().clone();
+        louder.music = 9;
+        b_game.load(louder);
+        b.update(b_game.save(), true, &mut cloud);
+
+        reset(&mut a, &mut a_game, &mut cloud);
+        assert_eq!(cloud_kills(&seen), 0);
+
+        let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
+        assert_eq!(kills(&b_game), 0, "the other device's reset comes over");
+        assert_eq!(b_game.save().music, 9, "this device's settings stay");
+        assert_eq!(
+            &Save::parse(&fs::read_to_string(&b_path).unwrap()),
+            b_game.save()
+        );
+        play(&mut b, &mut b_game, 7, &mut cloud);
+
+        let (mut a, mut a_game) = launch(&a_path, &mut cloud, true);
+        assert_eq!(kills(&a_game), 7, "progress made after the reset merges");
+        play(&mut a, &mut a_game, 3, &mut cloud);
+        let (_, b_game) = launch(&b_path, &mut cloud, true);
+        assert_eq!(kills(&b_game), 10);
         fs::remove_dir_all(&dir).unwrap();
     }
 

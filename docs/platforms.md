@@ -60,3 +60,25 @@ The game is a NativeActivity library (`crates/app/src/android.rs`) with `game_da
 ## Desktop
 
 `cargo run -p last-harvest` builds the desktop game for macOS, Windows or Linux. It opens one resizable window and plays as on a phone. `LAST_HARVEST_WINDOWS=2` opens a window per screen instead, as on the device. `LAST_HARVEST_WINDOW` and `LAST_HARVEST_TOUCH` emulate a handheld's screen. See [environment variables](development.md#environment-variables). Online play works on all three, as does [hosting on one network](online.md#playing-on-one-network); see there for the macOS and Windows firewall prompts.
+
+Sound opens on its own thread, so a stuck sound server never holds up the game. If it fails at launch or its output goes away, the game tries again after 1 second, then twice as long each time up to a minute. On x86_64 Linux it plays through PulseAudio, or PipeWire's stand-in for it, and falls back to ALSA; the log says why. This links no new library. A server refuses a client with no `~/.config/pulse/cookie`, which any PulseAudio program creates. Other Linux builds, the handhelds' among them, use ALSA alone. The muOS build opens its sound once, at launch.
+
+Gamepads go through [gilrs](https://gitlab.com/gilrs-project/gilrs) on all three. On Linux it links libudev, which the RG DS build must not, so it sits behind the `gamepads` feature: `cargo run -p last-harvest --features gamepads` needs `libudev-dev`, and the Linux release packages build with it. The pad is read from `/dev/input/event*`, which desktop sessions open to the logged-in user. Under Steam Input, a pad that Steam lists in `SDL_GAMECONTROLLER_IGNORE_DEVICES` is skipped while Steam's virtual pad stands in for it. CI checks that the device build stays free of libudev. Face buttons are read by position. `PadFamily::mark` tags the right and bottom ones of an Xbox or PlayStation pad, here and in the web build, and `Game` turns the tags into the run's buttons or the menu's before anything is recorded or sent.
+
+### Where files go
+
+The game keeps the save (settings included), `replays/`, `screenshots/`, `crash.log`, unsent play stats and `data/` (mods, maps, cards and props) in one folder: the binary's, or on macOS the one holding the app. A store's install folder may be read-only or replaced on an update, so a store's launcher calls `user_folder::keep_files_in(user_folder::default_folder())` before `desktop::run`, and the same files go in the player's data folder:
+
+| System | Folder |
+|---|---|
+| Linux | `$XDG_DATA_HOME/last-harvest`, or `~/.local/share/last-harvest` |
+| Windows | `%LOCALAPPDATA%\Last Harvest` |
+| macOS | `~/Library/Application Support/Last Harvest` |
+
+Mods for a store build therefore go in `data/mods/` and maps in `data/maps/` under that folder. The `store` feature alone does not move anything.
+
+Where several store accounts may share one computer user, the launcher also calls `user_folder::keep_player_in(<a folder for the account>)`. The save, `replays/`, `screenshots/` and unsent play stats then go there, while `data/` and `crash.log` stay in the shared folder. Logs and crash reports show that folder as `<player>`, since its name may identify the account.
+
+When the store doesn't start, the launcher doesn't know the account and skips that call, so the save goes in the shared folder. The next time an account plays and its cloud copy has been read, the title asks once whether to copy that separate save's progress into the account's (`crates/app/src/separate.rs`). It names the account by `Platform::account_name`, and asks nothing without one. Copying merges as a cloud sync does and leaves the separate save alone. The answer is kept in `separate-seen.txt`, a copy of the progress asked about: in the account's folder after a no, so another account is still asked, and in the shared folder after a yes. The question returns only when the separate save holds other progress than that and the account would gain from it.
+
+A launcher that links other crates than the released builds calls `last_harvest_game::credit_crates` with its own list, laid out as `crates/game/credits/crates.txt`, before `desktop::run`. The Credits page then shows that list and says `THIRD_PARTY_LICENSES.txt` is in the install folder, so ship one there.

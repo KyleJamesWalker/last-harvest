@@ -1,6 +1,6 @@
 //! What each effect, swing and animal plays, read from `effects.txt`.
 
-use std::sync::OnceLock;
+use crate::sets::PerSet;
 
 use crate::art::{self, Art};
 
@@ -320,9 +320,9 @@ pub fn built_in_colors() -> Palette {
 
 /// The particle colors: the game's own, with any `effects.txt` sets over them.
 pub fn colors() -> &'static Palette {
-    static C: OnceLock<Palette> = OnceLock::new();
+    static C: PerSet<Palette> = PerSet::new();
     C.get_or_init(|| {
-        parse_colors(crate::data::effects(), Some(&built_in_colors()))
+        parse_colors(&crate::data::effects(), Some(&built_in_colors()))
             .unwrap_or_else(|e| panic!("effects.txt:{e}"))
     })
 }
@@ -592,10 +592,10 @@ fn frames_of(name: &str) -> Option<&'static [Art]> {
 
 /// The game's effects, read the first time they're asked for. A sprite that isn't there plays the game's own.
 pub fn effects() -> &'static Effects {
-    static E: OnceLock<Effects> = OnceLock::new();
+    static E: PerSet<Effects> = PerSet::new();
     E.get_or_init(|| {
         let (own, _) = parse(include_str!("../../effects.txt")).unwrap_or_else(|e| panic!("effects.txt:{e}"));
-        let (mine, extra) = parse(crate::data::effects()).unwrap_or_else(|e| panic!("effects.txt:{e}"));
+        let (mine, extra) = parse(&crate::data::effects()).unwrap_or_else(|e| panic!("effects.txt:{e}"));
         let at = NAMES.iter().position(|n| *n == "bullet").expect("a bullet effect");
         let sprite = |name: &str| {
             let found = frames_of(name);
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn particle_colors_read_and_a_mod_sets_only_some() {
-        assert_eq!(colors()[0], [0.62, 0.08, 0.06]);
+        assert_eq!(colors()[0], [0.369, 0.082, 0.149]);
         let mine =
             parse_colors("[colors]\ngold 0 0 1\n[slash]\nart SLASH", Some(colors())).unwrap();
         assert_eq!((mine[5], mine[0]), ([0.0, 0.0, 1.0], colors()[0]));

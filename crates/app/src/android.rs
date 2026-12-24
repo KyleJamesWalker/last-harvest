@@ -81,6 +81,7 @@ struct PadState {
     /// The right stick's sideways push, which turns.
     look: f32,
     hat: [f32; 2],
+    used: bool,
 }
 
 impl PadState {
@@ -102,6 +103,8 @@ impl PadState {
             held,
             stick: self.stick,
             look: self.look,
+            family: self.family,
+            used: std::mem::take(&mut self.used),
         }
     }
 }
@@ -637,6 +640,8 @@ struct Gl {
     surface: Surface<WindowSurface>,
     context: PossiblyCurrentContext,
     window: ndk::native_window::NativeWindow,
+    /// The frame rate last asked of Android for this window.
+    hinted: Option<u32>,
 }
 
 struct App {
@@ -645,6 +650,7 @@ struct App {
     platform: crate::platform::Hooks,
     tracker: InputTracker,
     ticker: crate::clock::Ticker,
+    pacer: crate::clock::Pacer,
     gl: Option<Gl>,
     config: Option<Config>,
     display: Option<Display>,
@@ -688,6 +694,21 @@ fn keep_replays(dir: Option<&Path>, raws: Vec<Vec<u8>>) {
 
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// Asks the compositor to run the display at `fps` where it can; `ANativeWindow_setFrameRate` is API 30, so it is
+/// looked up at run time.
+fn hint_frame_rate(window: &ndk::native_window::NativeWindow, fps: u32) {
+    type SetFrameRate = unsafe extern "C" fn(*mut std::ffi::c_void, f32, i8) -> i32;
+    let sym = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"ANativeWindow_setFrameRate".as_ptr()) };
+    if sym.is_null() {
+        return;
+    }
+    let set: SetFrameRate = unsafe { std::mem::transmute(sym) };
+    let err = unsafe { set(window.ptr().as_ptr().cast(), fps as f32, 0) };
+    if err != 0 {
+        log!("frame rate {fps}: error {err}");
+    }
 }
 
 fn size(window: &ndk::native_window::NativeWindow) -> Result<[NonZeroU32; 2], String> {
@@ -758,6 +779,7 @@ impl App {
             surface,
             context,
             window,
+            hinted: None,
         });
         second(|s| s.fresh |= s.window.is_some());
         self.last = Instant::now();
@@ -845,7 +867,7 @@ impl App {
                 let pad = pad_state(&mut self.pads, &self.android, k.device_id());
                 match k.action() {
                     KeyAction::Down => {
-                        self.game.set_pad_family(pad.family);
+                        pad.used = true;
                         pad.keys |= b;
                         pad.struck |= b;
                     }
@@ -864,7 +886,7 @@ impl App {
                 pad.look = if z.abs() < STICK_DEAD { 0.0 } else { z };
                 if pad.stick != [0.0; 2] || pad.look != 0.0 || pad.hat.iter().any(|v| v.abs() > 0.5)
                 {
-                    self.game.set_pad_family(pad.family);
+                    pad.used = true;
                 }
                 InputStatus::Handled
             }
@@ -961,7 +983,7 @@ impl App {
 
     fn persist(&mut self, dt: f32, now: bool) {
         let save = self.game.save();
-        if save == self.written {
+        if *save == self.written {
             self.unsaved = 0.0;
             return;
         }
@@ -971,7 +993,7 @@ impl App {
         {
             let tmp = path.with_extension("tmp");
             match std::fs::write(&tmp, save.to_text()).and_then(|()| std::fs::rename(&tmp, path)) {
-                Ok(()) => self.written = save,
+                Ok(()) => self.written = save.clone(),
                 Err(e) => log!("save: {}: {e}", path.display()),
             }
             self.unsaved = 0.0;
@@ -1004,6 +1026,12 @@ impl App {
             return self.away();
         };
         let now = Instant::now();
+        let fps = self.game.frame_cap().fps();
+        self.pacer.frame(now, fps);
+        if g.hinted != Some(fps) {
+            g.hinted = Some(fps);
+            hint_frame_rate(&g.window, fps);
+        }
         let frame = now.duration_since(self.last);
         let frame_ms = frame.as_secs_f32() * 1000.0;
         let dt = (frame_ms / 1000.0).min(0.05);
@@ -1023,6 +1051,7 @@ impl App {
         // As on the desktop, split-screen is for one screen; two screens seat one player.
         let splits = g.bottom.is_none();
         self.seats.update(&pads, splits && self.game.at_title());
+        self.seats.name_buttons(&pads, &mut self.game);
         self.game.set_players(self.seats.players());
         let seated = self.seats.inputs(&pads);
         let others = crate::seated_others(&seated, &mut self.trackers);
@@ -1087,8 +1116,9 @@ impl App {
         }
         let sounds = self.game.take_sounds();
         if let Some(audio) = &self.audio {
-            audio.set_volume(self.game.volume());
             let outputs = self.game.outputs();
+            audio.follow_data();
+            audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));
@@ -1312,6 +1342,21 @@ fn load_data(android: &AndroidApp) -> Result<Option<&'static samples::Files>, St
     Ok(Some(SOUNDS.get_or_init(|| sounds)))
 }
 
+/// The device's language. `ndk`'s own `language()` panics on a three-letter one.
+fn language(android: &AndroidApp) -> Option<String> {
+    unsafe extern "C" {
+        fn AConfiguration_getLanguage(
+            config: *mut std::ffi::c_void,
+            language: *mut std::ffi::c_char,
+        );
+    }
+    let config = android.config().copy();
+    let mut bytes = [0u8; 2];
+    // SAFETY: `config` is a live configuration of our own, and the call writes two bytes.
+    unsafe { AConfiguration_getLanguage(config.ptr().as_ptr().cast(), bytes.as_mut_ptr().cast()) };
+    crate::android_language(bytes)
+}
+
 fn run(android: AndroidApp) -> Result<(), String> {
     let Some(sounds) = load_data(&android)? else {
         return Ok(());
@@ -1327,14 +1372,18 @@ fn run(android: AndroidApp) -> Result<(), String> {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|t| Save::parse(&t))
         .unwrap_or_default();
+    if let Some(language) = language(&android) {
+        last_harvest_game::set_device_language(&language);
+    }
     let mut game = Game::new(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64),
     );
-    game.load(saved);
+    game.load(saved.clone());
     game.record_replays(crate::replays::info());
     game.set_backlights(false);
+    game.set_frame_caps(true);
     game.set_captures(true);
     game.set_buttons_by_name(true);
     game.set_folder(&folder_name(&android));
@@ -1348,6 +1397,7 @@ fn run(android: AndroidApp) -> Result<(), String> {
         ),
         tracker: InputTracker::default(),
         ticker: crate::clock::Ticker::default(),
+        pacer: crate::clock::Pacer::default(),
         gl: None,
         config: None,
         display: None,
@@ -1378,9 +1428,9 @@ fn run(android: AndroidApp) -> Result<(), String> {
             .ok();
     }
     while !app.quit {
-        // With a window, vsync in swap_buffers paces the loop; without one, wait for Android to give it back.
+        // With a window, vsync in swap_buffers and the frame cap pace the loop; without one, wait for Android to give it back.
         let timeout = if app.gl.is_some() {
-            Some(Duration::ZERO)
+            Some(app.pacer.wait(Instant::now()))
         } else {
             app.game.net_traffic().map(|_| AWAY_POLL)
         };
@@ -1390,6 +1440,9 @@ fn run(android: AndroidApp) -> Result<(), String> {
         }
         app.read_input();
         app.follow_second();
+        if app.gl.is_some() && !app.pacer.wait(Instant::now()).is_zero() {
+            continue;
+        }
         app.tick();
     }
     if WITHOUT_DATA.load(Ordering::SeqCst) {

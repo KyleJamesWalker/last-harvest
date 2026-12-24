@@ -1,9 +1,10 @@
 //! The powerups the level-up cards offer, read from `powerups.txt`.
 
-use std::sync::OnceLock;
+use crate::sets::PerSet;
 
 use crate::Tier;
 use crate::art::{self, Art};
+use crate::strings::{Words, language_line, tr, trf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -23,10 +24,10 @@ pub enum Zone {
 impl Zone {
     pub fn name(self) -> &'static str {
         match self {
-            Zone::Ahead => "AHEAD",
-            Zone::Around => "AROUND",
-            Zone::Behind => "BEHIND",
-            Zone::Far => "FAR",
+            Zone::Ahead => tr("zone.ahead"),
+            Zone::Around => tr("zone.around"),
+            Zone::Behind => tr("zone.behind"),
+            Zone::Far => tr("zone.far"),
         }
     }
 }
@@ -49,8 +50,6 @@ pub enum Does {
     Gas,
     Holster,
     Scarecrow,
-    Molotov,
-    Flare,
     /// Smashes the ground ahead, cracking it in a line.
     Maul,
     /// Flies out to a crowd and sprays it with bursts.
@@ -72,8 +71,10 @@ pub enum Does {
 pub enum Lands {
     /// Blows up, as a grenade does.
     Blast,
-    /// A pool of fire.
+    /// A fire.
     Fire,
+    /// A ring of fires that burns as one pool, with a flash and a soft boom.
+    Pool,
     /// A flare that burns what stands in it.
     Flare,
     /// Tacks that hurt and slow.
@@ -123,7 +124,7 @@ pub enum Pattern {
 }
 
 /// Every weapon behaviour by the name `does` gives it.
-const DOES: [(&str, Does); 24] = [
+const DOES: [(&str, Does); 22] = [
     ("pistol", Does::Pistol),
     ("shotgun", Does::Shotgun),
     ("rifle", Does::Rifle),
@@ -139,8 +140,6 @@ const DOES: [(&str, Does); 24] = [
     ("gas", Does::Gas),
     ("holster", Does::Holster),
     ("scarecrow", Does::Scarecrow),
-    ("molotov", Does::Molotov),
-    ("flare", Does::Flare),
     ("maul", Does::Maul),
     ("drone", Does::Drone),
     ("jumper_cables", Does::JumperCables),
@@ -150,14 +149,36 @@ const DOES: [(&str, Does); 24] = [
     ("sprayer", Does::Sprayer),
 ];
 
+/// Names `does` also takes for a lob, with the `lands` and `bullet` each defaults to.
+const LOBS: [(&str, Lands, &str); 2] = [
+    ("molotov", Lands::Pool, "molotov"),
+    ("flare", Lands::Flare, "flare"),
+];
+
 impl Does {
     fn from_key(key: &str) -> Option<Does> {
-        DOES.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+        DOES.iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, d)| *d)
+            .or_else(|| LOBS.iter().any(|(k, ..)| *k == key).then_some(Does::Lob))
     }
 }
 
+/// What lobbed weapons can land as, by the names `lands` gives them.
+pub fn weapon_lands() -> [&'static str; 5] {
+    LANDS.map(|(k, _)| k)
+}
+
+const LANDS: [(&str, Lands); 5] = [
+    ("blast", Lands::Blast),
+    ("fire", Lands::Fire),
+    ("pool", Lands::Pool),
+    ("flare", Lands::Flare),
+    ("tacks", Lands::Tacks),
+];
+
 /// The names a weapon's `does` can give, in the file's order.
-pub fn weapon_behaviours() -> [&'static str; 24] {
+pub fn weapon_behaviours() -> [&'static str; 22] {
     DOES.map(|(k, _)| k)
 }
 
@@ -472,23 +493,19 @@ impl Unlock {
     /// What it takes, for the title screen.
     pub fn text(self) -> String {
         match self {
-            Unlock::Start => "Ready from the start".into(),
-            Unlock::Kills(1) => "Kill 1 zombie in all".into(),
-            Unlock::Kills(n) => format!("Kill {n} zombies in all"),
-            Unlock::Night(s) => format!("Survive {}:{:02} in one night", s / 60, s % 60),
-            Unlock::Level(n) => format!("Reach level {n} in one night"),
-            Unlock::Nights(1) => "Play 1 night".into(),
-            Unlock::Nights(n) => format!("Play {n} nights"),
-            Unlock::Dawns(1) => "Survive until dawn".into(),
-            Unlock::Dawns(n) => format!("Survive until dawn {n} times"),
-            Unlock::Breakers(1) => "Break a weapon past its top".into(),
-            Unlock::Breakers(n) => format!("Break a weapon past its top in {n} nights"),
-            Unlock::BreakerDawns(1) => {
-                "Break a weapon past its top, then survive until dawn".into()
-            }
-            Unlock::BreakerDawns(n) => {
-                format!("Break a weapon past its top and survive until dawn {n} times")
-            }
+            Unlock::Start => tr("unlock.start").into(),
+            Unlock::Kills(1) => tr("unlock.kill").into(),
+            Unlock::Kills(n) => trf("unlock.kills", &[&n]),
+            Unlock::Night(s) => trf("unlock.night", &[&(s / 60), &format_args!("{:02}", s % 60)]),
+            Unlock::Level(n) => trf("unlock.level", &[&n]),
+            Unlock::Nights(1) => tr("unlock.play").into(),
+            Unlock::Nights(n) => trf("unlock.plays", &[&n]),
+            Unlock::Dawns(1) => tr("unlock.dawn").into(),
+            Unlock::Dawns(n) => trf("unlock.dawns", &[&n]),
+            Unlock::Breakers(1) => tr("unlock.breaker").into(),
+            Unlock::Breakers(n) => trf("unlock.breakers", &[&n]),
+            Unlock::BreakerDawns(1) => tr("unlock.breaker_dawn").into(),
+            Unlock::BreakerDawns(n) => trf("unlock.breaker_dawns", &[&n]),
         }
     }
 }
@@ -614,38 +631,38 @@ impl Stat {
 
     fn label(self) -> &'static str {
         match self {
-            Stat::Cooldown => "Every",
-            Stat::Damage => "Damage",
-            Stat::Count => "Count",
-            Stat::Range => "Range",
-            Stat::Area => "Size",
-            Stat::Pierce => "Pierce",
-            Stat::Speed => "Speed",
-            Stat::Duration => "Lasts",
-            Stat::Spread => "Spread",
-            Stat::Knockback => "Knockback",
-            Stat::Slow => "Slow",
-            Stat::Gap => "Burst gap",
-            Stat::MaxHp => "Max health",
-            Stat::Heal => "Heal",
-            Stat::Magnet => "Pickup range",
-            Stat::Armor => "Armor",
-            Stat::Regen => "Heal/sec",
-            Stat::Crit => "Crit chance",
-            Stat::Reach => "Reach",
-            Stat::Luck => "Rare chance",
-            Stat::Greed => "Heart worth",
-            Stat::Revive => "Revives",
-            Stat::View => "View",
-            Stat::Grenades => "Grenades",
-            Stat::Recharge => "Recharge",
-            Stat::Cluster => "Bomblets",
-            Stat::Drums => "Barrel every",
-            Stat::Blast => "Blast",
-            Stat::Refill => "Refill",
-            Stat::Money => "Hearts",
-            Stat::Soak => "Soaks",
-            Stat::SoakBurn => "Burns x",
+            Stat::Cooldown => tr("stat.every"),
+            Stat::Damage => tr("stat.damage"),
+            Stat::Count => tr("stat.count"),
+            Stat::Range => tr("stat.range"),
+            Stat::Area => tr("stat.area"),
+            Stat::Pierce => tr("stat.pierce"),
+            Stat::Speed => tr("stat.speed"),
+            Stat::Duration => tr("stat.lasts"),
+            Stat::Spread => tr("stat.spread"),
+            Stat::Knockback => tr("stat.knockback"),
+            Stat::Slow => tr("stat.slow"),
+            Stat::Gap => tr("stat.gap"),
+            Stat::MaxHp => tr("stat.max_hp"),
+            Stat::Heal => tr("stat.heal"),
+            Stat::Magnet => tr("stat.magnet"),
+            Stat::Armor => tr("stat.armor"),
+            Stat::Regen => tr("stat.regen"),
+            Stat::Crit => tr("stat.crit"),
+            Stat::Reach => tr("stat.reach"),
+            Stat::Luck => tr("stat.luck"),
+            Stat::Greed => tr("stat.greed"),
+            Stat::Revive => tr("stat.revive"),
+            Stat::View => tr("stat.view"),
+            Stat::Grenades => tr("stat.grenades"),
+            Stat::Recharge => tr("stat.recharge"),
+            Stat::Cluster => tr("stat.cluster"),
+            Stat::Drums => tr("stat.drums"),
+            Stat::Blast => tr("stat.blast"),
+            Stat::Refill => tr("stat.refill"),
+            Stat::Money => tr("stat.hearts"),
+            Stat::Soak => tr("stat.soaks"),
+            Stat::SoakBurn => tr("stat.burns"),
         }
     }
 
@@ -732,13 +749,13 @@ impl Stat {
 #[derive(Clone, Debug)]
 pub struct Def {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     pub kind: Kind,
     pub does: Option<Does>,
     pub zone: Option<Zone>,
     pub icon: Art,
     pub unlock: Unlock,
-    pub blurb: String,
+    pub blurb: Words,
     pub max: u32,
     /// The chance, once its unlock is met, that a level-up offers it as a find.
     pub find: f32,
@@ -866,7 +883,7 @@ impl Def {
             return String::new();
         };
         if self.targets == Targets::Each && self.outside != Some(0.0) && zone != Zone::Around {
-            format!("{}, THEN ALL ROUND", zone.name())
+            trf("zone.then_round", &[&zone.name()])
         } else {
             zone.name().into()
         }
@@ -875,7 +892,7 @@ impl Def {
     /// The card's line for going from level `from` to `to`: the blurb when new, else what changes.
     pub fn change(&self, from: u32, to: u32) -> String {
         if from == 0 || self.kind == Kind::Filler {
-            return self.blurb.clone();
+            return self.blurb.show().to_string();
         }
         let show = |s: Stat, v: f32| match s.shown(self.kind) {
             Shown::Percent => format!("{:+.0}%", (v - 1.0) * 100.0),
@@ -894,7 +911,7 @@ impl Def {
             .take(3)
             .collect();
         if parts.is_empty() {
-            self.blurb.clone()
+            self.blurb.show().to_string()
         } else {
             parts.join("   ")
         }
@@ -950,9 +967,9 @@ impl Book {
 
 /// The powerups in the shipped file.
 pub fn book() -> &'static Book {
-    static BOOK: OnceLock<Book> = OnceLock::new();
+    static BOOK: PerSet<Book> = PerSet::new();
     BOOK.get_or_init(|| {
-        let book = parse(crate::data::powerups()).unwrap_or_else(|e| panic!("powerups.txt:{e}"));
+        let book = parse(&crate::data::powerups()).unwrap_or_else(|e| panic!("powerups.txt:{e}"));
         for name in &book.missing {
             crate::data::note(format!("powerups.txt: no prop called {name} for an icon"));
         }
@@ -998,6 +1015,7 @@ pub fn parse(text: &str) -> Result<Book, String> {
     };
     let mut start: [Option<(usize, Vec<String>)>; 3] = Default::default();
     let mut icons: Vec<Option<String>> = Vec::new();
+    let (mut does_said, mut lands_set): (Vec<Option<String>>, Vec<bool>) = Default::default();
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         let line = raw.split('#').next().unwrap_or("").trim();
@@ -1010,13 +1028,13 @@ pub fn parse(text: &str) -> Result<Book, String> {
             }
             book.defs.push(Def {
                 id: id.to_string(),
-                name: id.to_string(),
+                name: id.into(),
                 kind: Kind::Passive,
                 does: None,
                 zone: None,
                 icon: art::WHITE,
                 unlock: Unlock::Start,
-                blurb: String::new(),
+                blurb: Words::default(),
                 max: 1,
                 find: DEFAULT_FIND,
                 after: 0.0,
@@ -1047,12 +1065,15 @@ pub fn parse(text: &str) -> Result<Book, String> {
                 stats: Vec::new(),
             });
             icons.push(None);
+            does_said.push(None);
+            lands_set.push(false);
             continue;
         }
         let (key, rest) = line
             .split_once(char::is_whitespace)
             .map(|(k, r)| (k, r.trim()))
             .unwrap_or((line, ""));
+        let (word, code) = language_line(key);
         let number = |w: &str| {
             w.parse::<u32>()
                 .map_err(|_| format!("{n}: {w:?} isn't a whole number"))
@@ -1088,8 +1109,10 @@ pub fn parse(text: &str) -> Result<Book, String> {
             continue;
         };
         match key {
-            "name" => def.name = rest.to_string(),
-            "blurb" => def.blurb = rest.to_string(),
+            _ if matches!(word, "name" | "blurb") => {
+                let words = if word == "name" { &mut def.name } else { &mut def.blurb };
+                words.set(code, rest.to_string());
+            }
             "icon" => *icons.last_mut().unwrap() = Some(rest.to_string()),
             "max" => def.max = number(rest)?.max(1),
             "find" => def.find = rest.parse::<f32>().ok().filter(|f| (0.0..=1.0).contains(f)).ok_or_else(|| format!("{n}: find is a chance from 0 to 1, not {rest:?}"))?,
@@ -1198,13 +1221,8 @@ pub fn parse(text: &str) -> Result<Book, String> {
             }
             "charge" => def.charge = rest.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| format!("{n}: charge is pixels, 0 or more, not {rest:?}"))?,
             "lands" => {
-                def.lands = match rest {
-                    "blast" => Lands::Blast,
-                    "fire" => Lands::Fire,
-                    "flare" => Lands::Flare,
-                    "tacks" => Lands::Tacks,
-                    _ => return Err(format!("{n}: lands is blast, fire, flare or tacks, not {rest:?}")),
-                }
+                def.lands = LANDS.iter().find(|(k, _)| *k == rest).map(|(_, l)| *l).ok_or_else(|| format!("{n}: lands is blast, fire, pool, flare or tacks, not {rest:?}"))?;
+                lands_set[icons.len() - 1] = true;
             }
             "pattern" => {
                 def.pattern = match rest {
@@ -1228,7 +1246,10 @@ pub fn parse(text: &str) -> Result<Book, String> {
                 let [r, g, b, range, life] = v[..] else { return Err(format!("{n}: flash takes red, green and blue, reach and seconds, such as 1.2 0.85 0.4 3.5 0.07")) };
                 def.feel.flash = Some(([r, g, b], range, life));
             }
-            "does" => def.does = Some(Does::from_key(rest).ok_or_else(|| format!("{n}: no weapon behaviour called {rest:?}"))?),
+            "does" => {
+                def.does = Some(Does::from_key(rest).ok_or_else(|| format!("{n}: no weapon behaviour called {rest:?}"))?);
+                does_said[icons.len() - 1] = Some(rest.to_string());
+            }
             "unlock" => def.unlock = Unlock::parse(key, rest).map_err(|e| format!("{n}: {e}"))?,
             _ => {
                 let stat = Stat::ALL.iter().copied().find(|s| s.key() == key).ok_or_else(|| format!("{n}: no stat called {key:?}"))?;
@@ -1283,7 +1304,13 @@ pub fn parse(text: &str) -> Result<Book, String> {
     if book.defs.len() > 64 {
         return Err(" more than 64 powerups; the save keeps found ones as 64 bits".into());
     }
-    for (def, icon) in book.defs.iter_mut().zip(icons) {
+    for (((def, icon), said), lands_set) in book
+        .defs
+        .iter_mut()
+        .zip(icons)
+        .zip(does_said)
+        .zip(lands_set)
+    {
         let icon = icon.unwrap_or_else(|| format!("ICON_{}", def.id.to_ascii_uppercase()));
         def.icon = sprite(&icon).ok_or_else(|| {
             format!(
@@ -1327,6 +1354,13 @@ pub fn parse(text: &str) -> Result<Book, String> {
                         format!(" [{}] needs `does` to say which weapon it fires", def.id)
                     })?,
             );
+            let said = said.as_deref().unwrap_or(&def.id);
+            if let Some(&(_, lands, bullet)) = LOBS.iter().find(|(k, ..)| *k == said) {
+                if !lands_set {
+                    def.lands = lands;
+                }
+                def.bullet.get_or_insert_with(|| bullet.to_string());
+            }
         }
     }
     if !book.defs.iter().any(|d| d.kind == Kind::Filler) {
@@ -1538,6 +1572,30 @@ mod tests {
         assert_eq!(
             (lob.defs[0].does, lob.defs[0].lands),
             (Some(Does::Lob), Lands::Tacks)
+        );
+        let lands: Vec<Lands> = weapon_lands().iter().map(|l| parse(&format!("[g]\nkind weapon\ndoes lob\nlands {l}\nicon WHITE\n[cash]\nkind filler\nicon WHITE\n")).unwrap().defs[0].lands).collect();
+        assert_eq!(
+            lands,
+            [
+                Lands::Blast,
+                Lands::Fire,
+                Lands::Pool,
+                Lands::Flare,
+                Lands::Tacks
+            ]
+        );
+        let old = parse("[molotov]\nkind weapon\nicon WHITE\n[f]\nkind weapon\ndoes flare\nicon WHITE\n[t]\nkind weapon\ndoes molotov\nlands tacks\nbullet nail\nicon WHITE\n[cash]\nkind filler\nicon WHITE\n").unwrap();
+        assert_eq!(
+            old.defs[..3]
+                .iter()
+                .map(|d| (d.does, d.lands, d.bullet.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                (Some(Does::Lob), Lands::Pool, Some("molotov")),
+                (Some(Does::Lob), Lands::Flare, Some("flare")),
+                (Some(Does::Lob), Lands::Tacks, Some("nail")),
+            ],
+            "does molotov and does flare are lobs with their own defaults, and a section's lines win"
         );
         assert!(
             parse("[a]\nicon WHITE\nlands moon")

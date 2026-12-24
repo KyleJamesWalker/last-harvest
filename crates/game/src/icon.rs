@@ -70,10 +70,10 @@ fn subjects() -> Vec<(String, Vec<Art>)> {
     let enemies = roster()
         .enemies
         .iter()
-        .map(|e| (format!("Zombie: {}", e.name), e.look.walk[0].clone()));
+        .map(|e| (format!("Zombie: {}", e.name.show()), e.look.walk[0].clone()));
     let players = player_looks()
         .iter()
-        .map(|p| (format!("Player: {}", p.name), p.look.walk[0].clone()));
+        .map(|p| (format!("Player: {}", p.name.show()), p.look.walk[0].clone()));
     enemies
         .chain(players)
         .filter(|(_, walk)| !walk.is_empty())
@@ -196,7 +196,7 @@ impl Icon {
         self.show.zoom(self.cam.zoom, self.cam.lift);
         self.t += dt;
         if let Some((_, walk)) = subjects().into_iter().nth(self.subject) {
-            self.show.show(walk, Stand::Figure { lift: 0.0 }, 6.0, None);
+            self.show.show(walk, Stand::Figure { lift: 0.0 }, 6.0);
         }
         self.show.update(dt, self.cam.yaw, DISTANCE);
     }

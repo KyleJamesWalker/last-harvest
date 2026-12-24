@@ -1,5 +1,5 @@
 //! Props: a PNG of a sprite's frames side by side, with its text in a compressed `iTXt` chunk, as
-//! `last_harvest_game::prop_fields` reads it. A carved or turned prop also holds its views, laid out as the
+//! `last_harvest_game::prop_fields` reads it. A carved or turned prop also holds its views, and one with a `top` line its Top strip, laid out as the
 //! game's `PropFields::frame_in` says. A `last-harvest-detail` chunk of 2 or 4 draws the whole sheet that many of its
 //! pixels to a game pixel, as on a card.
 
@@ -12,7 +12,7 @@ pub const EXTENSION: &str = ".prop.png";
 /// Reads a prop; `name` is for messages.
 pub fn read(name: &str, bytes: &[u8]) -> Result<Card, String> {
     let fail = |e: &dyn std::fmt::Display| format!("{name}: {e}");
-    let max = [(PROP_MAX_FRAMES + 2) * PROP_MAX_FRAME, 2 * PROP_MAX_FRAME];
+    let max = [(PROP_MAX_FRAMES + 2) * PROP_MAX_FRAME, 3 * PROP_MAX_FRAME];
     let d = crate::card::decode(KEYWORD, "a prop", name, bytes, max)?;
     let detail = crate::card::detail_of(d.detail.as_deref()).map_err(|e| fail(&e))?;
     let fields = last_harvest_game::prop_fields(&d.text).map_err(|e| fail(&e))?;
@@ -25,8 +25,13 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Card, String> {
         } else {
             String::new()
         };
+        let strip = if fields.top > 0 {
+            format!(" over a top strip {} tall", fields.top)
+        } else {
+            String::new()
+        };
         return Err(fail(&format!(
-            "{}x{} doesn't split into {} frames of at most {PROP_MAX_FRAME}{views}",
+            "{}x{} doesn't split into {} frames of at most {PROP_MAX_FRAME}{views}{strip}",
             d.w, d.h, fields.frames
         )));
     };
@@ -122,6 +127,11 @@ mod tests {
             [4, 8],
             "views wider than the frames set the width"
         );
+        let strip = |top| format!("[s]\nframes 2\ntop {top}\ndepth_color tops");
+        let sheet = vec![0; 8 * 11 * 4];
+        let of = |top| read("s.prop.png", &write(&strip(top), 8, 11, &sheet).unwrap());
+        assert_eq!(of(8).unwrap().frame, [4, 3]);
+        assert!(of(11).err().unwrap().contains("over a top strip 11 tall"));
         let card = crate::card::write("[a]", 3, 5, &[0; 60]).unwrap();
         assert!(
             read("z.prop.png", &card)

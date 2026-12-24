@@ -6,7 +6,9 @@ pub mod alpha;
 pub mod art;
 mod comfort;
 mod controls;
+mod credit;
 mod credits;
+mod daily;
 pub mod data;
 mod difficulty;
 mod draw;
@@ -18,6 +20,8 @@ mod harvest;
 mod icon;
 mod input;
 mod keys;
+#[cfg(test)]
+mod language_tests;
 mod menu;
 pub mod netplay;
 #[cfg(test)]
@@ -26,14 +30,21 @@ pub mod netsync;
 mod online_menu;
 mod osd;
 pub mod pad;
+#[cfg(test)]
+mod pad_menu_tests;
 pub mod paint;
 pub mod photo;
 mod rng;
 mod save;
 pub mod scene3d;
+mod sets;
 mod setup;
 mod sfx;
+mod stand;
+mod strings;
+mod style;
 mod system;
+mod teammate_seat;
 pub mod touch;
 pub mod tuning;
 mod watch;
@@ -41,8 +52,13 @@ pub mod worn;
 
 pub use art::Stand;
 pub use controls::Controls;
+use controls::Scope;
+pub use credits::credit_crates;
+pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
+pub use font::drawable;
+pub use harvest::SPRITE_MAX_FRAME;
 pub use harvest::achievements;
 pub use harvest::online;
 pub use harvest::powerup_id;
@@ -53,38 +69,49 @@ pub use harvest::{
     PLAYER_ID_MAX, PlayerFields, PlayerLook, SpawnMix, card_fields, card_frame_most, check_tables,
     default_start, flash_pixel, frame_limits, hurt_pixel, kill_sound, kill_sounds, kill_weight,
     night_minutes, player_fields, player_looks, player_powerups, set_card_field, set_player_farm,
-    set_player_start, spawn_mix, use_player_farm, weapon_slots, weapons,
+    set_player_start, spawn_mix, step_fps, use_player_farm, weapon_slots, weapons,
+};
+pub use harvest::{
+    ADDABLE, Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, table_with,
+    teammate,
 };
 pub use harvest::{
     CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource,
-    PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_map,
-    check_map_on_any_farm, check_own_table, check_table, default_prop_depth, farm_file, farm_ids,
-    farm_of_file, map_ground, map_props, parse_props, set_farm, set_map_ground, table_kind,
-    use_farm, use_farm_text, valid_farm_id, valid_map_id,
+    PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_effect_names,
+    check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_table,
+    default_prop_depth, farm_file, farm_ids, farm_of_file, map_ground, map_props, parse_props,
+    set_farm, set_map_ground, table_kind, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 pub use harvest::{
     DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups, unlock_conditions,
-    valid_sound_group, weapon_aims, weapon_behaviours, weapon_levels, weapon_patterns,
-    weapon_sound_names, weapon_stats, weapon_targets,
+    valid_sound_group, weapon_aims, weapon_behaviours, weapon_lands, weapon_levels,
+    weapon_patterns, weapon_sound_names, weapon_stats, weapon_targets,
 };
 pub use harvest::{
     NamedProp, PROP_MAX_FRAME, PROP_MAX_FRAMES, PROP_PREFIX, PropByViews, PropFields,
     load_props_for_checks, named_props, prop_fields, prop_text, set_props, turned_depth,
 };
-pub use harvest::{Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox};
 pub use harvest::{SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
 pub use harvest::{SwingShow, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
-pub use save::{Consent, ModsOff, Records, Save, TextSize, TouchControls, mods_off_in, pack_key};
+pub use save::{
+    Consent, FrameCap, Kept, ModsOff, PastRun, Records, Save, TextSize, TouchControls, mods_off_in,
+    pack_key,
+};
+pub use sets::Held;
 pub use sfx::{BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx};
+pub use stand::turned;
+pub use strings::{Language, Words, languages, set_device_language};
+pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
 pub use system::{Ask, Battery, Outputs, System};
 
 use crate::fmath as fm;
+use crate::strings::{tr, trf};
 use menu::Page;
 use rng::Rng;
-use save::LEVELS;
+pub use save::LEVELS;
 
 pub const SCREEN_W: f32 = 1024.0;
 pub const SCREEN_H: f32 = 768.0;
@@ -131,6 +158,8 @@ pub enum Scene {
     Icon,
     /// The weapon range: one weapon, as `Game::set_range` gives it, against a ring of zombies.
     Range,
+    /// Today's daily night, by the clock `Game::set_clock` gives.
+    Daily,
 }
 
 impl Scene {
@@ -154,6 +183,7 @@ impl Scene {
             "hardware" => Scene::Hardware,
             "icon" => Scene::Icon,
             "range" => Scene::Range,
+            "daily" => Scene::Daily,
             _ => return None,
         })
     }
@@ -204,6 +234,8 @@ pub struct Game {
     phone: Option<[f32; 2]>,
     /// The platform sets the screens' backlights, so Settings offers their brightness.
     backlights: bool,
+    /// The platform holds its frame rate to `Save::frame_cap`, so Settings offers it.
+    frame_caps: bool,
     /// The phone's screen takes touches, so Settings offers the on-screen controls and touch grenades.
     touch_ui: bool,
     /// The main menu offers Quit, where the platform can close the game.
@@ -238,6 +270,8 @@ pub struct Game {
     shot_flash: f32,
     /// The platform saves screenshots, so photo mode can take one.
     captures: bool,
+    /// A web page can open beside the game.
+    opens_links: bool,
     /// A button or stick has been used since launch, so Off can't strand a touch-only player.
     pad_seen: bool,
     /// The game folder's name, empty until one is chosen; None where the platform has no folder to choose.
@@ -250,8 +284,8 @@ pub struct Game {
     how_to_then_play: bool,
     /// The Controls page, open over Settings.
     rebind: Option<menu::Rebind>,
-    /// The pad buttons pressed this frame before the controls table turned them into game buttons.
-    raw_pressed: Buttons,
+    /// Each seat's pad buttons pressed this frame before the controls table turned them into game buttons.
+    raw_pressed: [Buttons; SEATS],
     /// The platform has a keyboard, so the Controls page shows each job's key.
     keyboard: bool,
     /// The platform has a mouse, so Settings offers its speed.
@@ -263,10 +297,14 @@ pub struct Game {
     players: usize,
     /// The fewest views a run shows, for trying split-screen with scripted players in the views past the seated ones.
     split: usize,
-    /// Each view's size in pixels while a run is split, player 1's first.
-    view_sizes: Vec<[f32; 2]>,
-    /// What players 2 onward press this frame, by seat.
+    /// Where each view sits in the window while a run is split, as x, y, width and height, player 1's first.
+    view_rects: Vec<[f32; 4]>,
+    /// What players 2 onward press this frame, by seat, in game buttons.
     others: Vec<Input>,
+    /// The labels on the pads of players 2 onward, by seat; player 1's are `pad::active`.
+    seat_pads: [Option<PadFamily>; SEATS],
+    /// What each seat's EAST and SOUTH send until they lift, settled as they went down.
+    marked: [[Buttons; 2]; SEATS],
     net: Option<Box<netplay::Net>>,
     online: online_menu::Online,
     /// Every night is recorded, each replay headed by these lines; none records nothing.
@@ -285,8 +323,19 @@ pub struct Game {
     asks: Vec<Ask>,
     /// The platform has somewhere to send play stats, so the game asks the player whether to share them.
     metrics_offered: bool,
+    /// The account to copy progress to and the separate save it would come from, until the player answers.
+    separate: Option<(String, Save)>,
+    separate_answer: Option<bool>,
+    /// Play stats are on until the player turns them off: the first launch shows a notice rather than a question.
+    metrics_on_by_default: bool,
+    /// The play stats notice's checkbox and focus.
+    notice: menu::Notice,
     /// The platform's overlay covers the game.
     overlay: bool,
+    /// The UTC day by the platform's clock; none until a shell sets it.
+    today: Option<Day>,
+    /// The day's board by its date, as the platform last fetched it.
+    daily_board: Option<(String, Vec<(String, DailyScore)>)>,
     /// Start went in for the overlay and the run has yet to show its pause, which an online client waits on the host for.
     overlay_paused: bool,
 }
@@ -303,7 +352,9 @@ fn title_menu_touch([x, y]: [f32; 2]) -> Option<[f32; 2]> {
 
 impl Game {
     pub fn new(seed: u64) -> Self {
+        data::drop_shared();
         comfort::set(comfort::Comfort::default());
+        strings::speak(None);
         Self {
             state: State::Title,
             rng: Rng::new(seed),
@@ -328,6 +379,7 @@ impl Game {
             single_scene: false,
             phone: None,
             backlights: true,
+            frame_caps: false,
             touch_ui: true,
             can_quit: false,
             quit_asked: false,
@@ -349,21 +401,24 @@ impl Game {
             shot: false,
             shot_flash: 0.0,
             captures: false,
+            opens_links: false,
             pad_seen: false,
             folder: None,
             folder_asked: false,
             how_to_due: false,
             how_to_then_play: false,
             rebind: None,
-            raw_pressed: Buttons::NONE,
+            raw_pressed: [Buttons::NONE; SEATS],
             keyboard: false,
             mouse: false,
             hover_at: None,
             wheel: 0.0,
             players: 1,
             split: 1,
-            view_sizes: Vec::new(),
+            view_rects: Vec::new(),
             others: Vec::new(),
+            seat_pads: [None; SEATS],
+            marked: [[Buttons::NONE; 2]; SEATS],
             net: None,
             online: online_menu::Online::default(),
             replay_info: None,
@@ -375,14 +430,26 @@ impl Game {
             seat_looks: [None; SEATS],
             asks: Vec::new(),
             metrics_offered: false,
+            separate: None,
+            separate_answer: None,
+            metrics_on_by_default: false,
+            notice: menu::Notice::default(),
             overlay: false,
             overlay_paused: false,
+            today: None,
+            daily_board: None,
         }
     }
 
     /// The platform has a sink for play stats: the title asks once whether to share them, and Settings offers it.
     pub fn set_metrics_offered(&mut self, on: bool) {
         self.metrics_offered = on;
+    }
+
+    /// Play stats are on until the player turns them off, as in the free builds: the first launch shows a notice that
+    /// they are on and where Settings turns them off, and its OK starts them, in place of the question.
+    pub fn set_metrics_on_by_default(&mut self, on: bool) {
+        self.metrics_on_by_default = on;
     }
 
     /// The platform's overlay is open: while it is, a run in play gets Start, so it pauses and stays paused after.
@@ -429,7 +496,7 @@ impl Game {
             return None;
         }
         self.shot_flash = SHOT_FLASH;
-        Some(if self.in_photo() {
+        Some(if self.picturing() {
             Capture::Photo
         } else {
             Capture::Screens
@@ -459,21 +526,27 @@ impl Game {
         }
     }
 
+    /// Photo mode or the dawn screen's photos are on show, where a capture is the picture alone.
+    fn picturing(&self) -> bool {
+        self.in_photo() || matches!(&self.state, State::Harvest(h) if h.in_reel())
+    }
+
     /// This frame is a photo mode capture, drawn with no guides or overlays.
     fn clean(&self) -> bool {
-        self.shot && self.captures && self.in_photo()
+        self.shot && self.captures && self.picturing()
     }
 
     pub fn load(&mut self, save: Save) {
         self.how_to_due = !save.how_to_seen;
-        self.save = save;
         pad::set_controls(save.controls);
         comfort::set(comfort::Comfort::of(&save));
+        strings::speak(save.language);
+        self.save = save;
         self.ask_achievements();
     }
 
-    pub fn save(&self) -> Save {
-        self.save
+    pub fn save(&self) -> &Save {
+        &self.save
     }
 
     /// Folds another copy of the save, such as the cloud's, into this one's progress; this device's settings stay.
@@ -481,6 +554,22 @@ impl Game {
         self.save = self.save.with_progress_of(other);
         self.how_to_due &= !self.save.how_to_seen;
         self.ask_achievements();
+    }
+
+    /// Has the title ask once whether to copy the progress of `other`, a save kept apart while no account was known,
+    /// into this one, the save of `account`. False, and nothing is asked, when there is nothing in it to gain.
+    pub fn offer_progress(&mut self, account: &str, other: &Save) -> bool {
+        if self.save.with_separate(other).progress() == self.save.progress() {
+            return false;
+        }
+        let shown = |c| if font::drawable(c) { c } else { '?' };
+        self.separate = Some((account.chars().map(shown).collect(), other.clone()));
+        true
+    }
+
+    /// The player's answer to `offer_progress`, once: true when the progress was copied.
+    pub fn take_progress_answer(&mut self) -> Option<bool> {
+        self.separate_answer.take()
     }
 
     pub fn unlock_everything(&mut self) {
@@ -560,6 +649,18 @@ impl Game {
     pub fn set_pad_family(&mut self, family: PadFamily) {
         pad::set_active(family);
         self.keyboard |= family == PadFamily::Keyboard;
+    }
+
+    /// The labels on the pad of the player in `seat`, from 0, which hints in their own view use.
+    pub fn set_seat_family(&mut self, seat: usize, family: PadFamily) {
+        match seat {
+            0 => self.set_pad_family(family),
+            _ => {
+                if let Some(f) = self.seat_pads.get_mut(seat) {
+                    *f = Some(family);
+                }
+            }
+        }
     }
 
     /// A mouse button was pressed: hints name the keyboard's keys, and the mouse for throwing.
@@ -646,6 +747,20 @@ impl Game {
                 }
                 State::Harvest(Box::new(h))
             }
+            Scene::Daily => match self.today {
+                Some(today) => {
+                    self.sounds.push(Sfx::Start);
+                    let mut h = daily::setup(today, self.one_screen()).build();
+                    if let Some(info) = &self.replay_info {
+                        h.record(info.clone());
+                    }
+                    State::Harvest(Box::new(h))
+                }
+                None => {
+                    self.page = Page::Daily;
+                    State::Title
+                }
+            },
             Scene::Farm => State::Harvest(Box::new(harvest::Harvest::calm(seed))),
             Scene::Bench(size) => State::Harvest(Box::new(harvest::Harvest::bench(size))),
             Scene::BenchCorn(size) => State::Harvest(Box::new(harvest::Harvest::bench_corn(size))),
@@ -670,6 +785,14 @@ impl Game {
 
     pub fn set_backlights(&mut self, on: bool) {
         self.backlights = on;
+    }
+
+    pub fn set_frame_caps(&mut self, on: bool) {
+        self.frame_caps = on;
+    }
+
+    pub fn frame_cap(&self) -> FrameCap {
+        self.save.frame_cap
     }
 
     /// Offers Quit in the main menu; the platform closes the game once `quit_asked` says so.
@@ -699,9 +822,10 @@ impl Game {
         }
     }
 
-    /// The size in pixels of each view the window splits into, player 1's first, so each lays its HUD out to fit.
-    pub fn set_view_sizes(&mut self, sizes: Vec<[f32; 2]>) {
-        self.view_sizes = sizes;
+    /// Where each view the window splits into sits, in window pixels and player 1's first, so each lays its HUD out to
+    /// fit and the pointer lands where player 1's view is drawn.
+    pub fn set_view_rects(&mut self, rects: Vec<[f32; 4]>) {
+        self.view_rects = rects;
     }
 
     /// The view whose player works the pause menu, its Settings and photo mode: 0 outside a co-op run.
@@ -717,8 +841,53 @@ impl Game {
         let Some((first, others)) = inputs.split_first() else {
             return;
         };
-        self.others = others.to_vec();
+        self.others = others
+            .iter()
+            .take(SEATS - 1)
+            .enumerate()
+            .map(|(i, input)| self.game_buttons(i + 1, input))
+            .collect();
         self.update(first, dt);
+    }
+
+    fn scope(&self) -> Scope {
+        match &self.state {
+            State::Title | State::Watch(_) => Scope::Menu,
+            State::Harvest(_) if self.page == Page::Settings => Scope::Menu,
+            State::Harvest(h) => h.scope(),
+            State::Gallery(_) | State::Hardware(_) | State::Icon(_) => Scope::Run,
+        }
+    }
+
+    /// `seat`'s input in game buttons, through the Controls page's table. A press that opens or closes a menu keeps
+    /// its job until it lifts.
+    fn game_buttons(&mut self, seat: usize, input: &Input) -> Input {
+        let scope = self.scope();
+        let controls = if matches!(self.state, State::Hardware(_)) {
+            Controls::default()
+        } else {
+            self.save.controls
+        };
+        let mut out = Input {
+            held: controls.apply(input.held),
+            pressed: controls.apply(input.pressed),
+            ..*input
+        };
+        self.raw_pressed[seat] = input.pressed;
+        let marks = [(Buttons::EAST, Buttons::A), (Buttons::SOUTH, Buttons::B)];
+        for ((mark, pad), sends) in marks.into_iter().zip(&mut self.marked[seat]) {
+            let (held, pressed) = (input.held.contains(mark), input.pressed.contains(mark));
+            if pressed || !held {
+                *sends = controls.sends(pad, scope);
+            }
+            self.raw_pressed[seat].set(pad, input.pressed.any(mark | pad));
+            out.held.set(mark, false);
+            out.pressed.set(mark, false);
+            out.held.set(*sends, out.held.contains(*sends) || held);
+            out.pressed
+                .set(*sends, out.pressed.contains(*sends) || pressed);
+        }
+        out
     }
 
     pub fn record_replays(&mut self, info: Vec<(String, String)>) {
@@ -794,12 +963,9 @@ impl Game {
         matches!(self.state, State::Harvest(_))
     }
 
-    /// The title's main page on one screen without touch: the top screen with the menu over it, smaller.
+    /// The title's main page in one window: the top screen with the menu over it, smaller.
     pub(crate) fn title_on_one(&self) -> bool {
-        self.phone.is_some()
-            && !self.has_touch()
-            && matches!(self.state, State::Title)
-            && self.page == Page::Main
+        self.phone.is_some() && matches!(self.state, State::Title) && self.page == Page::Main
     }
 
     /// Plays as on a phone without touch: no on-screen controls, grenades aimed with L2, whatever Settings says.
@@ -820,6 +986,10 @@ impl Game {
         self.backlights
     }
 
+    pub(crate) fn has_frame_caps(&self) -> bool {
+        self.frame_caps
+    }
+
     pub(crate) fn is_phone(&self) -> bool {
         self.phone.is_some()
     }
@@ -829,10 +999,11 @@ impl Game {
             let photo = self.in_photo() && self.has_touch();
             return touch::layout(size, true, photo, photo);
         }
+        let title = self.title_on_one();
         touch::layout(
             size,
-            matches!(self.state, State::Harvest(_)) || self.title_on_one(),
-            self.has_touch(),
+            matches!(self.state, State::Harvest(_)) || title,
+            self.has_touch() && !title,
             self.in_photo(),
         )
     }
@@ -849,6 +1020,19 @@ impl Game {
             && input.touches.iter().any(Option::is_some)
         {
             self.save.touch = TouchControls::Auto;
+        }
+        if let Some(view) = self.split_view() {
+            let at = |p| view_point(view, p);
+            let touch = input.touch.and_then(at);
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = touch;
+            return Input {
+                touch,
+                touches,
+                touch_started: input.touch_started && touch.is_some(),
+                hover: input.hover.and_then(at),
+                ..*input
+            };
         }
         let layout = self.phone_layout(size);
         let hides = self.save.touch.hide_at_other_input();
@@ -891,6 +1075,15 @@ impl Game {
             hover,
             ..*input
         }
+    }
+
+    /// Player 1's view while the window splits a run: the pointer works their cards and menus there, and the on-screen
+    /// controls aren't drawn.
+    fn split_view(&self) -> Option<[f32; 4]> {
+        self.view_rects
+            .first()
+            .copied()
+            .filter(|_| self.views() > 1 && self.view_rects.len() > 1)
     }
 
     /// Keeps the pointer's spot only on frames it moved, and turns wheel steps into Up and Down while a menu, the
@@ -972,7 +1165,8 @@ impl Game {
         let level = |l: u8| l as f32 / LEVELS as f32;
         Outputs {
             rumble: self.rumble_for(0),
-            volume: self.volume(),
+            music: level(self.save.music),
+            effects: level(self.save.effects),
             dread: match &self.state {
                 State::Harvest(h) if !self.paused => h.dread(),
                 State::Watch(w) if !self.paused => w.dread(),
@@ -1015,28 +1209,15 @@ impl Game {
             .product::<f32>()
     }
 
-    /// Master volume in 0..=1, set with the volume keys.
-    pub fn volume(&self) -> f32 {
-        self.save.volume as f32 / LEVELS as f32
-    }
-
     pub fn update(&mut self, input: &Input, dt: f32) {
+        self.settle_content();
         if let State::Harvest(h) = &mut self.state {
             h.hold_still();
         }
         pad::set_controls(self.save.controls);
         comfort::set(comfort::Comfort::of(&self.save));
-        self.raw_pressed = input.pressed;
-        let controls = if matches!(self.state, State::Hardware(_)) {
-            Controls::default()
-        } else {
-            self.save.controls
-        };
-        let mapped = Input {
-            held: controls.apply(input.held),
-            pressed: controls.apply(input.pressed),
-            ..*input
-        };
+        strings::speak(self.save.language);
+        let mapped = self.game_buttons(0, input);
         let input = &mapped;
         let rebinding = self.rebind.as_mut().map(|r| {
             r.tick(dt);
@@ -1069,9 +1250,11 @@ impl Game {
         let step = input.pressed.contains(Buttons::VOL_UP) as i8
             - input.pressed.contains(Buttons::VOL_DOWN) as i8;
         if step != 0 {
-            self.save.volume = self.save.volume.saturating_add_signed(step).min(LEVELS);
+            for v in [&mut self.save.music, &mut self.save.effects] {
+                *v = v.saturating_add_signed(step).min(LEVELS);
+            }
             self.volume_shown = VOLUME_SHOWN;
-            self.sounds.push(Sfx::Tick(self.save.volume));
+            self.sounds.push(Sfx::Tick(self.save.effects));
         }
         self.shot_flash = (self.shot_flash - dt).max(0.0);
         // The icon scene keeps R2 for its barricade, so its screenshot stays on R1.
@@ -1083,7 +1266,7 @@ impl Game {
         if input.pressed.contains(shot_key)
             && self.captures
             && !matches!(self.state, State::Hardware(_))
-            && !self.in_photo()
+            && !self.picturing()
             && !rebinding
         {
             self.shot = true;
@@ -1114,22 +1297,16 @@ impl Game {
                 return;
             }
             State::Harvest(mut h) if self.page == Page::Settings => {
-                let owner = h
-                    .menu_player()
+                let seat = h.menu_player();
+                let theirs = seat
                     .checked_sub(1)
-                    .and_then(|o| self.others.get(o))
+                    .and_then(|o| self.others.get(o).copied())
                     .filter(|_| h.views() > 1);
-                let controls = self.save.controls;
-                let theirs = owner.map(|i| Input {
-                    held: controls.apply(i.held),
-                    pressed: controls.apply(i.pressed),
-                    ..*i
-                });
-                let input = theirs.as_ref().unwrap_or(input);
-                if self.settings(input, input.touch.filter(|_| input.touch_started)) {
+                let (seat, input) = theirs.as_ref().map_or((0, input), |i| (seat, i));
+                if self.settings(seat, input, input.touch.filter(|_| input.touch_started)) {
                     self.page = Page::Main;
                 }
-                self.hold_online(&h);
+                self.hold_online(&h, dt);
                 h.set_one_screen(self.one_screen());
                 h.set_corner_map(self.save.corner_map);
                 State::Harvest(h)
@@ -1143,16 +1320,8 @@ impl Game {
                 h.set_touch_keys(self.phone.is_some() && self.has_touch() && !self.touchpad.hidden);
                 h.set_saves_photos(self.captures);
                 h.set_taps(self.phone.is_none() || self.touch_screen());
-                let controls = self.save.controls;
-                let others: Vec<Input> = self
-                    .others
-                    .iter()
-                    .map(|i| Input {
-                        held: controls.apply(i.held),
-                        pressed: controls.apply(i.pressed),
-                        ..*i
-                    })
-                    .collect();
+                h.set_takes_highlights(true);
+                let others = self.others.clone();
                 h.set_inputs(&others);
                 let flow = match self.step_online(&mut h, input, &others, dt) {
                     Some(flow) => flow,
@@ -1164,6 +1333,7 @@ impl Game {
                 } else if flow.capture {
                     h.toggle_guides();
                 }
+                self.credit_content(&mut h, flow.ended.as_ref(), input);
                 if flow.settings {
                     self.page = Page::Settings;
                     self.open_settings(true);
@@ -1198,7 +1368,12 @@ impl Game {
                         );
                     }
                     self.save.record(run);
-                    self.asks.push(Ask::RunEnded(run));
+                    if !h.is_client() {
+                        self.asks.push(Ask::RunEnded(run));
+                    }
+                    if let Some(day) = h.daily_day() {
+                        self.daily_ended(day, &run);
+                    }
                     self.ask_achievements();
                 }
                 if flow.quit {
@@ -1225,6 +1400,9 @@ impl Game {
                     saves_photos: self.captures,
                     taps: self.phone.is_none() || self.touch_screen(),
                 });
+                w.set_photo_taps(
+                    !self.one_screen() && (self.phone.is_none() || self.touch_screen()),
+                );
                 let going = w.update(
                     input,
                     input.touch.filter(|_| input.touch_started),
@@ -1281,13 +1459,32 @@ impl Game {
             State::Harvest(h) => h.blend(alpha),
             _ => None,
         };
-        let fitted = |v: usize| self.view_sizes.get(v).map(|&size| fit(size));
+        let fitted = |v: usize| self.view_rects.get(v).map(|&[.., w, h]| fit([w, h]));
         if let State::Harvest(h) = &mut self.state
             && h.views() > 1
         {
             h.set_canvas(fitted(0));
+            let scale = self.view_rects.first().zip(fitted(0));
+            comfort::set_view_scale(scale.map(|(r, [w, _])| r[2] / w));
+        }
+        let one = self
+            .phone
+            .filter(|_| self.views() == 1)
+            .and_then(|size| self.phone_layout(size).top)
+            .map(|[.., w, h]| fit([w, h]))
+            .filter(|&s| s != [SCREEN_W, SCREEN_H]);
+        if let (State::Harvest(h), Some(_)) = (&mut self.state, one) {
+            h.set_canvas(one);
         }
         let mut frame = self.draw();
+        if let Some(size) = one {
+            if let State::Harvest(h) = &mut self.state {
+                h.set_canvas(None);
+            }
+            if frame.top.size.is_none() {
+                frame.top.refit(size);
+            }
+        }
         let clean = self.clean();
         if let State::Harvest(h) = &mut self.state
             && h.views() > 1
@@ -1296,7 +1493,8 @@ impl Game {
                 .map(|v| {
                     let mut f = Frame::default();
                     h.set_canvas(fitted(v));
-                    h.draw_view(v, &mut f, clean);
+                    let family = self.seat_pads.get(v).copied().flatten();
+                    pad::as_seat(family, || h.draw_view(v, &mut f, clean));
                     f.top
                 })
                 .collect();
@@ -1314,15 +1512,17 @@ impl Game {
                     .nth(owner)
             {
                 c.anchor([0.5, 0.5]);
-                self.draw_settings(c);
+                let family = self.seat_pads.get(owner).copied().flatten();
+                pad::as_seat(family, || self.draw_settings(c));
             }
-            for (canvas, &size) in std::iter::once(&mut frame.top)
+            for (canvas, &[.., w, h]) in std::iter::once(&mut frame.top)
                 .chain(&mut frame.views)
-                .zip(&self.view_sizes)
+                .zip(&self.view_rects)
             {
-                canvas.refit(fit(size));
+                canvas.refit(fit([w, h]));
             }
         }
+        comfort::set_view_scale(None);
         if let (State::Harvest(h), Some(undo)) = (&mut self.state, undo) {
             h.unblend(undo);
         }
@@ -1338,16 +1538,23 @@ impl Game {
             State::Harvest(h) => {
                 h.draw(&mut f, self.clean());
                 if self.page == Page::Settings && h.views() == 1 {
-                    self.draw_settings(if h.one_screen() {
+                    let c = if h.one_screen() {
                         &mut f.top
                     } else {
                         &mut f.bottom
-                    });
+                    };
+                    c.anchor([0.5, 0.5]);
+                    self.draw_settings(c);
                 }
             }
             State::Gallery(g) => g.draw(&mut f),
             State::Icon(i) => i.draw(&mut f),
-            State::Watch(w) if w.in_photo() => {}
+            State::Watch(w) if w.in_photo() => {
+                if !self.clean() {
+                    let hints = !self.is_phone() || !self.has_touch() || self.touchpad.hidden;
+                    w.draw_photo_lights(&mut f, self.one_screen(), hints);
+                }
+            }
             State::Watch(w) => {
                 let hints = !self.is_phone() || !self.has_touch() || self.touchpad.hidden;
                 w.draw_banner(&mut f.top);
@@ -1368,12 +1575,16 @@ impl Game {
             }
         }
         if self.paused {
-            f.top.text_centered(360.0, 16.0, WHITE, "PAUSED");
+            f.top.text_centered(360.0, 16.0, WHITE, tr("title.paused"));
         }
         let clean = self.clean();
         if self.volume_shown > 0.0 && !clean {
-            f.top
-                .text_centered(40.0, 8.0, WHITE, &format!("VOL {}", self.save.volume));
+            f.top.text_centered(
+                40.0,
+                8.0,
+                WHITE,
+                &trf("title.volume", &[&self.save.music, &self.save.effects]),
+            );
         }
         if self.shot_flash > 0.0 && !clean && self.save.flashes {
             let a = self.shot_flash / SHOT_FLASH * 0.7;
@@ -1387,7 +1598,12 @@ impl Game {
             } else {
                 8.0
             };
-            system::draw_perf(&mut f.top, &self.system, top);
+            let target = if self.frame_caps {
+                self.save.frame_cap.fps()
+            } else {
+                60
+            };
+            system::draw_perf(&mut f.top, &self.system, top, target);
         } else if matches!(self.state, State::Title) {
             system::draw_battery(&mut f.top, &self.system, 16.0);
         }
@@ -1447,7 +1663,7 @@ impl Game {
         let report = data::load_report();
         if !report.version.is_empty() {
             f.top.label(
-                format!("Version {}", report.versions()),
+                trf("stats.version", &[&report.versions()]),
                 16.0,
                 12.0,
                 24.0,
@@ -1457,13 +1673,82 @@ impl Game {
         }
         if let Some(joined) = joined(self.players) {
             f.top.label(
-                format!("{joined} joined. Start again on a joined pad to leave"),
+                if self.players == 2 {
+                    trf("title.joined_one", &[&joined])
+                } else {
+                    trf("title.joined_many", &[&joined])
+                },
                 SCREEN_W / 2.0,
                 736.0,
                 24.0,
                 HOT,
                 Align::Center,
             );
+        }
+    }
+
+    /// The title's night: a moon `mk` times its usual size at (`mx`, `my`), the dead walking along `ground`, and
+    /// fireflies. `dim` darkens the moon, so light letters stay readable over it.
+    pub(crate) fn draw_night(
+        &self,
+        c: &mut Canvas,
+        [mx, my]: [f32; 2],
+        mk: f32,
+        ground: f32,
+        dim: bool,
+    ) {
+        let t = self.clock;
+        let lit = |rgb: [f32; 3], a: f32| {
+            if dim {
+                [rgb[0] * 0.5, rgb[1] * 0.5, rgb[2] * 0.55, a]
+            } else {
+                [rgb[0], rgb[1], rgb[2], a]
+            }
+        };
+        c.circle(mx, my, 90.0 * mk, lit([0.8, 0.8, 0.7], 0.06));
+        c.circle(mx, my, 48.0 * mk, lit([0.85, 0.85, 0.75], 1.0));
+        c.circle(
+            mx - 18.0 * mk,
+            my - 12.0 * mk,
+            10.0 * mk,
+            lit([0.75, 0.75, 0.66], 1.0),
+        );
+        c.circle(
+            mx + 16.0 * mk,
+            my + 16.0 * mk,
+            7.0 * mk,
+            lit([0.75, 0.75, 0.66], 1.0),
+        );
+        c.rect(
+            0.0,
+            ground,
+            SCREEN_W,
+            SCREEN_H - ground,
+            [0.1, 0.08, 0.07, 1.0],
+        );
+        let walkers = self.title_walkers();
+        for (i, frames) in walkers.iter().enumerate() {
+            let span = SCREEN_W + 400.0;
+            let x = (i as f32 * span / walkers.len() as f32 + t * 22.0) % span - 200.0;
+            let a = frames[(t * 5.0 + i as f32) as usize % frames.len()];
+            // Side frames face left, as in the 3D view: flipped, they walk the way they move.
+            c.art(
+                a,
+                x,
+                ground - a.h() * 8.0 + 8.0,
+                8.0,
+                true,
+                [0.02, 0.02, 0.03, 1.0],
+            );
+        }
+        for i in 0..30 {
+            let seed = i as f32 * 7.31;
+            let x =
+                (fm::sin(seed) * 9000.0).fract().abs() * SCREEN_W + fm::sin(t * 0.3 + seed) * 30.0;
+            let y = (fm::cos(seed) * 7000.0).fract().abs() * 560.0
+                + fm::cos(t * 0.4 + seed * 2.0) * 20.0;
+            let glow = fm::powi(fm::sin(t * 1.7 + seed) * 0.5 + 0.5, 3);
+            c.circle(x, y, 3.0 + 3.0 * glow, [0.75, 1.0, 0.45, 0.2 + 0.7 * glow]);
         }
     }
 
@@ -1487,56 +1772,7 @@ impl Game {
         } else {
             ([840.0, 120.0], 1.0, 240.0)
         };
-        // Behind the logo the moon is dimmed, so the light letters stay readable over it.
-        let lit = |c: [f32; 3], a: f32| {
-            if one {
-                [c[0] * 0.5, c[1] * 0.5, c[2] * 0.55, a]
-            } else {
-                [c[0], c[1], c[2], a]
-            }
-        };
-        f.top.circle(mx, my, 90.0 * mk, lit([0.8, 0.8, 0.7], 0.06));
-        f.top
-            .circle(mx, my, 48.0 * mk, lit([0.85, 0.85, 0.75], 1.0));
-        f.top.circle(
-            mx - 18.0 * mk,
-            my - 12.0 * mk,
-            10.0 * mk,
-            lit([0.75, 0.75, 0.66], 1.0),
-        );
-        f.top.circle(
-            mx + 16.0 * mk,
-            my + 16.0 * mk,
-            7.0 * mk,
-            lit([0.75, 0.75, 0.66], 1.0),
-        );
-        f.top
-            .rect(0.0, 600.0, SCREEN_W, 168.0, [0.1, 0.08, 0.07, 1.0]);
-        let walkers = self.title_walkers();
-        for (i, frames) in walkers.iter().enumerate() {
-            let span = SCREEN_W + 400.0;
-            let x = (i as f32 * span / walkers.len() as f32 + t * 22.0) % span - 200.0;
-            let a = frames[(t * 5.0 + i as f32) as usize % frames.len()];
-            // Side frames face left, as in the 3D view: flipped, they walk the way they move.
-            f.top.art(
-                a,
-                x,
-                600.0 - a.h() * 8.0 + 8.0,
-                8.0,
-                true,
-                [0.02, 0.02, 0.03, 1.0],
-            );
-        }
-        for i in 0..30 {
-            let seed = i as f32 * 7.31;
-            let x =
-                (fm::sin(seed) * 9000.0).fract().abs() * SCREEN_W + fm::sin(t * 0.3 + seed) * 30.0;
-            let y = (fm::cos(seed) * 7000.0).fract().abs() * 560.0
-                + fm::cos(t * 0.4 + seed * 2.0) * 20.0;
-            let glow = fm::powi(fm::sin(t * 1.7 + seed) * 0.5 + 0.5, 3);
-            f.top
-                .circle(x, y, 3.0 + 3.0 * glow, [0.75, 1.0, 0.45, 0.2 + 0.7 * glow]);
-        }
+        self.draw_night(&mut f.top, [mx, my], mk, 600.0, one);
         let flicker = 0.85 + 0.15 * (fm::sin(t * 13.0) * fm::sin(t * 7.3)).abs();
         let bob = if one { 0.0 } else { fm::sin(t * 1.2) * 4.0 };
         f.top.text_centered(
@@ -1571,7 +1807,7 @@ impl Game {
         if let Some(missing) = &data::load_report().missing_pack {
             let red = [1.0, 0.55, 0.5, 1.0];
             f.top.label(
-                "No game data: the game can't draw without game_data.pak.",
+                tr("title.no_data"),
                 SCREEN_W / 2.0,
                 warn_y,
                 24.0,
@@ -1590,9 +1826,9 @@ impl Game {
             );
         } else if let Some((count, first)) = data::problems() {
             let more = if count > 1 {
-                format!("{count} files couldn't load:")
+                trf("title.bad_files", &[&count])
             } else {
-                "A file couldn't load:".to_string()
+                tr("title.bad_file").to_string()
             };
             let red = [1.0, 0.55, 0.5, 1.0];
             f.top
@@ -1614,7 +1850,7 @@ impl Game {
     /// The title's tagline and records under the logo.
     fn draw_title_records(&self, f: &mut Frame) {
         f.top.label(
-            "Survive the night",
+            tr("title.tagline"),
             SCREEN_W / 2.0,
             400.0,
             44.0,
@@ -1623,22 +1859,25 @@ impl Game {
         );
         let best = self.save.records(self.save.difficulty).best;
         if best > 0 {
-            let line = format!("Longest night: {}:{:02}", best / 60, best % 60);
+            let line = trf(
+                "title.longest",
+                &[&(best / 60), &format_args!("{:02}", best % 60)],
+            );
             f.top
                 .label(line, SCREEN_W / 2.0, 480.0, 34.0, HOT, Align::Center);
         }
         let (open, all, waiting) = harvest::unlocked(&self.progress());
         let line = match waiting {
-            0 => format!("Powerups unlocked: {open} of {all}"),
-            1 => format!("Powerups unlocked: {open} of {all}.  1 waiting to be found"),
-            n => format!("Powerups unlocked: {open} of {all}.  {n} waiting to be found"),
+            0 => trf("title.unlocked", &[&open, &all]),
+            1 => trf("title.unlocked_one", &[&open, &all]),
+            n => trf("title.unlocked_many", &[&open, &all, &n]),
         };
         f.top
             .label(line, SCREEN_W / 2.0, 530.0, 28.0, DIM, Align::Center);
         if self.reset_shown > 0.0 {
             let a = self.reset_shown.min(1.0);
             f.top.label(
-                "Progress erased: records, kills and found powerups",
+                tr("title.erased"),
                 SCREEN_W / 2.0,
                 480.0,
                 34.0,
@@ -1648,7 +1887,7 @@ impl Game {
         }
         if let Some((name, how)) = harvest::next_unlock(&self.progress()) {
             f.top.label(
-                format!("Next to find: {name}. {how}"),
+                trf("title.next", &[&name, &how]),
                 SCREEN_W / 2.0,
                 566.0,
                 24.0,
@@ -1657,6 +1896,18 @@ impl Game {
             );
         }
     }
+}
+
+/// Screen pixels for a window point inside `view`, whose canvas `fit`s it with the screen's drawing in its middle.
+fn view_point([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> Option<[f32; 2]> {
+    if !((x..x + w).contains(&px) && (y..y + h).contains(&py)) {
+        return None;
+    }
+    let [cw, ch] = fit([w, h]);
+    Some([
+        (px - x) / w * cw - (cw - SCREEN_W) / 2.0,
+        (py - y) / h * ch - (ch - SCREEN_H) / 2.0,
+    ])
 }
 
 /// The size a 1024x768 drawing is laid out to for a view `[w, h]` pixels across and down: as wide or as tall as needed.
@@ -1671,12 +1922,12 @@ fn fit([w, h]: [f32; 2]) -> [f32; 2] {
 
 /// Players 2 and up, named for the title: "P2", "P2 and P3", "P2, P3 and P4".
 fn joined(players: usize) -> Option<String> {
-    let names: Vec<String> = (2..=players).map(|n| format!("P{n}")).collect();
+    let names: Vec<String> = (2..=players).map(|n| trf("run.mate", &[&n])).collect();
     let (last, rest) = names.split_last()?;
     Some(if rest.is_empty() {
         last.clone()
     } else {
-        format!("{} and {last}", rest.join(", "))
+        trf("title.and", &[&rest.join(", "), &last])
     })
 }
 
@@ -1696,7 +1947,7 @@ mod tests {
         game.set_players(2);
         game.open(Scene::Harvest);
         assert_eq!(game.views(), 2);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         let f = game.draw_at(0.0);
         assert_eq!(f.views.len(), 1, "player 2's view");
         assert_eq!(
@@ -1719,7 +1970,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         let both = |game: &mut Game, one: Buttons, two: Buttons| {
             game.update_all(
                 &[
@@ -1784,7 +2035,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         for _ in 0..2 {
             game.update(
                 &Input {
@@ -1851,7 +2102,7 @@ mod tests {
         assert!(says(&game));
     }
 
-    fn press(game: &mut Game, b: Buttons) {
+    pub(crate) fn press(game: &mut Game, b: Buttons) {
         game.update(
             &Input {
                 pressed: b,
@@ -1984,6 +2235,155 @@ mod tests {
         );
     }
 
+    /// A desktop run at the level-up, in one 1280x720 window or two 1024x768 ones, solo or split with a scripted
+    /// player 2, as `desktop.rs` sets it up.
+    fn mouse_run(one_window: bool, split: bool) -> Game {
+        let mut game = Game::new(4);
+        game.set_touch(true);
+        if one_window {
+            game.set_phone(Some([1280.0, 720.0]));
+        }
+        if split {
+            game.add_bots(1);
+            game.set_split(2);
+        }
+        game.open(Scene::Harvest);
+        assert_eq!(game.views(), if split { 2 } else { 1 });
+        game.set_view_rects(match (one_window, split) {
+            (true, true) => vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]],
+            (true, false) => vec![[0.0, 0.0, 1280.0, 720.0]],
+            (false, _) => vec![[0.0, 0.0, SCREEN_W, SCREEN_H]],
+        });
+        let State::Harvest(h) = &mut game.state else {
+            panic!("not in a run")
+        };
+        h.deal_cards_with_rerolls(2);
+        game
+    }
+
+    /// Where the middle of the level-up key whose label starts `name` is drawn, in the pixels of the window that takes
+    /// the mouse, and how many of them a screen pixel spans there.
+    fn drawn_key(game: &mut Game, name: &str) -> ([f32; 2], f32) {
+        let f = game.draw_at(0.0);
+        let label = |c: &Canvas| {
+            c.shapes.iter().find_map(|s| match s {
+                Shape::Text { text, x, y, .. } if text.starts_with(name) => Some([*x, *y + 20.0]),
+                _ => None,
+            })
+        };
+        let (canvas, rect) = match &f.phone {
+            Some(_) if game.views() > 1 => (&f.top, game.view_rects[0]),
+            Some(phone) => (&f.top, phone.top.expect("a picture")),
+            None => (&f.bottom, [0.0, 0.0, SCREEN_W, SCREEN_H]),
+        };
+        let at =
+            label(canvas).unwrap_or_else(|| panic!("{name} isn't drawn where the mouse works"));
+        let [cw, ch] = canvas.size.unwrap_or([SCREEN_W, SCREEN_H]);
+        let k = rect[2] / cw;
+        assert!((k - rect[3] / ch).abs() < 1e-3, "the canvas fills its rect");
+        ([rect[0] + at[0] * k, rect[1] + at[1] * k], k)
+    }
+
+    /// The mouse moves from `from` to `to` with no button down, then clicks there: hover goes while the button is
+    /// down, and the button is a touch.
+    fn move_and_click(game: &mut Game, from: [f32; 2], to: [f32; 2]) {
+        for i in 0..=8 {
+            let k = i as f32 / 8.0;
+            let at = [
+                from[0] + (to[0] - from[0]) * k,
+                from[1] + (to[1] - from[1]) * k,
+            ];
+            game.update(
+                &Input {
+                    hover: Some(at),
+                    ..Default::default()
+                },
+                0.016,
+            );
+        }
+        mouse_down_up(game, to, to);
+    }
+
+    /// The left button goes down at `down`, the mouse drags to `up`, and the button comes up there.
+    fn mouse_down_up(game: &mut Game, down: [f32; 2], up: [f32; 2]) {
+        let held = |at: [f32; 2], started: bool| {
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = Some(at);
+            Input {
+                touch: Some(at),
+                touches,
+                touch_started: started,
+                ..Default::default()
+            }
+        };
+        game.update(&held(down, true), 0.016);
+        game.update(
+            &held([(down[0] + up[0]) / 2.0, (down[1] + up[1]) / 2.0], false),
+            0.016,
+        );
+        game.update(&held(up, false), 0.016);
+        game.update(
+            &Input {
+                hover: Some(up),
+                ..Default::default()
+            },
+            0.016,
+        );
+    }
+
+    fn harvest(game: &Game) -> &harvest::Harvest {
+        let State::Harvest(h) = &game.state else {
+            panic!("not in a run")
+        };
+        h
+    }
+
+    const MOUSE_LAYOUTS: [(bool, bool); 4] =
+        [(true, false), (true, true), (false, false), (false, true)];
+
+    #[test]
+    fn a_mouse_moving_down_off_the_cards_onto_reroll_or_banish_clicks_the_key_not_the_bottom_card()
+    {
+        for (one_window, split) in MOUSE_LAYOUTS {
+            let case = format!("one window {one_window}, split {split}");
+            for key in ["Reroll", "Banish"] {
+                let mut game = mouse_run(one_window, split);
+                let (at, k) = drawn_key(&mut game, key);
+                move_and_click(&mut game, [at[0], at[1] - 140.0 * k], at);
+                game.update(&Input::default(), 0.5);
+                let h = harvest(&game);
+                assert!(h.choosing(), "{case}: clicking {key} took a card");
+                if key == "Reroll" {
+                    assert_eq!(h.rerolls_left(), 1, "{case}: the click rerolled");
+                }
+            }
+            let mut game = mouse_run(one_window, split);
+            let (at, k) = drawn_key(&mut game, "Reroll");
+            for _ in 0..2 {
+                mouse_down_up(&mut game, at, at);
+            }
+            game.update(&Input::default(), 0.5);
+            let h = harvest(&game);
+            assert!(
+                h.choosing() && h.rerolls_left() == 1,
+                "{case}: a double-click on Reroll rerolls once and takes nothing"
+            );
+            let card = [at[0], at[1] - 140.0 * k];
+            mouse_down_up(&mut game, card, at);
+            game.update(&Input::default(), 0.5);
+            assert!(
+                harvest(&game).choosing(),
+                "{case}: a press on the bottom card let go on Reroll takes nothing"
+            );
+            mouse_down_up(&mut game, card, card);
+            game.update(&Input::default(), 0.5);
+            assert!(
+                !harvest(&game).choosing(),
+                "{case}: a click on the bottom card takes it"
+            );
+        }
+    }
+
     #[test]
     fn on_a_phone_the_grenade_key_does_not_reroll_the_level_up_cards() {
         let size = [2400.0, 1080.0];
@@ -2043,7 +2443,7 @@ mod tests {
         assert!(game.save.touch_grenades, "touch by default");
         let save = Save {
             touch_grenades: false,
-            ..game.save
+            ..game.save.clone()
         };
         assert!(!Save::parse(&save.to_text()).touch_grenades);
     }
@@ -2094,7 +2494,10 @@ mod tests {
             ..Default::default()
         };
         for (touch, hidden) in [(TouchControls::Auto, true), (TouchControls::On, false)] {
-            game.load(Save { touch, ..game.save });
+            game.load(Save {
+                touch,
+                ..game.save.clone()
+            });
             game.touchpad.hidden = false;
             game.update(&walk, 0.016);
             assert!(game.phone_layout(size).key(Buttons::L2).is_some());
@@ -2110,7 +2513,7 @@ mod tests {
         game.set_touch(false);
         game.load(Save {
             touch: TouchControls::On,
-            ..game.save
+            ..game.save.clone()
         });
         assert!(
             !game.has_touch(),
@@ -2202,7 +2605,7 @@ mod tests {
         recorded_night_with(ticks, 0)
     }
 
-    fn recorded_night_with(ticks: usize, bots: usize) -> Vec<u8> {
+    pub(crate) fn recorded_night_with(ticks: usize, bots: usize) -> Vec<u8> {
         let mut game = Game::new(11);
         game.add_bots(bots);
         game.record_replays(vec![("game".into(), "test".into())]);
@@ -2362,7 +2765,7 @@ mod tests {
         assert!(matches!(game.state, State::Title), "the first leaves");
     }
 
-    fn watching(raw: Vec<u8>) -> Game {
+    pub(crate) fn watching(raw: Vec<u8>) -> Game {
         let mut game = Game::new(3);
         game.set_saved_replays(vec![("night-1795237918-00.lhr".into(), raw)]);
         game.page = Page::Replays;
@@ -2573,6 +2976,41 @@ mod tests {
     }
 
     #[test]
+    fn paused_taps_on_back_and_step_step_a_replay_and_photo_mode_opens_there() {
+        let mut game = watching(recorded_night(300));
+        hold_for(&mut game, Buttons::NONE, 100);
+        let tap = |game: &mut Game, i: f32| {
+            let x = (SCREEN_W - 972.0) / 2.0 + i * 164.0 + 76.0;
+            game.update(
+                &Input {
+                    touch: Some([x, 90.0]),
+                    touch_started: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            )
+        };
+        tap(&mut game, 2.0);
+        let at = watched(&game).at();
+        tap(&mut game, 3.0);
+        assert_eq!(watched(&game).at().0, at.0 + 1, "Step steps a tick");
+        tap(&mut game, 1.0);
+        tap(&mut game, 1.0);
+        assert_eq!(watched(&game).at().0, at.0 - 1, "Back steps back");
+        assert!(watched(&game).paused());
+        let stepped = watched(&game).at();
+        press(&mut game, Buttons::X);
+        assert!(game.in_photo());
+        press(&mut game, Buttons::B);
+        assert!(!game.in_photo());
+        assert_eq!(
+            watched(&game).at(),
+            stepped,
+            "photo mode leaves the stepped tick as it was"
+        );
+    }
+
+    #[test]
     fn paused_left_and_right_step_a_replay_a_tick_back_and_forth() {
         let mut game = watching(recorded_night(300));
         hold_for(&mut game, Buttons::NONE, 100);
@@ -2599,6 +3037,96 @@ mod tests {
         );
     }
 
+    /// Holds `b`, or a touch at `touch`, for `frames`, pressed on the first; where the replay stood after each.
+    fn hold_down(
+        game: &mut Game,
+        b: Buttons,
+        touch: Option<[f32; 2]>,
+        frames: usize,
+    ) -> Vec<(u64, u64, Option<usize>)> {
+        (0..frames)
+            .map(|i| {
+                game.update(
+                    &Input {
+                        held: b,
+                        pressed: if i == 0 { b } else { Buttons::NONE },
+                        touch,
+                        touch_started: i == 0 && touch.is_some(),
+                        ..Default::default()
+                    },
+                    1.0 / 60.0,
+                );
+                game.draw_at(1.0);
+                watched(game).at()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn paused_held_left_and_right_scrub_a_replay_faster_the_longer_they_are_held_and_a_tap_steps_one()
+     {
+        let mut game = watching(recorded_night(900));
+        let mut straight = vec![watched(&game).at()];
+        while !watched(&game).ended() {
+            game.update(&Input::default(), 1.0 / 60.0);
+            straight.push(watched(&game).at());
+        }
+        let end = straight.len() as u64 - 1;
+        assert!(straight.iter().enumerate().all(|(i, a)| a.0 == i as u64));
+        let exact = |seen: &[(u64, u64, Option<usize>)]| {
+            for a in seen {
+                assert_eq!(*a, straight[a.0 as usize], "scrubbed to tick {}", a.0);
+            }
+        };
+        let moves = |from: u64, seen: &[(u64, u64, Option<usize>)]| -> Vec<u64> {
+            let mut at = from;
+            seen.iter()
+                .map(|a| {
+                    let d = at.abs_diff(a.0);
+                    at = a.0;
+                    d
+                })
+                .collect()
+        };
+        let back = hold_down(&mut game, Buttons::LEFT, None, 8);
+        assert_eq!(back.last().unwrap().0, end - 1, "a tap steps one tick");
+        hold_down(&mut game, Buttons::NONE, None, 2);
+
+        let back = hold_down(&mut game, Buttons::LEFT, None, 120);
+        exact(&back);
+        let d = moves(end - 1, &back);
+        assert_eq!(d[..15].iter().sum::<u64>(), 1, "a moment before it scrubs");
+        assert_eq!(d[20], 1, "then a tick a frame");
+        assert_eq!(d[100..].iter().sum::<u64>(), 8 * 20, "rising to 8 a frame");
+        assert!(d.windows(2).all(|w| w[1] + 1 >= w[0]), "never slowing");
+        let at = watched(&game).at();
+        hold_down(&mut game, Buttons::NONE, None, 5);
+        assert_eq!(watched(&game).at(), at, "it stops where it's let go");
+        assert!(watched(&game).paused() || watched(&game).ended());
+
+        let on = hold_down(&mut game, Buttons::RIGHT, None, 90);
+        exact(&on);
+        let d = moves(at.0, &on);
+        assert_eq!(d[..15].iter().sum::<u64>(), 1);
+        assert!(d[80..].iter().all(|&n| n >= 6), "{d:?}");
+        hold_down(&mut game, Buttons::NONE, None, 2);
+
+        let x = |i: f32| (SCREEN_W - 972.0) / 2.0 + i * 164.0 + 76.0;
+        let at = watched(&game).at().0;
+        let back = hold_down(&mut game, Buttons::NONE, Some([x(1.0), 90.0]), 8);
+        assert_eq!(back.last().unwrap().0, at - 1, "a tap on Back steps one");
+        hold_down(&mut game, Buttons::NONE, None, 1);
+        let back = hold_down(&mut game, Buttons::NONE, Some([x(1.0), 90.0]), 60);
+        exact(&back);
+        assert!(back.last().unwrap().0 < at - 30, "holding Back scrubs back");
+        hold_down(&mut game, Buttons::NONE, None, 1);
+        let at = watched(&game).at().0;
+        let on = hold_down(&mut game, Buttons::NONE, Some([x(3.0), 90.0]), 60);
+        exact(&on);
+        assert!(on.last().unwrap().0 > at + 30, "holding Step scrubs on");
+        assert!(watched(&game).drift().is_none());
+    }
+
     #[test]
     fn on_a_phone_photo_mode_on_a_replay_has_the_photo_keys() {
         let size = [2400.0, 1080.0];
@@ -2621,12 +3149,12 @@ mod tests {
     #[test]
     fn quit_shows_last_in_the_main_menu_only_where_the_game_can_quit() {
         let mut game = Game::new(1);
-        for _ in 0..6 {
+        for _ in 0..7 {
             press(&mut game, Buttons::DOWN);
         }
-        assert_eq!(game.row, 0, "six rows wrap back to Play");
+        assert_eq!(game.row, 0, "seven rows wrap back to Play");
         game.set_quit(true);
-        for _ in 0..6 {
+        for _ in 0..7 {
             press(&mut game, Buttons::DOWN);
         }
         press(&mut game, Buttons::A);
@@ -2663,7 +3191,7 @@ mod tests {
     }
 
     #[test]
-    fn at_every_handheld_shape_one_screen_fills_the_window_at_4_3() {
+    fn at_every_handheld_shape_one_screen_fills_the_window_or_is_the_largest_4_3() {
         let handhelds = [
             [640.0, 480.0],
             [720.0, 720.0],
@@ -2676,7 +3204,7 @@ mod tests {
             let mut game = Game::new(1);
             game.set_phone(Some(size));
             game.set_touch(false);
-            let check = |game: &mut Game, held: Buttons, what: &str| {
+            let check = |game: &mut Game, held: Buttons, what: &str, fills: bool| {
                 game.update(
                     &Input {
                         held,
@@ -2688,6 +3216,10 @@ mod tests {
                 let shown: Vec<_> = [phone.top, phone.bottom].into_iter().flatten().collect();
                 assert_eq!(shown.len(), 1, "{size:?} {what}: one screen");
                 let [x, y, w, h] = shown[0];
+                if fills {
+                    assert_eq!(shown[0], [0.0, 0.0, size[0], size[1]], "{size:?} {what}");
+                    return;
+                }
                 assert!(
                     (w / h - SCREEN_W / SCREEN_H).abs() < 1e-3,
                     "{size:?} {what}: {w}x{h} is stretched"
@@ -2701,9 +3233,9 @@ mod tests {
                     "{size:?} {what}: smaller than the window allows"
                 );
             };
-            check(&mut game, Buttons::NONE, "title");
+            check(&mut game, Buttons::NONE, "title", true);
             settings_row(&mut game, 0);
-            check(&mut game, Buttons::NONE, "settings");
+            check(&mut game, Buttons::NONE, "settings", false);
             press(&mut game, Buttons::B);
             for _ in 0..2 {
                 press(&mut game, Buttons::UP);
@@ -2711,17 +3243,17 @@ mod tests {
             press(&mut game, Buttons::A);
             press(&mut game, Buttons::A);
             assert!(matches!(game.state, State::Harvest(_)), "{size:?}: a run");
-            check(&mut game, Buttons::NONE, "run");
+            check(&mut game, Buttons::NONE, "run", true);
             for (held, what) in [
                 (Buttons::L1, "map"),
                 (Buttons::L2, "grenade aim"),
                 (Buttons::R1, "quick throw"),
             ] {
-                check(&mut game, held, what);
-                check(&mut game, Buttons::NONE, what);
+                check(&mut game, held, what, true);
+                check(&mut game, Buttons::NONE, what, true);
             }
             press(&mut game, Buttons::START);
-            check(&mut game, Buttons::NONE, "pause");
+            check(&mut game, Buttons::NONE, "pause", true);
         }
     }
 
@@ -2921,13 +3453,20 @@ mod tests {
     }
 
     #[test]
-    fn volume_keys_clamp_beep_and_persist() {
+    fn volume_keys_step_music_and_effects_together_clamp_beep_and_persist() {
         let mut game = Game::new(1);
+        game.load(Save {
+            music: 2,
+            effects: 8,
+            ..Save::default()
+        });
+        press(&mut game, Buttons::VOL_DOWN);
+        assert_eq!((game.save().music, game.save().effects), (1, 7));
         for _ in 0..20 {
             press(&mut game, Buttons::VOL_UP);
         }
-        assert_eq!(game.volume(), 1.0);
-        assert_eq!(game.save().volume, LEVELS);
+        assert_eq!((game.outputs().music, game.outputs().effects), (1.0, 1.0));
+        assert_eq!((game.save().music, game.save().effects), (LEVELS, LEVELS));
         assert!(game.take_sounds().iter().all(|s| matches!(s, Sfx::Tick(_))));
     }
 
@@ -3128,11 +3667,11 @@ mod tests {
     fn reset_takes_two_presses_and_keeps_the_settings() {
         let mut game = Game::new(1);
         let kept = Save {
-            volume: 2,
+            music: 2,
             difficulty: Difficulty::HARD,
             ..Save::default()
         };
-        let mut played = kept;
+        let mut played = kept.clone();
         *played.records_mut(Difficulty::HARD).unwrap() = crate::save::Records {
             kills: 900,
             best: 300,
@@ -3143,7 +3682,7 @@ mod tests {
             ..Default::default()
         };
         game.load(played);
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 14);
         press(&mut game, Buttons::A);
         assert_eq!(
             game.save().records(Difficulty::HARD).kills,
@@ -3158,7 +3697,11 @@ mod tests {
             "the question times out"
         );
         press(&mut game, Buttons::A);
-        assert_eq!(game.save(), kept);
+        assert_eq!(
+            *game.save(),
+            Save { reset: 1, ..kept },
+            "marked so a cloud copy doesn't undo it"
+        );
         assert!(game.reset_shown > 0.0, "the title says so");
     }
 
@@ -3172,9 +3715,9 @@ mod tests {
             press(&mut game, Buttons::LEFT);
         }
         assert_eq!(game.save().brightness[0], 1, "never dark");
-        press(&mut game, Buttons::DOWN);
-        press(&mut game, Buttons::DOWN);
-        press(&mut game, Buttons::DOWN);
+        for _ in 0..4 {
+            press(&mut game, Buttons::DOWN);
+        }
         press(&mut game, Buttons::A);
         assert!(!game.save().rumble);
         game.rumble = 1.0;
@@ -3188,7 +3731,102 @@ mod tests {
     }
 
     #[test]
-    fn shake_flashes_and_text_size_change_by_pad_and_by_tap_from_the_title_and_a_run() {
+    fn the_frame_cap_shows_only_where_the_platform_holds_it_and_changes_by_pad_and_by_tap() {
+        let mut game = Game::new(1);
+        assert!(!game.settings_list().contains(&menu::Setting::FrameCap));
+        game.set_frame_caps(true);
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::FrameCap)
+            .expect("the row shows");
+        settings_row(&mut game, at);
+        press(&mut game, Buttons::A);
+        assert_eq!(game.save().frame_cap, crate::FrameCap::Thirty);
+        press(&mut game, Buttons::LEFT);
+        assert_eq!(game.save().frame_cap, crate::FrameCap::Sixty);
+
+        game.draw();
+        let list = game.settings_list();
+        let [x, y, _, h] = menu::setting_row(at - game.setting_top, list.len().min(10));
+        game.update(
+            &Input {
+                touch: Some([x + 40.0, y + h / 2.0]),
+                touch_started: true,
+                ..Default::default()
+            },
+            0.016,
+        );
+        game.update(&Input::default(), 0.016);
+        assert_eq!(
+            game.save().frame_cap,
+            crate::FrameCap::Thirty,
+            "a tap steps it"
+        );
+        assert_eq!(
+            Save::parse(&game.save().to_text()).frame_cap,
+            crate::FrameCap::Thirty
+        );
+    }
+
+    #[test]
+    fn music_and_effects_each_change_only_their_own_level_by_pad_and_by_tap() {
+        let mut game = Game::new(1);
+        let (music, effects) = (game.save().music, game.save().effects);
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::Music)
+            .unwrap();
+        assert_eq!(game.settings_list()[at + 1], menu::Setting::Effects);
+        settings_row(&mut game, at);
+        press(&mut game, Buttons::RIGHT);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music + 1, effects)
+        );
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::LEFT);
+        press(&mut game, Buttons::LEFT);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music + 1, effects - 2)
+        );
+
+        game.draw();
+        let tap = |game: &mut Game, row: usize, x: f32| {
+            let n = game.settings_list().len().min(10);
+            let [_, y, _, h] = menu::setting_row(row - game.setting_top, n);
+            game.update(
+                &Input {
+                    touch: Some([x, y + h / 2.0]),
+                    touch_started: true,
+                    ..Default::default()
+                },
+                0.016,
+            );
+            game.update(&Input::default(), 0.016);
+        };
+        tap(&mut game, at, menu::LESS_X);
+        tap(&mut game, at + 1, menu::MORE_X);
+        assert_eq!(
+            (game.save().music, game.save().effects),
+            (music, effects - 1)
+        );
+        let outputs = game.outputs();
+        assert_eq!(
+            (outputs.music, outputs.effects),
+            (
+                f32::from(music) / f32::from(LEVELS),
+                f32::from(effects - 1) / f32::from(LEVELS)
+            )
+        );
+        let back = Save::parse(&game.save().to_text());
+        assert_eq!((back.music, back.effects), (music, effects - 1));
+    }
+
+    #[test]
+    fn shake_flashes_shapes_and_text_size_change_by_pad_and_by_tap_from_the_title_and_a_run() {
         let row_of = |game: &Game, s: menu::Setting| {
             game.settings_list()
                 .iter()
@@ -3204,12 +3842,16 @@ mod tests {
         press(&mut game, Buttons::RIGHT);
         assert!(!game.save().flashes);
         press(&mut game, Buttons::DOWN);
+        assert!(!game.save().shapes, "off by default");
+        press(&mut game, Buttons::A);
+        assert!(game.save().shapes);
+        press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.save().text, crate::TextSize::Large);
         press(&mut game, Buttons::LEFT);
         assert_eq!(game.save().text, crate::TextSize::Normal);
         let back = Save::parse(&game.save().to_text());
-        assert!(!back.shake && !back.flashes);
+        assert!(!back.shake && !back.flashes && back.shapes);
 
         game.draw();
         let tap = |game: &mut Game, s: menu::Setting| {
@@ -3231,8 +3873,9 @@ mod tests {
         };
         tap(&mut game, menu::Setting::Shake);
         tap(&mut game, menu::Setting::Flashes);
+        tap(&mut game, menu::Setting::Shapes);
         tap(&mut game, menu::Setting::TextSize);
-        assert!(game.save().shake && game.save().flashes);
+        assert!(game.save().shake && game.save().flashes && !game.save().shapes);
         assert_eq!(game.save().text, crate::TextSize::Large);
         press(&mut game, Buttons::B);
 
@@ -3246,28 +3889,29 @@ mod tests {
         for s in [
             menu::Setting::Shake,
             menu::Setting::Flashes,
+            menu::Setting::Shapes,
             menu::Setting::TextSize,
         ] {
             game.setting = row_of(&game, s);
             press(&mut game, Buttons::A);
         }
-        assert!(!game.save().shake && !game.save().flashes);
+        assert!(!game.save().shake && !game.save().flashes && game.save().shapes);
         assert_eq!(game.save().text, crate::TextSize::Large);
         game.update(&Input::default(), 0.016);
         assert!(
-            crate::comfort::get() == crate::comfort::Comfort::of(&game.save()),
+            crate::comfort::get() == crate::comfort::Comfort::of(game.save()),
             "the run draws with them from the next frame"
         );
     }
 
     /// Every screen a player reads, drawn with `text`: the title, its pages, Settings and Controls, and a run's
     /// HUD, pause menu and level-up cards.
-    fn screens_at(text: crate::TextSize) -> Vec<(String, Canvas)> {
+    pub(crate) fn screens_at(text: crate::TextSize) -> Vec<(String, Canvas)> {
         let mut out = Vec::new();
         let mut game = Game::new(1);
         game.load(Save {
             text,
-            ..game.save()
+            ..game.save().clone()
         });
         let mut shot = |game: &mut Game, name: &str| {
             game.update(&Input::default(), 0.016);
@@ -3285,7 +3929,9 @@ mod tests {
             Page::HowTo,
             Page::Setup,
             Page::Share,
+            Page::Separate,
         ] {
+            game.separate = Some(("W".repeat(32), Save::default()));
             game.page = page;
             shot(&mut game, &format!("{page:?}"));
         }
@@ -3314,7 +3960,7 @@ mod tests {
             let mut game = Game::new(1);
             game.load(Save {
                 text,
-                ..game.save()
+                ..game.save().clone()
             });
             game.open(Scene::Harvest);
             for _ in 0..30 {
@@ -3331,7 +3977,7 @@ mod tests {
 
     /// The estimated box of each label left showing on a screen, as left, top, right and bottom, without the line's
     /// leading; what an opaque page drew over is left out.
-    fn text_boxes(c: &Canvas) -> Vec<(String, [f32; 4])> {
+    pub(crate) fn text_boxes(c: &Canvas) -> Vec<(String, [f32; 4])> {
         let covered = c
             .shapes
             .iter()
@@ -3366,7 +4012,7 @@ mod tests {
     }
 
     /// Each pair of labels on one screen whose boxes overlap, by screen and the two texts.
-    fn overlapping(screens: &[(String, Canvas)]) -> Vec<(String, String, String)> {
+    pub(crate) fn overlapping(screens: &[(String, Canvas)]) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
         for (name, c) in screens {
             let boxes = text_boxes(c);
@@ -3382,7 +4028,7 @@ mod tests {
     }
 
     /// Each label whose estimated box leaves the canvas, by screen and text.
-    fn text_outside(screens: &[(String, Canvas)]) -> Vec<(String, String)> {
+    pub(crate) fn text_outside(screens: &[(String, Canvas)]) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for (name, c) in screens {
             for s in &c.shapes {
@@ -3599,7 +4245,7 @@ mod tests {
         press(&mut game, Buttons::START);
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
-        for _ in 0..5 {
+        for _ in 0..6 {
             press(&mut game, Buttons::DOWN);
         }
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Screens);
@@ -3619,7 +4265,7 @@ mod tests {
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Settings);
-        assert_eq!(game.settings_list().len(), 10);
+        assert_eq!(game.settings_list().len(), 13);
         let t = game.summary();
         game.update(&Input::default(), 1.0);
         assert_eq!(game.summary(), t, "the run stays paused");
@@ -3664,7 +4310,7 @@ mod tests {
         game.set_phone(Some([1280.0, 720.0]));
         game.set_players(2);
         game.open(Scene::Harvest);
-        game.set_view_sizes(vec![[640.0, 720.0], [640.0, 720.0]]);
+        game.set_view_rects(vec![[0.0, 0.0, 640.0, 720.0], [640.0, 0.0, 640.0, 720.0]]);
         game.set_overlay(true);
         for _ in 0..5 {
             game.update_all(&[Input::default(), Input::default()], 0.016);
@@ -3675,7 +4321,7 @@ mod tests {
     #[test]
     fn the_enemies_page_turns_kinds_off_but_never_the_last() {
         let mut game = Game::new(1);
-        settings_row(&mut game, 10);
+        settings_row(&mut game, 13);
         press(&mut game, Buttons::A);
         assert_eq!(game.page, Page::Enemies);
         game.draw();
@@ -3722,7 +4368,7 @@ mod tests {
         ];
         game.load(Save {
             mods_off: crate::ModsOff::parse("thanksgiving,gone"),
-            ..game.save()
+            ..game.save().clone()
         });
         let row = game
             .settings_list()
@@ -3773,7 +4419,7 @@ mod tests {
             "no folder to choose by default"
         );
         game.set_folder("");
-        settings_row(&mut game, 11);
+        settings_row(&mut game, 14);
         assert_eq!(game.settings_list()[game.setting], menu::Setting::Folder);
         game.draw();
         press(&mut game, Buttons::A);
@@ -3801,7 +4447,7 @@ mod tests {
         let mut game = Game::new(1);
         game.load(Save {
             how_to_seen: true,
-            ..game.save()
+            ..game.save().clone()
         });
         press(&mut game, Buttons::A);
         for _ in 0..3 {
@@ -3813,7 +4459,7 @@ mod tests {
         assert!(game.take_sounds().contains(&Sfx::Miss));
         game.load(Save {
             player: save::LookId::new("nobody"),
-            ..game.save()
+            ..game.save().clone()
         });
         game.draw();
         press(&mut game, Buttons::START);
@@ -3840,7 +4486,7 @@ mod tests {
         );
         game.load(Save {
             enemies_off: 0b010,
-            ..game.save()
+            ..game.save().clone()
         });
         assert_eq!(
             names(&game),
@@ -3849,7 +4495,7 @@ mod tests {
         );
         game.load(Save {
             enemies_off: 0b100,
-            ..game.save()
+            ..game.save().clone()
         });
         assert_eq!(
             names(&game),
@@ -3905,7 +4551,7 @@ mod tests {
         assert!(game.bench_report(|_| 0.0).is_none(), "and only once");
     }
 
-    fn texts(canvas: &Canvas) -> Vec<String> {
+    pub(crate) fn texts(canvas: &Canvas) -> Vec<String> {
         canvas
             .shapes
             .iter()
@@ -3954,6 +4600,178 @@ mod tests {
         press(&mut yes, Buttons::DOWN);
         press(&mut yes, Buttons::A);
         assert_eq!((yes.page, yes.save().metrics), (Page::Main, Consent::Yes));
+    }
+
+    #[test]
+    fn where_play_stats_are_on_by_default_the_first_launch_says_so_and_only_settings_turns_them_off()
+     {
+        let mut game = Game::new(1);
+        game.load(Save::default());
+        game.set_metrics_offered(true);
+        game.set_metrics_on_by_default(true);
+        press(&mut game, Buttons::DOWN);
+        assert_eq!(game.page, Page::Share);
+        let shown = texts(&game.draw().bottom);
+        assert!(shown.contains(&"Play stats are on".to_string()));
+        assert!(shown.iter().any(|t| t.contains(menu::PRIVACY_URL)));
+        assert_eq!(
+            game.save().metrics,
+            Consent::Unasked,
+            "nothing goes until the notice is seen"
+        );
+        press(&mut game, Buttons::B);
+        assert_eq!(
+            (game.page, game.save().metrics),
+            (Page::Share, Consent::Unasked),
+            "B doesn't dismiss it"
+        );
+        press(&mut game, Buttons::A);
+        assert_eq!(
+            (game.page, game.save().metrics),
+            (Page::Main, Consent::Yes),
+            "A straight through keeps them on"
+        );
+        press(&mut game, Buttons::DOWN);
+        assert_eq!(game.page, Page::Main, "shown once");
+
+        let at = game
+            .settings_list()
+            .iter()
+            .position(|&s| s == menu::Setting::Share)
+            .unwrap();
+        game.page = Page::Settings;
+        game.open_settings(false);
+        game.setting = at;
+        press(&mut game, Buttons::A);
+        assert_eq!(game.save().metrics, Consent::No, "Settings turns them off");
+
+        let mut off = Game::new(2);
+        off.load(Save::default());
+        off.set_metrics_offered(true);
+        off.set_metrics_on_by_default(true);
+        press(&mut off, Buttons::DOWN);
+        press(&mut off, Buttons::UP);
+        press(&mut off, Buttons::A);
+        assert_eq!(
+            (off.page, off.save().metrics),
+            (Page::Share, Consent::Unasked),
+            "the checkbox alone settles nothing"
+        );
+        assert!(texts(&off.draw().bottom).contains(&"Play stats are off".to_string()));
+        press(&mut off, Buttons::A);
+        assert!(texts(&off.draw().bottom).contains(&"Play stats are on".to_string()));
+        press(&mut off, Buttons::A);
+        press(&mut off, Buttons::DOWN);
+        press(&mut off, Buttons::A);
+        assert_eq!(
+            (off.page, off.save().metrics),
+            (Page::Main, Consent::No),
+            "unchecked, then OK"
+        );
+
+        let tap = |game: &mut Game, [x, y, w, h]: [f32; 4]| {
+            let input = Input {
+                touch: Some([x + w / 2.0, y + h / 2.0]),
+                touch_started: true,
+                ..Default::default()
+            };
+            game.update(&input, 0.016);
+        };
+        let mut tapped = Game::new(3);
+        tapped.load(Save::default());
+        tapped.set_metrics_offered(true);
+        tapped.set_metrics_on_by_default(true);
+        press(&mut tapped, Buttons::DOWN);
+        tap(&mut tapped, menu::NOTICE_BOX);
+        assert_eq!(tapped.save().metrics, Consent::Unasked);
+        tap(&mut tapped, menu::NOTICE_OK);
+        assert_eq!(
+            (tapped.page, tapped.save().metrics),
+            (Page::Main, Consent::No)
+        );
+    }
+
+    #[test]
+    fn a_separate_save_is_copied_only_on_a_yes_to_the_account_named_and_nothing_counts_twice() {
+        use crate::harvest::{RUN_KIT, Run};
+        let run = |kills| Run {
+            secs: 400,
+            kills,
+            level: 5,
+            won: false,
+            broke: false,
+            difficulty: Difficulty::NORMAL,
+            dps: 9,
+            kit: [None; RUN_KIT],
+        };
+        let save = |kills: u32, dawns, runs: &[u32]| {
+            let mut save = Save::default();
+            runs.iter().for_each(|&k| save.record(run(k)));
+            let r = save.records_mut(Difficulty::NORMAL).unwrap();
+            (r.kills, r.dawns) = (kills, dawns);
+            save
+        };
+        let daily = Some((daily::Day(20_000), daily::Score::default()));
+        // The account reset its progress once; the separate save never did.
+        let own = Save {
+            reset: 1,
+            music: 2,
+            ..save(100, 1, &[60, 40])
+        };
+        let other = Save {
+            daily,
+            ..save(70, 3, &[40, 30])
+        };
+        let asked = || {
+            let mut game = Game::new(1);
+            game.load(own.clone());
+            assert!(game.offer_progress("Zoë 李", &other));
+            press(&mut game, Buttons::A);
+            assert_eq!(
+                game.page,
+                Page::Separate,
+                "the press that led here counts for nothing"
+            );
+            assert_eq!(game.save(), &own);
+            game
+        };
+        let mut no = asked();
+        assert!(texts(&no.draw().bottom).iter().any(|t| t.contains("Zoë ?")));
+        press(&mut no, Buttons::B);
+        assert_eq!(
+            (no.page, no.take_progress_answer()),
+            (Page::Main, Some(false))
+        );
+        assert_eq!(no.save(), &own);
+
+        let mut yes = asked();
+        press(&mut yes, Buttons::A);
+        assert_eq!(
+            (yes.page, yes.take_progress_answer()),
+            (Page::Main, Some(true))
+        );
+        let r = yes.save().records(Difficulty::NORMAL);
+        assert_eq!((r.kills, r.dawns), (100, 3), "the higher of each");
+        let kills: Vec<u32> = yes.save().runs().map(|r| r.kills).collect();
+        assert_eq!(kills, [40, 60, 30], "the run in both is there once");
+        assert_eq!((yes.save().music, yes.save().reset), (2, 1));
+        assert_eq!(yes.save().daily, daily, "a daily night played stays played");
+        press(&mut yes, Buttons::DOWN);
+        assert_eq!((yes.page, yes.take_progress_answer()), (Page::Main, None));
+        assert!(!yes.offer_progress("Zoë", &other), "nothing left to gain");
+
+        for (x, copied) in [(200.0, true), (700.0, false)] {
+            let mut tapped = asked();
+            tapped.update(
+                &Input {
+                    touch: Some([x, 680.0]),
+                    touch_started: true,
+                    ..Input::default()
+                },
+                0.016,
+            );
+            assert_eq!(tapped.take_progress_answer(), Some(copied));
+        }
     }
 
     #[test]
@@ -4055,6 +4873,22 @@ mod tests {
     }
 
     #[test]
+    fn how_to_play_names_the_buttons_of_the_pad_in_hand() {
+        let mut game = Game::new(1);
+        game.set_pad_family(PadFamily::Xbox);
+        game.page = Page::HowTo;
+        game.how_to_then_play = true;
+        let page = texts(&game.draw().bottom).join(" ");
+        assert!(page.contains("X / B: turn"), "{page}");
+        assert!(page.contains("LB: banish"), "{page}");
+        assert!(page.contains("A: Play"), "{page}");
+        assert!(!page.contains("L1"), "{page}");
+        game.set_pad_family(PadFamily::Nintendo);
+        let page = texts(&game.draw().bottom).join(" ");
+        assert!(page.contains("Y / A: turn") && page.contains("A: Play"));
+    }
+
+    #[test]
     fn how_to_play_fits_every_layout_and_names_its_keys() {
         let layouts: [(&str, Option<[f32; 2]>, bool, bool); 5] = [
             ("two screens", None, false, true),
@@ -4074,7 +4908,7 @@ mod tests {
                 ..Save::default()
             });
             game.page = Page::HowTo;
-            let lines: Vec<&str> = game.how_to_lines().iter().map(|l| l.1).collect();
+            let lines = game.how_to_lines().map(|l| l.1);
             let all = lines.join(" ");
             for line in &lines {
                 let wrapped = menu::wrapped(line, menu::HOW_TO_SIZE, menu::HOW_TO_ROOM, 2);
@@ -4191,6 +5025,27 @@ mod tests {
         assert_eq!(game.page, Page::Stats);
         press(&mut game, Buttons::B);
         assert_eq!(game.page, Page::Main);
+    }
+
+    #[test]
+    fn history_and_stats_pass_over_runs_on_a_difficulty_this_build_doesnt_load() {
+        let mut game = Game::new(1);
+        let unknown = "run=abyss,won,12,599,90,300,zap_v9:2\n";
+        let text = |game: &mut Game, page| {
+            game.page = page;
+            format!("{:?}", game.draw().bottom.shapes)
+        };
+        let empty = [Page::Stats, Page::History].map(|p| text(&mut game, p));
+        game.load(Save::parse(&unknown.repeat(6)));
+        assert_eq!(
+            [Page::Stats, Page::History].map(|p| text(&mut game, p)),
+            empty
+        );
+        game.load(Save::parse(&format!(
+            "{unknown}run=hard,lost,3,61,40,7,\n{unknown}"
+        )));
+        let shown = text(&mut game, Page::History);
+        assert!(shown.contains("1:01") && !shown.contains("9:59"), "{shown}");
     }
 
     #[test]
@@ -4417,7 +5272,7 @@ mod tests {
         assert!(game.mouse_turn() < base && game.mouse_turn() > 0.0);
     }
 
-    fn in_photo_mode(captures: bool) -> Game {
+    pub(crate) fn in_photo_mode(captures: bool) -> Game {
         let mut game = Game::new(1);
         game.set_captures(captures);
         game.open(Scene::Harvest);
@@ -4540,6 +5395,48 @@ mod tests {
         assert!(!game.in_photo(), "Back leaves");
     }
 
+    /// A game on a night just won, its photos behind the dawn screen.
+    pub(crate) fn on_the_night_in_photos(captures: bool) -> Game {
+        let mut game = Game::new(1);
+        game.set_captures(captures);
+        let (h, ..) = harvest::last_stand(true);
+        game.state = State::Harvest(Box::new(h));
+        press(&mut game, Buttons::NONE);
+        assert!(matches!(&game.state, State::Harvest(h) if h.in_reel()));
+        game
+    }
+
+    #[test]
+    fn a_dawn_photo_saves_as_a_photo_without_its_caption() {
+        let mut game = on_the_night_in_photos(true);
+        assert!(!game.draw().top.shapes.is_empty(), "the caption shows");
+        press(&mut game, Buttons::X);
+        let frame = game.draw();
+        assert!(
+            frame.top.cards.is_some() && frame.top.shapes.is_empty(),
+            "the capture is the photo alone"
+        );
+        assert_eq!(game.take_screenshot(), Some(Capture::Photo));
+        for _ in 0..90 {
+            press(&mut game, Buttons::NONE);
+        }
+        press(&mut game, Buttons::START);
+        assert!(
+            matches!(&game.state, State::Harvest(h) if !h.in_reel() && h.night_t() < 1.0),
+            "Start still starts the next night"
+        );
+    }
+
+    #[test]
+    fn without_saving_a_dawn_photo_x_hides_its_caption() {
+        let mut game = on_the_night_in_photos(false);
+        press(&mut game, Buttons::X);
+        assert_eq!(game.take_screenshot(), None);
+        assert!(game.draw().top.shapes.is_empty());
+        press(&mut game, Buttons::X);
+        assert!(!game.draw().top.shapes.is_empty());
+    }
+
     #[test]
     fn without_saving_a_photo_r1_hides_the_guides_for_the_players_own_screenshot() {
         let mut game = in_photo_mode(false);
@@ -4554,7 +5451,7 @@ mod tests {
     fn plays_page_keeps_its_rows_on_the_screen_that_shows_on_every_layout() {
         let layouts: [(&str, Option<[f32; 2]>, bool, bool); 4] = [
             ("two screens", None, true, true),
-            ("phone, touch", Some([2400.0, 1080.0]), true, true),
+            ("phone, touch", Some([2400.0, 1080.0]), true, false),
             ("muOS", Some([640.0, 480.0]), false, false),
             ("square", Some([720.0, 720.0]), false, false),
         ];

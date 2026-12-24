@@ -25,6 +25,7 @@ rustc-ice-*.txt
 
 # Device libraries pulled by scripts/sysroot.sh
 /.sysroot
+/.sysroot-x86_64
 
 # Agent worktrees (see CLAUDE.md)
 /.claude/worktrees/

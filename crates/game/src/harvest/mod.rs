@@ -8,11 +8,13 @@ mod draw;
 mod effects;
 pub use effects::{SPRITES as SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
 mod enemies;
+mod highlights;
 mod juice;
 mod leader;
 mod local;
 mod map;
 pub mod online;
+mod overrides;
 mod photo;
 mod player;
 mod players;
@@ -22,19 +24,35 @@ mod quick;
 mod range;
 mod remote;
 pub mod replay;
+mod rim;
 pub mod sandbox;
+mod shapes;
 pub mod showcase;
 mod sight;
 mod tally;
+pub mod teammate;
 pub(crate) use draw::powerup_icons;
+pub use highlights::Highlight;
+use highlights::Reel;
+#[cfg(test)]
+pub(crate) use highlights::last_stand;
+
+#[cfg(test)]
+pub(crate) fn checksum_for_test(h: &Harvest) -> u64 {
+    replay::checksum(h)
+}
 #[cfg(test)]
 pub use powerups::powerup_icon;
 pub use weapons::{SwingShow, swing_shown};
 mod single;
+mod veil;
 mod view3d;
 mod weapons;
 
+use crate::controls::Scope;
 use crate::fmath as fm;
+use crate::strings::{Words, tr, trf};
+use crate::style::Style;
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 use crate::art::{self, Art};
@@ -42,8 +60,8 @@ use crate::rng::Rng;
 use crate::{Buttons, Color, Difficulty, Input, SCREEN_H, SCREEN_W, Sfx, Tier};
 use enemies::Enemy;
 pub use enemies::{
-    ABOUT_MAX, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, flash_pixel, frame_limits,
-    hurt_pixel,
+    ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, flash_pixel,
+    frame_limits, hurt_pixel, kind_ids,
 };
 pub use enemies::{
     CardFields, FLAGS as CARD_FLAGS, NUMBERS as CARD_NUMBERS, SpawnMix, card_fields,
@@ -60,6 +78,7 @@ pub use map::{
     set_ground as set_map_ground, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 use map::{Map, TILE};
+pub use overrides::MAX_FRAME as SPRITE_MAX_FRAME;
 use player::{ME, Player, PlayerId};
 pub use players::{
     BASE_KEYS as PLAYER_BASE_KEYS, ID_MAX as PLAYER_ID_MAX, PlayerFields, PlayerLook,
@@ -70,8 +89,8 @@ pub use powerups::{
     DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids, found_ids,
     hidden_for as hidden_powerups, owners as powerup_owners, powerup_id, powerup_index,
     powerup_zones, sound_group, sound_groups, unlock_conditions, valid_sound_group, weapon_aims,
-    weapon_behaviours, weapon_levels, weapon_patterns, weapon_sound_names, weapon_stats,
-    weapon_targets,
+    weapon_behaviours, weapon_lands, weapon_levels, weapon_patterns, weapon_sound_names,
+    weapon_stats, weapon_targets,
 };
 use powerups::{Kind as Card, book};
 pub use props::{
@@ -80,8 +99,9 @@ pub use props::{
     load_for_checks as load_props_for_checks, prop_fields, prop_text, props as named_props,
     set_props, turned_depth,
 };
-pub(crate) use props::{alpha_of, stand_of};
-pub use range::{RangeSetup, effects_with, powerups_with};
+pub(crate) use props::{alpha_of, stand_of, style_of};
+pub use range::{ADDABLE, RangeSetup, effects_with, powerups_with, table_with};
+pub(crate) use view3d::drop_shared_shapes;
 use weapons::{Bolt, Decoy, Kit, Patch, Stake};
 
 /// Screen pixels per art pixel on the bottom screen's map, as `tuning.txt` [map] sets it.
@@ -144,6 +164,8 @@ pub(crate) const TURNED_FOR_TEST: f32 = TURNED;
 /// Seconds the worn grenade flashes, and how bright, when one comes ready.
 const READY_FLASH: f32 = 0.1;
 const READY_BRIGHT: f32 = 3.0;
+/// Seconds a player shows its hurt frame after a hit.
+const RECOIL: f32 = 0.2;
 /// How fast the turned player wanders with the dead.
 const TURNED_SPEED: f32 = 16.0;
 const MAX_BIRDS: usize = 12;
@@ -181,20 +203,50 @@ pub(crate) struct Look {
     pub walk: [Vec<Art>; 3],
     pub flash: [Art; 3],
     pub hurt: [Art; 3],
+    /// A player's flash for each walking frame, per facing. Empty where `flash` does for them all.
+    pub blink: [Vec<Art>; 3],
     /// Dead, per facing, tipped over as a corpse; without it a corpse is the front hurt frame.
     pub dead: Option<[Art; 3]>,
+    /// Attacking, per facing: the first half raises, and the rest swings from the moment the bite lands. Empty for a
+    /// zombie that bites in its walk.
+    pub attack: [Vec<Art>; 3],
+    /// The style its card or `enemies.txt` gives every frame, over the sprites' own.
+    pub style: Style,
+}
+
+impl Look {
+    /// The style `a`, one of its frames, stands with in the 3D view: what it leaves out is its front walk's.
+    fn style_of(&self, a: Art) -> Style {
+        self.style.or(a.style()).or(self.walk[0][0].style())
+    }
+}
+
+/// The player's flash frames as one per facing, and one per walking frame when there are that many: front's, then
+/// side's, then back's.
+fn player_flash(frames: &[Art]) -> ([Art; 3], [Vec<Art>; 3]) {
+    let each = (frames.len() / 3).max(1);
+    let flash = std::array::from_fn(|f| frames[(f * each).min(frames.len() - 1)]);
+    if each == 1 {
+        return (flash, Default::default());
+    }
+    let blink = std::array::from_fn(|f| frames[f * each..(f + 1) * each].to_vec());
+    (flash, blink)
 }
 
 fn player_look() -> Look {
+    let (flash, blink) = player_flash(&art::PLAYER_FLASH);
     Look {
         walk: [
             art::PLAYER_FRONT.to_vec(),
             art::PLAYER_SIDE.to_vec(),
             art::PLAYER_BACK.to_vec(),
         ],
-        flash: art::PLAYER_FLASH,
+        flash,
         hurt: art::PLAYER_HURT,
+        blink,
         dead: None,
+        attack: Default::default(),
+        style: Style::default(),
     }
 }
 
@@ -227,6 +279,25 @@ impl Kind {
 }
 
 /// The death sound of the zombie kind a `Sfx::Kill` names.
+/// The daily night's extra starting weapon, drawn by `seed` from every weapon the farmer may carry past the game's
+/// own start kit, ignoring unlocks: its id and name.
+pub fn daily_weapon(seed: u64, tier: crate::Tier) -> Option<(&'static str, &'static str)> {
+    let b = book();
+    let hidden = hidden_powerups("");
+    let picks: Vec<usize> = (0..b.defs.len())
+        .filter(|&i| {
+            let d = &b.defs[i];
+            d.kind == Card::Weapon
+                && d.for_player("")
+                && !d.chest
+                && hidden & 1 << i == 0
+                && !b.start[tier as usize].contains(&i)
+        })
+        .collect();
+    let i = *picks.get(Rng::new(seed ^ 0x5EED_DA11).below(picks.len().max(1)))?;
+    Some((b.defs[i].id.as_str(), b.defs[i].name.show()))
+}
+
 pub fn kill_sound(kind: u8) -> &'static str {
     roster()
         .enemies
@@ -254,7 +325,7 @@ pub fn check_tables(
 }
 
 /// The data files the game reads its rules from, which the editors change and a mod can replace.
-pub const TABLES: [&str; 7] = [
+pub const TABLES: [&str; 8] = [
     "tuning.txt",
     "props.txt",
     "ground.txt",
@@ -262,6 +333,7 @@ pub const TABLES: [&str; 7] = [
     "effects.txt",
     "powerups.txt",
     "enemies.txt",
+    "strings.txt",
 ];
 
 /// A data file as the game has it built in.
@@ -274,6 +346,7 @@ pub fn built_in_table(file: &str) -> Option<&'static str> {
         "farm.txt" => Some(include_str!("../../farm.txt")),
         "powerups.txt" => Some(include_str!("../../powerups.txt")),
         "enemies.txt" => Some(include_str!("../../enemies.txt")),
+        "strings.txt" => Some(crate::strings::built_in_text()),
         _ => None,
     }
 }
@@ -302,18 +375,28 @@ pub fn check_table(file: &str, text: &str) -> Result<(), String> {
         "farm.txt" => map::parse_farm(text).map(|_| ()).map_err(fail),
         "powerups.txt" => powerups::parse(text).map(|_| ()).map_err(fail),
         "enemies.txt" => enemies::parse(text).map(|_| ()).map_err(fail),
+        "strings.txt" => crate::strings::check(text).map_err(fail),
         _ => Err(format!("{file} isn't one of the game's data files")),
     }
 }
 
-/// Checks a data file's text as the game's own, built in: it must set every number and name only sprites in
-/// art.txt, since nothing lies under it. Errors name the line, or the sprite.
+/// Checks a data file's text as the game's own, built in: it must set every number, say every word in every language
+/// and name only sprites in art.txt, since nothing lies under it. Errors name the line, the words or the sprite.
 pub fn check_own_table(file: &str, text: &str) -> Result<(), String> {
     check_table(file, text)?;
     let fail = |e: String| format!("{file}:{e}");
+    let words = words_in(file, text).map_err(fail)?;
+    if let Some((id, key, code)) = words
+        .iter()
+        .filter(|(.., w)| !w.base().is_empty())
+        .find_map(|(id, key, w)| Some((id, key, w.missing().into_iter().next()?)))
+    {
+        return Err(format!("{file}: [{id}] has no {key}.{code}"));
+    }
     let missing = |name: &str| !art::ALL.iter().any(|(n, _)| *n == name);
     match file {
         "tuning.txt" => crate::tuning::parse(text, None).map(|_| ()).map_err(fail),
+        "strings.txt" => crate::strings::check_whole(text).map_err(fail),
         "effects.txt" => {
             effects::parse_colors(text, None).map_err(fail)?;
             let (own, extra) = effects::parse(text).map_err(fail)?;
@@ -384,6 +467,71 @@ pub fn check_own_table(file: &str, text: &str) -> Result<(), String> {
                 None => Ok(()),
             }
         }
+        _ => Ok(()),
+    }
+}
+
+/// Every name and sentence a data file gives in more than one language, with its section's id and its key.
+fn words_in(file: &str, text: &str) -> Result<Vec<(String, &'static str, Words)>, String> {
+    let said = match file {
+        "tuning.txt" => {
+            let rules = crate::tuning::parse(text, Some(&crate::tuning::built_in()))?;
+            let presets = rules.presets.into_iter();
+            presets
+                .map(|p| (p.id, [("name", p.name), ("blurb", p.blurb)]))
+                .collect()
+        }
+        "powerups.txt" => {
+            let defs = powerups::parse(text)?.defs.into_iter();
+            defs.map(|d| (d.id, [("name", d.name), ("blurb", d.blurb)]))
+                .collect()
+        }
+        "enemies.txt" => {
+            let enemies = enemies::parse(text)?.enemies.into_iter();
+            enemies
+                .map(|e| (e.id, [("name", e.name), ("about", e.about)]))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    Ok(said
+        .into_iter()
+        .flat_map(|(id, words)| words.map(|(key, w)| (id.clone(), key, w)))
+        .collect())
+}
+
+/// Checks that every effects.txt section powerups.txt's `effect`, `bullet` and `patch` lines name is in `effects`,
+/// the effects.txt read beside it. Errors name powerups.txt's line. Reads none of the game's data.
+pub fn check_effect_names(powerups: &str, effects: &str) -> Result<(), String> {
+    let (_, extra) = effects::parse(effects).map_err(|e| format!("effects.txt:{e}"))?;
+    for (i, line) in powerups.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let (key, name) = line
+            .split_once(char::is_whitespace)
+            .map_or((line, ""), |(k, v)| (k, v.trim()));
+        if matches!(key, "effect" | "bullet" | "patch")
+            && !effects::NAMES.contains(&name)
+            && !extra.iter().any(|(k, _)| k == name)
+        {
+            return Err(format!(
+                "powerups.txt:{}: {key} {name}: no [{name}] in effects.txt",
+                i + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `check_effect_names` for `text` as `file`, with `other` giving the table it's read beside: a powerups.txt's
+/// effects.txt, or an effects.txt's powerups.txt.
+pub fn check_effect_names_beside(
+    file: &str,
+    text: &str,
+    other: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    match file {
+        "powerups.txt" => other("effects.txt").map_or(Ok(()), |e| check_effect_names(text, &e)),
+        "effects.txt" => other("powerups.txt").map_or(Ok(()), |p| check_effect_names(&p, text)),
         _ => Ok(()),
     }
 }
@@ -504,9 +652,15 @@ impl Zombie {
             walk[self.step() % walk.len()]
         }
     }
+
+    /// How tall it is drawn, in map pixels.
+    fn tall(&self) -> f32 {
+        self.art(Facing::Front).h() * if self.boss { 2.0 } else { 1.0 }
+    }
 }
 
 /// A zombie about to break out of the ground.
+#[derive(Clone)]
 struct Tell {
     kind: Kind,
     pos: [f32; 2],
@@ -518,6 +672,7 @@ struct Tell {
 }
 
 /// A crow pecking at the fields until something startles it.
+#[derive(Clone)]
 struct Bird {
     pos: [f32; 2],
     z: f32,
@@ -566,6 +721,7 @@ impl Flow {
 }
 
 /// A ranged zombie's spit, flying straight at where the player stood.
+#[derive(Clone)]
 struct Spit {
     kind: Kind,
     pos: [f32; 2],
@@ -585,6 +741,7 @@ impl Spit {
     }
 }
 
+#[derive(Clone)]
 struct Bullet {
     pos: [f32; 2],
     vel: [f32; 2],
@@ -727,6 +884,7 @@ enum DropKind {
     Chest,
 }
 
+#[derive(Clone)]
 struct Drop {
     kind: DropKind,
     pos: [f32; 2],
@@ -783,16 +941,6 @@ enum Thrown {
     Grenade,
     /// A small one a grenade belt scatters.
     Bomblet,
-    Molotov {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
-    Flare {
-        dps: f32,
-        radius: f32,
-        life: f32,
-    },
     /// A `does lob` weapon's throw, by its place in the powerup book.
     Lob {
         def: usize,
@@ -804,6 +952,7 @@ enum Thrown {
 }
 
 /// A grenade or the like in the air from `from` to `to`, `t` seconds after the throw.
+#[derive(Clone)]
 struct Grenade {
     from: [f32; 2],
     to: [f32; 2],
@@ -818,8 +967,6 @@ impl Grenade {
     fn art(&self) -> Art {
         match self.kind {
             Thrown::Grenade | Thrown::Bomblet => effects::effects().grenade.looping(self.t),
-            Thrown::Molotov { .. } => effects::effects().molotov.looping(self.t),
-            Thrown::Flare { .. } => effects::effects().flare.looping(self.t),
             Thrown::Lob { def, .. } => {
                 let named = powerups::book().defs[def]
                     .bullet
@@ -844,6 +991,7 @@ impl Grenade {
 /// How much brighter a prop draws while it flashes from a hit.
 const PROP_FLASH: f32 = 3.0;
 
+#[derive(Clone)]
 struct Barrel {
     /// Top-left in world pixels; the barrel fills one cell.
     pos: [f32; 2],
@@ -864,33 +1012,145 @@ impl Zombie {
     fn step(&self) -> usize {
         (self.anim * crate::tuning::tuning().walk_fps * self.kind.stats().speed / 20.0) as usize
     }
+
+    /// The leader it answers to, unless it is a follower near enough to `prey` to hunt for itself.
+    fn led_by(&self, leaders: &[Option<leader::Leader>], prey: [f32; 2]) -> Option<leader::Leader> {
+        self.led
+            .and_then(|q| leaders.get(q).copied().flatten())
+            .filter(|&(id, ..)| {
+                self.id == id || len(sub(prey, self.pos)) > crate::tuning::tuning().leader_chase
+            })
+    }
+
+    /// Which way and how fast it goes to stay with a leader at `at`.
+    fn trail(&self, at: [f32; 2]) -> ([f32; 2], f32) {
+        let d = sub(at, self.pos);
+        (
+            norm(d),
+            self.kind.stats().speed * ((len(d) - 16.0) / 32.0).clamp(0.0, 1.0),
+        )
+    }
 }
 
-/// Whether player `p` shows its flash frame this instant, blinking while invulnerable.
+/// The nearest decoy that lures a zombie standing at `pos`.
+fn lure_at(decoys: &[Decoy], pos: [f32; 2]) -> Option<[f32; 2]> {
+    decoys
+        .iter()
+        .map(|d| (len(sub(d.pos, pos)), d))
+        .filter(|(far, d)| *far < d.lure)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, d)| d.pos)
+}
+
+/// Clods of dirt a burrower throws as it breaks ground.
+const CLODS_OUT: usize = 24;
+
+/// How far past its bite's reach a zombie starts to raise its attack, in pixels.
+const ATTACK_RAISE: f32 = 12.0;
+/// How far past its bite's reach it still follows a bite through, as the bite shoves the two apart.
+const ATTACK_SLACK: f32 = 3.0;
+/// The longest an attack follows through after the bite, in seconds, and the most of the player's safe time it takes.
+const ATTACK_FOLLOW: f32 = 0.3;
+const ATTACK_FOLLOW_SHARE: f32 = 0.6;
+
+/// Which of `n` attack frames shows at `k`: raising from 0 to 1, then swinging from 1 to 2.
+fn attack_frame(n: usize, k: f32) -> usize {
+    let raise = (n / 2).max(1);
+    if k < 1.0 {
+        ((k * raise as f32) as usize).min(raise - 1)
+    } else {
+        (raise + ((k - 1.0) * (n - raise) as f32) as usize).min(n - 1)
+    }
+}
+
+impl Harvest {
+    /// The frame a zombie shows now, for a facing: its attack while it climbs out of the ground or closes in on a
+    /// player, else its walk. Worked out from where things stand, so it never touches a run and a guest sees it too.
+    fn zombie_art(&self, z: &Zombie, facing: Facing) -> Art {
+        let frames = &z.kind.stats().look.attack[facing.index()];
+        let posed = || self.photo.as_ref().is_some_and(|p| p.has_posed(z.id));
+        if frames.is_empty() || z.flash > 0.0 || z.hurt > 0.0 || z.stagger > 0.0 || posed() {
+            return z.art(facing);
+        }
+        self.attack_of(z)
+            .map_or_else(|| z.art(facing), |k| frames[attack_frame(frames.len(), k)])
+    }
+
+    /// How far through its attack a zombie is: 0 to 1 raising it, 1 to 2 swinging; None with nobody near to bite.
+    fn attack_of(&self, z: &Zombie) -> Option<f32> {
+        if z.rise < 1.0 {
+            return Some(z.rise);
+        }
+        if self.range.is_some() || matches!(self.phase, Phase::Over { .. }) {
+            return None;
+        }
+        let (away, pl) = self
+            .players
+            .iter()
+            .filter(|p| p.alive())
+            .map(|p| (len(sub(p.pos, z.pos)), p))
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let past = away - crate::tuning::tuning().bite_reach;
+        if past >= ATTACK_RAISE {
+            return None;
+        }
+        let safe = self.difficulty.hurt_time();
+        let follow = ATTACK_FOLLOW.min(safe * ATTACK_FOLLOW_SHARE);
+        let since = safe - pl.hurt;
+        if past < ATTACK_SLACK && pl.hurt > 0.0 && (0.0..follow).contains(&since) {
+            return Some(1.0 + since / follow);
+        }
+        let ready = 1.0 - (pl.hurt / (safe - follow).max(1e-3)).min(1.0);
+        let near = 1.0 - past.max(0.0) / ATTACK_RAISE;
+        Some(ready.min(near).min(0.999))
+    }
+}
+
+/// Whether player `p` shows its flash frame this instant, blinking while invulnerable once the recoil is over.
 fn blinking(h: &Harvest, p: PlayerId) -> bool {
     let pl = &h.players[p];
-    pl.hurt > 0.0 && ((pl.hurt * 20.0) as u32).is_multiple_of(2)
+    pl.recoil <= 0.0 && pl.hurt > 0.0 && ((pl.hurt * 20.0) as u32).is_multiple_of(2)
 }
 
-/// Which walk frame player `p` shows: standing, or one of two steps.
-fn walk_frame(h: &Harvest, p: PlayerId) -> usize {
+/// Frames a second for a player's walk of `frames`, the first standing: all its steps take as long as two do at
+/// `walk_fps`, so a cycle covers the same ground however many it has.
+pub fn step_fps(frames: usize) -> f32 {
+    crate::tuning::tuning().walk_fps * frames.saturating_sub(1).max(1) as f32 / 2.0
+}
+
+/// The frame of a player's walk of `frames` that shows `t` seconds into it.
+fn step_frame(frames: usize, t: f32) -> usize {
+    match frames.saturating_sub(1) {
+        0 => 0,
+        steps => 1 + (t * step_fps(frames)) as usize % steps,
+    }
+}
+
+/// A player's walk as the menus turn it, standing frame and all, a cycle taking as long however many steps it has.
+pub(crate) fn strolling(walk: &[Art], t: f32) -> Art {
+    walk[(t * 8.0 * walk.len() as f32 / 3.0) as usize % walk.len()]
+}
+
+/// Which of a walk's `frames` player `p` shows: standing, or a step.
+fn walk_frame(h: &Harvest, p: PlayerId, frames: usize) -> usize {
     let pl = &h.players[p];
     if pl.walk > 0.0 {
-        1 + (pl.walk * crate::tuning::tuning().walk_fps) as usize % 2
+        step_frame(frames, pl.walk)
     } else {
         0
     }
 }
 
-/// Player `p`'s frame for a facing: flashing while invulnerable, red just after a hit, else walking.
+/// Player `p`'s frame for a facing: recoiling just after a hit, then blinking while invulnerable, else walking.
 fn art_for(h: &Harvest, p: PlayerId, look: &Look, facing: Facing) -> Art {
     let i = facing.index();
-    if blinking(h, p) {
-        look.flash[i]
-    } else if h.players[p].hurt > h.difficulty.hurt_time() - 0.2 {
+    let frame = walk_frame(h, p, look.walk[i].len());
+    if h.players[p].recoil > 0.0 {
         look.hurt[i]
+    } else if blinking(h, p) {
+        look.blink[i].get(frame).copied().unwrap_or(look.flash[i])
     } else {
-        look.walk[i][walk_frame(h, p)]
+        look.walk[i][frame]
     }
 }
 
@@ -903,12 +1163,12 @@ fn player_worn(h: &Harvest, p: PlayerId, facing: Facing) -> Option<([u8; 2], f32
     }
     let walk = &players::look(&pl.look).look.walk[facing.index()];
     // A hurt frame wears it where the standing frame does.
-    let frame = if pl.hurt > h.difficulty.hurt_time() - 0.2 {
+    let frame = if pl.recoil > 0.0 {
         0
     } else {
-        walk_frame(h, p)
+        walk_frame(h, p, walk.len())
     };
-    let at = walk[frame.min(walk.len() - 1)].worn_at()?;
+    let at = walk[frame].worn_at()?;
     Some((
         at,
         if pl.ready_flash > 0.0 {
@@ -931,15 +1191,28 @@ fn worn_corner(at: [u8; 2], a: Art, flip: bool) -> [f32; 2] {
     ]
 }
 
+/// Seconds since player `p` fell, if they have.
+fn fallen(h: &Harvest, p: PlayerId) -> Option<f32> {
+    match h.phase {
+        Phase::Over { t, won: false } if p == h.viewer => Some(t),
+        _ => h.players[p].down,
+    }
+}
+
+/// The style of the frame `player_pose` gives: once risen, the common zombie's.
+fn player_style(h: &Harvest, p: PlayerId, a: Art) -> Style {
+    if fallen(h, p).is_some_and(|t| t >= TURN_RISE) {
+        Kind::common().stats().look.style_of(a)
+    } else {
+        players::look(&h.players[p].look).look.style_of(a)
+    }
+}
+
 /// Player `p`'s frame for a facing, and how far out of the ground it stands, 0 to 1. Once fallen, it sinks
 /// and climbs back out as a zombie.
 fn player_pose(h: &Harvest, p: PlayerId, facing: Facing) -> (Art, f32) {
     let look = &players::look(&h.players[p].look).look;
-    let fallen = match h.phase {
-        Phase::Over { t, won: false } if p == h.viewer => Some(t),
-        _ => h.players[p].down,
-    };
-    let Some(t) = fallen else {
+    let Some(t) = fallen(h, p) else {
         return (art_for(h, p, look, facing), 1.0);
     };
     let i = facing.index();
@@ -958,6 +1231,7 @@ fn player_pose(h: &Harvest, p: PlayerId, facing: Facing) -> (Art, f32) {
 }
 
 /// A short animation in world space.
+#[derive(Clone)]
 struct Fx {
     frames: &'static [Art],
     fps: f32,
@@ -1036,6 +1310,7 @@ pub struct Flow {
     pub capture: bool,
 }
 
+#[derive(Clone)]
 pub struct Harvest {
     rng: Rng,
     map: Map,
@@ -1049,7 +1324,7 @@ pub struct Harvest {
     /// What moves each player but the local one, by place in `players`.
     inputs: Vec<Input>,
     /// Scripted players and the place in `players` each drives.
-    bots: Vec<(PlayerId, sandbox::Bot)>,
+    bots: Vec<(PlayerId, player::Brain)>,
     /// Which living player the next zombie rises around.
     ring_turn: usize,
     zombies: Vec<Zombie>,
@@ -1079,6 +1354,9 @@ pub struct Harvest {
     enemies_off: u64,
     newly: Vec<usize>,
     ready: usize,
+    /// What the end screen says of a host's content, and whether its store page opens from here.
+    credit: Option<String>,
+    credit_link: bool,
     found_now: u64,
     /// Whether a level breaker took a weapon past its top this run.
     broke: bool,
@@ -1087,6 +1365,15 @@ pub struct Harvest {
     chests: u32,
     /// How many times as likely a card for a held powerup is as one for a new powerup.
     held_weight: f32,
+    /// The share of cards dealt for new powerups that the held weight rises to keep, whatever the pool; 0 is off.
+    new_share: f32,
+    /// How many powerups the night's cards come from, 0 for every one unlocked; the run's seed picks them.
+    night_pool: usize,
+    pool_seed: u64,
+    /// The night's powerups by place in the book, drawn at the first deal.
+    pool: Option<u64>,
+    /// The UTC day, in days from the Unix epoch, of a daily night.
+    daily: Option<u32>,
     /// Powerups banished from this run's cards, by place in the book.
     banished: u64,
     /// Banishes and rerolls the run has left.
@@ -1197,6 +1484,8 @@ pub struct Harvest {
     touch_aim: bool,
     /// Touch grenades have the map up.
     touch_map: bool,
+    /// The level-up card a pointer went down on, taken if it comes up there.
+    card_press: Option<usize>,
     photo: Option<photo::Photo>,
     saves_photos: bool,
     taps: bool,
@@ -1211,9 +1500,7 @@ pub struct Harvest {
     locals: Vec<local::Local>,
     /// The player whose Start opened the pause menu, who alone works it.
     paused_by: PlayerId,
-    /// The player ME stands for while `relabel` has traded them; ME otherwise.
-    swapped: PlayerId,
-    /// The player whose view `draw_view` is drawing.
+    /// The player whose view is being drawn or worked, by `as_view`; ME otherwise.
     viewer: PlayerId,
     net: online::Net,
     /// The size the view being drawn is laid out to, as `Canvas::refit` takes it; a screen's outside split-screen.
@@ -1223,6 +1510,9 @@ pub struct Harvest {
     /// Inside `update`, where a scripted player's throw is the tick's own and not recorded apart.
     updating: bool,
     picking: ([Choice; 3], f32),
+    lights: highlights::Lights,
+    /// The dawn screen's photos of the night's highlights are open, on this one.
+    reel: Option<Reel>,
 }
 
 /// Weapons and passives unlocked so far, out of all of them, and how many are waiting to be found.
@@ -1237,6 +1527,15 @@ pub fn unlocked(p: &Progress) -> (usize, usize, usize) {
     )
 }
 
+/// How many times a held card counts in a draw of `held` held and `new` new cards: `floor`, or the weight that
+/// deals new cards `share` of the time if that is higher. Favor comes on top.
+pub fn held_weight(floor: f32, share: f32, held: usize, new: usize) -> f32 {
+    if share <= 0.0 || held == 0 || new == 0 {
+        return floor;
+    }
+    floor.max(new as f32 * (1.0 - share) / (share * held as f32))
+}
+
 /// The powerup closest to becoming findable, and what it takes.
 pub fn next_unlock(p: &Progress) -> Option<(String, String)> {
     book()
@@ -1246,7 +1545,7 @@ pub fn next_unlock(p: &Progress) -> Option<(String, String)> {
         .filter(|&(i, d)| p.hidden & (1 << i) == 0 && !p.owns(i) && !d.unlock.met(p))
         .map(|(_, d)| d)
         .min_by(|a, b| a.unlock.effort(p).total_cmp(&b.unlock.effort(p)))
-        .map(|d| (d.name.clone(), d.unlock.text()))
+        .map(|d| (d.name.show().to_string(), d.unlock.text()))
 }
 
 /// Whether a shot from one spot on the ground to another crosses nothing that stops bullets.
@@ -1283,6 +1582,16 @@ impl Harvest {
             Buttons::START
         } else {
             Buttons::B
+        }
+    }
+
+    /// What a local player's press works just now.
+    pub(crate) fn scope(&self) -> Scope {
+        match self.phase {
+            _ if self.menu.is_some() || self.photo.is_some() => Scope::Menu,
+            Phase::Over { .. } => Scope::Menu,
+            Phase::LevelUp { .. } => Scope::Cards,
+            Phase::Playing => Scope::Run,
         }
     }
 
@@ -1346,7 +1655,8 @@ impl Harvest {
     /// A run on the hand-made map `id`, or on a generated farm when no map that reads has that id.
     pub fn on(seed: u64, id: &str) -> Self {
         let mut rng = Rng::new(seed);
-        let Some(file) = crate::data::maps().iter().find(|m| m.id == id) else {
+        let maps = crate::data::maps();
+        let Some(file) = maps.iter().find(|m| m.id == id) else {
             return Self::new(seed);
         };
         match Map::from_text(&file.text, &mut rng) {
@@ -1405,11 +1715,18 @@ impl Harvest {
             enemies_off: 0,
             newly: Vec::new(),
             ready: 0,
+            credit: None,
+            credit_link: false,
             found_now: 0,
             broke: false,
             chest: false,
             chests: 0,
             held_weight: crate::tuning::tuning().held_weight,
+            new_share: crate::tuning::tuning().new_share,
+            night_pool: crate::tuning::tuning().night_pool as usize,
+            pool_seed: seed,
+            pool: None,
+            daily: None,
             banished: 0,
             banishes: crate::tuning::tuning().banish as u32,
             rerolls: crate::tuning::tuning().reroll as u32,
@@ -1496,6 +1813,7 @@ impl Harvest {
             since_throw: 0.0,
             touch_aim: false,
             touch_map: false,
+            card_press: None,
             photo: None,
             saves_photos: false,
             taps: true,
@@ -1505,13 +1823,14 @@ impl Harvest {
             views: 1,
             locals: Vec::new(),
             paused_by: ME,
-            swapped: ME,
             viewer: ME,
             net: online::Net::default(),
             canvas: [SCREEN_W, SCREEN_H],
             setup: None,
             tape: None,
             updating: false,
+            lights: Default::default(),
+            reel: None,
             picking: (
                 [Choice {
                     up: 0,
@@ -1586,6 +1905,8 @@ impl Harvest {
                 i as f32 * 0.1,
             );
             z.dir = norm(sub(h.me().pos, pos));
+            z.id = h.next_id;
+            h.next_id += 1;
             h.zombies.push(z);
         }
         for i in 0..40 {
@@ -1598,6 +1919,7 @@ impl Harvest {
             h.stains.push((stain, at[0], at[1], [1.0; 3]));
             h.juice.corpse(Corpse {
                 art: art::SKINNY_HURT[0],
+                style: Style::default(),
                 dead: None,
                 flip: false,
                 pos: at,
@@ -1622,6 +1944,7 @@ impl Harvest {
             );
             h.juice.popup(
                 at,
+                16.0,
                 12.0 + i as f32,
                 if i % 5 == 0 { Tone::Crit } else { Tone::Hit },
             );
@@ -1718,12 +2041,16 @@ impl Harvest {
         let t = crate::tuning::tuning();
         (
             self.held_weight,
+            self.new_share,
+            self.night_pool,
             self.banishes,
             self.rerolls,
             self.favors,
             self.ticket,
         ) = (
             t.held_weight,
+            t.new_share,
+            t.night_pool as usize,
             t.banish as u32,
             t.reroll as u32,
             t.favor as u32,
@@ -1733,6 +2060,28 @@ impl Harvest {
     }
 
     /// Offers only what earlier runs have unlocked.
+    /// Makes this the daily night of `day`, dealt from `[daily] pool` powerups; none keeps it an ordinary night.
+    /// Comes after `at`, which sets the ordinary pool.
+    pub fn daily(mut self, day: Option<u32>) -> Self {
+        if day.is_some() {
+            self.night_pool = crate::tuning::tuning().daily_pool as usize;
+            self.pool = None;
+        }
+        self.daily = day;
+        self
+    }
+
+    /// The UTC day, in days from the Unix epoch, of a daily night.
+    pub fn daily_day(&self) -> Option<u32> {
+        self.daily
+    }
+
+    /// What the night was built from, as its replay keeps it.
+    #[cfg(test)]
+    pub(crate) fn built_from(&self) -> Option<&replay::Setup> {
+        self.setup.as_deref()
+    }
+
     pub fn with_progress(self, progress: Progress) -> Self {
         Self { progress, ..self }
     }
@@ -1808,6 +2157,14 @@ impl Harvest {
     #[cfg(test)]
     pub fn enemies_off(&self) -> u64 {
         self.enemies_off
+    }
+
+    /// The clock the map animates on: the night's time, then on past the end so nothing on it freezes.
+    pub(super) fn anim_t(&self) -> f32 {
+        match self.phase {
+            Phase::Over { t, .. } => self.t + t,
+            _ => self.t,
+        }
     }
 
     #[cfg(test)]
@@ -1903,9 +2260,14 @@ impl Harvest {
     pub fn update(&mut self, input: &Input, dt: f32, sounds: &mut Vec<Sfx>) -> Flow {
         self.difficulty.play();
         self.tape_before(input, dt);
+        let tick = self.lights.begin();
         self.updating = true;
         let flow = self.update_tick(input, dt, sounds);
         self.updating = false;
+        // A restart mid-tick leaves a new night whose first tick is the next.
+        if self.lights.begun() == tick + 1 {
+            self.score_tick(tick, flow.ended.as_ref().map(|r| r.won));
+        }
         self.tape_after(flow.ended.is_some());
         flow
     }
@@ -1926,6 +2288,7 @@ impl Harvest {
         if self.bench {
             self.me_mut().view_yaw = (self.me().view_yaw + TAU / 600.0).rem_euclid(TAU);
             self.remember(dt);
+            self.veil(dt);
             return flow;
         }
         if self.photo.is_some() && self.views > 1 {
@@ -1969,7 +2332,7 @@ impl Harvest {
                 }
             }
             Phase::Playing => {
-                self.drive_bots(sounds);
+                self.drive_bots(dt, sounds);
                 self.play(input, dt, sounds, &mut flow);
             }
             Phase::LevelUp { .. } => self.choose(input, dt, sounds),
@@ -1988,9 +2351,11 @@ impl Harvest {
                 }
                 self.fx.retain(|f| !f.done());
                 let ready = if won { 1.0 } else { TURNED + 0.6 };
-                if t > ready && input.pressed.any(Buttons::A | Buttons::START) {
+                let reeling = self.reel_input(input, dt, sounds, &mut flow);
+                let ready = t > ready && !reeling;
+                if ready && input.pressed.any(Buttons::A | Buttons::START) {
                     self.restart(sounds);
-                } else if t > ready && input.pressed.contains(Buttons::B) {
+                } else if ready && input.pressed.contains(Buttons::B) {
                     flow.quit = true;
                 }
             }
@@ -2034,7 +2399,9 @@ impl Harvest {
             return;
         }
         let mut picked = None;
-        if t > CARDS_IN + self.dealt.iter().copied().fold(0.0, f32::max) {
+        let live = t > CARDS_IN + self.dealt.iter().copied().fold(0.0, f32::max);
+        let released = self.card_released(input, live);
+        if live {
             let n = choices.len();
             if input.pressed.any(Buttons::DOWN | Buttons::RIGHT) {
                 selected = (selected + 1) % n;
@@ -2046,7 +2413,7 @@ impl Harvest {
             }
             if let Some(i) = input
                 .hover
-                .and_then(|[_, y]| choice_row(y))
+                .and_then(card_at)
                 .filter(|&i| i < n && i != selected)
             {
                 selected = i;
@@ -2054,7 +2421,6 @@ impl Harvest {
             }
             let tap = input.touch.filter(|_| input.touch_started);
             let key = tap.and_then(|p| level_key(p, self.level));
-            let tapped = tap.and_then(|[_, y]| choice_row(y)).filter(|&i| i < 3);
             // X picks, not A: A turns, and a player still holding it as the cards appear shouldn't pick by accident.
             if input.pressed.contains(Buttons::R1) || key == Some(LevelKey::Reroll) {
                 self.reroll(&mut choices, t, sounds);
@@ -2082,13 +2448,13 @@ impl Harvest {
                     Sfx::Miss
                 });
                 (self.favoring, self.banishing) = (armed, false);
-            } else if let Some(i) = tapped
+            } else if let Some(i) = released
                 .filter(|_| self.banishing)
                 .or(input.pressed.contains(Buttons::L1).then_some(selected))
             {
                 self.banish(&mut choices, i, t, sounds);
                 selected = i;
-            } else if let Some(i) = tapped
+            } else if let Some(i) = released
                 .filter(|_| self.favoring)
                 .or(input.pressed.contains(Buttons::Y).then_some(selected))
             {
@@ -2100,7 +2466,7 @@ impl Harvest {
                     sounds.push(Sfx::Miss);
                 }
             } else if let Some(i) =
-                tapped.or(input.pressed.contains(Buttons::X).then_some(selected))
+                released.or(input.pressed.contains(Buttons::X).then_some(selected))
             {
                 self.take(choices[i], sounds);
                 (selected, picked) = (i, Some(0.0));
@@ -2115,6 +2481,21 @@ impl Harvest {
         self.hold_card_levels();
     }
 
+    /// The card a pointer comes up from this step, having gone down on it while the cards were `live`; sliding off the
+    /// card lets it go.
+    fn card_released(&mut self, input: &Input, live: bool) -> Option<usize> {
+        let Some(p) = input.touch else {
+            return self.card_press.take();
+        };
+        let on = card_at(p);
+        if input.touch_started {
+            self.card_press = on.filter(|_| live);
+        } else if on != self.card_press {
+            self.card_press = None;
+        }
+        None
+    }
+
     /// Keeps each card's levels while none is picked, so the picked card goes on showing what it gave.
     fn hold_card_levels(&mut self) {
         if let Phase::LevelUp {
@@ -2123,7 +2504,7 @@ impl Harvest {
             ..
         } = self.phase
         {
-            let kit = &self.me().kit;
+            let kit = &self.eye().kit;
             self.card_levels = choices.map(|c| {
                 (
                     kit.level(c.up),
@@ -2135,6 +2516,7 @@ impl Harvest {
 
     /// Takes a card as the run's pick.
     fn take(&mut self, c: Choice, sounds: &mut Vec<Sfx>) {
+        self.card_press = None;
         self.pick(c);
         self.chest = false;
         (self.banishing, self.favoring) = (false, false);
@@ -2168,6 +2550,7 @@ impl Harvest {
             return;
         }
         self.banishes -= 1;
+        self.card_press = None;
         self.banished |= 1 << up;
         let others: Vec<Choice> = (0..3).filter(|&j| j != i).map(|j| choices[j]).collect();
         choices[i] = self.deal(&others, &[]);
@@ -2184,6 +2567,7 @@ impl Harvest {
             return;
         }
         self.rerolls -= 1;
+        self.card_press = None;
         let shown = *choices;
         *choices = self.roll_choices(&shown);
         self.dealt = [t; 3];
@@ -2196,6 +2580,7 @@ impl Harvest {
             if self.leveling <= 0.0 {
                 self.dealt = [0.0; 3];
                 (self.banishing, self.favoring) = (false, false);
+                self.card_press = None;
                 self.phase = Phase::LevelUp {
                     choices: self.roll_choices(&[]),
                     selected: 0,
@@ -2251,12 +2636,12 @@ impl Harvest {
         self.quick_throw(input, dt, sounds);
         for v in 1..self.views {
             if self.players[v].alive() {
-                self.relabel(v);
-                let own = self.inputs[ME];
-                self.targeting = own.held.contains(Buttons::X);
-                self.lean += (own.dir()[0] - self.lean) * (8.0 * dt).min(1.0);
-                self.quick_throw(&own, dt, sounds);
-                self.relabel(v);
+                let own = self.inputs[v];
+                self.as_view(v, |h| {
+                    h.targeting = own.held.contains(Buttons::X);
+                    h.lean += (own.dir()[0] - h.lean) * (8.0 * dt).min(1.0);
+                    h.quick_throw(&own, dt, sounds);
+                });
             }
         }
         self.fly(dt, sounds, flow);
@@ -2316,11 +2701,10 @@ impl Harvest {
         self.juice.tick(dt);
         self.feel(dt);
         for v in 1..self.views {
-            self.relabel(v);
-            self.feel_hp(dt);
-            self.relabel(v);
+            self.as_view(v, |h| h.feel_hp(dt));
         }
         self.remember(dt);
+        self.veil(dt);
 
         let (mut stood, mut fell) = (false, None);
         for p in 0..self.players.len() {
@@ -2432,6 +2816,7 @@ impl Harvest {
     /// turns around.
     fn walk(&mut self, p: PlayerId, input: &Input, dt: f32) {
         self.players[p].hurt = (self.players[p].hurt - dt).max(0.0);
+        self.players[p].recoil = (self.players[p].recoil - dt).max(0.0);
         let dir = input.dir();
         let held = match self.turn_ready_mut(p) {
             Some(ready) => {
@@ -2507,11 +2892,8 @@ impl Harvest {
         sounds.push(Sfx::Horde);
         flow.buzz_all(Rumble::Blast);
         self.shake_all(0.6);
-        self.juice.banner(
-            "DAWN.  THE HARVESTER WAKES.  GET HOME.",
-            [1.0, 0.45, 0.3, 1.0],
-            4.0,
-        );
+        self.juice
+            .banner(tr("run.harvester"), [1.0, 0.45, 0.3, 1.0], 4.0);
         self.raise_harvester(0.0);
     }
 
@@ -2535,7 +2917,7 @@ impl Harvest {
         flow.buzz_all(Rumble::Blast);
         self.shake_all(0.6);
         self.juice
-            .banner("MORE HARVESTERS RISE.", [1.0, 0.45, 0.3, 1.0], 2.5);
+            .banner(tr("run.harvesters"), [1.0, 0.45, 0.3, 1.0], 2.5);
         for i in 0..n {
             self.raise_harvester((i as f32 - (n - 1) as f32 / 2.0) * 0.45);
         }
@@ -2656,7 +3038,10 @@ impl Harvest {
 
     /// A fresh farm with the same difficulty, progress, enemies, look and trial powerups.
     fn restart(&mut self, sounds: &mut Vec<Sfx>) {
-        let seed = self.rng.next_u32() as u64 + 1;
+        let seed = match self.daily {
+            Some(_) => self.pool_seed,
+            None => self.rng.next_u32() as u64 + 1,
+        };
         if self.range.is_some() {
             self.restart_range(seed);
             return;
@@ -2701,8 +3086,9 @@ impl Harvest {
             .endless_grenades(self.endless)
             .with_players(count)
             .seated_as(&seats)
-            .with_views(views);
-        self.bots = bots.into_iter().map(|(p, b)| (p, b.again())).collect();
+            .with_views(views)
+            .daily(self.daily);
+        self.bots = bots.into_iter().map(|(p, b)| (p, b.again(p))).collect();
         (self.tape, self.setup) = (tape, setup.map(Box::new));
         sounds.push(Sfx::Start);
     }
@@ -2757,7 +3143,7 @@ impl Harvest {
         self.juice
             .flash(self.me().pos, 20.0, [1.8, 1.4, 0.6], 9.0, 0.8);
         self.shake_each(|_| 0.3, 6.0);
-        self.juice.shout("LEVEL UP", GOLD, 0.9);
+        self.juice.shout(tr("cards.level_up"), GOLD, 0.9);
         for i in 0..40 {
             let a = i as f32 / 40.0 * TAU;
             let r = self.juice.rng.range(3.0, 12.0);
@@ -2825,13 +3211,17 @@ impl Harvest {
     }
 
     /// One card that isn't among `shown`, nor among `avoid` while others are left. A powerup the player holds
-    /// counts `held_weight` times in the draw, and the favored one `favor_weight` times that.
+    /// counts `held_weight(..)` times in the draw, and the favored one `favor_weight` times that.
     fn deal(&mut self, shown: &[Choice], avoid: &[Choice]) -> Choice {
         let b = book();
         let free = |i: &usize| !shown.iter().any(|c| c.up == *i);
+        let tonight = self.night_pool();
         let pool: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
-                self.progress.owns(i) && self.me().kit.offerable(i) && self.banished & 1 << i == 0
+                self.progress.owns(i)
+                    && self.eye().kit.offerable(i)
+                    && self.banished & 1 << i == 0
+                    && (tonight & 1 << i != 0 || self.eye().kit.level(i) > 0)
             })
             .filter(free)
             .collect();
@@ -2843,7 +3233,12 @@ impl Harvest {
         let up = match if fresh.is_empty() { pool } else { fresh } {
             from if !from.is_empty() => {
                 let favor = crate::tuning::tuning().favor_weight;
-                let weights: Vec<f32> = from.iter().map(|&i| if self.me().kit.level(i) > 0 { self.held_weight } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
+                let held = from
+                    .iter()
+                    .filter(|&&i| self.eye().kit.level(i) > 0)
+                    .count();
+                let w = held_weight(self.held_weight, self.new_share, held, from.len() - held);
+                let weights: Vec<f32> = from.iter().map(|&i| if self.eye().kit.level(i) > 0 { w } else { 1.0 } * if self.favored == Some(i) { favor } else { 1.0 }).collect();
                 let mut r = self.rng.range(0.0, weights.iter().sum());
                 let at = weights.iter().position(|w| {
                     r -= w;
@@ -2864,13 +3259,41 @@ impl Harvest {
                 }
             }
         };
-        let rare = crate::tuning::tuning().rare + self.me().kit.mods.luck;
+        let rare = crate::tuning::tuning().rare + self.eye().kit.mods.luck;
         let roll = self.rng.range(0.0, 1.0);
         Choice {
             up,
             rare: b.defs[up].kind != Card::Filler && roll < rare,
             found: false,
         }
+    }
+
+    /// The powerups tonight's cards may offer besides those held: every player's starting kit, then the rest of
+    /// `night_pool` drawn from what is unlocked by the run's seed alone, so the main draw and replays are untouched.
+    fn night_pool(&mut self) -> u64 {
+        if self.night_pool == 0 {
+            return u64::MAX;
+        }
+        if let Some(pool) = self.pool {
+            return pool;
+        }
+        let b = book();
+        let kit = (0..b.defs.len())
+            .filter(|&i| self.players.iter().any(|p| p.kit.level(i) > 0))
+            .fold(0u64, |m, i| m | 1 << i);
+        let mut rest: Vec<usize> = (0..b.defs.len())
+            .filter(|&i| {
+                kit & 1 << i == 0 && b.defs[i].kind != Card::Filler && self.progress.owns(i)
+            })
+            .collect();
+        let mut rng = Rng::new(self.pool_seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let want = self.night_pool.saturating_sub(kit.count_ones() as usize);
+        let mut pool = kit;
+        for _ in 0..want.min(rest.len()) {
+            pool |= 1 << rest.swap_remove(rng.below(rest.len()));
+        }
+        self.pool = Some(pool);
+        pool
     }
 
     /// A powerup to offer as a find, if one turns up: only one whose unlock is met, whose minute has come and
@@ -2884,7 +3307,7 @@ impl Harvest {
         let finds: Vec<usize> = (0..b.defs.len())
             .filter(|&i| {
                 self.progress.findable(i)
-                    && self.me().kit.offerable(i)
+                    && self.eye().kit.offerable(i)
                     && self.banished & 1 << i == 0
                     && minutes >= b.defs[i].after
                     && (chest || !b.defs[i].chest)
@@ -2907,25 +3330,25 @@ impl Harvest {
             self.found_now |= 1 << c.up;
             self.newly.push(c.up);
             self.juice.banner(
-                format!("FOUND: {}", def.name.to_uppercase()),
+                trf("run.found", &[&def.name.show().to_uppercase()]),
                 [GOLD[0], GOLD[1], GOLD[2], 1.0],
                 2.4,
             );
         }
-        let (from, to) = self.me_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
+        let (from, to) = self.eye_mut().kit.raise(c.up, if c.rare { 2 } else { 1 });
         if to > def.max {
             self.broke = true;
             self.juice.banner(
-                format!("LEVEL BREAKER: {} {to}", def.name.to_uppercase()),
+                trf("run.breaker", &[&def.name.show().to_uppercase(), &to]),
                 [GOLD[0], GOLD[1], GOLD[2], 1.0],
                 2.8,
             );
             self.juice.shake(0.3);
         }
         let heal = def.at(powerups::Stat::Heal, to) * (to - from).max(1) as f32;
-        self.me_mut().hp = (self.me().hp + heal).min(self.me().kit.max_hp());
+        self.eye_mut().hp = (self.eye().hp + heal).min(self.eye().kit.max_hp());
         if def.at(powerups::Stat::Refill, 1) > 0.0 {
-            self.me_mut().grenades = self.me().kit.grenades();
+            self.eye_mut().grenades = self.eye().kit.grenades();
         }
         self.xp += def.at(powerups::Stat::Money, 1) as u32;
     }
@@ -2935,7 +3358,7 @@ impl Harvest {
         let pl = &mut self.players[p];
         pl.revived += 1;
         pl.hp = pl.kit.max_hp() * 0.5;
-        pl.hurt = 2.0;
+        (pl.hurt, pl.recoil) = (2.0, 0.0);
         let at = pl.pos;
         self.shove(at, 600.0);
         self.juice
@@ -2945,9 +3368,9 @@ impl Harvest {
         flow.buzz(p, Rumble::Fanfare);
         if p < self.views {
             let line = if self.views > 1 {
-                format!("P{}: THE VACCINE HOLDS", self.number(p))
+                trf("run.vaccine_mate", &[&self.number(p)])
             } else {
-                "THE VACCINE HOLDS".into()
+                tr("run.vaccine").into()
             };
             self.juice.banner(line, [0.5, 1.0, 0.55, 1.0], 2.4);
             sounds.push(Sfx::Heal);
@@ -2977,6 +3400,32 @@ impl Harvest {
             .count();
         self.progress = after;
         run
+    }
+
+    /// The kinds of zombie on the farm now, as bits by place in the roster.
+    pub fn kinds_about(&self) -> u64 {
+        self.zombies.iter().fold(0, |b, z| b | 1 << z.kind.0)
+    }
+
+    pub fn map_id(&self) -> &str {
+        &self.map_id
+    }
+
+    pub fn set_credit(&mut self, line: Option<String>) {
+        self.credit = line;
+    }
+
+    pub fn set_credit_link(&mut self, on: bool) {
+        self.credit_link = on;
+    }
+
+    /// The end screen shows the credit with its store page's key.
+    pub fn credit_link(&self) -> bool {
+        let shown = match self.phase {
+            Phase::Over { t, won } => won || t > TURNED,
+            _ => false,
+        };
+        shown && self.credit_link && self.credit.is_some()
     }
 
     /// How the run stands, as its record would keep it.
@@ -3129,22 +3578,30 @@ impl Harvest {
             || len(sub(pos, self.me().pos)) <= view
     }
 
-    /// A zombie left off screen and far behind long enough rises again ahead of the player, unchanged. The Harvester
-    /// never does.
+    /// A zombie left off screen and far behind long enough, above ground or tunneling, rises again ahead of the player,
+    /// unchanged. The Harvester never does.
     fn recycle(&mut self, dt: f32) {
+        let mut zombies = std::mem::take(&mut self.zombies);
+        self.recycle_from(&mut zombies, |z| z.rise >= 1.0, dt);
+        self.zombies = zombies;
+        let mut burrowed = std::mem::take(&mut self.burrowed);
+        self.recycle_from(&mut burrowed, |z| z.rise == 0.0, dt);
+        self.burrowed = burrowed;
+    }
+
+    fn recycle_from(&mut self, zombies: &mut Vec<Zombie>, settled: fn(&Zombie) -> bool, dt: f32) {
         let t = crate::tuning::tuning();
         let mut i = 0;
-        while i < self.zombies.len() {
-            let z = &self.zombies[i];
+        while i < zombies.len() {
+            let z = &mut zombies[i];
             let far = !z.boss
                 && z.led.is_none()
-                && z.rise >= 1.0
+                && settled(z)
                 && self
                     .players
                     .iter()
                     .all(|p| !p.alive() || len(sub(z.pos, p.pos)) > t.straggler_reach)
                 && !self.on_screen(z.pos);
-            let z = &mut self.zombies[i];
             z.away = if far { z.away + dt } else { 0.0 };
             if !far || z.away < t.straggler_time {
                 i += 1;
@@ -3157,7 +3614,7 @@ impl Harvest {
                 .or_else(|| self.ring_spot(p, None))
             {
                 Some(pos) => {
-                    let z = self.zombies.swap_remove(i);
+                    let z = zombies.swap_remove(i);
                     self.tells.push(Tell {
                         kind: z.kind,
                         pos,
@@ -3311,10 +3768,7 @@ impl Harvest {
             let t = crate::tuning::tuning();
             let prey = nearest(z.pos);
             let ranged = z.kind.stats().ranged;
-            let led = z
-                .led
-                .and_then(|q| leaders.get(q).copied().flatten())
-                .filter(|&(id, ..)| z.id == id || len(sub(prey, z.pos)) > t.leader_chase);
+            let led = z.led_by(&leaders, prey);
             let (to, speed, spitting) = if let Some((id, wish, at)) = led {
                 let (to, speed) = if z.id == id {
                     let k = len(wish).min(1.0);
@@ -3324,11 +3778,7 @@ impl Harvest {
                         (z.dir, 0.0)
                     }
                 } else {
-                    let d = sub(at, z.pos);
-                    (
-                        norm(d),
-                        z.kind.stats().speed * ((len(d) - 16.0) / 32.0).clamp(0.0, 1.0),
-                    )
+                    z.trail(at)
                 };
                 (to, speed * (1.0 - z.slow_k), false)
             } else {
@@ -3343,18 +3793,14 @@ impl Harvest {
                     z.kind.stats().speed * charge
                 } * (1.0 - z.slow_k);
                 let direct = sub(prey, z.pos);
-                let lure = self
-                    .decoys
-                    .iter()
-                    .filter(|d| len(sub(d.pos, z.pos)) < d.lure)
-                    .min_by(|a, b| len(sub(a.pos, z.pos)).total_cmp(&len(sub(b.pos, z.pos))));
+                let lure = lure_at(&self.decoys, z.pos);
                 let spitting = self.range.is_none()
                     && !z.boss
                     && lure.is_none()
                     && len(direct) <= ranged
                     && clear_shot(&self.map, z.pos, prey);
                 let to = match lure {
-                    Some(d) => norm(sub(d.pos, z.pos)),
+                    Some(at) => norm(sub(at, z.pos)),
                     None if spitting || len(direct) < TILE * 1.5 => norm(direct),
                     None => self.map.downhill(&self.flow, z.pos).unwrap_or(norm(direct)),
                 };
@@ -3388,15 +3834,7 @@ impl Harvest {
                 to[1] * speed + s[1] * 20.0 + z.push[1],
             ];
             let half = t.zombie_half();
-            // Whole cells can't reach prey in a solid cell's open part, so near it, or caught in one, it bumps as the player does.
-            let as_player = (len(sub(prey, z.pos)) < TILE * 1.5
-                && self.map.hits_cells(prey[0], prey[1], half))
-                || self.map.hits_cells(z.pos[0], z.pos[1], half);
-            z.pos = if as_player {
-                self.map.slide(z.pos, [v[0] * dt, v[1] * dt], half)
-            } else {
-                self.map.slide_cells(z.pos, [v[0] * dt, v[1] * dt], half)
-            };
+            z.pos = shuffle(&self.map, z.pos, prey, [v[0] * dt, v[1] * dt], half);
             z.push = [
                 z.push[0] * (1.0 - 8.0 * dt).max(0.0),
                 z.push[1] * (1.0 - 8.0 * dt).max(0.0),
@@ -3454,6 +3892,11 @@ impl Harvest {
             );
             self.burrowed.push(z);
         }
+        self.chew(bites, dt);
+    }
+
+    /// Props lose what the dead chewed off them in `bites`: each prop, where, and the damage.
+    fn chew(&mut self, bites: Vec<(usize, [f32; 2], f32)>, dt: f32) {
         for (i, at, damage) in bites {
             self.map.hurt_prop(i, damage, 0.0);
             if self.juice.rng.range(0.0, 1.0) < dt * 3.0 {
@@ -3473,7 +3916,7 @@ impl Harvest {
         }
     }
 
-    /// Burrowers tunnel along the way the dead walk, churning the dirt above them, and break out near the player.
+    /// Burrowers tunnel along the way the dead walk, after lures and leaders as they do, churning the dirt above them, and break out near the player.
     /// One climbing out stays in `burrowed`, out of every weapon's reach, until it stands.
     fn tunnel(&mut self, dt: f32, sounds: &mut Vec<Sfx>) {
         let t = crate::tuning::tuning();
@@ -3485,6 +3928,8 @@ impl Harvest {
                 .min_by(|a, b| len(sub(*a, at)).total_cmp(&len(sub(*b, at))))
                 .unwrap_or(at)
         };
+        let leaders = self.leaders();
+        let mut bites = Vec::new();
         for i in (0..self.burrowed.len()).rev() {
             let z = &mut self.burrowed[i];
             z.flash = (z.flash - dt).max(0.0);
@@ -3493,6 +3938,7 @@ impl Harvest {
             z.stagger = (z.stagger - dt).max(0.0);
             if z.rise > 0.0 {
                 z.rise += dt / t.rise;
+                self.juice.dig(z.pos, dt);
                 if z.rise >= 1.0 {
                     let mut z = self.burrowed.swap_remove(i);
                     z.rise = 1.0;
@@ -3501,21 +3947,33 @@ impl Harvest {
                 }
                 continue;
             }
-            let direct = sub(nearest(z.pos), z.pos);
-            let to = if len(direct) < TILE * 1.5 {
-                norm(direct)
-            } else {
-                self.map.downhill(&self.flow, z.pos).unwrap_or(norm(direct))
-            };
+            let prey = nearest(z.pos);
+            let direct = sub(prey, z.pos);
             let speed = z.kind.stats().speed;
-            z.pos = self.map.slide_cells(
+            let (to, speed) = if let Some((.., at)) = z.led_by(&leaders, prey) {
+                z.trail(at)
+            } else if let Some(at) = lure_at(&self.decoys, z.pos) {
+                (norm(sub(at, z.pos)), speed)
+            } else if len(direct) < TILE * 1.5 {
+                (norm(direct), speed)
+            } else {
+                let down = self.map.downhill(&self.flow, z.pos);
+                (down.unwrap_or(norm(direct)), speed)
+            };
+            z.pos = shuffle(
+                &self.map,
                 z.pos,
+                prey,
                 [to[0] * speed * dt, to[1] * speed * dt],
                 t.zombie_half(),
             );
             z.dir = to;
             z.facing = Facing::of(to);
             let pos = z.pos;
+            let ahead = [pos[0] + to[0] * TILE / 2.0, pos[1] + to[1] * TILE / 2.0];
+            if let Some(p) = self.map.breakable_at(ahead[0], ahead[1]) {
+                bites.push((p, ahead, z.kind.stats().damage * t.chew * self.fury * dt));
+            }
             if self.juice.rng.range(0.0, 1.0) < dt * 24.0 {
                 self.juice.burst(
                     pos,
@@ -3534,6 +3992,7 @@ impl Harvest {
                 continue;
             }
             self.burrowed[i].rise = f32::MIN_POSITIVE;
+            self.juice.clods(pos, CLODS_OUT);
             self.fx.push(Fx::play(
                 effects::effects().mound_breaks,
                 [pos[0], pos[1] - 3.0],
@@ -3555,6 +4014,7 @@ impl Harvest {
             sounds.push(Sfx::Rise { pan, gain });
             self.hush[3] = 0.3;
         }
+        self.chew(bites, dt);
     }
 
     /// Spit flies straight until it splashes on the player or on cover, or falls short.
@@ -3686,7 +4146,7 @@ impl Harvest {
             0.0,
         );
         self.juice
-            .banner(format!("PLAYER {} TURNED", self.number(p)), RED, 2.4);
+            .banner(trf("run.mate_turned", &[&self.number(p)]), RED, 2.4);
         if p < self.views() {
             sounds.push(Sfx::GameOver);
         }
@@ -3840,6 +4300,34 @@ impl Harvest {
         }
     }
 
+    /// The zombie that bites hardest at `at`, standing or climbing out, and how hard.
+    fn biter(&self, at: [f32; 2]) -> Option<(&Zombie, f32)> {
+        let t = crate::tuning::tuning();
+        let climbing = self.burrowed.iter().filter(|z| z.rise > 0.0);
+        self.zombies
+            .iter()
+            .chain(climbing)
+            .filter(|z| z.rise >= t.rise_bite_from.min(1.0) && len(sub(z.pos, at)) < t.bite_reach)
+            .map(|z| {
+                let stats = z.kind.stats();
+                let climb = if z.rise < 1.0 {
+                    stats.rise_bite * t.rise_bite
+                } else {
+                    1.0
+                };
+                let boss = if z.boss { t.harvester_bite } else { 1.0 };
+                let hit = stats.damage * climb * boss * self.fury * self.difficulty.damage();
+                (z, hit)
+            })
+            .fold(None, |a: Option<(&Zombie, f32)>, b| {
+                if b.1 > a.map_or(0.0, |a| a.1) {
+                    Some(b)
+                } else {
+                    a
+                }
+            })
+    }
+
     fn contact(&mut self, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
         if self.range.is_some() {
             return;
@@ -3849,36 +4337,13 @@ impl Harvest {
             if pl.hurt > 0.0 || !pl.alive() {
                 continue;
             }
-            let biters = self.zombies.iter().filter(|z| {
-                z.rise >= crate::tuning::tuning().rise_bite_from.min(1.0)
-                    && len(sub(z.pos, pl.pos)) < crate::tuning::tuning().bite_reach
-            });
-            let (hit, by) = biters
-                .map(|z| {
-                    (
-                        z.kind.stats().damage
-                            * if z.rise < 1.0 {
-                                z.kind.stats().rise_bite * crate::tuning::tuning().rise_bite
-                            } else {
-                                1.0
-                            }
-                            * if z.boss {
-                                crate::tuning::tuning().harvester_bite
-                            } else {
-                                1.0
-                            }
-                            * self.fury
-                            * self.difficulty.damage(),
-                        z.led,
-                    )
-                })
-                .fold((0.0, None), |a, b| if b.0 > a.0 { b } else { a });
-            if hit > 0.0 {
-                if let Some(q) = by {
-                    self.juice.tally.book_mut(q).bites += 1;
-                }
-                self.bitten(p, hit, sounds, flow);
+            let Some((z, hit)) = self.biter(pl.pos) else {
+                continue;
+            };
+            if let Some(q) = z.led {
+                self.juice.tally.book_mut(q).bites += 1;
             }
+            self.bitten(p, hit, sounds, flow);
         }
     }
 
@@ -3887,9 +4352,9 @@ impl Harvest {
         let pl = &mut self.players[p];
         let hit = (hit - pl.kit.mods.armor).max(1.0);
         pl.hp -= hit;
-        pl.hurt = self.difficulty.hurt_time();
-        let at = pl.pos;
-        self.juice.popup(at, hit, Tone::Hurt);
+        (pl.hurt, pl.recoil) = (self.difficulty.hurt_time(), RECOIL);
+        let (at, tall) = (pl.pos, pl.tall());
+        self.juice.popup(at, tall, hit, Tone::Hurt);
         flow.buzz(p, Rumble::Hit);
         if p < self.views() {
             sounds.push(Sfx::Hurt);
@@ -4180,10 +4645,11 @@ impl Harvest {
             damage * m.blast * m.damage,
             t.crit + m.crit,
         );
-        let mut hits = (0, false);
+        let (mut hits, mut downed) = ((0, false), 0);
         for z in &mut self.zombies {
             let d = sub(z.pos, c);
             if len(d) < radius {
+                let standing = z.hp > 0.0 && !z.barren;
                 hits.1 |= strike(
                     z,
                     &mut self.juice,
@@ -4193,6 +4659,7 @@ impl Harvest {
                     crit,
                 );
                 hits.0 += 1;
+                downed += (standing && z.hp <= 0.0) as u32;
                 if z.soak > 0.0 && t.soak_blast > 0.0 {
                     weapons::ignite(
                         z,
@@ -4205,6 +4672,7 @@ impl Harvest {
                 z.fling = 60.0 + 150.0 * (1.0 - len(d) / radius);
             }
         }
+        self.lights.blast(downed);
         for r in &mut self.barrels {
             if len(sub(r.center(), c)) < radius {
                 if r.hp > 0.0 {
@@ -4221,10 +4689,11 @@ impl Harvest {
         if playing && own.alive() && len(sub(own.pos, c)) < radius * t.blast_near && own.hurt <= 0.0
         {
             let hurt = (t.blast_hurt - m.armor).max(1.0);
-            let at = own.pos;
+            let (at, tall) = (own.pos, own.tall());
             self.actor_mut().hp -= hurt;
-            self.juice.popup(at, hurt, Tone::Hurt);
+            self.juice.popup(at, tall, hurt, Tone::Hurt);
             self.actor_mut().hurt = self.difficulty.hurt_time();
+            self.actor_mut().recoil = RECOIL;
             self.ouch(self.actor, 0.3);
         }
         self.blast_juice(c, radius);
@@ -4330,7 +4799,7 @@ impl Harvest {
     }
 
     fn throw_at(&mut self, to: [f32; 2], sounds: &mut Vec<Sfx>) {
-        self.throw_by(ME, to, sounds);
+        self.throw_by(self.viewer, to, sounds);
     }
 
     /// Player `p` lobs a grenade at `to`, if one is ready.
@@ -4416,6 +4885,7 @@ impl Harvest {
         let dead = look.dead.map(|d| (d, dir));
         self.juice.corpse(Corpse {
             art: look.hurt[Facing::Front.index()],
+            style: look.style_of(look.dead.unwrap_or(look.hurt)[0]),
             dead,
             flip,
             pos,
@@ -4485,6 +4955,9 @@ impl Harvest {
                 self.waves = Some((crate::tuning::tuning().harvester_again, 2));
             }
             self.kills += 1;
+            if z.boss || z.leader || z.kind.stats().heavy {
+                self.lights.heavy();
+            }
             self.kill_bump = 0.0;
             flow.buzz(self.nearest_player(z.pos), Rumble::Tick);
             died = Some(match died {
@@ -4577,7 +5050,7 @@ impl Harvest {
     }
 
     fn soul_harvest(&mut self, at: [f32; 2]) {
-        self.juice.banner("SOUL HARVEST", GOLD, 2.4);
+        self.juice.banner(tr("run.soul"), GOLD, 2.4);
         self.juice.flash(at, 24.0, [1.8, 1.4, 0.6], 9.0, 0.8);
     }
 
@@ -4656,7 +5129,7 @@ impl Harvest {
                     DropKind::Chest => {
                         self.chests += 1;
                         sounds.push(Sfx::LevelUp);
-                        self.juice.shout("A CHEST", GOLD, 0.9);
+                        self.juice.shout(tr("run.chest"), GOLD, 0.9);
                         self.juice
                             .flash(self.players[p].pos, 20.0, [1.8, 1.4, 0.6], 9.0, 0.8);
                     }
@@ -4668,7 +5141,8 @@ impl Harvest {
                         self.players[p].hp += gain;
                         if gain > 0.0 {
                             healed = Some(p);
-                            self.juice.popup(self.players[p].pos, gain, Tone::Heal);
+                            let pl = &self.players[p];
+                            self.juice.popup(pl.pos, pl.tall(), gain, Tone::Heal);
                         }
                     }
                 }
@@ -4786,13 +5260,13 @@ impl Harvest {
         }
         let minute = (self.t / 60.0) as usize;
         if horde_now(self.t, dt) && !self.calm {
-            self.juice.banner("A HORDE CLAWS UP", RED, 2.6);
+            self.juice.banner(tr("run.horde"), RED, 2.6);
             self.shake_all(0.3);
             flow.buzz_all(Rumble::Hit);
             sounds.push(Sfx::Horde);
         } else if minute > ((self.t - dt) / 60.0) as usize && (1..10).contains(&minute) {
             self.juice.banner(
-                format!("{minute}:00   {}", MINUTE_LINES[minute - 1]),
+                format!("{minute}:00   {}", tr(MINUTE_LINES[minute - 1])),
                 WHITE,
                 3.0,
             );
@@ -4888,12 +5362,12 @@ impl Harvest {
         self.kill_bump += dt;
     }
 
-    /// The health bar's trailing chunk catches down to ME's health.
+    /// The health bar's trailing chunk catches down to the viewer's health.
     fn feel_hp(&mut self, dt: f32) {
-        if self.me().hurt < self.difficulty.hurt_time() - 0.35 {
-            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.me().hp);
+        if self.eye().hurt < self.difficulty.hurt_time() - 0.35 {
+            self.hp_shown = (self.hp_shown - 60.0 * dt).max(self.eye().hp);
         }
-        self.hp_shown = self.hp_shown.max(self.me().hp);
+        self.hp_shown = self.hp_shown.max(self.eye().hp);
     }
 
     /// Shakes every viewed player's camera by `amount` of where they stand, and punches it in by `punch`.
@@ -4980,12 +5454,13 @@ impl Harvest {
 }
 
 const CHOICE_TOP: f32 = 160.0;
+/// The pause menu by key in strings.txt.
 const PAUSE_CHOICES: [&str; 5] = [
-    "Resume",
-    "Settings",
-    "Photo mode",
-    "New farm",
-    "Quit to title",
+    "run.resume",
+    "menu.settings",
+    "run.photo_mode",
+    "run.new_farm",
+    "run.quit",
 ];
 const PAUSE_PHOTO: usize = 2;
 const CHOICE_ROW: f32 = 150.0;
@@ -4999,10 +5474,16 @@ fn pause_row(y: f32) -> Option<usize> {
         .then_some(row as usize)
 }
 
-/// Which level-up card a bottom-screen touch at `y` lands on.
-fn choice_row(y: f32) -> Option<usize> {
+/// A level-up card's left edge, width and height, as drawn.
+const CARD_X: f32 = 112.0;
+const CARD_W: f32 = 800.0;
+const CARD_H: f32 = CHOICE_ROW - 20.0;
+
+/// Which level-up card a bottom-screen point lands on: the gaps around the cards take none.
+fn card_at([x, y]: [f32; 2]) -> Option<usize> {
     let row = ((y - CHOICE_TOP) / CHOICE_ROW).floor();
-    (0.0..4.0).contains(&row).then_some(row as usize)
+    let on = y - CHOICE_TOP - row * CHOICE_ROW < CARD_H && (CARD_X..CARD_X + CARD_W).contains(&x);
+    ((0.0..3.0).contains(&row) && on).then_some(row as usize)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -5084,7 +5565,12 @@ fn strike(
     z.knock = dir;
     let k = force / z.kind.stats().mass / if z.boss { 6.0 } else { 1.0 };
     z.push = [dir[0] * k, dir[1] * k];
-    juice.popup(z.pos, dealt, if crit { Tone::Crit } else { Tone::Hit });
+    juice.popup(
+        z.pos,
+        z.tall(),
+        dealt,
+        if crit { Tone::Crit } else { Tone::Hit },
+    );
     if z.kind.stats().heavy && !z.boss && (crit || force > 100.0) {
         z.stagger = crate::tuning::tuning().stagger;
     }
@@ -5103,6 +5589,18 @@ fn strike(
     crit
 }
 
+/// Moves a zombie by `by`, bumping into whole cells. Those can't reach prey in a solid cell's open part, so near it, or
+/// caught in one, it bumps as the player does.
+fn shuffle(map: &Map, pos: [f32; 2], prey: [f32; 2], by: [f32; 2], half: [f32; 2]) -> [f32; 2] {
+    let as_player = (len(sub(prey, pos)) < TILE * 1.5 && map.hits_cells(prey[0], prey[1], half))
+        || map.hits_cells(pos[0], pos[1], half);
+    if as_player {
+        map.slide(pos, by, half)
+    } else {
+        map.slide_cells(pos, by, half)
+    }
+}
+
 /// Soaks a zombie for `soak`'s seconds and burn multiplier, when it has any.
 fn wet(z: &mut Zombie, [secs, k]: [f32; 2]) {
     if secs > 0.0 {
@@ -5117,16 +5615,17 @@ fn horde_now(t: f32, dt: f32) -> bool {
     (t - dt).rem_euclid(every) > t.rem_euclid(every)
 }
 
+/// What each minute says, by key in strings.txt.
 const MINUTE_LINES: [&str; 9] = [
-    "They know you're here",
-    "The big ones are waking",
-    "Keep moving",
-    "The ground won't stay still",
-    "Halfway to dawn",
-    "They're getting hungry",
-    "The sky is paling",
-    "Two minutes to dawn",
-    "Hold on. Almost dawn.",
+    "run.minute_1",
+    "run.minute_2",
+    "run.minute_3",
+    "run.minute_4",
+    "run.minute_5",
+    "run.minute_6",
+    "run.minute_7",
+    "run.minute_8",
+    "run.minute_9",
 ];
 
 /// Where zombies erupt `t` seconds into the night.
@@ -5186,7 +5685,7 @@ mod tests {
     }
 
     /// A kind past the roster's end: a skinny with `change` made, for trying a behavior the shipped kinds lack.
-    fn skinny_but(change: impl FnOnce(&mut Enemy)) -> Kind {
+    pub(super) fn skinny_but(change: impl FnOnce(&mut Enemy)) -> Kind {
         let mut e = Kind::named("skinny").stats().clone();
         change(&mut e);
         let mut added = ADDED.lock().unwrap();
@@ -5432,6 +5931,323 @@ mod tests {
         );
     }
 
+    fn burrowed(h: &mut Harvest, kind: Kind, pos: [f32; 2]) {
+        h.burrowed.push(Zombie::new(kind, pos, 1000.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_burrower_bites_its_rise_bite_while_it_climbs_out_but_never_from_its_tunnel() {
+        let bitten = |rise_bite: f32| {
+            let mut h = Harvest::calm(3);
+            let kind = skinny_but(|e| (e.burrow, e.rise_bite) = (5.0, rise_bite));
+            let at = [h.me().pos[0] + 4.0, h.me().pos[1]];
+            burrowed(&mut h, kind, at);
+            let t = crate::tuning::tuning();
+            h.contact(&mut Vec::new(), &mut Flow::default());
+            let full = h.me().kit.max_hp();
+            assert_eq!(h.me().hp, full, "no bite from a tunnel");
+            h.update(&Input::default(), 0.001, &mut Vec::new());
+            assert!(h.burrowed[0].rise > 0.0, "it breaks ground");
+            let until = |h: &mut Harvest, k: f32| {
+                h.update(&Input::default(), t.rise * k, &mut Vec::new());
+            };
+            until(&mut h, t.rise_bite_from * 0.5);
+            assert_eq!(h.me().hp, full, "no bite before rise_bite_from");
+            until(&mut h, 0.6);
+            assert_eq!(h.burrowed.len(), 1, "still climbing");
+            full - h.me().hp
+        };
+        let (whole, half) = (bitten(1.0), bitten(0.5));
+        assert!(whole > half && half > 0.0, "{whole} then {half}");
+        assert_eq!(bitten(0.0), 0.0, "0 keeps it harmless until it's out");
+    }
+
+    /// How far a burrower tunnels from `from` in `secs`, off the player's spot, once `set` has changed the night.
+    fn tunneled(from: [f32; 2], secs: f32, set: impl FnOnce(&mut Harvest)) -> (Harvest, [f32; 2]) {
+        let mut h = Harvest::calm_on(1, &map::MapSource::new("Open", [60, 60]))
+            .unwrap()
+            .with_players(2);
+        for p in &mut h.players {
+            p.kit.weapons.clear();
+            p.pos = [30.5 * TILE, 30.5 * TILE];
+        }
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        let me = h.me().pos;
+        h.flow = h.map.flow(me);
+        burrowed(&mut h, mole, [me[0] + from[0], me[1] + from[1]]);
+        set(&mut h);
+        for _ in 0..(secs * 60.0) as u32 {
+            h.tunnel(1.0 / 60.0, &mut Vec::new());
+        }
+        let at = sub(h.burrowed[0].pos, me);
+        (h, at)
+    }
+
+    #[test]
+    fn a_burrower_tunnels_to_a_lure_and_hunts_again_once_it_is_gone() {
+        let lure = |reach: f32| {
+            move |h: &mut Harvest| {
+                let me = h.me().pos;
+                h.decoys.push(Decoy::luring([me[0] + 160.0, me[1]], reach));
+            }
+        };
+        let (mut h, at) = tunneled([100.0, 0.0], 5.0, lure(90.0));
+        assert!((at[0] - 160.0).abs() < 4.0, "under the lure: {at:?}");
+        assert_eq!(h.burrowed[0].rise, 0.0, "it surfaces only by a player");
+        h.decoys.clear();
+        for _ in 0..60 {
+            h.tunnel(1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(h.burrowed[0].pos[0] < h.me().pos[0] + 155.0, "it hunts");
+        let (_, at) = tunneled([100.0, 0.0], 1.0, lure(30.0));
+        assert!(at[0] < 100.0, "a lure out of reach draws nothing: {at:?}");
+    }
+
+    #[test]
+    fn a_burrower_tunnels_after_its_leader_until_a_player_is_near() {
+        let chase = crate::tuning::tuning().leader_chase;
+        let led = |h: &mut Harvest| {
+            let at = [h.me().pos[0] + 300.0, h.me().pos[1]];
+            let mut z = Zombie::new(Kind::common(), at, 1000.0, 1.0, 0.0);
+            (z.id, z.led) = (77, Some(1));
+            h.zombies.push(z);
+            h.players[1].lead = Some(leader::Lead::Leading(77));
+            h.burrowed[0].led = Some(1);
+        };
+        let (h, at) = tunneled([200.0, 0.0], 12.0, led);
+        assert!(
+            (270.0..290.0).contains(&at[0]),
+            "it stops short of its leader: {at:?}"
+        );
+        assert_eq!(h.burrowed[0].rise, 0.0, "it surfaces only by a player");
+        let (_, at) = tunneled([chase - 8.0, 0.0], 0.5, led);
+        assert!(at[0] < chase - 8.0, "it leaves to hunt: {at:?}");
+    }
+
+    #[test]
+    fn a_burrower_digs_through_a_fence_to_get_at_the_player() {
+        let mut h = penned();
+        let fence = h.map.props.len();
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        burrowed(&mut h, mole, [3.5 * TILE, 7.5 * TILE]);
+        for _ in 0..60 * 20 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            if h.me().hp < h.me().kit.max_hp() {
+                break;
+            }
+        }
+        assert!(h.map.props.len() < fence, "a piece of fence is gone");
+        assert!(h.me().hp < h.me().kit.max_hp(), "and it came through");
+    }
+
+    #[test]
+    fn a_burrower_left_far_behind_rises_again_ahead_of_the_player() {
+        let mut h = open_field();
+        let t = crate::tuning::tuning();
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        let far = [h.me().pos[0] - 400.0, h.me().pos[1]];
+        burrowed(&mut h, mole, far);
+        h.recycle(t.straggler_time - 0.1);
+        assert_eq!((h.burrowed.len(), h.tells.len()), (1, 0), "not yet");
+        h.recycle(0.2);
+        assert_eq!((h.burrowed.len(), h.tells.len()), (0, 1));
+        assert_eq!((h.tells[0].kind, h.tells[0].hp), (mole, 1000.0));
+        burrowed(&mut h, mole, far);
+        h.burrowed[0].rise = 0.5;
+        h.recycle(t.straggler_time * 2.0);
+        assert_eq!(h.burrowed.len(), 1, "one climbing out finishes first");
+    }
+
+    /// A skinny with six attack frames a facing, no two the same.
+    fn swinger(change: impl FnOnce(&mut Enemy)) -> Kind {
+        skinny_but(|e| {
+            e.look.attack =
+                std::array::from_fn(|f| (0..6).map(|k| Art((f * 6 + k) as u16)).collect());
+            change(e);
+        })
+    }
+
+    #[test]
+    fn an_attack_raises_as_a_zombie_closes_in_and_swings_as_its_bite_lands() {
+        let mut h = open_field();
+        let kind = swinger(|_| ());
+        let (me, bite) = (h.me().pos, crate::tuning::tuning().bite_reach);
+        let safe = h.difficulty.hurt_time();
+        let shown = |h: &Harvest, away: f32| {
+            let z = Zombie::new(kind, [me[0] + away, me[1]], 20.0, 1.0, 0.0);
+            let look = &kind.stats().look;
+            look.attack[0]
+                .iter()
+                .position(|&a| a == h.zombie_art(&z, Facing::Front))
+        };
+        let near = |k: f32| bite + ATTACK_RAISE * k;
+        assert_eq!(
+            [near(1.1), near(0.9), near(0.5), near(0.1)].map(|d| shown(&h, d)),
+            [None, Some(0), Some(1), Some(2)],
+            "its walk, then higher the nearer it is"
+        );
+        for (since, frame) in [(0.0, 3), (0.15, 4), (0.25, 5), (0.32, 0), (safe - 0.01, 2)] {
+            h.me_mut().hurt = safe - since;
+            assert_eq!(
+                shown(&h, bite - 1.0),
+                Some(frame),
+                "{since} s after the bite"
+            );
+        }
+        h.me_mut().hurt = safe;
+        assert_eq!(
+            shown(&h, near(0.6)),
+            Some(0),
+            "one that couldn't have bitten doesn't swing"
+        );
+        h.me_mut().hp = 0.0;
+        h.me_mut().down = Some(0.0);
+        assert_eq!(shown(&h, bite - 1.0), None, "nobody left to bite");
+    }
+
+    #[test]
+    fn a_zombie_climbs_out_with_its_attack_raised_and_one_without_attacks_walks() {
+        let h = open_field();
+        let far = [h.me().pos[0] + 100.0, h.me().pos[1]];
+        let at = |kind: Kind, rise: f32| {
+            h.zombie_art(&Zombie::new(kind, far, 20.0, rise, 0.0), Facing::Side)
+        };
+        let kind = swinger(|e| e.burrow = 5.0);
+        let look = &kind.stats().look;
+        assert_eq!(at(kind, 0.1), look.attack[1][0]);
+        assert_eq!(at(kind, 0.9), look.attack[1][2], "raised, never swung");
+        assert_eq!(at(kind, 1.0), look.walk[1][0]);
+        let plain = Kind::named("skinny");
+        assert_eq!(at(plain, 0.5), plain.stats().look.walk[1][0]);
+        let mut z = Zombie::new(kind, far, 20.0, 0.5, 0.0);
+        z.flash = 0.1;
+        assert_eq!(
+            h.zombie_art(&z, Facing::Side),
+            look.flash[1],
+            "a hit still shows"
+        );
+        for n in 1..=enemies::MAX_WALK {
+            assert!((0..40).all(|k| attack_frame(n, k as f32 / 20.0) < n));
+        }
+    }
+
+    #[test]
+    fn attack_frames_change_nothing_about_a_run() {
+        let played = |kind: Kind| {
+            let mut h = open_field();
+            let at = h.me().pos;
+            burrowed(&mut h, kind, [at[0] + 50.0, at[1]]);
+            h.zombies
+                .push(Zombie::new(kind, [at[0] - 40.0, at[1]], 1000.0, 1.0, 0.0));
+            for _ in 0..600 {
+                h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            }
+            let zombies: Vec<_> = h.zombies.iter().map(|z| (z.pos, z.hp)).collect();
+            (h.me().hp, zombies)
+        };
+        let plain = played(skinny_but(|e| e.burrow = 5.0));
+        assert_eq!(played(swinger(|e| e.burrow = 5.0)), plain);
+    }
+
+    #[test]
+    fn a_burrower_throws_clods_as_it_breaks_ground_and_while_it_climbs() {
+        let mut h = open_field();
+        let mole = skinny_but(|e| e.burrow = 5.0);
+        let at = [h.me().pos[0] + 10.0, h.me().pos[1]];
+        burrowed(&mut h, mole, at);
+        let clods = |h: &Harvest| h.juice.flung.len();
+        let mut before = h.juice.clone();
+        h.juice.clods(at, 1000);
+        assert_eq!(
+            h.juice.particles.len(),
+            before.particles.len(),
+            "it crowds nothing out"
+        );
+        for (now, then) in [
+            (&mut h.juice.rng, &mut before.rng),
+            (&mut h.juice.fx, &mut before.fx),
+        ] {
+            assert_eq!(
+                now.clone().next_u32(),
+                then.next_u32(),
+                "nor changes another roll"
+            );
+        }
+        h.juice.flung.clear();
+        h.tunnel(1.0 / 60.0, &mut Vec::new());
+        assert_eq!(clods(&h), CLODS_OUT);
+        for _ in 0..30 {
+            h.tunnel(1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(clods(&h) > CLODS_OUT + 2, "{}", clods(&h));
+    }
+
+    /// Built-in cues have a synth voice; a group or death sound without a clip falls back to one or to silence.
+    #[test]
+    fn every_sound_group_and_death_sound_the_games_own_data_names_has_a_clip() {
+        let dir = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/private/sounds"
+        ));
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            eprintln!("no assets/private: the sound groups go unchecked");
+            return;
+        };
+        let clips: std::collections::BTreeSet<String> = entries
+            .flatten()
+            .filter_map(|e| {
+                let file = e.file_name().into_string().ok()?;
+                let stem = file
+                    .strip_suffix(".ogg")
+                    .or_else(|| file.strip_suffix(".wav"))?;
+                Some(match stem.rsplit_once('-') {
+                    Some((base, n)) if n.parse::<u32>().is_ok() => base.to_string(),
+                    _ => stem.to_string(),
+                })
+            })
+            .collect();
+        let book = powerups::parse(built_in_table("powerups.txt").unwrap()).unwrap();
+        let roster = enemies::parse(built_in_table("enemies.txt").unwrap()).unwrap();
+        assert!(!book.sounds.is_empty() && !roster.enemies.is_empty());
+        let missing: Vec<&str> = book
+            .sounds
+            .iter()
+            .chain(roster.enemies.iter().map(|e| &e.sound))
+            .map(String::as_str)
+            .filter(|name| !clips.contains(*name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no clip in assets/private/sounds for {missing:?}"
+        );
+    }
+
+    #[test]
+    fn an_editor_saves_neither_side_of_a_bullet_with_no_effect() {
+        let own = |f: &str| built_in_table(f).map(str::to_string);
+        let typo = built_in_table("powerups.txt").unwrap().replacen(
+            "bullet    pistol_shot",
+            "bullet    pistol_shoot",
+            1,
+        );
+        assert!(check_effect_names_beside("powerups.txt", &typo, own).is_err());
+        let gone =
+            built_in_table("effects.txt")
+                .unwrap()
+                .replacen("[pistol_shot]", "[pistol_shoot]", 1);
+        assert!(
+            check_effect_names_beside("effects.txt", &gone, own)
+                .unwrap_err()
+                .contains("bullet pistol_shot")
+        );
+        let added = format!("{gone}\n[pistol_shot]\nart BULLET");
+        assert_eq!(
+            check_effect_names_beside("effects.txt", &added, own),
+            Ok(())
+        );
+        assert_eq!(check_effect_names_beside("enemies.txt", "", own), Ok(()));
+    }
+
     #[test]
     fn the_games_own_data_must_be_whole_and_name_its_sprites() {
         for file in TABLES {
@@ -5441,10 +6257,32 @@ mod tests {
                 "{file}"
             );
         }
-        assert!(
-            achievements::parse(achievements::TEXT).is_ok_and(|a| !a.is_empty()),
-            "achievements.txt: {:?}",
-            achievements::parse(achievements::TEXT)
+        let (powerups, effects) = (
+            built_in_table("powerups.txt").unwrap(),
+            built_in_table("effects.txt").unwrap(),
+        );
+        assert_eq!(check_effect_names(powerups, effects), Ok(()));
+        for (from, to) in [
+            ("bullet    pistol_shot", "bullet    pistol_shoot"),
+            ("effect    muzzle_varmint", "effect    muzzle_varmit"),
+            ("patch     wire_patch", "patch     wire_pach"),
+        ] {
+            let typo = powerups.replacen(from, to, 1);
+            let line = 1 + typo.lines().position(|l| l.trim() == to).unwrap();
+            let (key, name) = to.split_once(' ').unwrap();
+            assert_eq!(
+                check_effect_names(&typo, effects),
+                Err(format!(
+                    "powerups.txt:{line}: {key} {}: no [{0}] in effects.txt",
+                    name.trim()
+                ))
+            );
+        }
+        assert_eq!(achievements::check_whole(achievements::TEXT), Ok(()));
+        let half = achievements::TEXT.replacen("name.es Curtido\n", "", 1);
+        assert_eq!(
+            achievements::check_whole(&half),
+            Err("[level_10] has no name.es".into())
         );
         assert!(
             check_table("tuning.txt", "[player]\nhp 120").is_ok(),
@@ -5513,6 +6351,13 @@ mod tests {
         assert!(
             check_table("farm.txt", &farm).is_ok() && check_own_table("farm.txt", &farm).is_err(),
             "only a mod's windmill can be its prop"
+        );
+        let farm = built_in_table("farm.txt")
+            .unwrap()
+            .replace("truck TRUCK 3", "truck PROP_MINE 3");
+        assert!(
+            check_table("farm.txt", &farm).is_ok() && check_own_table("farm.txt", &farm).is_err(),
+            "only a mod's truck can be its prop"
         );
         let powerups = built_in_table("powerups.txt").unwrap().replacen(
             "unlock    start",
@@ -5860,6 +6705,11 @@ mod tests {
         };
         let before = h.me().kit.level(book().index("pistol").unwrap());
         h.update(&tap, 0.016, &mut Vec::new());
+        assert!(
+            matches!(h.phase, Phase::LevelUp { picked: None, .. }),
+            "a card is taken as the touch comes up"
+        );
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert_eq!(
             h.me().kit.level(book().index("pistol").unwrap()),
             before + 1
@@ -5868,10 +6718,191 @@ mod tests {
         assert!(matches!(h.phase, Phase::Playing));
     }
 
+    fn daily(day: u32) -> Harvest {
+        crate::daily::setup(crate::Day(day), false).build()
+    }
+
+    /// The farm, the night's pool and where the dead stand after 40 seconds of the same walk.
+    fn daily_print(day: u32) -> String {
+        let mut h = daily(day);
+        let pool = h.night_pool();
+        let mut sounds = Vec::new();
+        for t in 0..2400 {
+            let held = if t % 120 < 60 {
+                Buttons::UP
+            } else {
+                Buttons::LEFT
+            };
+            h.update(
+                &Input {
+                    held,
+                    ..Input::default()
+                },
+                1.0 / 60.0,
+                &mut sounds,
+            );
+            sounds.clear();
+        }
+        let dead: Vec<[f32; 2]> = h.zombies.iter().map(|z| z.pos).collect();
+        format!(
+            "{}x{} spawn {:?} props {} pool {pool:x} dead {dead:?}",
+            h.map.w,
+            h.map.h,
+            h.map.spawn,
+            h.map.props.len()
+        )
+    }
+
+    #[test]
+    fn a_daily_night_is_the_same_farm_waves_and_pool_for_its_day_alone() {
+        let today = daily_print(20_424);
+        assert!(today.contains("dead [["), "{today}");
+        assert_eq!(today, daily_print(20_424));
+        assert_ne!(today, daily_print(20_425));
+    }
+
+    #[test]
+    fn a_daily_pool_ignores_unlocks_and_deals_only_from_itself() {
+        let b = book();
+        let size = crate::tuning::tuning().daily_pool as usize;
+        let mut locked = 0;
+        for day in 20_400..20_420 {
+            let mut h = daily(day);
+            let pool = h.night_pool();
+            assert_eq!(pool.count_ones() as usize, size, "day {day}");
+            let kit = (0..b.defs.len()).filter(|&i| h.me().kit.level(i) > 0);
+            let start = &b.start[Difficulty::NORMAL.tier() as usize];
+            assert_eq!(kit.clone().count(), start.len() + 1, "day {day}");
+            for i in kit {
+                assert!(pool & 1 << i != 0, "the kit is in the pool");
+            }
+            locked += (0..b.defs.len())
+                .filter(|&i| pool & 1 << i != 0 && b.defs[i].unlock != Unlock::Start)
+                .count();
+            for _ in 0..300 {
+                let up = h.deal(&[], &[]).up;
+                assert!(pool & 1 << up != 0, "{}", b.defs[up].id);
+            }
+            assert!(!(0..b.defs.len()).any(|i| h.progress.findable(i)));
+            assert_eq!(h.find(true), None, "nothing is found");
+        }
+        assert!(locked > 20, "{locked} locked powerups over 20 days");
+    }
+
+    #[test]
+    fn a_daily_night_replays_and_restarts_as_the_same_day() {
+        let setup = crate::daily::setup(crate::Day(20_424), true);
+        let mut h = setup.build();
+        h.record(vec![("game".into(), "test".into())]);
+        let pool = h.night_pool();
+        let mut sounds = Vec::new();
+        for t in 0..1200 {
+            let held = if t % 100 < 50 {
+                Buttons::DOWN
+            } else {
+                Buttons::RIGHT
+            };
+            h.update(
+                &Input {
+                    held,
+                    ..Input::default()
+                },
+                1.0 / 60.0,
+                &mut sounds,
+            );
+        }
+        let r = replay::Replay::read(&h.stop_recording()[0]).unwrap();
+        assert_eq!(r.setup, setup);
+        assert_eq!(replay::play(&r, &mut replay::Nothing).drift, None);
+        h.restart(&mut sounds);
+        assert_eq!(
+            (h.daily_day(), h.pool_seed, h.night_pool()),
+            (Some(20_424), setup.seed, pool)
+        );
+    }
+
+    fn veteran(seed: u64, pool: usize) -> Harvest {
+        let mut h = Harvest::new(seed).with_progress(Progress {
+            everything: true,
+            ..Default::default()
+        });
+        h.night_pool = pool;
+        h
+    }
+
+    #[test]
+    fn the_night_pool_comes_from_the_seed_alone_and_holds_the_starting_kit() {
+        let kit = |h: &Harvest| {
+            (0..book().defs.len())
+                .filter(|&i| h.me().kit.level(i) > 0)
+                .fold(0u64, |m, i| m | 1 << i)
+        };
+        let mut pools = std::collections::HashSet::new();
+        for seed in 1..40 {
+            let (mut a, mut b) = (veteran(seed, 11), veteran(seed, 11));
+            let rng = a.rng.state();
+            let pool = a.night_pool();
+            assert_eq!(
+                a.rng.state(),
+                rng,
+                "the draw leaves the night's own rng alone"
+            );
+            assert_eq!(pool, b.night_pool(), "seed {seed}");
+            assert_eq!(pool.count_ones(), 11);
+            assert_eq!(pool & kit(&a), kit(&a), "seed {seed}");
+            pools.insert(pool);
+        }
+        assert!(pools.len() > 30, "{} pools over 39 seeds", pools.len());
+        let mut h = veteran(1, 1);
+        assert_eq!(
+            h.night_pool(),
+            kit(&h),
+            "a pool smaller than the kit is the kit"
+        );
+    }
+
+    #[test]
+    fn a_night_pool_deals_only_its_powerups_and_those_held() {
+        let mut h = veteran(4, 11);
+        let pool = h.night_pool();
+        for _ in 0..2000 {
+            let up = h.deal(&[], &[]).up;
+            assert!(
+                pool & 1 << up != 0 || h.me().kit.level(up) > 0,
+                "{}",
+                book().defs[up].id
+            );
+        }
+        let outside = (0..book().defs.len())
+            .find(|&i| pool & 1 << i == 0 && book().defs[i].kind == Card::Weapon)
+            .unwrap();
+        h.me_mut().kit.raise(outside, 1);
+        assert!(
+            (0..2000).any(|_| h.deal(&[], &[]).up == outside),
+            "a find stays dealt"
+        );
+    }
+
+    #[test]
+    fn no_night_pool_deals_as_before() {
+        let (mut off, mut all) = (veteran(6, 0), veteran(6, 64));
+        assert_eq!(off.night_pool(), u64::MAX);
+        let mut seen = 0u64;
+        for _ in 0..3000 {
+            let up = off.deal(&[], &[]).up;
+            assert_eq!(up, all.deal(&[], &[]).up);
+            seen |= 1 << up;
+        }
+        let offered = (0..book().defs.len())
+            .filter(|&i| off.progress.owns(i) && off.me().kit.offerable(i))
+            .fold(0u64, |m, i| m | 1 << i);
+        assert_eq!(seen & offered, offered, "every unlocked powerup comes up");
+    }
+
     #[test]
     fn a_held_powerup_comes_up_held_weight_times_as_often() {
         let mut h = Harvest::new(2);
-        h.held_weight = 3.0;
+        (h.held_weight, h.new_share) = (3.0, 0.0);
         let held: Vec<usize> = (0..book().defs.len())
             .filter(|&i| h.me().kit.level(i) > 0 && h.me().kit.offerable(i))
             .collect();
@@ -5892,6 +6923,42 @@ mod tests {
         assert!(
             (ratio - 3.0).abs() < 0.45,
             "held cards came up {ratio} times as often, for a weight of 3"
+        );
+    }
+
+    #[test]
+    fn new_share_deals_that_share_of_new_cards_whatever_the_pool() {
+        for n in [11, 22, 33, 44] {
+            for share in [0.28, 0.45, 0.64] {
+                let mut h = Harvest::new(2);
+                h.progress.found = sandbox::unlocks(n).unwrap();
+                (h.held_weight, h.new_share) = (1.0, share);
+                let draws = 20000;
+                let new = (0..draws)
+                    .filter(|_| {
+                        let up = h.deal(&[], &[]).up;
+                        h.me().kit.level(up) == 0
+                    })
+                    .count() as f32
+                    / draws as f32;
+                assert!(
+                    (new - share).abs() < 0.02,
+                    "{n} unlocked, share {share}: {new} of the cards were new"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_held_weight_is_a_floor_under_new_share() {
+        assert_eq!(held_weight(2.5, 0.0, 2, 42), 2.5, "off");
+        assert_eq!(held_weight(1.0, 0.5, 0, 42), 1.0, "nothing held");
+        assert_eq!(held_weight(1.0, 0.5, 6, 0), 1.0, "nothing new");
+        assert_eq!(held_weight(1.0, 0.5, 2, 42), 21.0);
+        assert_eq!(
+            held_weight(2.5, 0.64, 6, 5),
+            2.5,
+            "the floor wins once the kit fills"
         );
     }
 
@@ -5940,6 +7007,94 @@ mod tests {
             panic!("no level-up")
         };
         choices.map(|c| c.up)
+    }
+
+    /// The level-up's state as (selected card, whether one is picked).
+    fn card_state(h: &Harvest) -> (usize, bool) {
+        let Phase::LevelUp {
+            selected, picked, ..
+        } = h.phase
+        else {
+            panic!("no level-up")
+        };
+        (selected, picked.is_some())
+    }
+
+    fn pointer(at: Option<[f32; 2]>, started: bool) -> Input {
+        Input {
+            touch: at,
+            touch_started: started,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_card_is_taken_only_by_a_touch_that_goes_down_and_comes_up_on_it() {
+        let mut h = Harvest::new(2);
+        h.rerolls = 1;
+        level_up_on(&mut h, ["shotgun", "pistol", "running_shoes"]);
+        let card = |i: f32| [500.0, CHOICE_TOP + CHOICE_ROW * (i + 0.5)];
+        let step = |h: &mut Harvest, input: Input| h.update(&input, 0.016, &mut Vec::new());
+        for y in (0..=80).map(|i| CHOICE_TOP + i as f32 * 8.0) {
+            step(
+                &mut h,
+                Input {
+                    hover: Some([500.0, y]),
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(card_state(&h), (2, false), "hover selects, never picks");
+        let gap = [500.0, CHOICE_TOP + 3.0 * CHOICE_ROW - 10.0];
+        assert_eq!(card_at(gap), None, "the gap over the keys is no card");
+        step(&mut h, pointer(Some(gap), true));
+        step(&mut h, pointer(None, false));
+        assert_eq!(
+            card_state(&h),
+            (2, false),
+            "a click in the gap takes nothing"
+        );
+        step(&mut h, pointer(Some(card(2.0)), true));
+        step(&mut h, pointer(Some(gap), false));
+        step(&mut h, pointer(Some(card(2.0)), false));
+        step(&mut h, pointer(None, false));
+        assert_eq!(card_state(&h), (2, false), "sliding off a card lets it go");
+        step(&mut h, pointer(Some(card(1.0)), true));
+        assert!(!card_state(&h).1, "a card waits for the touch to come up");
+        step(&mut h, pointer(None, false));
+        assert_eq!(card_state(&h), (1, true));
+    }
+
+    #[test]
+    fn a_touch_that_goes_down_while_the_cards_deal_takes_nothing() {
+        let mut h = Harvest::new(2);
+        h.rerolls = 2;
+        level_up_on(&mut h, ["shotgun", "pistol", "running_shoes"]);
+        let reroll = LEVEL_KEYS
+            .iter()
+            .find(|k| k.0 == LevelKey::Reroll)
+            .map(|(_, [x, y, w, h])| [x + w / 2.0, y + h / 2.0])
+            .unwrap();
+        let bottom = [500.0, CHOICE_TOP + CHOICE_ROW * 2.5];
+        let step = |h: &mut Harvest, input: Input| h.update(&input, 0.016, &mut Vec::new());
+        step(&mut h, pointer(Some(reroll), true));
+        step(&mut h, pointer(None, false));
+        step(&mut h, pointer(Some(bottom), true));
+        step(&mut h, pointer(None, false));
+        h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+        assert_eq!(
+            (card_state(&h).1, h.rerolls),
+            (false, 1),
+            "a second click just after Reroll takes no new card"
+        );
+        step(&mut h, pointer(Some(reroll), true));
+        step(&mut h, pointer(Some(bottom), true));
+        h.update(&pointer(Some(bottom), false), CARDS_IN, &mut Vec::new());
+        step(&mut h, pointer(None, false));
+        assert!(
+            !card_state(&h).1,
+            "a press as the new cards came in takes nothing"
+        );
     }
 
     #[test]
@@ -6097,6 +7252,7 @@ mod tests {
         h.update(&tap(mid(LevelKey::Banish)), 0.016, &mut Vec::new());
         let shotgun = book().index("shotgun").unwrap();
         h.update(&tap(card(0.0)), 0.016, &mut Vec::new());
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert!(!h.banishing && h.banished == 1 << shotgun && shown(&h)[0] != shotgun);
         assert!(
             matches!(h.phase, Phase::LevelUp { picked: None, .. }),
@@ -6108,6 +7264,7 @@ mod tests {
         assert!(h.rerolls == 0 && shown(&h) != before);
         h.update(&Input::default(), CARDS_IN, &mut Vec::new());
         h.update(&tap(card(2.0)), 0.016, &mut Vec::new());
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert!(
             matches!(
                 h.phase,
@@ -6211,7 +7368,7 @@ mod tests {
     #[test]
     fn a_favored_powerup_comes_up_favor_weight_times_as_often() {
         let mut h = Harvest::new(2);
-        h.held_weight = 1.0;
+        (h.held_weight, h.new_share) = (1.0, 0.0);
         let pool: Vec<usize> = (0..book().defs.len())
             .filter(|&i| h.progress.owns(i) && h.me().kit.offerable(i))
             .collect();
@@ -6257,6 +7414,7 @@ mod tests {
             0.016,
             &mut Vec::new(),
         );
+        h.update(&Input::default(), 0.016, &mut Vec::new());
         assert_eq!(h.favored, book().index("running_shoes"));
         assert!(
             !h.favoring
@@ -6659,6 +7817,85 @@ mod tests {
     }
 
     #[test]
+    fn a_walk_plays_every_step_it_has_in_the_time_two_take() {
+        let fps = crate::tuning::tuning().walk_fps;
+        let cycle = 2.0 / fps;
+        for tick in 0..600 {
+            let t = tick as f32 / 60.0;
+            assert_eq!(step_frame(3, t), 1 + (t * fps) as usize % 2, "at {t}");
+        }
+        for frames in 2..=MAX_WALK {
+            let steps = frames - 1;
+            for k in 0..steps * 3 {
+                let t = (k as f32 + 0.5) / steps as f32 * cycle;
+                assert_eq!(step_frame(frames, t), 1 + k % steps, "{frames} at {t}");
+            }
+        }
+        assert_eq!((step_frame(1, 1.0), step_frame(0, 1.0)), (0, 0));
+        let walk = [Art(1), Art(2), Art(3)];
+        assert!((0..99).all(|k| {
+            let t = k as f32 / 30.0;
+            strolling(&walk, t) == walk[(t * 8.0) as usize % 3]
+        }));
+    }
+
+    #[test]
+    fn the_players_flash_has_a_frame_for_each_facing_or_each_walking_frame() {
+        let nine: Vec<Art> = (0..9).map(Art).collect();
+        let (flash, blink) = player_flash(&nine[..3]);
+        assert_eq!(flash, [Art(0), Art(1), Art(2)]);
+        assert!(blink.iter().all(Vec::is_empty));
+        let (flash, blink) = player_flash(&nine);
+        assert_eq!(flash, [Art(0), Art(3), Art(6)]);
+        assert_eq!(blink, [0, 3, 6].map(|f| nine[f..f + 3].to_vec()));
+
+        let mut h = Harvest::calm(3);
+        let look = Look {
+            blink,
+            ..player_look()
+        };
+        let shown = |h: &Harvest| art_for(h, ME, &look, Facing::Side);
+        h.me_mut().hurt = 0.5;
+        assert!(blinking(&h, ME));
+        assert_eq!(shown(&h), Art(3), "standing");
+        h.me_mut().walk = 0.01;
+        assert_eq!(shown(&h), Art(4), "in step");
+    }
+
+    #[test]
+    fn a_bitten_player_recoils_once_then_blinks_until_they_can_be_hurt() {
+        let mut h = Harvest::calm(3);
+        let look = &players::look(&h.me().look).look;
+        let poses = |h: &mut Harvest| {
+            let mut out: Vec<&str> = Vec::new();
+            while h.me().hurt > 0.0 {
+                let i = h.me().facing.0.index();
+                let a = player_pose(h, ME, h.me().facing.0).0;
+                let pose = if a == look.hurt[i] {
+                    "recoil"
+                } else if blinking(h, ME) {
+                    "flash"
+                } else {
+                    "walk"
+                };
+                if out.last() != Some(&pose) {
+                    out.push(pose);
+                }
+                h.walk(ME, &Input::default(), 1.0 / 60.0);
+            }
+            out
+        };
+        h.bitten(ME, 1.0, &mut Vec::new(), &mut Flow::default());
+        let hit = poses(&mut h);
+        assert_eq!(hit[0], "recoil");
+        assert!(!hit[1..].contains(&"recoil"), "{hit:?}");
+        assert!(hit.iter().filter(|p| **p == "flash").count() > 2, "{hit:?}");
+        h.bitten(ME, 1.0, &mut Vec::new(), &mut Flow::default());
+        h.revive(ME, &mut Vec::new(), &mut Flow::default());
+        assert!(!poses(&mut h).contains(&"recoil"), "a revive only blinks");
+    }
+
+    #[test]
     fn a_rising_zombie_is_rooted_and_bites_its_rise_bite() {
         let bitten = |kind: Kind| {
             let mut h = Harvest::calm(3);
@@ -6880,14 +8117,14 @@ mod tests {
         let names: Vec<&str> = tally
             .rows(ME)
             .iter()
-            .map(|r| book().defs[r.by.unwrap()].name.as_str())
+            .map(|r| book().defs[r.by.unwrap()].name.show())
             .collect();
         let held: Vec<&str> = h
             .me()
             .kit
             .weapons
             .iter()
-            .map(|a| book().defs[a.def].name.as_str())
+            .map(|a| book().defs[a.def].name.show())
             .collect();
         assert_eq!(names.len(), held.len(), "{names:?} {held:?}");
         assert!(held.iter().all(|n| names.contains(n)));
@@ -7560,6 +8797,122 @@ mod tests {
         h.t = dawn() - 0.01;
         h.me_mut().pos = h.map.spawn;
         h
+    }
+
+    /// The alpha of each see-through ring the color of `ring` on the bottom screen's map, as drawn now.
+    fn map_rings(h: &Harvest, ring: Color) -> Vec<f32> {
+        let mut f = crate::Frame::default();
+        h.draw(&mut f, false);
+        f.bottom
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                crate::Shape::Circle { color, .. } if color[..3] == ring[..3] && color[3] < 1.0 => {
+                    Some(color[3])
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Plays `h` on for `secs`, drawing the rings the color of `ring` on its map every tenth of a second, and says
+    /// whether they kept changing.
+    fn map_rings_pulse(h: &mut Harvest, ring: Color, secs: f32) -> bool {
+        let mut seen = Vec::new();
+        for _ in 0..(secs * 10.0) as usize {
+            seen.push(map_rings(h, ring));
+            for _ in 0..6 {
+                h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            }
+        }
+        !seen[0].is_empty() && seen.windows(2).all(|w| w[0] != w[1])
+    }
+
+    #[test]
+    fn reaching_home_at_dawn_ends_the_run_but_not_the_bottom_screen() {
+        let mut h = before_dawn();
+        h.update(&Input::default(), 0.02, &mut Vec::new());
+        assert!(h.zombies.iter().any(|z| z.boss), "the Harvester wakes");
+        let home = h.map.home;
+        h.me_mut().pos = home;
+        h.shoot_from(
+            [home[0] + 20.0, home[1] - 6.0],
+            0.0,
+            200.0,
+            50.0,
+            0,
+            1.0,
+            0.0,
+            None,
+            [0.0; 2],
+        );
+        h.thrown.push(Grenade {
+            from: home,
+            to: [home[0] - 60.0, home[1]],
+            t: 0.0,
+            kind: Thrown::Grenade,
+            by: None,
+            owner: ME,
+        });
+        let flow = h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        assert!(
+            flow.ended.is_some() && matches!(h.phase, Phase::Over { won: true, .. }),
+            "home at dawn wins the night"
+        );
+        assert!(!h.fx.is_empty(), "first light burns the dead away");
+        assert!(
+            map_rings_pulse(&mut h, GOLD, 1.0),
+            "the map's HOME ring keeps pulsing"
+        );
+        for _ in 0..(3 * 60) {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(
+            h.bullets.is_empty() && h.thrown.is_empty(),
+            "the shot and the grenade finish"
+        );
+        assert!(h.fx.is_empty(), "the dead finish burning");
+    }
+
+    #[test]
+    fn dying_past_dawn_ends_the_run_but_not_the_bottom_screen() {
+        let mut h = before_dawn();
+        h.update(&Input::default(), 0.02, &mut Vec::new());
+        h.me_mut().hp = 0.0;
+        let flow = h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        assert!(
+            flow.ended.is_some() && matches!(h.phase, Phase::Over { won: false, .. }),
+            "dying after dawn loses the night"
+        );
+        let fell = h.me().pos;
+        let boss = h
+            .zombies
+            .iter()
+            .find(|z| z.boss)
+            .expect("the Harvester")
+            .pos;
+        assert!(
+            map_rings_pulse(&mut h, GOLD, 1.0),
+            "the map's HOME ring keeps pulsing"
+        );
+        assert!(
+            map_rings_pulse(&mut h, draw::HARVESTER, 1.0),
+            "and so does the Harvester's"
+        );
+        for _ in 0..(12 * 60) {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        }
+        let now = h
+            .zombies
+            .iter()
+            .find(|z| z.boss)
+            .expect("the Harvester")
+            .pos;
+        assert!(len(sub(now, boss)) > 16.0, "the Harvester wanders off");
+        assert!(
+            len(sub(h.me().pos, fell)) > 30.0,
+            "and so does the turned player"
+        );
     }
 
     #[test]

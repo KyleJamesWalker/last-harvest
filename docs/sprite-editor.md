@@ -16,7 +16,7 @@ Save writes each frame to `assets/private/sprites/NAME/0.png`, `1.png` and so on
 - A changed stand goes to the sprite's line in `crates/game/art.txt`, such as `@prop 12`, `@fold 20`, `@slab 10`, `@figure` or `@ground`. A new sprite keeps its stand in `stand.txt` in its folder.
 - A carved sprite keeps `south.png`, `east.png`, and the optional `footprint.png`, `roof.png`, `north.png` and `west.png`, with `carve` in `stand.txt`. A build without them, such as a fresh clone, stands it as a slab.
 - Coats go in `paints.txt`.
-- A see-through sprite keeps its [alpha](modding.md#alpha) in `alpha.txt`.
+- A see-through sprite keeps its [alpha](modding.md#alpha) in `alpha.txt`, and its [depth and outline](modding.md#depth-and-outline) in `depth.txt`, `outline.txt` and `top.png`.
 - The next build packs a saved sprite in place of its cut from the tileset. A folder whose name is not in `art.txt` becomes a new sprite, `art::NAME`, for the code to use.
 - Delete a sprite's folder to go back to the tileset's version.
 
@@ -36,9 +36,11 @@ Edits of the tileset's sprites fall under its license. Commit them in the `asset
 | Show the previous frame faintly | O, or Onion |
 | Draw at finer pixels, same size in the game | Detail - and +. Going coarser keeps each block's most common color. |
 | Draw a sprite or prop see-through | Alpha - and + step the frame on show by a tenth, from 0.1 to 1. Shift steps every frame. |
+| Color a sprite's depth in the 3D view | Depth, in the 2.5D view, steps through `edge`, `black`, `tops` and `tops+sides`, on a sprite that stands as a Prop (unfolded) or a Figure and on any card. The last two open its [Top strip](modding.md#depth-and-outline), which starts in the colors its tops have now: paint each column from front, the first row, to back. The Top thumbnail beside the frames opens it again, the strip gains and loses rows with the prop's Depth, and Delete drops it. |
+| Outline a sprite in the 3D view | Outline, beside it, steps through `none`, `thin` and `full`. On a zombie's or player's `_FRONT` sprite, Depth and Outline cover the figure's other parts too, but each part has its own strip. |
 | Place a player's ready grenade | W, or Grenade, on a player's walking part, then click. The first click sets every frame, a later click sets the frame on show, and Shift-click sets every frame. |
 | Compare a sprite with its family | C, or Compare |
-| Draw flash, hurt or dead frames from the walk | Generate, on a `_FLASH`, `_HURT` or `_DEAD` sprite. A three-frame `<KIND>_DEAD` sprite gives that kind its own corpse. |
+| Draw flash, hurt or dead frames from the walk | Generate, on a `_FLASH`, `_HURT` or `_DEAD` sprite. A three-frame `<KIND>_DEAD` sprite gives that kind its own corpse, and `<KIND>_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` sprites its own attack. |
 | Select, then move | S, then drag inside. The arrows nudge 1 pixel, or 8 with Shift. |
 | Copy, cut, paste | Cmd+C, Cmd+X, Cmd+V. A paste floats until Enter, Esc or a click outside. |
 | Delete the selection | Delete or Backspace |
@@ -111,9 +113,10 @@ R, or History, lists the commits that touched the open sprite in the assets repo
 
 The editor lists the cards, props and maps in `assets/private/`.
 
-- **Enemy cards** list as six sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on.
+- **Enemy cards** list as nine sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`, then `_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` attacking. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on, without the attack parts.
     - Each part saves into its row of the card's PNG. Resizing one part resizes the whole card.
     - A walking part takes 1 to 8 frames, and the other walking parts follow its count. Player card parts keep three.
+    - An attack part takes 1 to 8 frames, and the other two follow its count. Drawing in any of them gives the card attacks, and clearing all three takes them away.
     - A new card leaves the flash, hurt and dead parts clear for the game to draw. Generate draws them in, and Clear empties them again.
     - New with a name starting `CARD_` starts a card. Copy on a part copies the whole card under a new id.
     - The Stats page (T) works as in the card editor.
@@ -123,7 +126,9 @@ The editor lists the cards, props and maps in `assets/private/`.
 
 A sprite that a `ground.txt` crop line names shows its place in the crop over the canvas, such as "Crop: north end of a Corn run (ground c)". Data opens that ground code. The line says when the sprite stands only on the map or only in 3D, by the code's `crop_3d` line. The 2.5D view and the map stand the crop in a field 3 tiles wide and 4 deep, in place of the sprite: its top, two middles and its bottom, picked as a map picks them. The map draws `crop`, and the 2.5D view `crop_3d`, `tall` cards high, swaying by `sway`. The open piece shows as drawn, and the other two as saved. See [Making a crop](modding.md#making-a-crop).
 
-The game's own sprites follow the card rules where the game needs them. A zombie's walk takes 1 to 8 frames, its flash, hurt and dead parts take 3, and the player's sprites take 3.
+The game's own sprites follow the card rules where the game needs them. A zombie's walk and attack take 1 to 8 frames, its flash, hurt and dead parts take 3.
+
+The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cycle covers the same ground however many steps it has, so more steps play faster, and Play shows them at the game's pace. `PLAYER_FLASH`, which blinks after a hit, takes one frame per facing, or one for each walking frame: all of front's, then side's, then back's. `PLAYER_HURT` takes 3.
 
 ## Data pages
 

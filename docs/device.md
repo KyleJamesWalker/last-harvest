@@ -71,6 +71,7 @@ Open a scene with `scripts/debug.sh scene NAME`, or at launch with `LAST_HARVEST
 | `title` | The title menu |
 | `harvest` | A run |
 | `single` | A run on one screen, whatever Settings says |
+| `daily` | Today's daily night, locked or not. At launch, before the clock is read, it opens the Daily page. |
 | `farm` | A run without zombies. X drops one a few steps ahead. |
 | `bench` | A frozen horde of 300 with every effect, turning a full circle every 600 frames, to compare frame rates. `bench-160x120` and similar build a farm of that size and log the flow field time. |
 | `bench-corn` | The `bench` horde and effects in a field of `ground.txt`'s corn, `crop_3d`, `sway` and `tall` included, past the view's reach on every side, with the player in a lane between its rows: the worst case for crops. The bench line and each `perf:` line add the crop cells and cards in view. `bench-corn-160x120` and similar set the farm's size. |
@@ -103,7 +104,7 @@ SAVE=1 scripts/capture.sh stream both  # also record the stream to the SD card
 
 ## Performance
 
-With 4x MSAA and both screens at 1024x768, the `bench` scene holds 60 FPS. So does a full horde around the player. The busiest fights dip to the high fifties. The 3D view skips faces turned away from the camera and draws only the nearest 160 zombies. See-through cards, such as a fading blast, take one more draw call after the opaque cards, from their own vertex buffer. A frame without them skips it.
+With 4x MSAA and both screens at 1024x768, the `bench` scene holds 60 FPS. So does a full horde around the player. The busiest fights dip to the high fifties. The 3D view skips faces turned away from the camera and draws only the nearest 160 zombies. See-through cards, such as a fading blast, take one more draw call after the opaque cards, from their own vertex buffer. A frame without them skips it. A zombie that hides the player turns see-through and draws twice in it, depth first.
 
 ## Hardware
 

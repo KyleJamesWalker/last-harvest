@@ -2,11 +2,12 @@
 //! joins the room `take_request` names, hands in what arrives and sends what `take_outgoing` returns; nothing here
 //! touches a socket.
 
+use crate::strings::{tr, trf};
 use std::collections::BTreeMap;
 
 use last_harvest_lobby::{
     Client, ClientEvent, ClientState, EndReason, Hello, Host, HostConfig, HostEvent, Identity,
-    Member, RoomCode, Start,
+    Layer, Member, Refusal, RoomCode, Start,
 };
 
 use crate::harvest::{Flow, Harvest, online::Extract};
@@ -49,7 +50,37 @@ pub struct Packet {
 /// The relay an empty setting means.
 pub const DEFAULT_RELAY: &str = "wss://lh-relay.vps.pocketsquirrel.com";
 
-pub const INSECURE_RELAY: &str = "This page is https, so it can only reach a secure (wss://) relay. For a LAN relay, play the desktop game or the web build served over http.";
+/// Why the host turned this game away, as `Refusal` says it but in the player's language.
+fn refused(r: &Refusal) -> String {
+    let list = |names: &[String]| names.join(", ");
+    match r {
+        Refusal::Protocol { host, yours } => trf("refusal.protocol", &[host, yours]),
+        Refusal::Version { host, yours } => trf("refusal.version", &[host, yours]),
+        Refusal::Pak => tr("refusal.pak").into(),
+        Refusal::Content => tr("refusal.content").into(),
+        Refusal::HostLacksContent => tr("refusal.host_lacks_content").into(),
+        Refusal::Mods {
+            missing,
+            extra,
+            different,
+        } => {
+            let parts: Vec<String> = [
+                ("refusal.missing", missing),
+                ("refusal.extra", extra),
+                ("refusal.different", different),
+            ]
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(key, names)| trf(key, &[&list(names)]))
+            .collect();
+            trf("refusal.mods", &[&parts.join("; ")])
+        }
+        Refusal::Full { free, asked } => trf("refusal.full", &[free, asked]),
+        Refusal::Running => tr("refusal.running").into(),
+        Refusal::BadHello(why) => trf("refusal.bad_hello", &[why]),
+        Refusal::Other(text) => text.clone(),
+    }
+}
 
 /// The relay as a player types it, `host:port` or with a ws, wss, http or https scheme: its signaling base and its
 /// ICE address. Empty means `DEFAULT_RELAY`. Without a scheme, a LAN or loopback address is `ws` and a domain name
@@ -67,7 +98,7 @@ pub fn relay_urls(relay: &str, secure_page: bool) -> Result<(String, String), St
         None => !is_lan_host(host),
     };
     if secure_page && !secure && !is_loopback_host(host) {
-        return Err(INSECURE_RELAY.into());
+        return Err(tr("online.insecure").into());
     }
     let (ws, http) = if secure {
         ("wss", "https")
@@ -107,6 +138,10 @@ pub(crate) enum Happening {
     /// A seat taken mid-run, and its card.
     Seat(usize, String),
     Unseat(Vec<usize>),
+    /// The host has content this game lacks, by its hash.
+    Offered([u8; 32]),
+    /// That content, and the fingerprint the game's data has with it.
+    Content(Vec<u8>, u64),
     End(String),
 }
 
@@ -190,6 +225,7 @@ impl Net {
         code: RoomCode,
         identity: Identity,
         cards: Vec<String>,
+        layer: Option<Layer>,
         relay: (String, String),
     ) -> Self {
         let config = HostConfig {
@@ -197,6 +233,7 @@ impl Net {
             cards,
             seats: last_harvest_lobby::MAX_SEATS,
             drop_in: true,
+            layer,
         };
         let hosting = Hosting {
             lobby: None,
@@ -217,7 +254,11 @@ impl Net {
         relay: (String, String),
     ) -> Self {
         let joining = Joining {
-            lobby: Client::new(Hello { identity, cards }),
+            lobby: Client::new(Hello {
+                identity,
+                cards,
+                content: crate::data::taker().is_some(),
+            }),
             link: ClientLink::default(),
             mirror: Mirror::default(),
             logs: Vec::new(),
@@ -259,7 +300,7 @@ impl Net {
     /// The transport could not reach the relay, or lost it before the room filled.
     pub fn failed(&mut self, why: &str) {
         if self.me.is_none() {
-            self.end(format!("Couldn't reach the relay: {why}"));
+            self.end(trf("online.no_relay", &[&why]));
         }
     }
 
@@ -302,7 +343,10 @@ impl Net {
                     .unwrap_or_default();
                 host_events(h, events)
             }
-            Side::Client(c) => client_events(c.lobby.receive(packet.peer, &packet.bytes)),
+            Side::Client(c) => {
+                c.waited = 0.0;
+                client_events(c.lobby.receive(packet.peer, &packet.bytes))
+            }
         };
         self.after(happened);
     }
@@ -317,6 +361,44 @@ impl Net {
             self.happenings.push(h);
         }
         self.flush();
+    }
+
+    /// How big the content the host offers is, until the player answers.
+    pub fn offered(&self) -> Option<u32> {
+        match &self.side {
+            Side::Client(c) if *c.lobby.state() == ClientState::Offered => {
+                c.lobby.content().map(|(offer, _)| offer.size)
+            }
+            _ => None,
+        }
+    }
+
+    /// Fetches the content the host offered.
+    pub fn accept(&mut self) -> Option<[u8; 32]> {
+        let Side::Client(c) = &mut self.side else {
+            return None;
+        };
+        c.lobby.accept();
+        c.waited = 0.0;
+        let hash = c.lobby.content().map(|(offer, _)| offer.hash);
+        self.flush();
+        hash
+    }
+
+    /// The host's content is in use, and this game is now `identity`, or it wouldn't load.
+    pub fn loaded(&mut self, identity: Option<Identity>) {
+        let Side::Client(c) = &mut self.side else {
+            return;
+        };
+        c.waited = 0.0;
+        let events = match identity {
+            Some(identity) => {
+                c.lobby.loaded(identity);
+                Vec::new()
+            }
+            None => client_events(c.lobby.not_loaded()),
+        };
+        self.after(events);
     }
 
     /// Sends what the lobby has queued.
@@ -352,6 +434,7 @@ impl Net {
     /// A client gives up on a room nobody answers in, and a closing host lets go once its last word is out.
     pub fn idle(&mut self, dt: f32) {
         self.traffic.secs += dt;
+        self.share(dt);
         if let Some(left) = &mut self.closing {
             *left = left.saturating_sub(1);
             if *left == 0 {
@@ -360,14 +443,25 @@ impl Net {
             }
         }
         if let Side::Client(c) = &mut self.side
-            && *c.lobby.state() == ClientState::Joining
+            && matches!(c.lobby.state(), ClientState::Joining | ClientState::Loading)
             && self.me.is_some()
         {
             c.waited += dt;
             if c.waited > ANSWER_WAIT {
                 let code = self.code;
-                self.end(format!("No host answered in room {}.", code.as_str()));
+                self.end(trf("online.no_answer", &[&code.as_str()]));
             }
+        }
+    }
+
+    /// The host sends its content to those fetching it.
+    fn share(&mut self, dt: f32) {
+        if let Side::Host(h) = &mut self.side
+            && let Some(lobby) = &mut h.lobby
+            && lobby.fetching() > 0
+        {
+            lobby.tick(dt);
+            self.flush();
         }
     }
 
@@ -400,11 +494,17 @@ impl Net {
     }
 
     /// Words for the lobby page while it waits on the transport or the host.
-    pub fn status(&self) -> Option<&'static str> {
-        match &self.side {
-            _ if self.me.is_none() => Some("Reaching the relay..."),
-            Side::Client(c) if *c.lobby.state() == ClientState::Joining => {
-                Some("Looking for the host...")
+    pub fn status(&self) -> Option<String> {
+        let Side::Client(c) = &self.side else {
+            return self.me.is_none().then(|| tr("online.reaching").into());
+        };
+        match c.lobby.state() {
+            _ if self.me.is_none() => Some(tr("online.reaching").into()),
+            ClientState::Joining | ClientState::Offered => Some(tr("online.looking").into()),
+            ClientState::Loading => {
+                let (offer, got) = c.lobby.content()?;
+                let percent = got as u64 * 100 / offer.size.max(1) as u64;
+                Some(trf("online.getting", &[&percent]))
             }
             _ => None,
         }
@@ -413,19 +513,15 @@ impl Net {
     /// The host starts the night once everyone is ready: the start every device builds its run from.
     pub fn start(&mut self, settings: last_harvest_lobby::Settings) -> Result<Start, String> {
         let Side::Host(h) = &mut self.side else {
-            return Err("Only the host starts the night.".into());
+            return Err(tr("online.only_host").into());
         };
         let Some(lobby) = h.lobby.as_mut() else {
-            return Err("Still reaching the relay.".into());
+            return Err(tr("online.still_reaching").into());
         };
         let start = lobby.start(settings).map_err(|e| match e {
-            last_harvest_lobby::StartError::NotReady(_) => {
-                "Waiting for everyone to be ready.".to_string()
-            }
-            last_harvest_lobby::StartError::AlreadyRunning => {
-                "The night is already on.".to_string()
-            }
-            last_harvest_lobby::StartError::Closed => "The room is closed.".to_string(),
+            last_harvest_lobby::StartError::NotReady(_) => tr("online.waiting").to_string(),
+            last_harvest_lobby::StartError::AlreadyRunning => tr("online.already_on").to_string(),
+            last_harvest_lobby::StartError::Closed => tr("online.room_closed").to_string(),
         })?;
         for p in &start.players {
             if Some(p.peer) != self.me {
@@ -503,6 +599,7 @@ impl Net {
         away: bool,
     ) -> Flow {
         self.traffic.secs += dt;
+        self.share(dt);
         match &mut self.side {
             Side::Host(s) => {
                 let (flow, gone) = host_step(
@@ -540,15 +637,24 @@ impl Net {
                     away,
                 );
                 if c.quiet > PEER_GONE {
-                    self.end("Lost the connection to the host.".into());
+                    self.end(tr("online.lost_host").into());
                 }
                 flow
             }
         }
     }
 
+    /// How far a client's predictions of its own players strayed from the host's, in pixels; none on the host.
+    pub fn prediction(&self) -> &[f32] {
+        match &self.side {
+            Side::Client(c) => &c.mirror.prediction,
+            Side::Host(_) => &[],
+        }
+    }
+
     /// Keeps clients drawing while the host's run is held under Settings.
-    pub fn hold(&mut self, h: &Harvest) {
+    pub fn hold(&mut self, h: &Harvest, dt: f32) {
+        self.share(dt);
         if let Side::Host(s) = &mut self.side {
             s.tick += 1;
             if s.tick.is_multiple_of(SEND_EVERY) {
@@ -599,13 +705,18 @@ fn client_events(events: Vec<ClientEvent>) -> Vec<Happening> {
             ClientEvent::Left { seats, .. } => out.push(Happening::Unseat(
                 seats.into_iter().map(usize::from).collect(),
             )),
-            ClientEvent::Refused(r) => out.push(Happening::End(r.to_string())),
+            ClientEvent::Refused(r) => out.push(Happening::End(refused(&r))),
             ClientEvent::Ended(EndReason::HostLeft) => {
-                out.push(Happening::End("The host ended the night.".into()))
+                out.push(Happening::End(tr("online.host_ended").into()))
             }
             ClientEvent::Ended(EndReason::HostLost) => {
-                out.push(Happening::End("Lost the connection to the host.".into()))
+                out.push(Happening::End(tr("online.lost_host").into()))
             }
+            ClientEvent::Ended(EndReason::BadContent) => {
+                out.push(Happening::End(tr("online.bad_content").into()))
+            }
+            ClientEvent::Offered(offer) => out.push(Happening::Offered(offer.hash)),
+            ClientEvent::Content { bytes, pak } => out.push(Happening::Content(bytes, pak)),
             ClientEvent::Ended(EndReason::Left) => out.push(Happening::End(String::new())),
             ClientEvent::Welcomed { .. } | ClientEvent::Roster => {}
         }
@@ -777,6 +888,7 @@ fn client_step(
     c.mirror.advance(dt);
     h.client_frame(&c.mirror, dt, sounds);
     let pressed = mine.iter().fold(Buttons::NONE, |b, i| b | i.pressed);
+    (flow.ended, flow.found) = h.client_record();
     if h.client_wants_out(pressed) {
         flow.quit = true;
     }

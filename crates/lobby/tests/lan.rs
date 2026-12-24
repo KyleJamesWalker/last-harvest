@@ -89,6 +89,7 @@ fn a_lan_host_and_a_client_meet_through_the_lan_relay_which_holds_one_room() {
     let identity = Identity {
         game_version: "test".into(),
         pak: fingerprint(b"pak"),
+        base: fingerprint(b"pak"),
         mods: Vec::new(),
     };
 
@@ -99,10 +100,12 @@ fn a_lan_host_and_a_client_meet_through_the_lan_relay_which_holds_one_room() {
         cards: vec!["farmer".into()],
         seats: 4,
         drop_in: true,
+        layer: None,
     };
     let hello = Hello {
         identity,
         cards: vec!["witch".into()],
+        content: false,
     };
     let mut peers = vec![
         Peer {

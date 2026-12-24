@@ -2,12 +2,14 @@
 //! back as a mod: a key per card, prop, map and changed data file, binary files as Base64.
 
 use crate::card::Kind;
-use crate::{ENEMY_CARDS, MAPS, PLAYER_CARDS, PROPS, prop};
+use crate::{ENEMY_CARDS, MAPS, PLAYER_CARDS, PROPS, SPRITES, prop};
 
 pub const ENEMY_KEY: &str = "last-harvest-card:";
 pub const PLAYER_KEY: &str = "last-harvest-player:";
 pub const PROP_KEY: &str = "last-harvest-prop:";
 pub const MAP_KEY: &str = "last-harvest-map:";
+/// A file of a change to the game's own sprite, as `NAME/0.png` or `NAME/stand.txt`, in Base64.
+pub const SPRITE_KEY: &str = "last-harvest-sprite:";
 /// A data file the mod changes, by its file name.
 pub const TABLE_KEY: &str = "last-harvest-table:";
 /// The name Export all gives the pack.
@@ -74,9 +76,11 @@ pub fn from_text(text: &str) -> Option<Vec<u8>> {
 /// Whether local storage's `key` is something the card editor keeps: a card, prop, map, data file or the pack name.
 pub fn is_editor_key(key: &str) -> bool {
     key == PACK_NAME_KEY
-        || [ENEMY_KEY, PLAYER_KEY, PROP_KEY, MAP_KEY, TABLE_KEY]
-            .iter()
-            .any(|p| key.starts_with(p))
+        || [
+            ENEMY_KEY, PLAYER_KEY, PROP_KEY, MAP_KEY, TABLE_KEY, SPRITE_KEY,
+        ]
+        .iter()
+        .any(|p| key.starts_with(p))
 }
 
 /// The editor's work among local storage's `entries`, as the files Export all would pack, by their paths in a pack;
@@ -100,6 +104,8 @@ pub fn editor_files(
                 format!("{MAPS}{id}{}", last_harvest_game::MAP_EXTENSION),
                 Some(value.into_bytes()),
             )
+        } else if let Some(file) = key.strip_prefix(SPRITE_KEY) {
+            (format!("{SPRITES}{file}"), from_text(&value))
         } else if let Some(file) = key.strip_prefix(TABLE_KEY) {
             (file.to_string(), Some(value.into_bytes()))
         } else {
@@ -149,6 +155,7 @@ mod tests {
             format!("{MAP_KEY}yard"),
             format!("{TABLE_KEY}tuning.txt"),
             format!("{TABLE_KEY}farms/kd.ground.txt"),
+            format!("{SPRITE_KEY}CAR_H/0.png"),
             PACK_NAME_KEY.to_string(),
             "save.txt".to_string(),
         ];
@@ -165,6 +172,7 @@ mod tests {
             (format!("{MAP_KEY}yard"), "map".to_string()),
             (format!("{TABLE_KEY}tuning.txt"), "t".to_string()),
             (format!("{TABLE_KEY}farms/kd.ground.txt"), "g".to_string()),
+            (format!("{SPRITE_KEY}CAR_H/stand.txt"), to_text(b"ground")),
             ("save.txt".to_string(), "not the editor's".to_string()),
             (card_key(Kind::Enemy, "bad"), "!!!!".to_string()),
         ];
@@ -180,6 +188,7 @@ mod tests {
                 map.as_str(),
                 "players/me.player.png",
                 "props/crate.prop.png",
+                "sprites/CAR_H/stand.txt",
                 "tuning.txt"
             ]
         );

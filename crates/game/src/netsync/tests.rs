@@ -708,3 +708,45 @@ fn a_shot_held_still_by_the_cards_keeps_flying_after_them() {
         "four seconds of cards don't age the shot"
     );
 }
+
+#[test]
+fn crows_cross_with_their_player_and_the_mirror_turns_them_on_between_snapshots_and_past_a_full_turn()
+ {
+    use std::f32::consts::{PI, TAU};
+    let mut m = Mirror::default();
+    let player = PlayerState {
+        crows: vec![(5, 64_000)],
+        ..Default::default()
+    };
+    let mut w = World::new(10, vec![PlayerState::default(), player], vec![], vec![]);
+    let mut checked = 0;
+    let at = |t: f64| ((64_000.0 + (t - 10.0) / 3.0 * 1000.0) / 65536.0) as f32 * TAU;
+    for t in 0..10u32 {
+        w.tick = 10 + t * 3;
+        w.players[1].crows[0].1 = 64_000u16.wrapping_add(t as u16 * 1000);
+        let packets = encode(&w, None, 1, &[], &[], BUDGET);
+        assert_eq!(decode_all(&packets, None), w, "reads back whole");
+        m.apply(&decode(&packets[0], None).unwrap());
+        m.advance(1.0 / TICK_HZ as f32);
+        let want = at(m.render_tick()).rem_euclid(TAU);
+        if let Some(got) = m.crow_phase(1, 5).filter(|_| m.render_tick() >= 10.0) {
+            checked += 1;
+            let off = (got - want + PI).rem_euclid(TAU) - PI;
+            assert!(off.abs() < 1e-3, "snapshot {t}: {got} for {want}");
+        }
+    }
+    assert!(checked > 3, "eased between snapshots {checked} times");
+    assert!(
+        m.crow_phase(1, 5).is_some()
+            && m.crow_phase(0, 5).is_none()
+            && m.crow_phase(1, 6).is_none()
+    );
+    w.tick += 3;
+    w.players[1].crows.clear();
+    m.apply(&decode(&encode(&w, None, 1, &[], &[], BUDGET)[0], None).unwrap());
+    assert_eq!(
+        m.crow_phase(1, 5),
+        None,
+        "crows gone from the newest snapshot are gone"
+    );
+}

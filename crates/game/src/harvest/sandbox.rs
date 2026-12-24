@@ -111,6 +111,11 @@ pub struct Took {
     pub secs: f32,
     pub up: usize,
     pub rare: bool,
+    /// Cards dealt for this level-up, rerolls and banishes included, for powerups held and new; finds and fillers
+    /// aside.
+    pub shown: [u8; 2],
+    pub rerolls: u8,
+    pub banishes: u8,
 }
 
 /// One night to play.
@@ -126,6 +131,8 @@ pub struct Plan {
     pub pick: Pick,
     /// Every powerup can come up on a card, as for a player who has unlocked them all.
     pub unlocked: bool,
+    /// Powerups unlocked past the start ones when not `unlocked`, one bit each by their place in the book.
+    pub found: u64,
     /// How hard the walk turns, as a share of the turn buttons' full speed.
     pub turn: f32,
     /// Seconds between turnarounds, and between grenades; 0 for never.
@@ -140,6 +147,8 @@ pub struct Plan {
     pub step: f32,
     /// Records the night as a replay headed by these lines.
     pub record: Option<Vec<(String, String)>>,
+    /// Takes the pictures of its highlights a night on show takes.
+    pub photos: bool,
 }
 
 impl Plan {
@@ -152,6 +161,7 @@ impl Plan {
             walk: Walk::Circle,
             pick: Pick::None,
             unlocked: true,
+            found: 0,
             turn: 0.25,
             turn_every: 6.0,
             throw_every: 12.0,
@@ -160,6 +170,7 @@ impl Plan {
             until: None,
             step: 1.0 / 60.0,
             record: None,
+            photos: false,
         }
     }
 
@@ -172,6 +183,7 @@ impl Plan {
         };
         let progress = Progress {
             everything: self.unlocked,
+            found: self.found,
             ..Progress::default()
         };
         Setup {
@@ -184,6 +196,7 @@ impl Plan {
             turn_every: self.turn_every,
             throw_every: self.throw_every,
             kind,
+            mates: false,
             ..Setup::night(self.seed)
         }
     }
@@ -327,6 +340,7 @@ pub fn night(plan: &Plan) -> Night {
     if let Some(info) = &plan.record {
         h.record(info.clone());
     }
+    h.set_takes_highlights(plan.photos);
     let mut rng = Rng::new(plan.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
     let mut took = Vec::new();
     let end = plan.until.unwrap_or(dawn());
@@ -351,10 +365,10 @@ pub fn night(plan: &Plan) -> Night {
             took.extend(choose(&mut h, &plan.pick, &mut rng, &mut sounds));
             for p in 1..h.players.len() {
                 if h.players[p].alive() {
-                    h.op(Op::Relabel(p), &mut sounds);
+                    h.op(Op::As(p), &mut sounds);
                     h.op(Op::Deal, &mut sounds);
                     choose(&mut h, &plan.pick, &mut rng, &mut sounds);
-                    h.op(Op::Relabel(p), &mut sounds);
+                    h.op(Op::As(ME), &mut sounds);
                 }
             }
             sounds.clear();
@@ -585,17 +599,24 @@ const AVOID_EDGE: f32 = 4.0 * TILE;
 const AVOID_KEEP: f32 = 0.5;
 
 /// The turn, -1 to 1, toward the open way that passes furthest from the zombies on the map as a player reads it:
-/// each where the view ahead last saw it, fading as it's forgotten, the nearer the stronger. It never stops walking,
-/// would rather veer than turn back, and keeps off the farm's edge.
-fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
+/// each where the view ahead last saw it, fading as it's forgotten, and the mounds in sight, the nearer the stronger.
+/// It never stops walking, would rather veer than turn back, and keeps off the farm's edge.
+pub(super) fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
     let me = &h.players[p];
+    let mounds = h
+        .burrowed
+        .iter()
+        .filter(|z| z.rise == 0.0 && h.in_sight_of(p, z.pos))
+        .map(|z| (z.pos, 1.0));
     let near: Vec<([f32; 2], f32)> = me
         .marks
         .iter()
-        .filter_map(|m| {
-            let d = sub(m.pos, me.pos);
+        .map(|m| (m.pos, m.fade()))
+        .chain(mounds)
+        .filter_map(|(pos, fade)| {
+            let d = sub(pos, me.pos);
             let r = len(d);
-            (r < AVOID_REACH).then(|| (d, m.fade() * (1.0 - r / AVOID_REACH)))
+            (r < AVOID_REACH).then(|| (d, fade * (1.0 - r / AVOID_REACH)))
         })
         .collect();
     let half = crate::tuning::tuning().player_half();
@@ -653,12 +674,75 @@ fn avoid(h: &Harvest, p: PlayerId, veer: f32) -> f32 {
                 + 3.0 * (dir[0] * back[0] + dir[1] * back[1])
                 + 2.0 * free
                 - if first < 0.5 { 100.0 } else { 0.0 }
-                + if off * veer > 0.0 { AVOID_KEEP } else { 0.0 };
+                + if off * veer >= 0.0 { AVOID_KEEP } else { 0.0 };
             (off, score)
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(0.0, |b| b.0);
     (best * 3.0).clamp(-1.0, 1.0)
+}
+
+/// The powerups a save with `n` unlocked owns past the start ones, as `Progress::found` bits: the locked ones
+/// in book order, weapons and passives taken in step so each kind opens the same share of its locked ones.
+pub fn unlocks(n: usize) -> Result<u64, String> {
+    let b = book();
+    let locked = |k: Kind| -> Vec<usize> {
+        (0..b.defs.len())
+            .filter(|&i| b.defs[i].kind == k && !Progress::default().owns(i))
+            .collect()
+    };
+    let (weapons, passives) = (locked(Kind::Weapon), locked(Kind::Passive));
+    let start = (0..b.defs.len())
+        .filter(|&i| b.defs[i].kind != Kind::Filler && Progress::default().owns(i))
+        .count();
+    let most = start + weapons.len() + passives.len();
+    if !(start..=most).contains(&n) {
+        return Err(format!("{n} is not from {start} to {most}"));
+    }
+    let (mut w, mut p, mut found) = (0, 0, 0u64);
+    for _ in start..n {
+        let weapon_next =
+            p == passives.len() || w < weapons.len() && w * passives.len() <= p * weapons.len();
+        if weapon_next {
+            found |= 1 << weapons[w];
+            w += 1;
+        } else {
+            found |= 1 << passives[p];
+            p += 1;
+        }
+    }
+    Ok(found)
+}
+
+/// Cards dealt for a level-up, held and new, and the rerolls and banishes spent.
+#[derive(Default)]
+struct Shown {
+    cards: [u8; 2],
+    rerolls: u8,
+    banishes: u8,
+}
+
+impl Shown {
+    fn count(&mut self, h: &Harvest, cards: &[Choice]) {
+        for c in cards
+            .iter()
+            .filter(|c| !c.found && book().defs[c.up].kind != Kind::Filler)
+        {
+            self.cards[(h.eye().kit.level(c.up) == 0) as usize] += 1;
+        }
+    }
+
+    fn reroll(&mut self, h: &mut Harvest, sounds: &mut Vec<Sfx>) {
+        h.op(Op::Reroll, sounds);
+        self.rerolls += 1;
+        self.count(h, &h.picking());
+    }
+
+    fn banish(&mut self, h: &mut Harvest, i: usize, sounds: &mut Vec<Sfx>) {
+        h.op(Op::Banish(i), sounds);
+        self.banishes += 1;
+        self.count(h, &h.picking()[i..=i]);
+    }
 }
 
 /// Takes a card from the level-up on show by `pick`'s strategy: what it took, or None for `Pick::None`.
@@ -670,10 +754,12 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
         return None;
     }
     h.op(Op::Begin, sounds);
+    let mut shown = Shown::default();
+    shown.count(h, &h.picking());
     let i = match pick {
         Pick::None => return None,
         Pick::Random => rng.below(choices.len()),
-        Pick::Held => stack(h, sounds),
+        Pick::Held => stack(h, &mut shown, sounds),
         Pick::First(order) => {
             let first = |cs: &[Choice; 3]| {
                 cs.iter()
@@ -683,16 +769,18 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
                     .map(|(_, i)| i)
             };
             if first(&h.picking()).is_none() && h.rerolls > 0 {
-                h.op(Op::Reroll, sounds);
+                shown.reroll(h, sounds);
             }
             match first(&h.picking()) {
                 Some(i) => i,
-                None => stack(h, sounds),
+                None => stack(h, &mut shown, sounds),
             }
         }
     };
     let c = h.picking()[i];
-    if *pick != Pick::Random && h.me().kit.level(c.up) > 0 && book().defs[c.up].kind == Kind::Weapon
+    if *pick != Pick::Random
+        && h.eye().kit.level(c.up) > 0
+        && book().defs[c.up].kind == Kind::Weapon
     {
         h.op(Op::Favor(c.up), sounds);
     }
@@ -701,22 +789,25 @@ fn choose(h: &mut Harvest, pick: &Pick, rng: &mut Rng, sounds: &mut Vec<Sfx>) ->
         secs: h.t,
         up: c.up,
         rare: c.rare,
+        shown: shown.cards,
+        rerolls: shown.rerolls,
+        banishes: shown.banishes,
     })
 }
 
 /// A card for a powerup the player holds, rare first; with none, it rerolls, then banishes a card it doesn't hold,
 /// while it can, and failing that takes a new one, rare first.
-fn stack(h: &mut Harvest, sounds: &mut Vec<Sfx>) -> usize {
-    let held = |h: &Harvest, c: &Choice| h.me().kit.level(c.up) > 0;
+fn stack(h: &mut Harvest, shown: &mut Shown, sounds: &mut Vec<Sfx>) -> usize {
+    let held = |h: &Harvest, c: &Choice| h.eye().kit.level(c.up) > 0;
     while !h.picking().iter().any(|c| held(h, c)) {
         if h.rerolls > 0 {
-            h.op(Op::Reroll, sounds);
+            shown.reroll(h, sounds);
         } else if let Some(i) = h
             .picking()
             .iter()
             .position(|c| h.banishes > 0 && book().defs[c.up].kind != Kind::Filler)
         {
-            h.op(Op::Banish(i), sounds);
+            shown.banish(h, i, sounds);
         } else {
             break;
         }
@@ -938,6 +1029,11 @@ mod tests {
             0.0,
             "nothing seen, it walks straight on"
         );
+        assert_eq!(
+            avoid(&h, ME, 1.0),
+            0.0,
+            "having turned, with nothing seen it straightens rather than circling"
+        );
         let mut z = super::super::Zombie::new(
             super::super::Kind::common(),
             [h.me().pos[0] + 30.0, h.me().pos[1] + 4.0],
@@ -953,6 +1049,13 @@ mod tests {
             "a zombie ahead and to the right turns it left"
         );
         h.me_mut().marks.clear();
+        h.burrowed = std::mem::take(&mut h.zombies);
+        h.burrowed[0].rise = 0.0;
+        h.remember(1.0 / 60.0);
+        assert!(
+            h.me().marks.is_empty() && avoid(&h, ME, 0.0) < 0.0,
+            "a tunneling one's mound turns it as well"
+        );
         h.me_mut().view_yaw = PI;
         h.remember(1.0 / 60.0);
         assert!(

@@ -61,7 +61,10 @@ Every message starts with `LH`, the protocol version (`PROTOCOL`) and a kind byt
 |---|---|---|
 | `Hello` | client to every peer | game version, `game_data.pak` fingerprint, mod packs by name and fingerprint, one player card per local player (1 or 2) |
 | `Welcome` | host | the room code, this device's seats, whether a run is under way |
-| `Refuse` | host | a reason: protocol, version, pak, mods (missing, extra, different), full, running, bad hello |
+| `Refuse` | host | a reason: protocol, version, pak, mods (missing, extra, different), content, full, running, bad hello |
+| `Offer` | host | the content this client lacks: its SHA-256, its size and the host's fingerprint with it |
+| `Want` | client | the offset of the next chunk it asks for |
+| `Chunk` | host | 15 KB of the content |
 | `Roster` | host | every device, its seats and cards, its ready mark; the host first |
 | `Ready`, `Cards` | client | a ready mark; new player cards |
 | `Start` | host | seed, map, difficulty, every player by seat, the unlocked powerup pool, other options |
@@ -78,6 +81,37 @@ The flow:
 4. Players mark themselves ready. `Host::start` fails until every device is ready, then sends `Start` to every client.
 5. A client that connects during a run gets `Welcome` and `Start`, and the other clients get `Joined`: everyone spawns its players. A device that leaves or disconnects empties its seats (`Left`).
 6. `Host::close` sends `Closed`, and every client ends. A client whose transport loses the host ends too.
+
+### Content a host shares
+
+A host may play with content its guests lack: a pack laid straight over `game_data.pak`, under everyone's own mod packs. A build carries it with `LAST_HARVEST_STORE_CONTENT`, and `LAST_HARVEST_CONTENT` tries a pack in any native build ([environment variables](development.md#environment-variables)). A guest plays with it while in the room, and only then.
+
+1. `Hello` carries the fingerprint of the data with and without the content. When only the content differs, the host answers with `Offer`; any other difference is refused as before.
+2. The guest's player agrees, on a page that names the size. The client asks for chunks 16 at a time, checks the SHA-256, and says hello again with the host's fingerprint. A night under way goes on meanwhile, and the guest drops in once it has loaded.
+3. The guest lays the content in memory over its own base pack and swaps data, sprites and sounds at the same moment. Leaving the room, by any way, swaps back. The game's own set is never changed, so its fingerprint is the same as before.
+
+The host sends at most 8 MB/s over every guest together, or 512 KB/s while a night is on, to at most 8 guests at once, and no guest more than twice the content's size.
+
+Content is data only, and a guest treats it as hostile. `read_layer` (`crates/pack/src/layer.rs`) refuses a pack over 16 MB, 32 MB unpacked, 512 files, or its limits on one file, picture or sound, and any path the game doesn't read. `LAST_HARVEST_FUZZ=600 cargo test --release -p last-harvest --test damaged_content` damages a pack that many ways. The game writes none of it to disk, and a crash report made while it is in use gives only the place in the code. This keeps an unmodified game honest; a modified one could keep what it is sent.
+
+A game with content of its own neither gets nor needs another's: it joins a host with the same content, and is refused by any other. Every build can be a guest, the web build included.
+
+When a night with a host's content ends, a guest's end screen counts the kinds of zombie it met, the powerups it ended with and the farm, if they came from there. The content's `manifest.toml` says what to call its source, and without `from` there is no line:
+
+```toml
+from = "the shop's version"        # follows "From", at most 40 characters
+from_es = "la versión de la tienda"
+steam_app = 480                    # optional: the store page's number
+```
+
+With `steam_app`, Y opens that app's page on `store.steampowered.com`; the game opens no other address. The key shows only where a page can open: on a desktop outside Steam's Gaming Mode, and in a browser played with the keyboard. Elsewhere the line stands alone.
+
+To try it on one machine, `last-harvest-bot` accepts what a host offers:
+
+```sh
+LAST_HARVEST_CONTENT=content.pak last-harvest-bot --host HJKMN --lan --wait 1
+last-harvest-bot --join HJKMN --relay 127.0.0.1:12525
+```
 
 Seats run from 0 to 3 over every device. A client seats one or two players for split-screen in an online game. A host that hears `Welcome` or `Roster` from another peer has picked a code already in use (`HostEvent::CodeTaken`) and should pick another.
 
@@ -157,7 +191,7 @@ A page served over https, such as the published web game, can open only `wss://`
 
 A browser against a relay on this Mac: run the relay with `LAST_HARVEST_RELAY_ALLOWED_ORIGINS=http://localhost:8095` (the default), `scripts/web-game.sh --serve`, and open `http://localhost:8095/?relay=127.0.0.1:8080&host=HJKMN`; the start overlay's click joins or hosts.
 
-The join check compares `game_data.pak` fingerprints. A release's web, desktop, handheld and Android builds load the same shared pack and agree. A dev build with the `embed` feature (`cargo run -p last-harvest`) prints the same as `target/game_data.pak` of its commit, so it plays the web build of that commit.
+The join check compares `game_data.pak` fingerprints, apart from [content the host shares](#content-a-host-shares). A release's web, desktop, handheld and Android builds load the same shared pack and agree. A dev build with the `embed` feature (`cargo run -p last-harvest`) prints the same as `target/game_data.pak` of its commit, so it plays the web build of that commit.
 
 A browser runs the game only while its tab shows: a hidden tab draws no frames, so a web host stalls the night for every client, and a hidden web client stops sending input and turns after 10 seconds. Keep the game's tab in front.
 
@@ -177,6 +211,41 @@ Beacons may not cross some networks: guest Wi-Fi with client isolation, separate
 A session on this network uses no STUN or TURN server: the game connects with `IceConfig::default()` (host candidates only) and skips the `/ice` fetch, so nothing waits on the internet.
 
 The game's relay is `Config::lan_host`: `Config::embedded` (any origin, no TURN, at most 8 signaling peers and 32 connections) plus two limits. It serves only loopback, private, link-local and carrier-grade NAT (`100.64.0.0/10`, as Tailscale uses) addresses, so a forwarded port does not make it an open relay, and it holds one room; a peer asking for a second room, such as a mistyped code, is refused. The host's firewall must let other devices reach TCP 12525 and UDP 12526: macOS may ask whether `last-harvest` may accept incoming connections, and Windows Defender Firewall asks the same; allow private networks.
+
+## Co-op bots
+
+`last-harvest-bot` plays an online night headless as a scripted co-op teammate, so a build can be tried online without other players. Each bot is a whole game with no window or sound that joins a room through the relay like any player, and presses only the buttons a player's pad could. With `--host` it hosts the room instead, a bot playing the host's seat. `last-harvest-bot --help` lists every option.
+
+```sh
+cargo build --release -p last-harvest --bin last-harvest-bot
+last-harvest-bot --host --lan --bots 2                    # a headless host and two bots, on this machine's own relay
+last-harvest-bot --join HJKMN --bots 3                    # three bots join room HJKMN through the public relay
+last-harvest-bot --join HJKMN --relay 192.168.1.5:12525   # one bot joins a game hosted on this network
+last-harvest-bot --join HJKMN --net loss=0.05,lat=120 --drop-at 90 --rejoin-after 10
+```
+
+A headless host starts the night once `--wait` clients (by default `--bots`, or one) are in the lobby and ready. To play beside the bots, host from the game and give them its code; to test from two machines, run `--host --lan` on one and `--join CODE --relay <its address>:12525` on the other.
+
+Each step a bot follows the first rule that applies:
+
+| Rule | The bot |
+|---|---|
+| cards | Looks at its level-up cards for 1 to 2 s, steps to the one its seed drew and takes it with X. A level-up holds the night until every player picks. |
+| lead | Once turned, steers its leader at the nearest living player, and takes its rise where it is allowed. |
+| home, wait | From dawn, heads for the farmhouse; waits while a teammate is over 8 tiles behind it and further from home, for 20 s at most over the morning. |
+| defend | Turns on the zombie nearest it of those within 3.5 tiles of a teammate within 10 tiles of it. |
+| yield | Keeps out of a health drop's reach when a more hurt teammate is within 6 tiles of it, or when it is at full health and a teammate is hurt; not while it regroups. |
+| heal | Below three quarters of its health, walks to the nearest health drop within 10 tiles that is not a teammate's. |
+| regroup | Walks back to the nearest teammate once over 6 tiles away, until within 3. |
+| roam | Walks on, turning away from the zombies its map shows, as the sandbox's `--walk avoid` does; over 3 tiles from the nearest teammate, it leans back toward them as it turns. |
+
+Walking to a teammate, a zombie, a drop or home, it goes straight when nothing is in the way and round fences and walls cell by cell when something is. It also lobs a quick grenade every 8 to 14 s when three zombies stand 2 to 8 tiles ahead of it. Its choices come only from its seed and its picture of the night, so the same picture gives the same buttons; over a real network the picture differs a little each run, and so does the night.
+
+Every 30 s of night and once it ends, a bot prints its seat's kills, falls, cards taken and grenades, the share of the night each rule steered, its traffic, and how far its prediction of its own player strayed from where the host put it for the same input (`--json` writes the same). A client sees only its own prediction against the host; for zombie and other-player drift, use the sandbox's `--net-sim`. Hearts, time leading and bites come with the host's end screen, so a client that leaves before it (`--secs`) reports them as 0.
+
+`--net` simulates a bad link at the bot's end, seeded by the bot's seed: the unreliable channel loses, delays and reorders packets each way, and the reliable one is delayed. `--drop-at` drops the connection without a word, as a lost network does: the host turns the bot's player and frees its seat once it notices, within 10 s. With `--rejoin-after`, the bot then joins again as a drop-in, and its report adds both joins.
+
+Bots play the starting kit of their card (`--card`): the host builds every player's kit, and the lobby carries only cards.
 
 ## Not done yet
 

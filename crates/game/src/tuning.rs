@@ -1,9 +1,9 @@
 //! The numbers the game plays by that no card, prop or powerup sets, read from `tuning.txt`.
 
 use std::cell::Cell;
-use std::sync::OnceLock;
 
 use crate::difficulty::Tier;
+use crate::strings::{Words, language_line};
 
 macro_rules! tuning {
     ($($field:ident = $section:literal $key:literal,)*) => {
@@ -62,12 +62,16 @@ tuning! {
     straggler_time = "spawn" "straggler_time",
     spawn_per_player = "spawn" "per_player",
     held_weight = "levelup" "held_weight",
+    new_share = "levelup" "new_share",
+    night_pool = "levelup" "night_pool",
     banish = "levelup" "banish",
     reroll = "levelup" "reroll",
     favor = "levelup" "favor",
     favor_weight = "levelup" "favor_weight",
     favor_level = "levelup" "favor_level",
     breaker = "levelup" "breaker",
+    daily_pool = "daily" "pool",
+    daily_unlock = "daily" "unlock",
     max_zombies = "zombies" "max",
     max_per_player = "zombies" "per_player",
     health_per_player = "zombies" "health_per_player",
@@ -158,6 +162,18 @@ tuning! {
     map_mini = "map" "mini",
     map_mini_reach = "map" "mini_reach",
     photo_walk = "photo" "walk",
+    highlights = "photo" "highlights",
+    highlight_spacing = "photo" "spacing",
+    highlight_moment = "photo" "moment",
+    highlight_kill = "photo" "kill",
+    highlight_damage = "photo" "damage",
+    highlight_blast = "photo" "blast",
+    highlight_blast_min = "photo" "blast_min",
+    highlight_burst = "photo" "burst",
+    highlight_heavy = "photo" "heavy",
+    highlight_close = "photo" "close",
+    highlight_close_hp = "photo" "close_hp",
+    highlight_least = "photo" "least",
 }
 
 /// A difficulty: a `[section]` of `tuning.txt` that isn't one of the base sections. It names itself, says whose
@@ -165,8 +181,8 @@ tuning! {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub id: String,
-    pub name: String,
-    pub blurb: String,
+    pub name: Words,
+    pub blurb: Words,
     pub kit: Tier,
     /// Multiplies the damage a zombie deals.
     pub damage: f32,
@@ -228,11 +244,28 @@ fn number(n: usize, section: &str, key: &str, value: &str) -> Result<f32, String
             | ("driver", "every")
             | ("levelup", "held_weight" | "favor_weight")
     );
-    let ok = |v: &f32| v.is_finite() && if above { *v > 0.0 } else { *v >= 0.0 };
+    let whole = matches!(
+        (section, key),
+        ("levelup", "night_pool") | ("daily", "pool" | "unlock")
+    );
+    let share = (section, key) == ("levelup", "new_share");
+    let ok = |v: &f32| {
+        v.is_finite()
+            && if above { *v > 0.0 } else { *v >= 0.0 }
+            && (!whole || v.fract() == 0.0)
+            && (!share || *v < 1.0)
+    };
     value.parse::<f32>().ok().filter(ok).ok_or_else(|| {
         format!(
-            "{n}: {key} is a number from {}",
-            if above { "above 0" } else { "0 up" }
+            "{n}: {key} is a {}number from {}",
+            if whole { "whole " } else { "" },
+            if share {
+                "0 up to below 1"
+            } else if above {
+                "above 0"
+            } else {
+                "0 up"
+            }
         )
     })
 }
@@ -242,8 +275,8 @@ fn number(n: usize, section: &str, key: &str, value: &str) -> Result<f32, String
 struct Partial {
     id: String,
     line: usize,
-    name: Option<String>,
-    blurb: Option<String>,
+    name: Option<Words>,
+    blurb: Option<Words>,
     kit: Option<Tier>,
     numbers: [Option<f32>; 4],
     overrides: Vec<(usize, f32)>,
@@ -305,10 +338,22 @@ pub fn parse(text: &str, base: Option<&Rules>) -> Result<Rules, String> {
             .map_or((line, ""), |(k, v)| (k, v.trim()));
         if let Some(p) = preset {
             let part = &mut parts[p];
+            let (word, code) = language_line(key);
             match key {
-                "name" if !value.is_empty() => part.name = Some(value.to_string()),
-                "name" => return Err(format!("{n}: name needs some words")),
-                "blurb" => part.blurb = Some(value.to_string()),
+                _ if word == "name" && value.is_empty() => {
+                    return Err(format!("{n}: {key} needs some words"));
+                }
+                // A new name or blurb doesn't keep the translations of the one it replaces.
+                "name" => part.name = Some(value.into()),
+                "blurb" => part.blurb = Some(value.into()),
+                _ if word == "name" => {
+                    let name = part.name.get_or_insert_default();
+                    name.set(code, value.to_string());
+                }
+                _ if word == "blurb" => {
+                    let blurb = part.blurb.get_or_insert_default();
+                    blurb.set(code, value.to_string());
+                }
                 "kit" => {
                     part.kit = Some(
                         Tier::from_key(value)
@@ -367,9 +412,9 @@ pub fn parse(text: &str, base: Option<&Rules>) -> Result<Rules, String> {
             .or_else(|| Tier::from_key(&p.id))
             .unwrap_or(Tier::Normal);
         let name = match &p.name {
-            Some(name) => name.clone(),
-            None if i < known || Tier::from_key(&p.id).is_some() => p.id.clone(),
-            None => {
+            Some(name) if !name.base().is_empty() => name.clone(),
+            _ if i < known || Tier::from_key(&p.id).is_some() => p.id.as_str().into(),
+            _ => {
                 return Err(format!(
                     "{}: [{}] isn't a section, and a new difficulty needs a name line",
                     p.line, p.id
@@ -422,9 +467,9 @@ impl Tuning {
 
 /// The base numbers and every difficulty, read the first time they're asked for.
 pub fn rules() -> &'static Rules {
-    static R: OnceLock<Rules> = OnceLock::new();
+    static R: crate::sets::PerSet<Rules> = crate::sets::PerSet::new();
     R.get_or_init(|| match crate::data::tuning() {
-        Some(text) => parse(text, Some(&built_in())).unwrap_or_else(|e| panic!("tuning.txt:{e}")),
+        Some(text) => parse(&text, Some(&built_in())).unwrap_or_else(|e| panic!("tuning.txt:{e}")),
         None => built_in(),
     })
 }
@@ -526,6 +571,24 @@ mod tests {
                 .contains("above 0")
         );
         assert!(parse("[levelup]\nbanish 0\nreroll 0\nfavor 0", Some(&base)).is_ok());
+        assert!(parse("[levelup]\nnew_share 0", Some(&base)).is_ok());
+        assert!(
+            parse("[levelup]\nnew_share 1", Some(&base))
+                .unwrap_err()
+                .contains("below 1")
+        );
+        assert!(parse("[levelup]\nnight_pool 11", Some(&base)).is_ok());
+        assert!(parse("[daily]\npool 0\nunlock 0", Some(&base)).is_ok());
+        assert!(
+            parse("[daily]\nunlock 1.5", Some(&base))
+                .unwrap_err()
+                .contains("whole number")
+        );
+        assert!(
+            parse("[levelup]\nnight_pool 10.5", Some(&base))
+                .unwrap_err()
+                .contains("whole number")
+        );
         assert!(
             parse("[levelup]\nfavor_weight 0", Some(&base))
                 .unwrap_err()
@@ -588,7 +651,7 @@ mod tests {
         assert_eq!(
             (
                 nightmare.id.as_str(),
-                nightmare.name.as_str(),
+                nightmare.name.base(),
                 nightmare.damage
             ),
             ("nightmare", "Nightmare", 0.55),

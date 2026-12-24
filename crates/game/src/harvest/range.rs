@@ -169,17 +169,66 @@ pub fn powerups_with(base: &str, section: &str) -> Result<String, String> {
 /// `base`, a whole `effects.txt`, with each of `sections` in place of the one with its heading, or added at the end
 /// when it has none; an error names what the game wouldn't read.
 pub fn effects_with(base: &str, sections: &str) -> Result<String, String> {
+    let out = with_sections(base, sections)?;
+    super::check_table("effects.txt", &out)?;
+    Ok(out)
+}
+
+/// The data files a pack can add sections to, rather than replace whole.
+pub const ADDABLE: [&str; 4] = ["props.txt", "ground.txt", "effects.txt", "powerups.txt"];
+
+/// `effects_with` for any `file` of `ADDABLE`; an error names the line of `sections` the game wouldn't read.
+pub fn table_with(file: &str, base: &str, sections: &str) -> Result<String, String> {
+    if !ADDABLE.contains(&file) {
+        return Err(format!("only {} take added sections", ADDABLE.join(", ")));
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, line) in sections.lines().enumerate() {
+        match heading(line) {
+            Some(h) if seen.contains(&h) => return Err(format!("{}: [{h}] appears twice", i + 1)),
+            Some(h) => seen.push(h),
+            None if seen.is_empty() && !line.split('#').next().unwrap_or("").trim().is_empty() => {
+                return Err(format!("{}: only sections can be added", i + 1));
+            }
+            None => {}
+        }
+    }
+    if seen.is_empty() {
+        return Err("no [section] to add".into());
+    }
+    let out = with_sections(base, sections)?;
+    super::check_table(file, &out).map_err(|e| {
+        let e = e.strip_prefix(&format!("{file}:")).unwrap_or(&e);
+        let line = e
+            .split_once(':')
+            .and_then(|(n, why)| Some((added_line(&out, sections, n.trim().parse().ok()?)?, why)));
+        line.map_or_else(|| e.to_string(), |(n, why)| format!("{n}:{why}"))
+    })?;
+    Ok(out)
+}
+
+/// Where line `n` of `whole` stands in the `sections` laid into it, counting from 1.
+fn added_line(whole: &str, sections: &str, n: usize) -> Option<usize> {
+    let above: Vec<&str> = whole.lines().take(n).collect();
+    let start = above.iter().rposition(|l| heading(l).is_some())?;
+    let id = heading(above[start]);
+    let from = sections.lines().position(|l| heading(l) == id)?;
+    Some(from + n - start)
+}
+
+fn with_sections(base: &str, sections: &str) -> Result<String, String> {
     let mut out = base.to_string();
     let mut part = String::new();
     for line in sections.lines().chain(std::iter::once("[]")) {
         if heading(line).is_some() && !part.trim().is_empty() {
-            out = with_section(&out, &part)?;
+            if part.lines().any(|l| heading(l).is_some()) {
+                out = with_section(&out, &part)?;
+            }
             part.clear();
         }
         part += line;
         part.push('\n');
     }
-    super::check_table("effects.txt", &out)?;
     Ok(out)
 }
 
@@ -242,6 +291,7 @@ fn key_at([x, y]: [f32; 2], down: f32) -> Option<Key> {
         .map(|i| ALL_KEYS[i])
 }
 
+#[derive(Clone)]
 pub(super) struct Range {
     /// The weapon, by its place in the book.
     def: usize,
@@ -456,7 +506,7 @@ impl Harvest {
         a.level = level;
         r.dealt.clear();
         sounds.push(Sfx::Tick(level.min(12) as u8));
-        let name = &book().defs[r.def].name;
+        let name = book().defs[r.def].name.show();
         self.juice
             .banner(format!("{name}  level {level}"), WHITE, 1.2);
     }
@@ -477,7 +527,7 @@ impl Harvest {
         }
         self.tells.clear();
         self.juice
-            .banner(roster().enemies[r.kind].name.clone(), WHITE, 1.2);
+            .banner(roster().enemies[r.kind].name.show(), WHITE, 1.2);
     }
 
     /// After the run's update: fills the ring again, keeps the night and the player where they were, and counts
@@ -539,7 +589,7 @@ impl Harvest {
         let def = &book().defs[r.def];
         let level = self.me().kit.weapons.first().map_or(1, |a| a.level);
         let how = if r.by_hand { "by hand" } else { "on cooldown" };
-        let kind = &roster().enemies[r.kind].name;
+        let kind = roster().enemies[r.kind].name.show();
         top.rect(16.0, 64.0, 620.0, 96.0, [0.0, 0.0, 0.0, 0.6]);
         let shown = if level > def.max {
             format!("level breaker {level}")
@@ -547,7 +597,7 @@ impl Harvest {
             format!("level {level}/{}", def.max)
         };
         top.label(
-            format!("{}  {shown}  {how}", def.name),
+            format!("{}  {shown}  {how}", def.name.show()),
             28.0,
             72.0,
             32.0,

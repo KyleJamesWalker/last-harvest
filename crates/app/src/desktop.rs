@@ -7,9 +7,11 @@ mod debug;
 #[cfg(target_os = "linux")]
 #[path = "device.rs"]
 mod device;
+#[path = "export.rs"]
+mod export;
 #[path = "gfx.rs"]
 mod gfx;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(pads)]
 #[path = "pads.rs"]
 mod pads;
 #[path = "persist.rs"]
@@ -19,10 +21,10 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use last_harvest::platform::Platform;
-use last_harvest::{VERSION, audio, clock, log, pak, samples};
+use last_harvest::{VERSION, clock, log, output, pak, samples};
 use last_harvest_game::{
     Buttons, Capture, Game, InputTracker, MAX_TOUCHES, RangeSetup, RawInput, SCREEN_H, SCREEN_W,
-    Scene, System, photo,
+    Scene, System, pad, photo,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -38,11 +40,9 @@ const QUIT_HOLD: f32 = 1.0;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const WAKE_GRACE: Duration = Duration::from_secs(2);
 const STATS_WINDOW: Duration = Duration::from_secs(1);
-const AUDIO_RETRY: Duration = Duration::from_secs(1);
 const LID_FRAME: Duration = Duration::from_secs(1);
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const LID_SLEEP: Duration = Duration::from_secs(5 * 60);
-const AUDIO_RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// Frame timing over the last window, plus sensors read once per window.
 #[derive(Default)]
@@ -60,18 +60,15 @@ struct App {
     tracker: InputTracker,
     ticker: clock::Ticker,
     gfx: Option<gfx::Gfx>,
-    audio: Option<audio::Audio>,
-    /// The sound files, to open the audio again with, and when to next try after the output went away.
-    sounds: samples::Files,
-    audio_retry: Option<(Instant, Duration)>,
+    audio: output::Output,
     #[cfg(target_os = "linux")]
     device: Option<device::Device>,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(pads)]
     pads: pads::Pads,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(pads)]
     seats: last_harvest::controllers::Seats,
     /// Players 2 onward's presses, by seat.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(pads)]
     trackers: Vec<InputTracker>,
     keys: Buttons,
     lid_key: bool,
@@ -100,6 +97,7 @@ struct App {
     debug: Option<std::sync::mpsc::Receiver<debug::Command>>,
     injector: debug::Injector,
     saver: persist::Saver,
+    separate: Option<last_harvest::separate::Separate>,
     stats: Stats,
     system: System,
     /// The window or GL failed, so the exit is a failure.
@@ -115,9 +113,11 @@ impl App {
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
+        last_harvest::use_device_language();
         let mut game = Game::new(seed);
         let (mut saver, save) = persist::Saver::load();
-        let mut platform = last_harvest::platform::Hooks::new(platform, last_harvest::home());
+        let mut platform =
+            last_harvest::platform::Hooks::new(platform, last_harvest::player_home());
         saver.fetch(platform.backend.as_mut());
         game.load(save);
         game.record_replays(last_harvest::replays::info());
@@ -170,23 +170,25 @@ impl App {
         game.set_keyboard(!on_device);
         game.set_touch(std::env::var("LAST_HARVEST_TOUCH").map_or(true, |v| v != "off"));
         last_harvest::online::set_up(&mut game);
+        #[cfg(pads)]
+        let pads = pads::Pads::open();
+        #[cfg(pads)]
+        if let Some(family) = pads.first_family() {
+            game.set_pad_family(family);
+        }
         Self {
             game,
             tracker: InputTracker::default(),
             ticker: clock::Ticker::default(),
             gfx: None,
-            audio: audio::Audio::open(&sounds)
-                .inspect_err(|e| log!("audio disabled: {e}"))
-                .ok(),
-            sounds,
-            audio_retry: None,
+            audio: output::Output::new(sounds),
             #[cfg(target_os = "linux")]
             device,
-            #[cfg(any(target_os = "macos", windows))]
-            pads: pads::Pads::open(),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(pads)]
+            pads,
+            #[cfg(pads)]
             seats: Default::default(),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(pads)]
             trackers: Vec::new(),
             keys: Buttons::NONE,
             lid_key: false,
@@ -211,6 +213,7 @@ impl App {
             debug: debug::listen(),
             injector: debug::Injector::default(),
             saver,
+            separate: last_harvest::separate::Separate::here(),
             stats: Stats::default(),
             system: System::default(),
             failed: false,
@@ -298,28 +301,6 @@ impl App {
         self.stats = Stats::default();
     }
 
-    /// Drops audio whose output went away and opens it again, waiting twice as long after each failed try.
-    fn keep_audio(&mut self) {
-        if self.audio.as_ref().is_some_and(audio::Audio::failed) {
-            log!("audio: the output went away; opening it again");
-            self.audio = None;
-            self.audio_retry = Some((Instant::now(), AUDIO_RETRY));
-        }
-        let Some((since, wait)) = self.audio_retry else {
-            return;
-        };
-        if self.audio.is_some() || since.elapsed() < wait {
-            return;
-        }
-        self.audio = audio::Audio::open(&self.sounds)
-            .inspect_err(|e| log!("audio: still disabled: {e}"))
-            .ok();
-        self.audio_retry = self
-            .audio
-            .is_none()
-            .then(|| (Instant::now(), (wait * 2).min(AUDIO_RETRY_MAX)));
-    }
-
     fn tick(&mut self, el: &ActiveEventLoop) {
         if stop::requested() && !el.exiting() {
             log!("stopping: asked to by a signal");
@@ -378,15 +359,13 @@ impl App {
         raw.wheel = std::mem::take(&mut self.wheel);
         raw.hover = self.cursor.filter(|_| !self.mouse_down && !self.mouse_look);
         self.orbit = [0.0; 2];
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(not(pads))]
         let others = Vec::new();
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(pads)]
         let others = {
-            let (pads, used) = self.pads.read();
-            if let Some(family) = used {
-                self.game.set_pad_family(family);
-            }
+            let pads = self.pads.read();
             self.seats.update(&pads, !self.two && self.game.at_title());
+            self.seats.name_buttons(&pads, &mut self.game);
             self.game.set_players(self.seats.players());
             let seated = self.seats.inputs(&pads);
             let (held, stick, look) = seated[0];
@@ -447,25 +426,41 @@ impl App {
         {
             self.game.update_all(&inputs, clock::STEP);
         }
-        self.saver
+        let synced = self
+            .saver
             .sync(&mut self.game, self.platform.backend.as_mut());
+        if synced && let Some(separate) = &mut self.separate {
+            separate.offer(
+                &mut self.game,
+                self.platform.backend.account_name().as_deref(),
+            );
+        }
+        if let Some(copied) = self.game.take_progress_answer() {
+            self.saver
+                .update(self.game.save(), true, self.platform.backend.as_mut());
+            if let Some(separate) = &mut self.separate
+                && self.saver.holds(self.game.save())
+            {
+                separate.answered(copied);
+            }
+        }
         last_harvest::platform::serve(&mut self.game, &mut self.platform, dt);
         persist::keep_replays(self.game.take_replays());
         if self.game.take_replays_request() {
             self.game.set_saved_replays(persist::saved_replays());
         }
         self.online.send(&mut self.game);
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(pads)]
         self.pads
             .rumble(&self.seats, |seat| self.game.rumble_for(seat));
         self.stats.work_ms[0] += started.elapsed().as_secs_f32() * 1000.0;
         self.saver
             .update(self.game.save(), false, self.platform.backend.as_mut());
-        self.keep_audio();
         let sounds = self.game.take_sounds();
-        if let Some(audio) = &self.audio {
-            audio.set_volume(self.game.volume());
+        if let Some(audio) = self.audio.playing(Instant::now()) {
             let outputs = self.game.outputs();
+            audio.follow_data();
+            audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));
@@ -650,7 +645,7 @@ impl ApplicationHandler for App {
                     _ => {
                         if let Some(b) = key_button(code) {
                             self.keys.set(b, down);
-                            #[cfg(any(target_os = "macos", windows))]
+                            #[cfg(pads)]
                             if down {
                                 self.game
                                     .set_pad_family(last_harvest_game::PadFamily::Keyboard);
@@ -685,7 +680,11 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(on) => self.focused = on,
             WindowEvent::MouseInput { state, button, .. } if self.mouse_look => {
                 let down = state == ElementState::Pressed;
-                if down {
+                // Gaming Mode sends the touchscreen's taps as clicks, which must not name keys to a player on the pad.
+                if down
+                    && !(gfx::gaming_mode()
+                        && pad::active() != last_harvest_game::PadFamily::Keyboard)
+                {
                     self.game.mouse_used();
                 }
                 match button {
@@ -763,11 +762,14 @@ impl ApplicationHandler for App {
 
 const USAGE: &str = "\
 usage: last-harvest [--version | --help]
+       last-harvest --export-replay FILE --out OUT.mp4 [options]
 
 Runs the game in two windows, reading data/game_data.pak beside the binary.
 
   --version  print the release this binary was built for
   --help     print this
+  --export-replay FILE
+             write a replay to an MP4 through ffmpeg; --export-replay alone lists its options
 
 Environment:
   LAST_HARVEST_PAK         the data pack, instead of data/game_data.pak
@@ -786,8 +788,10 @@ Environment:
   LAST_HARVEST_UNLOCK_ALL  offer every powerup
   LAST_HARVEST_KIT         powerups every run starts with, such as scythe:3,crows
   LAST_HARVEST_CLOCK       seconds into the night every run starts
-  LAST_HARVEST_BOTS        scripted players every run starts with beside you, 1 to 3
+  LAST_HARVEST_BOTS        scripted co-op teammates every run starts with beside you, 1 to 3
   LAST_HARVEST_SPLIT       2 to 4: at least that many split-screen views, LAST_HARVEST_BOTS's players in the unseated ones
+
+A store build keeps its data/, save and the rest in your user data folder, not beside the binary.
 ";
 
 /// Runs the desktop and device game with `platform` as its backend, from the command line to exit.
@@ -795,6 +799,14 @@ pub fn run(platform: Box<dyn Platform>) {
     match std::env::args().nth(1).as_deref() {
         Some("--version") => return println!("{VERSION}"),
         Some("--help" | "-h") => return print!("{USAGE}"),
+        Some("--export-replay") => {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            if let Err(e) = export::run(&args) {
+                eprintln!("last-harvest: {e}");
+                std::process::exit(2);
+            }
+            return;
+        }
         Some(arg) => {
             eprint!("last-harvest: unknown argument {arg}\n\n{USAGE}");
             std::process::exit(2);
@@ -841,8 +853,8 @@ mod stop {
 
 fn play(platform: Box<dyn Platform>) -> Result<(), Box<dyn std::error::Error>> {
     persist::install_crash_log();
-    if let Some(home) = last_harvest::home() {
-        last_harvest::metrics::install_crash_hook(home);
+    if let Some(dir) = last_harvest::player_home() {
+        last_harvest::metrics::install_crash_hook(dir);
     }
     stop::install();
     log!(

@@ -284,6 +284,7 @@ impl Editor {
                 self.sprite = Sprite {
                     detail: 1,
                     alpha: Vec::new(),
+                    style: Default::default(),
                     worn: Vec::new(),
                     name: name.into(),
                     frames: vec![Frame::blank(16, 16)],
@@ -445,9 +446,20 @@ impl Editor {
                 keep.push(("does", d.section.clone()));
             }
         }
-        let named = |t: &mut Table| match t.entries(id).iter().position(|e| e.key == "name") {
-            Some(at) => t.set(id, at, id),
-            None => t.add(id, "name", id),
+        let named = |t: &mut Table| {
+            while let Some(at) = t
+                .entries(id)
+                .iter()
+                .position(|e| e.key.starts_with("name."))
+            {
+                if !t.remove(id, at) {
+                    return false;
+                }
+            }
+            match t.entries(id).iter().position(|e| e.key == "name") {
+                Some(at) => t.set(id, at, id),
+                None => t.add(id, "name", id),
+            }
         };
         let difficulty = is_difficulty(d);
         if d.change(|t, s| {
@@ -844,18 +856,7 @@ impl Editor {
     pub(super) fn draw_data(&self, c: &mut Canvas, d: &DataEdit) {
         c.rect(LIST.x, LIST.y, LIST.w, LIST.h, PANEL);
         self.draw_list(c);
-        c.label(
-            format!(
-                "{}{}",
-                self.sprite.name,
-                if d.dirty { "  (unsaved)" } else { "" }
-            ),
-            12.0,
-            12.0,
-            26.0,
-            TEXT,
-            Align::Left,
-        );
+        self.draw_title(c, d.dirty);
         c.rect(CANVAS.x, CANVAS.y, CANVAS.w, CANVAS.h, PANEL);
         if d.weapon.as_ref().is_some_and(|w| !w.lines) {
             return self.draw_weapon(c);

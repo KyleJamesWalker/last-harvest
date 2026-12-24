@@ -1,13 +1,14 @@
 //! How the player looks: the game's own farmer, or a player card's figure.
 
-use std::sync::OnceLock;
-
 use super::Look;
-use super::enemies::{draw_cell, place};
+use super::enemies::{draw_cell, draw_strips, place};
 use super::powerups::{Kind, book};
 use crate::Tier;
 use crate::art::Art;
 use crate::data::Card;
+use crate::sets::PerSet;
+use crate::strings::{Words, language_line};
+use crate::style::Style;
 use crate::worn::Worn;
 
 /// The most a player card's id can be, so a save keeps it inline.
@@ -15,9 +16,9 @@ pub const ID_MAX: usize = 24;
 
 pub struct PlayerLook {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// A sentence about the look, for the Player setting; empty when it has none.
-    pub about: String,
+    pub about: Words,
     pub(crate) look: Look,
     /// The weapons a run starts with at each difficulty, by id; None keeps the game's. Ids, since the powerup
     /// table can't be read while the cards install.
@@ -32,14 +33,16 @@ pub struct PlayerLook {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerFields {
     pub id: String,
-    pub name: String,
+    pub name: Words,
     /// Empty when the card has no `about`.
-    pub about: String,
+    pub about: Words,
     pub start: [Option<Vec<String>>; 3],
     /// Health, speed and magnet before upgrades, where the card sets them over tuning.txt's.
     pub base: [Option<f32>; 3],
     /// The pack's farm the card plays on, by id; None for the game's.
     pub farm: Option<String>,
+    /// Its style in the 3D view.
+    pub style: Style,
 }
 
 /// The numbers a player card can set over tuning.txt's, by key, in the order of `PlayerFields::base`.
@@ -51,7 +54,7 @@ pub fn weapons() -> Vec<(String, String)> {
         .defs
         .iter()
         .filter(|d| d.kind == Kind::Weapon)
-        .map(|d| (d.id.clone(), d.name.clone()))
+        .map(|d| (d.id.clone(), d.name.show().to_string()))
         .collect()
 }
 
@@ -133,14 +136,13 @@ pub fn use_player_farm(id: &str) {
     super::use_farm(look(id).farm.as_deref());
 }
 
-static LOOKS: OnceLock<Vec<PlayerLook>> = OnceLock::new();
+static LOOKS: PerSet<Vec<PlayerLook>> = PerSet::new();
 
 fn farmer() -> PlayerLook {
-    let about = "Up before dawn every day of the year; tonight, dawn is the hard part.".into();
     PlayerLook {
         id: String::new(),
-        name: "Farmer".into(),
-        about,
+        name: Words::of("player.farmer"),
+        about: Words::of("player.farmer_about"),
         look: super::player_look(),
         start: Default::default(),
         base: [None; 3],
@@ -182,18 +184,18 @@ impl PlayerLook {
         let defs = self
             .start_defs(difficulty)
             .unwrap_or_else(|| book().start[difficulty as usize].clone());
-        defs.iter().map(|&i| book().defs[i].name.clone()).collect()
+        let shown = defs.iter().map(|&i| book().defs[i].name.show());
+        shown.map(String::from).collect()
     }
 }
 
 pub(super) fn install(cards: Vec<PlayerLook>) {
-    LOOKS
-        .set(std::iter::once(farmer()).chain(cards).collect())
-        .ok();
+    LOOKS.set(std::iter::once(farmer()).chain(cards).collect());
 }
 
 /// A player card's settings, from its text: an `[id]` line, `name` and `about` lines, a `start DIFFICULTY
-/// WEAPON...` line for any difficulty whose starting weapons it sets, and a `farm ID` line for a pack's farm.
+/// WEAPON...` line for any difficulty whose starting weapons it sets, a `farm ID` line for a pack's farm, and
+/// `depth` and `outline` lines.
 pub fn player_fields(text: &str) -> Result<PlayerFields, String> {
     parse(text, true)
 }
@@ -201,11 +203,12 @@ pub fn player_fields(text: &str) -> Result<PlayerFields, String> {
 /// Reads a player card's text, checking its weapons against the powerup table when `check` says to; installing
 /// cards can't, since that comes before the table can be read.
 fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
-    let (mut id, mut name, mut start): (Option<String>, Option<String>, [Option<Vec<String>>; 3]) =
-        (None, None, Default::default());
-    let mut about = String::new();
+    let (mut id, mut start): (Option<String>, [Option<Vec<String>>; 3]) =
+        (None, Default::default());
+    let (mut name, mut about) = (Words::default(), Words::default());
     let mut base = [None; 3];
     let mut farm = None;
+    let mut style = Style::default();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -218,12 +221,17 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             &words[..],
         ) {
             (Some(v), _) if id.is_none() => id = Some(v.to_string()),
-            (None, ["name", ..]) if id.is_some() => {
-                name = Some(line["name".len()..].trim().to_string())
-            }
-            (None, ["about", ..]) if id.is_some() => {
-                about = super::enemies::about(line["about".len()..].trim())
-                    .map_err(|e| format!("line {n}: {e}"))?
+            (None, [key, ..])
+                if id.is_some() && matches!(language_line(key).0, "name" | "about") =>
+            {
+                let (word, code) = language_line(key);
+                let said = line[key.len()..].trim();
+                if word == "name" {
+                    name.set(code, said.to_string());
+                } else {
+                    let said = super::enemies::about(said).map_err(|e| format!("line {n}: {e}"))?;
+                    about.set(code, said);
+                }
             }
             (None, ["start", d, weapons @ ..]) if id.is_some() => {
                 let d = Tier::from_key(d).ok_or_else(|| {
@@ -269,6 +277,12 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
                 }
                 farm = Some(f.to_string());
             }
+            (None, [key @ ("depth" | "outline"), v]) if id.is_some() => {
+                style
+                    .read(key, v)
+                    .unwrap_or(Ok(()))
+                    .map_err(|e| format!("line {n}: {e}"))?;
+            }
             (None, [key, v]) if id.is_some() && BASE_KEYS.contains(key) => {
                 let at = BASE_KEYS.iter().position(|k| k == key).unwrap_or(0);
                 base[at] = Some(
@@ -282,7 +296,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             }
             _ => {
                 return Err(format!(
-                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, and a farm, nothing else"
+                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, a depth, an outline and a farm, nothing else"
                 ));
             }
         }
@@ -298,7 +312,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             "[{id}]: a player card's id is 1 to {ID_MAX} of a-z, 0-9 and _"
         ));
     }
-    let name = name.unwrap_or_else(|| id.clone());
+    let name = name.or_base(&id);
     Ok(PlayerFields {
         id,
         name,
@@ -306,6 +320,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
         start,
         base,
         farm,
+        style,
     })
 }
 
@@ -320,6 +335,8 @@ pub(super) struct Packed {
     pub worn: Vec<(Art, Worn)>,
     /// Each rect's detail, by place.
     pub detail: Vec<u8>,
+    /// Frames with their Top strips.
+    pub tops: Vec<(Art, Art)>,
 }
 
 /// The player cards' looks with their frames drawn into `atlas` from `cursor` on, numbered from `first`.
@@ -335,6 +352,7 @@ pub(super) fn pack(
         mut looks,
         mut worn,
         mut detail,
+        mut tops,
     } = Packed::default();
     for card in cards {
         let PlayerFields {
@@ -344,6 +362,7 @@ pub(super) fn pack(
             start,
             base,
             farm,
+            style,
         } = match parse(&card.text, false) {
             Ok(f) => f,
             Err(e) => {
@@ -352,7 +371,7 @@ pub(super) fn pack(
             }
         };
         let [fw, fh] = card.frame;
-        let Some(rows) = super::enemies::rows(card, 3) else {
+        let Some(rows) = super::enemies::rows(card, 3).filter(|&r| r < 9) else {
             notes.push(format!(
                 "{}: frames are 1 to 64 game pixels, 3 across and five or six down",
                 card.name
@@ -363,6 +382,7 @@ pub(super) fn pack(
             notes.push(format!("{}: another player card is [{id}] too", card.name));
             continue;
         }
+        let sheet_rows = rows;
         let rows = if super::enemies::has_dead(card, 3) {
             rows
         } else {
@@ -372,11 +392,14 @@ pub(super) fn pack(
             .flat_map(|row| (0..3).map(move |col| (col, row)))
             .collect();
         let mut try_cursor = *cursor;
-        let Some(spots) = cells
+        let spots = cells
             .iter()
             .map(|_| place(&mut try_cursor, [fw as u16, fh as u16]))
-            .collect::<Option<Vec<_>>>()
-        else {
+            .collect::<Option<Vec<_>>>();
+        let mut strips = Vec::new();
+        let size = (3, sheet_rows);
+        let strip_of = draw_strips(card, size, &mut try_cursor, atlas, &mut strips);
+        let (Some(spots), Some(strip_of)) = (spots, strip_of) else {
             notes.push(format!("{}: no room left in the sprite texture", card.name));
             continue;
         };
@@ -388,11 +411,19 @@ pub(super) fn pack(
             detail.push(card.detail);
         }
         let art = |k: usize| Art((at + k) as u16);
+        detail.extend(strips.iter().map(|_| card.detail));
+        rects.extend(strips);
+        tops.extend(cells.iter().enumerate().filter_map(|(k, &(_, row))| {
+            Some((art(k), art(cells.len() + strip_of[row as usize]?)))
+        }));
         let look = Look {
             walk: std::array::from_fn(|f| (f * 3..f * 3 + 3).map(art).collect()),
             flash: [art(9), art(10), art(11)],
             hurt: [art(12), art(13), art(14)],
             dead: (rows == 6).then(|| [art(15), art(16), art(17)]),
+            blink: Default::default(),
+            attack: Default::default(),
+            style: style.whole(),
         };
         // The card format checked the chunk on reading.
         let facings = crate::worn::parse_card(&card.worn).unwrap_or_default();
@@ -417,6 +448,7 @@ pub(super) fn pack(
         looks,
         worn,
         detail,
+        tops,
     }
 }
 
@@ -424,12 +456,13 @@ pub(super) fn pack(
 mod tests {
     use super::*;
     use crate::art::{ATLAS_H, ATLAS_W};
+    use crate::style::{Depth, Outline};
 
     #[test]
     fn a_player_card_reads_its_id_and_name_and_nothing_else() {
         let f = player_fields("[jo]\nname Jo the Farmer\nstart normal crows knife\nstart hard\n")
             .unwrap();
-        assert_eq!((f.id.as_str(), f.name.as_str()), ("jo", "Jo the Farmer"));
+        assert_eq!((f.id.as_str(), f.name.base()), ("jo", "Jo the Farmer"));
         assert_eq!(
             f.start,
             [
@@ -458,6 +491,16 @@ mod tests {
                 .unwrap()
                 .starts_with("line 2: hp")
         );
+        assert_eq!(player_fields("[jo]").unwrap().style, Style::default());
+        let lined = player_fields("[jo]\noutline thin\ndepth black").unwrap();
+        assert_eq!(lined.style.outline, Some(Outline::Thin));
+        assert_eq!(lined.style.depth, Some(Depth::Black));
+        assert!(
+            player_fields("[jo]\noutline thick")
+                .err()
+                .unwrap()
+                .starts_with("line 2: outline is none")
+        );
         assert!(player_fields("[jo]\nwings 2").is_err());
         assert!(player_fields("[Jo!]").is_err());
         assert!(player_fields("name Jo").is_err());
@@ -483,7 +526,7 @@ mod tests {
                 .contains("at most 80")
         );
         assert!(
-            super::super::enemies::about(&looks()[0].about).is_ok(),
+            super::super::enemies::about(looks()[0].about.base()).is_ok(),
             "the farmer's own fits the limits"
         );
     }
@@ -542,7 +585,7 @@ mod tests {
         let jo = PlayerLook {
             id: "jo".into(),
             name: "Jo".into(),
-            about: String::new(),
+            about: Words::default(),
             look: super::super::player_look(),
             start: [None, start, None],
             base: [None; 3],

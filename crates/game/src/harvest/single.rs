@@ -5,6 +5,7 @@ use super::{Harvest, Phase, len, map_scale, view_h, view_w};
 use crate::fmath as fm;
 use crate::input::{Buttons, Input};
 use crate::sfx::Sfx;
+use crate::strings::tr;
 use crate::{Align, Canvas, Frame, SCREEN_H, SCREEN_W};
 
 /// A grenade being aimed: L2 is down and one was ready.
@@ -93,7 +94,7 @@ impl Harvest {
             return (own, dt);
         }
         if input.pressed.contains(Buttons::L2) && !self.touch_aim {
-            if self.me().grenades >= 1.0 {
+            if self.eye().grenades >= 1.0 {
                 let t = crate::tuning::tuning();
                 self.aiming = Some(Aiming {
                     at: self.default_target(),
@@ -127,8 +128,8 @@ impl Harvest {
         if !input.held.contains(Buttons::L2) || aim.left <= 0.0 {
             self.aiming = None;
             self.throw_at(aim.at, sounds);
-            let off = [aim.at[0] - self.me().pos[0], aim.at[1] - self.me().pos[1]];
-            self.last_throw = Some([fm::atan2(off[1], off[0]) - self.me().view_yaw, len(off)]);
+            let off = [aim.at[0] - self.eye().pos[0], aim.at[1] - self.eye().pos[1]];
+            self.last_throw = Some([fm::atan2(off[1], off[0]) - self.eye().view_yaw, len(off)]);
             self.since_throw = 0.0;
             return (own, dt);
         }
@@ -151,10 +152,10 @@ impl Harvest {
             .last_throw
             .filter(|_| self.since_throw < t.aim_memory)
             .unwrap_or([0.0, t.aim_ahead]);
-        let a = self.me().view_yaw + turn;
+        let a = self.eye().view_yaw + turn;
         self.on_view([
-            self.me().pos[0] + fm::cos(a) * dist,
-            self.me().pos[1] + fm::sin(a) * dist,
+            self.eye().pos[0] + fm::cos(a) * dist,
+            self.eye().pos[1] + fm::sin(a) * dist,
         ])
     }
 
@@ -219,13 +220,16 @@ impl Harvest {
             self.world(&mut map, cam, scale, self.map_tint(), true);
             self.view_cone(&mut map, cam);
             let shown = [reach * 2.0 * scale, reach * 1.5 * scale];
-            self.home_on_map(&mut map, cam, shown);
-            self.ticket_on_map(&mut map, cam, shown);
-            self.teammates_on_map(&mut map, cam, shown);
+            let placed = w / shown[0];
+            crate::comfort::placed_at(placed, || {
+                self.home_on_map(&mut map, cam, shown);
+                self.ticket_on_map(&mut map, cam, shown);
+                self.teammates_on_map(&mut map, cam, shown);
+            });
             top.rect(x - 4.0, y - 4.0, w + 8.0, h + 8.0, [0.06, 0.05, 0.04, 0.9]);
             top.rect(x, y, w, h, [0.0, 0.0, 0.0, 1.0]);
             top.clip(Some([x, y, w, h]));
-            top.place(&map, [x, y], w / (reach * 2.0 * scale));
+            top.place(&map, [x, y], placed);
             top.clip(None);
             below = y + h + 12.0;
         }
@@ -247,14 +251,21 @@ impl Harvest {
         f.bottom.clear = [0.0, 0.0, 0.0, 1.0];
         let dim = [1.0, 1.0, 1.0, 0.45];
         f.bottom.label(
-            "One screen: Settings > Screens brings this one back",
+            tr("single.back"),
             SCREEN_W / 2.0,
             SCREEN_H / 2.0 - 30.0,
             32.0,
             dim,
             Align::Center,
         );
-        f.bottom.hint("Hold {L1}: map.   {L2}: aim a grenade, release to throw, {B} cancels.   {R1}: throw ahead", SCREEN_W / 2.0, SCREEN_H / 2.0 + 20.0, 24.0, dim, Align::Center);
+        f.bottom.hint(
+            tr("single.keys"),
+            SCREEN_W / 2.0,
+            SCREEN_H / 2.0 + 20.0,
+            24.0,
+            dim,
+            Align::Center,
+        );
     }
 }
 

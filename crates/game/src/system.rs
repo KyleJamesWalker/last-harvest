@@ -1,5 +1,6 @@
 //! What the backend reports about the device each frame, and what the game asks of it.
 
+use crate::strings::trf;
 use crate::{Align, Canvas, SCREEN_W};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -24,7 +25,9 @@ pub struct System {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outputs {
     pub rumble: bool,
-    pub volume: f32,
+    /// Music and effects levels, 0..=1.
+    pub music: f32,
+    pub effects: f32,
     /// How tense the music should be, 0 (silent) to 1.
     pub dread: f32,
     pub brightness: [f32; 2],
@@ -41,6 +44,12 @@ pub enum Ask {
     Unlock(&'static str),
     /// A run ended: how it went, for the play stats the app sends only if the player shares them.
     RunEnded(crate::Run),
+    /// A daily run ended: post its score to its day's board.
+    DailyScore(crate::Day, crate::DailyScore),
+    /// Fetch the day's board, for `Game::set_daily_board`.
+    DailyBoard(crate::Day),
+    /// Open the store page of the app with this number on Steam.
+    StorePage(u32),
 }
 
 const PANEL: [f32; 4] = [0.0, 0.0, 0.0, 0.6];
@@ -48,15 +57,19 @@ const TEXT: [f32; 4] = [1.0, 1.0, 1.0, 0.95];
 const WARN: [f32; 4] = [1.0, 0.45, 0.35, 1.0];
 const SIZE: f32 = 22.0;
 
-/// FPS, frame times and temperatures in the top-right corner.
-pub fn draw_perf(c: &mut Canvas, s: &System, top: f32) {
+/// FPS, frame times and temperatures in the top-right corner, warning below `target` frames a second.
+pub fn draw_perf(c: &mut Canvas, s: &System, top: f32, target: u32) {
     let temp = |t: Option<f32>| t.map_or("--".to_string(), |t| format!("{t:.0} C"));
-    let slow = s.fps < 55.0 || s.worst_ms > 20.0;
+    let slow = is_slow(s, target);
     let lines = [
         (
-            format!(
-                "{:.0} FPS  {:.1} ms  worst {:.1}",
-                s.fps, s.frame_ms, s.worst_ms
+            trf(
+                "system.fps",
+                &[
+                    &format_args!("{:.0}", s.fps),
+                    &format_args!("{:.1}", s.frame_ms),
+                    &format_args!("{:.1}", s.worst_ms),
+                ],
             ),
             if slow { WARN } else { TEXT },
         ),
@@ -85,6 +98,11 @@ pub fn draw_perf(c: &mut Canvas, s: &System, top: f32) {
     }
 }
 
+fn is_slow(s: &System, target: u32) -> bool {
+    let target = target.max(1) as f32;
+    s.fps < target - 5.0 || s.worst_ms > 1000.0 / target + 3.4
+}
+
 /// Battery level in the top-right corner of a screen.
 pub fn draw_battery(c: &mut Canvas, s: &System, y: f32) {
     let Some(b) = s.battery else { return };
@@ -94,9 +112,27 @@ pub fn draw_battery(c: &mut Canvas, s: &System, y: f32) {
         TEXT
     };
     let text = if b.charging {
-        format!("{}% charging", b.percent)
+        trf("system.charging", &[&b.percent])
     } else {
         format!("{}%", b.percent)
     };
     c.label(text, SCREEN_W - 16.0, y, SIZE, color, Align::Right);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_steady_frame_rate_at_its_cap_is_not_slow() {
+        let at = |fps: f32, worst_ms: f32| System {
+            fps,
+            worst_ms,
+            ..System::default()
+        };
+        assert!(!is_slow(&at(60.0, 17.0), 60));
+        assert!(is_slow(&at(30.0, 34.0), 60));
+        assert!(!is_slow(&at(30.0, 34.0), 30));
+        assert!(is_slow(&at(30.0, 45.0), 30));
+    }
 }
