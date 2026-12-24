@@ -63,7 +63,7 @@ const VIEW_HINTS: [&str; 7] = [
     "the sprite seen from the south: west on the left",
     "the sprite seen from the east: south on the left",
     "the outline from above: only opaque or clear counts",
-    "each column's color on top in 3D; clear leaves its own",
+    "the colors behind each column in 3D, front row first; clear leaves its own",
     "the colors on top in 3D; clear leaves the sprite's",
     "the sprite seen from the north: east on the left; clear leaves the south view's",
     "the sprite seen from the west: north on the left; clear leaves the east view's",
