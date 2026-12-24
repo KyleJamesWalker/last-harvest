@@ -50,6 +50,11 @@ pub struct SpriteFiles {
     pub stand: Option<String>,
     /// `clear.txt`: the colors the 3D view leaves out, one hex color a line; empty for none.
     pub clear: Option<String>,
+    /// `depth.txt` and `outline.txt`: its style in the 3D view, such as `black` and `thin`.
+    pub depth: Option<String>,
+    pub outline: Option<String>,
+    /// `top.png`: its Top strip, as `Art::top` says.
+    pub top: Option<([u32; 2], Vec<u8>)>,
 }
 
 /// A pack's own farm: `farms/<id>.txt` lays it out in place of `farm.txt`, and `farms/<id>.ground.txt` lays its
@@ -82,7 +87,8 @@ pub struct Card {
     pub name: String,
     pub text: String,
     pub frame: [u32; 2],
-    /// RGBA, `frame[0] * 3` wide and `frame[1] * 5` tall.
+    /// RGBA, `frame[0] * 3` wide and `frame[1] * 5` tall; with a painted depth, each row's Top strip follows, one under
+    /// another on the left.
     pub sheet: Vec<u8>,
     /// A player card's `last-harvest-worn` chunk, as `worn::parse_card` reads it; empty without one.
     pub worn: String,
@@ -275,6 +281,9 @@ pub fn print_of(data: &Data) -> u64 {
                 s.stand.as_deref().unwrap_or("").as_bytes(),
                 s.clear.as_deref().unwrap_or("").as_bytes(),
             ])
+            .chain(s.top.iter().map(|(_, px)| px.as_slice()))
+            .chain(s.outline.as_deref().map(str::as_bytes))
+            .chain(s.depth.as_deref().map(str::as_bytes))
     });
     crate::replay::fingerprint(tables.chain(cards).chain(farms).chain(maps).chain(sprites))
 }

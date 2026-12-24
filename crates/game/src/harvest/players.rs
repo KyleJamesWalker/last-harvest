@@ -1,13 +1,14 @@
 //! How the player looks: the game's own farmer, or a player card's figure.
 
 use super::Look;
-use super::enemies::{draw_cell, place};
+use super::enemies::{draw_cell, draw_strips, place};
 use super::powerups::{Kind, book};
 use crate::Tier;
 use crate::art::Art;
 use crate::data::Card;
 use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
+use crate::style::Style;
 use crate::worn::Worn;
 
 /// The most a player card's id can be, so a save keeps it inline.
@@ -40,6 +41,8 @@ pub struct PlayerFields {
     pub base: [Option<f32>; 3],
     /// The pack's farm the card plays on, by id; None for the game's.
     pub farm: Option<String>,
+    /// Its style in the 3D view.
+    pub style: Style,
 }
 
 /// The numbers a player card can set over tuning.txt's, by key, in the order of `PlayerFields::base`.
@@ -191,7 +194,8 @@ pub(super) fn install(cards: Vec<PlayerLook>) {
 }
 
 /// A player card's settings, from its text: an `[id]` line, `name` and `about` lines, a `start DIFFICULTY
-/// WEAPON...` line for any difficulty whose starting weapons it sets, and a `farm ID` line for a pack's farm.
+/// WEAPON...` line for any difficulty whose starting weapons it sets, a `farm ID` line for a pack's farm, and
+/// `depth` and `outline` lines.
 pub fn player_fields(text: &str) -> Result<PlayerFields, String> {
     parse(text, true)
 }
@@ -204,6 +208,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
     let (mut name, mut about) = (Words::default(), Words::default());
     let mut base = [None; 3];
     let mut farm = None;
+    let mut style = Style::default();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -272,6 +277,12 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
                 }
                 farm = Some(f.to_string());
             }
+            (None, [key @ ("depth" | "outline"), v]) if id.is_some() => {
+                style
+                    .read(key, v)
+                    .unwrap_or(Ok(()))
+                    .map_err(|e| format!("line {n}: {e}"))?;
+            }
             (None, [key, v]) if id.is_some() && BASE_KEYS.contains(key) => {
                 let at = BASE_KEYS.iter().position(|k| k == key).unwrap_or(0);
                 base[at] = Some(
@@ -285,7 +296,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             }
             _ => {
                 return Err(format!(
-                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, and a farm, nothing else"
+                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, a depth, an outline and a farm, nothing else"
                 ));
             }
         }
@@ -309,6 +320,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
         start,
         base,
         farm,
+        style,
     })
 }
 
@@ -323,6 +335,8 @@ pub(super) struct Packed {
     pub worn: Vec<(Art, Worn)>,
     /// Each rect's detail, by place.
     pub detail: Vec<u8>,
+    /// Frames with their Top strips.
+    pub tops: Vec<(Art, Art)>,
 }
 
 /// The player cards' looks with their frames drawn into `atlas` from `cursor` on, numbered from `first`.
@@ -338,6 +352,7 @@ pub(super) fn pack(
         mut looks,
         mut worn,
         mut detail,
+        mut tops,
     } = Packed::default();
     for card in cards {
         let PlayerFields {
@@ -347,6 +362,7 @@ pub(super) fn pack(
             start,
             base,
             farm,
+            style,
         } = match parse(&card.text, false) {
             Ok(f) => f,
             Err(e) => {
@@ -366,6 +382,7 @@ pub(super) fn pack(
             notes.push(format!("{}: another player card is [{id}] too", card.name));
             continue;
         }
+        let sheet_rows = rows;
         let rows = if super::enemies::has_dead(card, 3) {
             rows
         } else {
@@ -375,11 +392,14 @@ pub(super) fn pack(
             .flat_map(|row| (0..3).map(move |col| (col, row)))
             .collect();
         let mut try_cursor = *cursor;
-        let Some(spots) = cells
+        let spots = cells
             .iter()
             .map(|_| place(&mut try_cursor, [fw as u16, fh as u16]))
-            .collect::<Option<Vec<_>>>()
-        else {
+            .collect::<Option<Vec<_>>>();
+        let mut strips = Vec::new();
+        let size = (3, sheet_rows);
+        let strip_of = draw_strips(card, size, &mut try_cursor, atlas, &mut strips);
+        let (Some(spots), Some(strip_of)) = (spots, strip_of) else {
             notes.push(format!("{}: no room left in the sprite texture", card.name));
             continue;
         };
@@ -391,6 +411,11 @@ pub(super) fn pack(
             detail.push(card.detail);
         }
         let art = |k: usize| Art((at + k) as u16);
+        detail.extend(strips.iter().map(|_| card.detail));
+        rects.extend(strips);
+        tops.extend(cells.iter().enumerate().filter_map(|(k, &(_, row))| {
+            Some((art(k), art(cells.len() + strip_of[row as usize]?)))
+        }));
         let look = Look {
             walk: std::array::from_fn(|f| (f * 3..f * 3 + 3).map(art).collect()),
             flash: [art(9), art(10), art(11)],
@@ -398,6 +423,7 @@ pub(super) fn pack(
             dead: (rows == 6).then(|| [art(15), art(16), art(17)]),
             blink: Default::default(),
             attack: Default::default(),
+            style: style.whole(),
         };
         // The card format checked the chunk on reading.
         let facings = crate::worn::parse_card(&card.worn).unwrap_or_default();
@@ -422,6 +448,7 @@ pub(super) fn pack(
         looks,
         worn,
         detail,
+        tops,
     }
 }
 
@@ -429,6 +456,7 @@ pub(super) fn pack(
 mod tests {
     use super::*;
     use crate::art::{ATLAS_H, ATLAS_W};
+    use crate::style::{Depth, Outline};
 
     #[test]
     fn a_player_card_reads_its_id_and_name_and_nothing_else() {
@@ -462,6 +490,16 @@ mod tests {
                 .err()
                 .unwrap()
                 .starts_with("line 2: hp")
+        );
+        assert_eq!(player_fields("[jo]").unwrap().style, Style::default());
+        let lined = player_fields("[jo]\noutline thin\ndepth black").unwrap();
+        assert_eq!(lined.style.outline, Some(Outline::Thin));
+        assert_eq!(lined.style.depth, Some(Depth::Black));
+        assert!(
+            player_fields("[jo]\noutline thick")
+                .err()
+                .unwrap()
+                .starts_with("line 2: outline is none")
         );
         assert!(player_fields("[jo]\nwings 2").is_err());
         assert!(player_fields("[Jo!]").is_err());

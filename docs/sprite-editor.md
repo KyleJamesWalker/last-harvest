@@ -16,7 +16,7 @@ Save writes each frame to `assets/private/sprites/NAME/0.png`, `1.png` and so on
 - A changed stand goes to the sprite's line in `crates/game/art.txt`, such as `@prop 12`, `@fold 20`, `@slab 10`, `@figure` or `@ground`. A new sprite keeps its stand in `stand.txt` in its folder.
 - A carved sprite keeps `south.png`, `east.png`, and the optional `footprint.png`, `roof.png`, `north.png` and `west.png`, with `carve` in `stand.txt`. A build without them, such as a fresh clone, stands it as a slab.
 - Coats go in `paints.txt`.
-- A see-through sprite keeps its [alpha](modding.md#alpha) in `alpha.txt`.
+- A see-through sprite keeps its [alpha](modding.md#alpha) in `alpha.txt`, and its [depth and outline](modding.md#depth-and-outline) in `depth.txt`, `outline.txt` and `top.png`.
 - The next build packs a saved sprite in place of its cut from the tileset. A folder whose name is not in `art.txt` becomes a new sprite, `art::NAME`, for the code to use.
 - Delete a sprite's folder to go back to the tileset's version.
 
@@ -36,6 +36,8 @@ Edits of the tileset's sprites fall under its license. Commit them in the `asset
 | Show the previous frame faintly | O, or Onion |
 | Draw at finer pixels, same size in the game | Detail - and +. Going coarser keeps each block's most common color. |
 | Draw a sprite or prop see-through | Alpha - and + step the frame on show by a tenth, from 0.1 to 1. Shift steps every frame. |
+| Color a sprite's depth in the 3D view | Depth, in the 2.5D view, steps through `edge`, `black`, `tops` and `tops+sides`, on a sprite that stands as a Prop (unfolded) or a Figure and on any card. The last two open its [Top strip](modding.md#depth-and-outline), which starts in the colors its tops have now: paint each column from front, the first row, to back. The Top thumbnail beside the frames opens it again, the strip gains and loses rows with the prop's Depth, and Delete drops it. |
+| Outline a sprite in the 3D view | Outline, beside it, steps through `none`, `thin` and `full`. On a zombie's or player's `_FRONT` sprite, Depth and Outline cover the figure's other parts too, but each part has its own strip. |
 | Place a player's ready grenade | W, or Grenade, on a player's walking part, then click. The first click sets every frame, a later click sets the frame on show, and Shift-click sets every frame. |
 | Compare a sprite with its family | C, or Compare |
 | Draw flash, hurt or dead frames from the walk | Generate, on a `_FLASH`, `_HURT` or `_DEAD` sprite. A three-frame `<KIND>_DEAD` sprite gives that kind its own corpse, and `<KIND>_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` sprites its own attack. |

@@ -1,18 +1,20 @@
 //! Cards: a PNG of a figure's frames, five rows down, with its text in a compressed `iTXt` chunk, so one image file
-//! shares the art and the numbers together. The rows walk front, side and back, then flash and hurt with one frame
-//! per facing; a `last-harvest-rows` chunk of 6 adds a dead row, and one of 9 attack rows under that. An enemy card's text is its `enemies.txt` section, whose `walk` sets how many frames its walking rows
-//! have (3 when left out), and the sheet is as wide as its longest row; a player card's is its id, name and `about`,
-//! and it always walks three frames.
+//! shares the art and the numbers together. The rows walk front, side and back, then flash and hurt with one frame per
+//! facing; a `last-harvest-rows` chunk of 6 adds a dead row, and one of 9 attack rows under that. A card with a `depth`
+//! line of `tops` or `tops+sides` has a Top strip for each row under them all, one below another at the left, each as
+//! wide as a frame and 3 game pixels tall. An enemy card's text is its `enemies.txt` section, whose `walk` sets how
+//! many frames its walking rows have (3 when left out), and the sheet is as wide as its longest row; a player card's is
+//! its id, name and `about`, and it always walks three frames.
 
 use last_harvest_game::data::Card;
-use last_harvest_game::{CARD_MAX_FRAME as MAX_FRAME, MAX_WALK};
+use last_harvest_game::{CARD_MAX_FRAME as MAX_FRAME, Depth, FIGURE_DEPTH, MAX_WALK};
 
 pub const KEYWORD: &str = "last-harvest-enemy";
-/// The biggest sheet a card can have: eight frames across and nine rows down, of 64-pixel frames. Checked
-/// before decoding, since a card may come from anyone.
+/// The biggest sheet a card can have: eight frames across and nine rows down, of 64-pixel frames, and a
+/// Top strip for each row. Checked before decoding, since a card may come from anyone.
 const MAX_SHEET: [u32; 2] = [
     MAX_WALK as u32 * MAX_FRAME * MAX_DETAIL,
-    9 * MAX_FRAME * MAX_DETAIL,
+    9 * (MAX_FRAME + FIGURE_DEPTH) * MAX_DETAIL,
 ];
 const MAX_DETAIL: u32 = 4;
 /// How many of a card's pixels make one game pixel, when more than one. Its own chunk, so a game from before it reads
@@ -265,24 +267,33 @@ pub fn read_as(kind: Kind, name: &str, bytes: &[u8]) -> Result<Card, String> {
         .then(|| last_harvest_game::card_fields(&text).ok())
         .flatten();
     let attacks = fields.as_ref().is_some_and(|f| f.attack > 0);
-    let rows = match rows.as_deref() {
-        None if !attacks => 5,
-        Some("6") if !attacks => 6,
-        Some("9") if attacks => 9,
-        t => {
+    let rows = match rows.as_deref().map_or(Ok(5), str::parse::<u32>) {
+        Ok(9) if attacks => 9,
+        Ok(n @ (5 | 6)) if !attacks => n,
+        _ => {
             return Err(fail(&format!(
                 "{ROWS_KEYWORD} is {}, but a card has 5 or 6 rows, or 9 with an attack line",
-                t.unwrap_or("missing")
+                rows.as_deref().unwrap_or("missing")
             )));
         }
     };
     let cols = fields.map_or(3, |f| f.cols()) as u32;
-    if w % cols != 0 || h % rows != 0 {
+    let strip = if Depth::painted_in(&text) {
+        FIGURE_DEPTH * detail as u32
+    } else {
+        0
+    };
+    if w % cols != 0 || h % rows != 0 || h / rows <= strip {
+        let strips = if strip > 0 {
+            format!(", with a strip {strip} pixels tall for each row")
+        } else {
+            String::new()
+        };
         return Err(fail(&format!(
-            "{w}x{h} doesn't split into {cols} frames across and {rows} down"
+            "{w}x{h} doesn't split into {cols} frames across and {rows} down{strips}"
         )));
     }
-    let frame = [w / cols, h / rows];
+    let frame = [w / cols, h / rows - strip];
     let most = last_harvest_game::card_frame_most(detail);
     if frame.iter().any(|&side| side > most) {
         return Err(fail(&format!(
@@ -310,7 +321,7 @@ pub fn write(text: &str, w: u32, h: u32, sheet: &[u8]) -> Result<Vec<u8>, String
 }
 
 /// Writes a card of `kind` from its text, its worn chunk (none when empty), its detail and an RGBA sheet `w` by `h`
-/// pixels, `rows` (5, 6 with a dead row, or 9 with attack rows) down.
+/// pixels, `rows` (5, 6 with a dead row, or 9 with attack rows) down, then any Top strips.
 #[allow(clippy::too_many_arguments)]
 pub fn write_as(
     kind: Kind,
@@ -467,6 +478,31 @@ mod tests {
         );
         assert!(with_sound(&plain, Some(b"ID3 mp3")).is_err());
         assert!(with_sound(&plain, Some(&ogg(MAX_SOUND + 1))).is_err());
+    }
+
+    #[test]
+    fn a_painted_card_holds_a_strip_for_each_row_and_no_other_does() {
+        for kind in [Kind::Enemy, Kind::Player] {
+            for detail in [1u8, 2, 4] {
+                let d = detail as u32;
+                let read = |line: &str, rows: u32, strip: u32| {
+                    let h = rows * (d + strip);
+                    let sheet: Vec<u8> = (0..3 * d * h * 4).map(|i| i as u8).collect();
+                    let text = format!("[a]\n{line}");
+                    write_as(kind, &text, "", detail, 3 * d, h, rows, &sheet)
+                        .and_then(|png| read_as(kind, "a.png", &png))
+                        .map(|c| (c.frame, c.sheet.len() == sheet.len()))
+                };
+                for line in ["", "depth edge", "depth black"] {
+                    assert_eq!(read(line, 5, 0), Ok(([d, d], true)), "{line}");
+                }
+                for line in ["depth tops", "depth tops+sides"] {
+                    assert_eq!(read(line, 5, 3 * d), Ok(([d, d], true)), "{line}");
+                    assert_eq!(read(line, 6, 3 * d), Ok(([d, d], true)), "{line}");
+                    assert!(read(line, 5, 0).is_err(), "{line}, but no strips");
+                }
+            }
+        }
     }
 
     #[test]

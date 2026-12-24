@@ -204,14 +204,12 @@ impl Studio {
         self.showcase.show_crop(self.editor.crop_preview());
         self.showcase
             .swing(last_harvest_game::swing_shown(&self.editor.sprite.name));
-        self.showcase.show(
-            self.editor.shown(),
-            self.editor.stand(),
-            self.editor.fps,
-            self.editor.top_art(),
-        );
+        self.showcase
+            .show(self.editor.shown(), self.editor.stand(), self.editor.fps);
         art::set_live_detail(self.editor.live_detail());
         art::set_live_alpha(self.editor.live_alpha());
+        art::set_live_style(self.editor.live_style());
+        art::set_live_tops(self.editor.live_tops());
         let (worn, wears) = self.editor.live_worn();
         last_harvest_game::art::set_live_worn(worn);
         self.showcase.wear_grenade(wears && self.grenade);
@@ -301,6 +299,18 @@ impl Studio {
             [1.0, 1.0, 1.0, 0.9],
             Align::Center,
         );
+        for b in self.editor.style_switches() {
+            let r = b.rect;
+            view.rect(r.x, r.y, r.w, r.h, [0.0, 0.0, 0.0, 0.5]);
+            view.label(
+                b.label,
+                r.x + r.w / 2.0,
+                r.y + 12.0,
+                28.0,
+                [1.0, 1.0, 1.0, 0.9],
+                Align::Center,
+            );
+        }
         if self.editor.live_worn().1 {
             let [x, y, w, h] = GRENADE_SWITCH;
             view.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.5]);
@@ -346,6 +356,9 @@ impl Studio {
             && (y..y + h).contains(&p[1])
         {
             self.grenade = !self.grenade;
+            return;
+        }
+        if pane == Pane::View && self.editor.press_switch(p) {
             return;
         }
         self.held = Some(pane);
@@ -480,6 +493,32 @@ mod tests {
         let mut s = Studio::new(store(), "PLAYER_SIDE");
         s.press(Pane::View, tap, false, false);
         assert!(!s.grenade && s.held.is_none());
+        for b in s.editor.style_switches() {
+            let r = b.rect;
+            assert!(r.x + r.w <= x && r.y > 48.0, "clear of the other switches");
+        }
+    }
+
+    #[test]
+    fn the_view_steps_a_sprites_depth_and_outline_on_a_tap_in_one_place() {
+        let dir = std::env::temp_dir().join(format!("studio-style-{}", std::process::id()));
+        for name in ["SCARECROW", "SKINNY_FRONT"] {
+            let store = FsStore {
+                dir: dir.clone(),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            };
+            let mut s = Studio::new(Box::new(store), name);
+            let labels = |s: &Studio| {
+                let all = s.editor.style_switches().into_iter();
+                all.map(|b| b.label).collect::<Vec<_>>()
+            };
+            assert_eq!(labels(&s), ["Depth: edge", "Outline: none"], "{name}");
+            s.press(Pane::View, [150.0, 86.0], false, false);
+            s.press(Pane::View, [430.0, 86.0], false, false);
+            assert_eq!(labels(&s), ["Depth: black", "Outline: thin"], "{name}");
+            assert!(s.held.is_none(), "{name}: taps, not drags");
+        }
     }
 
     #[test]

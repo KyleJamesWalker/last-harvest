@@ -17,8 +17,6 @@ pub(super) struct Shown {
     pub stand: Stand,
     pub fps: f32,
     pub pos: [f32; 2],
-    /// The strip capping a figure's top, from the editor.
-    pub top: Option<Art>,
     /// Whether the player stands beside it, or is left out so the view can come close.
     pub player: bool,
     /// More figures left standing about, each walking in place where it was dropped.
@@ -98,7 +96,6 @@ impl Showcase {
             stand: Stand::Figure { lift: 0.0 },
             fps: 6.0,
             pos,
-            top: None,
             player: true,
             crowd: Vec::new(),
             worn: false,
@@ -150,8 +147,8 @@ impl Showcase {
         self.swing = show.map(|s| (s, Vec::new(), Stand::Figure { lift: 0.0 }, f32::INFINITY));
     }
 
-    /// Shows `frames`, animated at `fps`, standing as `stand`, with `top` capping a figure.
-    pub fn show(&mut self, frames: Vec<Art>, stand: Stand, fps: f32, top: Option<Art>) {
+    /// Shows `frames`, animated at `fps`, standing as `stand`.
+    pub fn show(&mut self, frames: Vec<Art>, stand: Stand, fps: f32) {
         let lying = self.lying.is_some().then(Vec::new);
         let struck = self
             .strike
@@ -170,7 +167,6 @@ impl Showcase {
             s.frames = struck.unwrap_or(frames);
             s.stand = stand;
             s.fps = fps;
-            s.top = top;
         }
     }
 
@@ -225,7 +221,7 @@ impl Showcase {
             .shown
             .as_ref()
             .filter(|s| !s.frames.is_empty())?;
-        Some(view3d::quads(s.frame(self.harvest.t), s.stand, s.top))
+        Some(view3d::quads(s.frame(self.harvest.t), s.stand))
     }
 
     /// Shows a hand-made map instead of the quiet farm, or the farm again for None; says why a map can't be built.
@@ -367,6 +363,7 @@ impl Showcase {
                     dead: figure.dead,
                     blink: Default::default(),
                     attack: Default::default(),
+                    style: Default::default(),
                 };
                 let (gibs, blood) = (figure.gibs, figure.blood);
                 self.harvest.gore(
@@ -399,6 +396,7 @@ impl Showcase {
             let dead = f.dead.map(|d| (d, [-forward[0], -forward[1]]));
             h.juice.corpses.push(Corpse {
                 art: f.hurt[0],
+                style: f.stand[0].style(),
                 dead,
                 flip: false,
                 pos: s.pos,
@@ -510,17 +508,17 @@ mod tests {
     fn kill_flashes_leaves_a_corpse_and_stands_again() {
         let mut s = Showcase::new(7);
         let frames = vec![art::SKINNY_FRONT[0]];
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         s.kill(figure(true));
         s.update(0.01, Showcase::yaw(), 48.0);
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert_eq!(
             s.harvest.shown.as_ref().unwrap().frames,
             vec![art::SKINNY_HURT[0]],
             "it flashes first"
         );
         s.update(FLASH_TIME, Showcase::yaw(), 48.0);
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert!(
             s.harvest.shown.as_ref().unwrap().frames.is_empty(),
             "then it's gone"
@@ -532,7 +530,7 @@ mod tests {
         );
         assert!(!s.harvest.juice.particles.is_empty(), "with gibs");
         s.update(DEAD_TIME, Showcase::yaw(), 48.0);
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert_eq!(
             s.harvest.shown.as_ref().unwrap().frames,
             frames,
@@ -548,7 +546,7 @@ mod tests {
         for _ in 0..3 {
             s.update(5.0, Showcase::yaw(), 48.0);
         }
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert!(
             s.harvest.shown.as_ref().unwrap().frames.is_empty(),
             "it isn't standing too"
@@ -562,7 +560,7 @@ mod tests {
         assert_eq!(s.harvest.juice.corpses[0].sunk(), 0.0, "and never sinks");
         s.lie(None);
         s.update(0.01, Showcase::yaw(), 48.0);
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert!(s.harvest.juice.corpses.is_empty());
         assert_eq!(s.harvest.shown.as_ref().unwrap().frames, frames);
     }
@@ -572,12 +570,7 @@ mod tests {
         let mut s = Showcase::new(7);
         s.show_player(false);
         // A sprite with no place of its own wears it where the game picks.
-        s.show(
-            vec![art::SKINNY_FRONT[0]],
-            Stand::Figure { lift: 0.0 },
-            6.0,
-            None,
-        );
+        s.show(vec![art::SKINNY_FRONT[0]], Stand::Figure { lift: 0.0 }, 6.0);
         s.update(0.01, Showcase::yaw(), 48.0);
         let drawn = |s: &Showcase| (s.top().cards.unwrap().cards.len(), s.map(1.0).shapes.len());
         let bare = drawn(&s);
@@ -609,12 +602,7 @@ mod tests {
             tall: 3,
         };
         s.show_crop(Some(corn.clone()));
-        s.show(
-            vec![art::CORN_TOP[0]],
-            Stand::Prop { depth: 2.0 },
-            6.0,
-            None,
-        );
+        s.show(vec![art::CORN_TOP[0]], Stand::Prop { depth: 2.0 }, 6.0);
         assert!(
             s.harvest.shown.as_ref().unwrap().frames.is_empty(),
             "the field stands in its place"
@@ -721,14 +709,14 @@ mod tests {
         let frames = vec![art::SKINNY_FRONT[0]];
         s.hurt(figure(false));
         s.update(FLASH_TIME + 0.01, Showcase::yaw(), 48.0);
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert_eq!(
             s.harvest.shown.as_ref().unwrap().frames,
             vec![art::SKINNY_HURT[0]]
         );
         assert!(s.harvest.juice.corpses.is_empty());
         s.update(HURT_FRAMES, Showcase::yaw(), 48.0);
-        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0, None);
+        s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert_eq!(s.harvest.shown.as_ref().unwrap().frames, frames);
     }
 }

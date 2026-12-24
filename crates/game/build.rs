@@ -12,6 +12,9 @@ mod paint;
 #[allow(dead_code)]
 #[path = "src/alpha.rs"]
 mod alpha;
+#[allow(dead_code)]
+#[path = "src/style.rs"]
+mod style;
 
 /// The reference sheet lays 16 px cells out with 1 px gaps across and 3 px gaps down.
 const ORIGIN: [u32; 2] = [17, 19];
@@ -433,6 +436,8 @@ struct Listed {
     detail: Vec<(usize, u8)>,
     /// Each see-through frame with its alpha as a byte, from its folder's `alpha.txt`.
     alpha: Vec<(usize, u8)>,
+    /// Each frame's style in the 3D view, from its folder's `depth.txt` and `outline.txt`.
+    style: Vec<(usize, style::Style)>,
 }
 
 /// Lists a sprite's frames, each once per coat of its paint, with how each coat stands, its top strip and its
@@ -527,6 +532,18 @@ fn list(
             out.alpha
                 .push((id, alpha::to_byte(alpha::of_frame(&spec, i % drawn.len()))));
         }
+    }
+    let mut style = style::Style::default();
+    for key in ["depth", "outline"] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(format!("{key}.txt"))) {
+            style
+                .read(key, &text)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        }
+    }
+    if style != style::Style::default() {
+        out.style.extend(ids.iter().map(|&id| (id, style)));
     }
     out.entries.push((name.to_string(), ids));
 }
@@ -777,6 +794,23 @@ fn main() {
         src,
         "pub(crate) static ALPHA: [u8; {}] = {alpha_of:?};",
         alpha_of.len()
+    )
+    .unwrap();
+    let mut style_of = vec!["Style { depth: None, outline: None }".to_string(); images.len()];
+    for &(id, s) in &listed.style {
+        let depth = s
+            .depth
+            .map_or("None".into(), |d| format!("Some(crate::Depth::{d:?})"));
+        let outline = s
+            .outline
+            .map_or("None".into(), |o| format!("Some(crate::Outline::{o:?})"));
+        style_of[id] = format!("Style {{ depth: {depth}, outline: {outline} }}");
+    }
+    writeln!(
+        src,
+        "pub(crate) static STYLES: [Style; {}] = [{}];",
+        style_of.len(),
+        style_of.join(", ")
     )
     .unwrap();
     writeln!(src, "/// Every catalog entry with its frames, for the art gallery.\npub static ALL: &[(&str, &[Art])] = &[{}];", names.join(", ")).unwrap();

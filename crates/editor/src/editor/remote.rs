@@ -217,7 +217,7 @@ impl Editor {
 
     /// Every button on show, one a line: its index, label, action and whether it's lit.
     fn remote_buttons(&self) -> String {
-        self.buttons()
+        self.all_buttons()
             .iter()
             .enumerate()
             .map(|(i, b)| format!("{i}\t{}\t{:?}\t{}\n", b.label, b.action, b.on as u8))
@@ -226,7 +226,7 @@ impl Editor {
 
     /// Presses the button named by its index, its action as `GET /buttons` writes it, or its label when only one has it.
     fn remote_press(&mut self, which: &str, shift: bool) -> Reply {
-        let buttons = self.buttons();
+        let buttons = self.all_buttons();
         let which = which.trim();
         let found: Vec<_> = match which.parse::<usize>() {
             Ok(i) => buttons.get(i).into_iter().collect(),

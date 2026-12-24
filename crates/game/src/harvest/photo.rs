@@ -756,6 +756,7 @@ impl Harvest {
             let dead = look.dead.map(|d| (d, dir));
             self.juice.corpses.push(Corpse {
                 art: look.hurt[Facing::Front.index()],
+                style: look.style_of(look.dead.unwrap_or(look.hurt)[0]),
                 dead,
                 flip: false,
                 pos: z.pos,

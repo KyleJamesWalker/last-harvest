@@ -41,6 +41,7 @@ mod sets;
 mod setup;
 mod sfx;
 mod strings;
+mod style;
 mod system;
 mod teammate_seat;
 pub mod touch;
@@ -101,6 +102,7 @@ pub use save::{
 pub use sets::Held;
 pub use sfx::Sfx;
 pub use strings::{Language, Words, languages, set_device_language};
+pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
 pub use system::{Ask, Battery, Outputs, System};
 
 use crate::fmath as fm;
