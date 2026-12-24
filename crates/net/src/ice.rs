@@ -135,10 +135,11 @@ mod native {
         );
         let mut raw = Vec::new();
         if secure {
-            let _ = rustls::crypto::ring::default_provider().install_default();
             let mut roots = rustls::RootCertStore::empty();
             roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            let config = rustls::ClientConfig::builder()
+            let config = rustls::ClientConfig::builder_with_provider(crate::tls_provider())
+                .with_safe_default_protocol_versions()
+                .map_err(|e| e.to_string())?
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             let name = rustls::pki_types::ServerName::try_from(host.to_string())
