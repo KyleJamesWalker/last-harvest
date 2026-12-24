@@ -282,6 +282,7 @@ fn look(prefix: &str) -> Result<Look, String> {
         hurt: frames(&format!("{prefix}_HURT"))?,
         dead: frames(&format!("{prefix}_DEAD")).ok(),
         blink: Default::default(),
+        aim: Default::default(),
         attack: match ATTACK_PARTS.map(walk) {
             [Ok(front), Ok(side), Ok(back)] => [front, side, back],
             _ => Default::default(),
@@ -345,6 +346,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 hurt: [art::WHITE; 3],
                 dead: None,
                 blink: Default::default(),
+                aim: Default::default(),
                 attack: Default::default(),
                 style: Style::default(),
             };
@@ -944,6 +946,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
             hurt: [at(still + 3), at(still + 4), at(still + 5)],
             dead: dead.then(|| [at(still + 6), at(still + 7), at(still + 8)]),
             blink: Default::default(),
+            aim: Default::default(),
             attack: std::array::from_fn(|f| {
                 (swing + f * attack..swing + (f + 1) * attack)
                     .map(at)

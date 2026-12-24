@@ -205,6 +205,8 @@ pub(crate) struct Look {
     pub hurt: [Art; 3],
     /// A player's flash for each walking frame, per facing. Empty where `flash` does for them all.
     pub blink: [Vec<Art>; 3],
+    /// A player's walk with a held gun up, per facing. Empty, or another count than the walk, keeps the walk.
+    pub aim: [Vec<Art>; 3],
     /// Dead, per facing, tipped over as a corpse; without it a corpse is the front hurt frame.
     pub dead: Option<[Art; 3]>,
     /// Attacking, per facing: the first half raises, and the rest swings from the moment the bite lands. Empty for a
@@ -262,6 +264,10 @@ fn player_look() -> Look {
         flash,
         hurt: art::PLAYER_HURT,
         blink,
+        aim: std::array::from_fn(|f| {
+            let each = art::PLAYER_SHOOT.len() / 3;
+            art::PLAYER_SHOOT[f * each..(f + 1) * each].to_vec()
+        }),
         dead: None,
         attack: Default::default(),
         style: Style::default(),
@@ -1167,6 +1173,8 @@ fn art_for(h: &Harvest, p: PlayerId, look: &Look, facing: Facing) -> Art {
         look.hurt[i]
     } else if blinking(h, p) {
         look.blink[i].get(frame).copied().unwrap_or(look.flash[i])
+    } else if h.players[p].aiming > 0.0 && look.aim[i].len() == look.walk[i].len() {
+        look.aim[i][frame]
     } else {
         look.walk[i][frame]
     }
@@ -2834,6 +2842,7 @@ impl Harvest {
     fn walk(&mut self, p: PlayerId, input: &Input, dt: f32) {
         self.players[p].hurt = (self.players[p].hurt - dt).max(0.0);
         self.players[p].recoil = (self.players[p].recoil - dt).max(0.0);
+        self.players[p].aiming = (self.players[p].aiming - dt).max(0.0);
         let dir = input.dir();
         let held = match self.turn_ready_mut(p) {
             Some(ready) => {
@@ -7884,6 +7893,7 @@ mod tests {
         let mut h = Harvest::calm(3);
         let look = Look {
             blink,
+            aim: Default::default(),
             ..player_look()
         };
         let shown = |h: &Harvest| art_for(h, ME, &look, Facing::Side);

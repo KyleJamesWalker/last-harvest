@@ -13,6 +13,12 @@ use super::{
 use crate::art::Art;
 use crate::{Sfx, Tier};
 
+/// Seconds a gun stays up after a shot.
+const AIM_HOLD: f32 = 0.35;
+/// A gun whose cooldown is no longer than this stays up between shots.
+const AIM_STEADY: f32 = 0.6;
+/// The least cosine between a shot and the player's heading that raises the gun: about 100 degrees either side.
+const AIM_AHEAD: f32 = -0.17;
 const MAX_PATCHES: usize = 80;
 const TACKS_ALONE: f32 = 20.0;
 /// Pixels between the rings of a bigger patch's tacks, and between the tacks around each ring.
@@ -1074,8 +1080,25 @@ impl Harvest {
                 fm::atan2(d[1], d[0]),
             ));
         }
+        self.raise_gun(a, d);
         self.attack_feel(a, ground, 10.0);
         self.juice.muzzle(ground, 10.0, d, &shot_style(a));
+    }
+
+    /// Holds a gun up for a moment after a shot along `d`, and on to the next one when that comes soon.
+    fn raise_gun(&mut self, a: Armed, d: [f32; 2]) {
+        let aim = self.actor().aim;
+        if a.does() == Does::Holster || d[0] * aim[0] + d[1] * aim[1] < AIM_AHEAD {
+            return;
+        }
+        let next = self.stat(a, Stat::Cooldown);
+        let hold = if next <= AIM_STEADY {
+            next + 0.1
+        } else {
+            AIM_HOLD
+        };
+        let pl = self.actor_mut();
+        pl.aiming = pl.aiming.max(hold);
     }
 
     /// Plays a weapon's feel from its section, with its flash at `at`, `z` above the ground.
@@ -3538,6 +3561,34 @@ mod tests {
             shotgun.length < pistol.length && pistol.length < rifle.length,
             "pellets are short, the rifle's round long"
         );
+    }
+
+    #[test]
+    fn a_fast_gun_stays_up_between_shots_and_a_slow_one_comes_down() {
+        for (id, level, steady) in [("pistol", 8, true), ("shotgun", 5, false)] {
+            let mut h = with(id, [30.0, 0.0]);
+            h.me_mut().aim = [1.0, 0.0];
+            h.me_mut().kit.weapons[0].level = level;
+            h.zombies[0].hp = 1e6;
+            let (mut up, mut shots) = (Vec::new(), 0);
+            for _ in 0..240 {
+                let before = h.bullets.len();
+                h.fire(1.0 / 60.0, &mut Vec::new());
+                shots += (h.bullets.len() > before) as u32;
+                up.push(h.me().aiming > 0.0);
+                h.walk(ME, &Input::default(), 1.0 / 60.0);
+                h.me_mut().aim = [1.0, 0.0];
+            }
+            let first = up.iter().position(|u| *u).unwrap();
+            assert!(shots > 3, "{id}: {shots} shots");
+            assert_eq!(up[first..].iter().all(|u| *u), steady, "{id}");
+        }
+        let mut h = with("holster", [-30.0, 0.0]);
+        h.me_mut().aim = [1.0, 0.0];
+        for _ in 0..240 {
+            h.fire(1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(!h.bullets.is_empty() && h.me().aiming == 0.0);
     }
 
     /// When each bullet left over `secs` of firing, with how it was flying.
