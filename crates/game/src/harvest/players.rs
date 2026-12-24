@@ -396,6 +396,7 @@ pub(super) fn pack(
             flash: [art(9), art(10), art(11)],
             hurt: [art(12), art(13), art(14)],
             dead: (rows == 6).then(|| [art(15), art(16), art(17)]),
+            blink: Default::default(),
             attack: Default::default(),
         };
         // The card format checked the chunk on reading.

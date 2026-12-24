@@ -47,7 +47,7 @@ fn arrow([x, _]: [f32; 2], [rx, _, w, _]: [f32; 4]) -> i32 {
 fn walking(look: &crate::PlayerLook, t: f32) -> (crate::art::Art, bool) {
     let (facing, flip) = [(0, false), (1, false), (2, false), (1, true)][(t / 1.5) as usize % 4];
     let walk = &look.look.walk[facing];
-    (walk[(t * 8.0) as usize % walk.len()], flip)
+    (crate::harvest::strolling(walk, t), flip)
 }
 
 impl Game {
