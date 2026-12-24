@@ -7,7 +7,7 @@ use super::{Harvest, PlayerId, sub};
 use crate::fmath as fm;
 
 /// How opaque a figure is while it hides the player.
-const VEILED: f32 = 0.35;
+const VEILED: f32 = 0.45;
 /// The share of the player hidden where a figure starts to turn see-through, and where it is fully so.
 const HIDES: [f32; 2] = [0.04, 0.2];
 /// Seconds to turn see-through, or solid again.
@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(last, VEILED);
         h.zombies[0].pos[0] += TILE;
         h.veil(DT);
-        assert!((VEILED + 0.01..0.5).contains(&shown(&h)[0]));
+        assert!((VEILED + 0.01..VEILED + 0.1).contains(&shown(&h)[0]));
         for _ in 0..frames {
             h.veil(DT);
         }
