@@ -4,7 +4,7 @@ mod common;
 
 use last_harvest::pak;
 use last_harvest::platform::{self, Call, Hooks, Recorder};
-use last_harvest_game::{Game, Input, Scene, data};
+use last_harvest_game::{Game, Scene, data};
 use last_harvest_pack as pack;
 
 const DT: f32 = 1.0 / 60.0;
@@ -28,9 +28,8 @@ fn a_daily_run_with_a_mod_that_changes_it_is_kept_but_not_posted() {
     let mut game = Game::new(1);
     platform::serve(&mut game, &mut hooks, DT);
     game.open(Scene::Daily);
-    let ended = (0..60 * 120).any(|_| {
-        game.update(&Input::default(), DT);
-        platform::serve(&mut game, &mut hooks, DT);
+    let ended = common::idle_until(&mut game, |game| {
+        platform::serve(game, &mut hooks, DT);
         game.daily_best().is_some()
     });
     assert!(ended, "the run ends and is the day's best here");
