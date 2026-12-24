@@ -207,7 +207,7 @@ fn piece_of(
 
 /// Which of `n` frames a cell shows: every other cell picks freely, and those between avoid their neighbours' picks
 /// while there are frames enough.
-fn pick(at: [usize; 2], bits: u32, n: usize) -> usize {
+pub(super) fn pick(at: [usize; 2], bits: u32, n: usize) -> usize {
     let free = |at| (scramble(at) >> bits) % n;
     let ([x, y], k) = (at, free(at));
     if (x + y).is_multiple_of(2) {

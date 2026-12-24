@@ -336,7 +336,7 @@ The game's own `ground.txt` names only sprites in `art.txt`. A crop of props tha
 
 Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with several frames puts down one at random. Any line but `[farm]`'s five counts can be left out, which keeps the game's own value; the game's `farm.txt` states each.
 
-- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, and `corpse` a corpse's sprite.
+- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, and `corpse` a corpse's sprite.
 - `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence (TOP and BOTTOM have 3 frames, the left end, the middle and the right end, or more threes that the cells pick between; SIDE has 2), and `scarecrow NAME N` stands in one plain field in N.
 - `[road]` sets the road's `ground` code, `signs N NAME ...` on its shoulders, its `barrier`, and `wrecks LEAST MOST NAME` on it.
 - `[gas_station]` sets its `station`, `pump`, `car`, `truck NAME [FPS]` and the truck's `driver NAME [FPS]`, each playing its frames at FPS a second, and `parked N`, the most tiles from the forecourt the truck and car park.
