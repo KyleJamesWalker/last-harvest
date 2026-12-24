@@ -46,6 +46,8 @@ pub(super) struct Player {
     pub look: String,
     /// Zombies as the map remembers them.
     pub marks: Vec<sight::Mark>,
+    /// Figures in front of them that their own view shows see-through.
+    pub veils: Vec<super::veil::Veil>,
     pub kit: Kit,
     /// Grenades ready to throw; the fraction is the next one recharging.
     pub grenades: f32,
@@ -97,6 +99,7 @@ impl Player {
             turned_from: [0.0; 2],
             look: String::new(),
             marks: Vec::new(),
+            veils: Vec::new(),
             kit,
             grenades,
             ready_flash: 0.0,
@@ -126,7 +129,13 @@ impl Player {
 
     /// How tall their look stands, in map pixels.
     pub fn tall(&self) -> f32 {
-        super::players::look(&self.look).look.walk[0][0].h()
+        self.size()[1]
+    }
+
+    /// How wide and tall their look stands, in map pixels.
+    pub fn size(&self) -> [f32; 2] {
+        let a = super::players::look(&self.look).look.walk[0][0];
+        [a.w(), a.h()]
     }
 
     /// Left the night and sunk out of it: nothing draws or names them.

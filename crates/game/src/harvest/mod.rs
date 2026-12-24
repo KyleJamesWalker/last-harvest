@@ -45,6 +45,7 @@ pub(crate) fn checksum_for_test(h: &Harvest) -> u64 {
 pub use powerups::powerup_icon;
 pub use weapons::{SwingShow, swing_shown};
 mod single;
+mod veil;
 mod view3d;
 mod weapons;
 
@@ -1904,6 +1905,8 @@ impl Harvest {
                 i as f32 * 0.1,
             );
             z.dir = norm(sub(h.me().pos, pos));
+            z.id = h.next_id;
+            h.next_id += 1;
             h.zombies.push(z);
         }
         for i in 0..40 {
@@ -2285,6 +2288,7 @@ impl Harvest {
         if self.bench {
             self.me_mut().view_yaw = (self.me().view_yaw + TAU / 600.0).rem_euclid(TAU);
             self.remember(dt);
+            self.veil(dt);
             return flow;
         }
         if self.photo.is_some() && self.views > 1 {
@@ -2700,6 +2704,7 @@ impl Harvest {
             self.as_view(v, |h| h.feel_hp(dt));
         }
         self.remember(dt);
+        self.veil(dt);
 
         let (mut stood, mut fell) = (false, None);
         for p in 0..self.players.len() {

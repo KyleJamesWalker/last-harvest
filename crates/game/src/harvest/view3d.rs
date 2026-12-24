@@ -12,6 +12,7 @@ use glam::{Mat4, Vec3};
 use super::carve;
 use super::map::TILE;
 use super::rim;
+use super::veil::{EYE_HEIGHT, Who};
 use super::weapons::{BOLT_LIFE, Hazard};
 use super::{
     DropKind, Facing, Harvest, Phase, TELL_TIME, TURN_RISE, TURNED, Thrown, Zombie, len,
@@ -1117,6 +1118,15 @@ fn faded(out: &mut Vec<Card>, alpha: f32, draw: impl FnOnce(&mut Vec<Card>)) {
     }
 }
 
+/// Runs `draw`, then turns what it added see-through to `alpha`, as one figure whose far faces don't show through it.
+fn veiled(out: &mut Vec<Card>, alpha: f32, draw: impl FnOnce(&mut Vec<Card>)) {
+    let from = out.len();
+    faded(out, alpha, draw);
+    if alpha < 1.0 {
+        out[from..].iter_mut().for_each(|c| c.veil = true);
+    }
+}
+
 fn world(p: [f32; 2]) -> Vec3 {
     Vec3::new(p[0] * PX, 0.0, p[1] * PX)
 }
@@ -1302,7 +1312,7 @@ pub fn scene(h: &Harvest) -> CardScene {
     };
     let shake = right * sx + Vec3::Y * (sy + bob);
     let eye = p - forward * (CAMERA_BACK + back + 0.2 * swing - walked)
-        + Vec3::Y * (1.5 + h.lift + back * 0.4 + 0.4 * swing)
+        + Vec3::Y * (EYE_HEIGHT + h.lift + back * 0.4 + 0.4 * swing)
         + shake;
     // Zoomed in for the icon scene, the camera looks at the figure on show instead of down the road.
     let shown = h
@@ -1533,6 +1543,16 @@ pub fn scene(h: &Harvest) -> CardScene {
             });
         }
     };
+    // Only the game's own camera stands where the veils were worked out for.
+    let own_camera = focus.is_none() && !orbiting && shown.is_none() && h.photo.is_none();
+    let veil = |who| {
+        if own_camera {
+            let alpha = h.veiled(who);
+            alpha + (1.0 - alpha) * swing
+        } else {
+            1.0
+        }
+    };
     // A full horde swarming the player would bury the GPU; the farthest are lost in the fog anyway.
     let climbing = h.burrowed.iter().filter(|z| z.rise > 0.0);
     let mut nearest: Vec<&Zombie> = h
@@ -1575,7 +1595,7 @@ pub fn scene(h: &Harvest) -> CardScene {
         }
         b.scale = [size * (1.0 + 0.3 * s), size * (1.0 - 0.2 * s)];
         b.lean = Vec3::new(z.knock[0], 0.0, z.knock[1]) * (0.35 * s);
-        board(&mut cards, b);
+        veiled(&mut cards, veil(Who::Zombie(z.id)), |cards| board(cards, b));
     }
     for (pn, pl) in h.players.iter().enumerate() {
         if pl.lead.is_some()
@@ -1586,16 +1606,18 @@ pub fn scene(h: &Harvest) -> CardScene {
         }
         let (facing, flip) = facing_from(h.showing_of(pn), forward, right);
         let (a, rise) = player_pose(h, pn, facing);
-        board(
-            &mut cards,
-            Board {
-                style: player_style(h, pn, a),
-                ..Board::new(a, flip, pl.pos, -(1.0 - rise) * a.h() * PX, CHARACTER_DEPTH)
-            },
-        );
-        if let Some((at, bright)) = player_worn(h, pn, facing) {
-            board(&mut cards, worn_board(a, at, flip, pl.pos, bright));
-        }
+        veiled(&mut cards, veil(Who::Player(pn)), |cards| {
+            board(
+                cards,
+                Board {
+                    style: player_style(h, pn, a),
+                    ..Board::new(a, flip, pl.pos, -(1.0 - rise) * a.h() * PX, CHARACTER_DEPTH)
+                },
+            );
+            if let Some((at, bright)) = player_worn(h, pn, facing) {
+                board(cards, worn_board(a, at, flip, pl.pos, bright));
+            }
+        });
     }
     if let Some(s) = h
         .shown
