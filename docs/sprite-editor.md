@@ -1,6 +1,6 @@
 # Sprite editor
 
-The sprite editor is the pixel editor for the game's own sprites, cards, props, maps and data files. It runs on macOS, or in a browser on an iPad served from the Mac. It builds the licensed tileset in, so it is never published. The public card editor is the same program without the tileset. The [game manual](guides/GAME_MANUAL.md#the-card-editor) covers the buttons the two editors share.
+The sprite editor is the pixel editor for the game's own sprites, cards, props, maps and data files. It runs on macOS, or in a browser on an iPad served from the Mac. It builds the private art in, so it is never published. The public card editor is the same program without that art. The [game manual](guides/GAME_MANUAL.md#the-card-editor) covers the buttons the two editors share.
 
 ```sh
 cargo run -p sprite-editor
@@ -17,10 +17,10 @@ Save writes each frame to `assets/private/sprites/NAME/0.png`, `1.png` and so on
 - A carved sprite keeps `south.png`, `east.png`, and the optional `footprint.png`, `roof.png`, `north.png` and `west.png`, with `carve` in `stand.txt`. A build without them, such as a fresh clone, stands it as a slab.
 - Coats go in `paints.txt`.
 - A see-through sprite keeps its [alpha](modding.md#alpha) in `alpha.txt`, and its [depth and outline](modding.md#depth-and-outline) in `depth.txt`, `outline.txt` and `top.png`.
-- The next build packs a saved sprite in place of its cut from the tileset. A folder whose name is not in `art.txt` becomes a new sprite, `art::NAME`, for the code to use.
-- Delete a sprite's folder to go back to the tileset's version.
+- The next build packs a saved sprite in place of its placeholder in `art.txt`. A folder whose name is not in `art.txt` becomes a new sprite, `art::NAME`, for the code to use.
+- Delete a sprite's folder to go back to its placeholder.
 
-Edits of the tileset's sprites fall under its license. Commit them in the `assets/private` submodule and push them there.
+The game's art is private. Commit sprites in the `assets/private` submodule and push them there.
 
 ## Keys
 
@@ -97,7 +97,7 @@ The build packs every frame once in each coat, the first coat first, and repaint
 
 ### Palette
 
-The palette is `crates/game/palette.txt`: the tileset's 22 colors plus a few the game adds. A color outside it shows its code in yellow. A test fails on any color in the game's drawings or coats that the file does not list. Add a new color there first, with what it is for.
+The palette is `crates/game/palette.txt`. A color outside it shows its code in yellow. A test fails on any color in the game's drawings or coats that the file does not list. Add a new color there first, with what it is for.
 
 **Lospec** loads a palette from [Lospec](https://lospec.com/palette-list) by name, such as `endesga-32`. A blank name goes back to the game's palette. The sprite editor fetches it through the native app or the sprite server, because Lospec blocks fetches from a web page. **Palette file** loads a downloaded `.hex` file instead. A mod's art can use any palette.
 
@@ -134,6 +134,25 @@ The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cyc
 
 The Data pages work as in the card editor. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
 
+## Sounds
+
+The Sounds heading in the list holds the recorder, every sound file in `assets/private/sounds/`, and every take. A take is one recording kept as it came in, as FLAC, with its tags, credit, license and note. A sound is a take plus a recipe of edits, rendered to `<name>.ogg`. The recipe and the takes live in `assets/private/sounds-src/`, so a sound can be edited again later. Commit them in the submodule with the Ogg.
+
+- **Record and import** records from the default microphone. Make each sound with a breath of quiet between, then Keep N takes saves each sound found between the quiet as its own take, numbered from Name new takes and tagged by Tag new takes. Quiet and Gap set what counts as quiet. Click a band to hear that sound. Drag across sounds you don't want and press Drop the span to leave them out, or Keep the span as a take to keep just that. Discard all takes two presses, and Cmd+Z brings back a discarded recording, one recorded over, or a dropped span. Drop a WAV, Ogg or FLAC file on the window to keep it as a take.
+- **A take's page** plays the take, keeps a span dragged across the waveform as a new take, splits the take at its quiet, and makes a sound from it. A new sound starts trimmed to where the take is loud, centered, at a -1 dB peak and faded out.
+- **A sound's page** shows its take, with the trim shaded, and the result. Add an edit from the list on the right. The edits run top to bottom, and -/+ steps each number (Shift for a tenth step). Trim to the span sets the trim from a span dragged on the take. Compare plays the saved file, then the edit. New variant copies the recipe to the next free `-2`, `-3` name.
+- **Audition** plays the sound six times the way the game plays its cue: a variation picked at random each time, a few percent sharp or flat, over the ambience. Placed pans and fades each play as if from around the player. Plays and Every set the count and spacing. A spacing shorter than the sound overlaps the plays like rapid fire.
+- A sound with no recipe yet plays and auditions as it is. Edit as a take keeps its file as a take and starts a recipe from it.
+
+Save renders the recipe to Ogg. A sound may be at most 30 seconds, the longest the game plays. Delete takes two presses and removes the take, or the sound file and its recipe. The recipe format is in [modding.md](modding.md#making-sounds-in-the-editors).
+
+| Action | Input |
+|---|---|
+| Record or stop, on the recorder | R |
+| Play, stop playing | Space, Esc |
+| Audition | A |
+| Undo, redo an edit | Cmd+Z, Cmd+Shift+Z |
+
 ## On an iPad
 
 The same editor runs in a browser on an iPad on the Mac's network. Saves land in the Mac's `assets/private/sprites`, and History reads the same git log.
@@ -149,7 +168,7 @@ scripts/web-editor.sh --build-only   # build only
 - The server also serves `target/web-game` under `/play/` for Try it. Build it with `scripts/web-game.sh`.
 - Safari's Add to Home Screen gives the editor the whole screen. A hardware keyboard keeps the macOS shortcuts.
 
-The build embeds the tileset. The server answers only loopback, private-LAN and link-local addresses, so it refuses Tailscale clients (100.64.0.0/10). Never publish `target/web-editor` or expose the server to the internet. Anyone on the local network can open the editor and save sprites while it runs.
+The build embeds the private art. The server answers only loopback, private-LAN and link-local addresses, so it refuses Tailscale clients (100.64.0.0/10). Never publish `target/web-editor` or expose the server to the internet. Anyone on the local network can open the editor and save sprites while it runs.
 
 | Action | Touch |
 |---|---|
@@ -181,6 +200,19 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |
 | `POST /click?x=&y=`, `POST /drag?x=&y=&x1=&y1=` | Click or drag on canvas pixels with the tool in hand. On an open map, x and y are tiles and the map tool in hand paints, places or erases; press `MapTool(...)` and `Ground(<code>)` to pick them. |
 | `POST /view?yaw=&closer=`, `GET /shot.png` | Turn the 2.5D view; a screenshot of the window |
+
+The sound pages add calls under `/sound/`. Edits through them are undo steps, and none saves a sound. Recording, keeping takes and importing keep takes, as their buttons do. `tools/sound-mcp` wraps these calls as MCP tools; see its [README](../tools/sound-mcp/README.md).
+
+| Call | Does |
+|---|---|
+| `GET /sound/list?q=`, `GET /sound/kinds` | Every sound and take, takes narrowed to those whose id, tags, credit or note hold every word; every edit a recipe can hold, with its ranges |
+| `POST /sound/open/<NAME>`, `GET /sound/state` | Open `SOUNDS`, `SOUND_<NAME>` or `TAKE_<ID>`; the page's lengths, peaks, RMS, pitch, recipe and the sounds found between quiet |
+| `PUT /sound/recipe`, `POST /sound/edit`, `POST /sound/select?from=&to=` | Replace the recipe, add one edit line, pick a span on the take in seconds |
+| `GET /sound/wave.png`, `GET /sound/spectrogram.png`, `GET /sound/sound.wav` | The result, or the take with `?which=take`, as a picture or a WAV |
+| `POST /sound/play?which=`, `POST /sound/stop` | Play `result`, `take`, `audition` or `compare` |
+| `POST /sound/variants?n=&spread=` | Play n versions pitched from -spread to +spread semitones in turn, and describe each |
+| `POST /sound/record`, `POST /sound/record/stop`, `POST /sound/keep?base=&tags=` | Record on the recorder, then keep what it found as takes; `&whole` keeps it all |
+| `POST /sound/import?path=` | Keep a sound file on this machine as a take |
 
 The card editor in a browser opens the same door through `tools/editor_relay.py`, which serves the page and relays each request to it:
 

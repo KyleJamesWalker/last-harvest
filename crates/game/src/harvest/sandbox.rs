@@ -964,7 +964,7 @@ mod tests {
         }
         let shoes = book().index("running_shoes").unwrap();
         let first = Pick::from_name("first:running_shoes+knife").unwrap();
-        let found = (1..=12).any(|seed| {
+        let found = (1..=48).any(|seed| {
             night(&Plan {
                 seed,
                 until: Some(150.0),

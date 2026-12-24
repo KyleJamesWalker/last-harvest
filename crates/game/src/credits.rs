@@ -35,9 +35,9 @@ const BODY: f32 = 26.0;
 /// Each part's key in strings.txt and who made it.
 const PEOPLE: [(&str, &str); 4] = [
     ("credits.programming", "Kyle James Walker"),
-    ("credits.tileset", "Ittai Manero"),
     ("credits.template", "twinbit-ds"),
     ("credits.font", "Braille Institute of America"),
+    ("credits.tileset", "Ittai Manero"),
 ];
 
 /// One credited work from `credits/assets.txt`.
@@ -129,7 +129,6 @@ fn flow() -> Vec<Line> {
         if a.kind != kind {
             kind = a.kind;
             let head = match kind {
-                "Art" => tr("credits.kind_art"),
                 "Font" => tr("credits.kind_font"),
                 "Sounds" => tr("credits.kind_sounds"),
                 _ => kind,
@@ -224,6 +223,16 @@ impl Game {
                     c.label(tr(role), SCREEN_W / 2.0, y, 30.0, DIM, Align::Center);
                     c.label(*name, SCREEN_W / 2.0, y + 40.0, 46.0, WHITE, Align::Center);
                 }
+                fit_label(
+                    c,
+                    tr("credits.tileset_thanks"),
+                    SCREEN_W / 2.0,
+                    616.0,
+                    BODY,
+                    ROOM,
+                    DIM,
+                    Align::Center,
+                );
             }
             Some(i) => {
                 let mut y = TOP;
@@ -274,6 +283,27 @@ mod tests {
         for (licence, names) in &crates {
             assert!(!licence.is_empty() && names.iter().all(|n| !n.is_empty()));
         }
+    }
+
+    #[test]
+    fn the_tileset_that_began_the_game_is_thanked_in_every_language() {
+        assert!(PEOPLE.contains(&("credits.tileset", "Ittai Manero")));
+        for key in ["tileset", "tileset_thanks"] {
+            let lines: Vec<&str> = include_str!("../strings.txt")
+                .lines()
+                .filter(|l| l.starts_with(&format!("{key}.")))
+                .collect();
+            assert!(!lines.is_empty(), "{key}");
+            assert!(
+                key != "tileset"
+                    || lines
+                        .iter()
+                        .all(|l| l.contains("Zombie Apocalypse Tileset")),
+                "{lines:?}"
+            );
+        }
+        let readme = std::fs::read_to_string(root().join("README.md")).unwrap();
+        assert!(readme.contains("https://ittaimanero.itch.io/zombie-apocalypse-tileset"));
     }
 
     #[test]

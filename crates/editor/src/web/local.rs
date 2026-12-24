@@ -2,7 +2,9 @@
 //! nothing leaves the page but what Export hands over.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+use last_harvest_sound::Pcm;
 
 use wasm_bindgen::JsValue;
 use web_sys::Storage;
@@ -14,13 +16,61 @@ use sprite_editor::store::{Store, cards, own, props};
 use last_harvest_pack::browser::{MAP_KEY, PROP_KEY, TABLE_KEY};
 
 thread_local! {
-    /// The sound files of the game data the page installed, by name.
-    static PAK_SOUNDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The sound files of the game data the page installed, by name, with their bytes.
+    static PAK_SOUNDS: RefCell<Vec<(String, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+    /// The sound pages' takes, recipes and sounds, by key: `take/<id>.flac` and `.txt`, `recipe/<name>` and
+    /// `sound/<file>`. The page reads them from IndexedDB before the editor starts, and each change writes through.
+    static KIT: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
+    /// How many saves the page has made, and each sound's latest, so an Ogg encoded from an older save is dropped.
+    static SAVES: RefCell<(u32, HashMap<String, u32>)> = RefCell::default();
 }
 
-/// Notes the sound files of the game data the page installed, for the weapon page to offer their groups.
-pub fn set_pak_sounds(names: Vec<String>) {
-    PAK_SOUNDS.with(|s| *s.borrow_mut() = names);
+/// Notes the sound files of the game data the page installed, for the weapon page to offer their groups and the
+/// sound pages to play and start from.
+pub fn set_pak_sounds(sounds: Vec<(String, Vec<u8>)>) {
+    PAK_SOUNDS.with(|s| *s.borrow_mut() = sounds);
+}
+
+fn kit_put(key: &str, bytes: &[u8]) {
+    super::call(
+        "putKit",
+        &[key.into(), js_sys::Uint8Array::from(bytes).into()],
+    );
+    KIT.with(|k| k.borrow_mut().insert(key.to_string(), bytes.to_vec()));
+}
+
+fn kit_drop(key: &str) {
+    if KIT.with(|k| k.borrow_mut().remove(key)).is_some() {
+        super::call("dropKit", &[key.into()]);
+    }
+}
+
+fn kit_get(key: &str) -> Option<Vec<u8>> {
+    KIT.with(|k| k.borrow().get(key).cloned())
+}
+
+/// The names after `prefix` among the kit's keys, with `suffix` cut off.
+fn kit_names(prefix: &str, suffix: &str) -> Vec<String> {
+    KIT.with(|k| {
+        k.borrow()
+            .keys()
+            .filter_map(|key| key.strip_prefix(prefix)?.strip_suffix(suffix))
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+/// Swaps the WAV a sound was kept as for the Ogg the page encoded from it in save number `save`; false when that
+/// WAV has gone or been saved over since.
+pub fn kit_ogg(name: &str, save: u32, ogg: &[u8]) -> bool {
+    let wav = format!("sound/{name}.wav");
+    let latest = SAVES.with(|s| s.borrow().1.get(name) == Some(&save));
+    if !latest || kit_get(&wav).is_none() {
+        return false;
+    }
+    kit_put(&format!("sound/{name}.ogg"), ogg);
+    kit_drop(&wav);
+    true
 }
 
 fn key(kind: CardKind, id: &str) -> String {
@@ -60,6 +110,21 @@ impl LocalStore {
                 ))
             })
             .collect();
+        let kit = js_sys::Reflect::get(&window, &"lastHarvestKit".into())
+            .ok()
+            .filter(js_sys::Array::is_array)
+            .map(|v| js_sys::Array::from(&v));
+        KIT.with(|k| {
+            let mut k = k.borrow_mut();
+            for item in kit.into_iter().flat_map(|a: js_sys::Array| a.to_vec()) {
+                if let (Some(key), Some(bytes)) = (
+                    field(&item, "key").and_then(|v| v.as_string()),
+                    field(&item, "bytes"),
+                ) {
+                    k.insert(key, js_sys::Uint8Array::new(&bytes).to_vec());
+                }
+            }
+        });
         Ok(Self {
             storage,
             sounds: RefCell::new(sounds),
@@ -291,13 +356,126 @@ impl Store for LocalStore {
             .values()
             .map(|(file, _)| file.clone())
             .collect();
-        PAK_SOUNDS.with(|s| sprite_editor::store::sound_groups(s.borrow().iter().chain(&own)))
+        let kit = kit_names("sound/", "");
+        PAK_SOUNDS.with(|s| {
+            sprite_editor::store::sound_groups(
+                s.borrow().iter().map(|(n, _)| n).chain(&own).chain(&kit),
+            )
+        })
     }
 
+    /// Every card's own death sound, then every sound made on the sound pages, for Export all.
     fn all_sounds(&self) -> Vec<(String, Vec<u8>)> {
         let mut ids = self.ids(CardKind::Enemy);
         ids.sort();
-        ids.iter().filter_map(|id| self.card_sound(id)).collect()
+        let mut out: Vec<(String, Vec<u8>)> =
+            ids.iter().filter_map(|id| self.card_sound(id)).collect();
+        for file in kit_names("sound/", "") {
+            let stem = |f: &str| f.rsplit_once('.').map_or(f, |(s, _)| s).to_string();
+            if !out.iter().any(|(f, _)| stem(f) == stem(&file))
+                && let Some(bytes) = kit_get(&format!("sound/{file}"))
+            {
+                out.push((file, bytes));
+            }
+        }
+        out
+    }
+
+    fn sound_files(&self) -> Vec<String> {
+        let mut out = kit_names("sound/", "");
+        PAK_SOUNDS.with(|s| out.extend(s.borrow().iter().map(|(n, _)| n.clone())));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn read_sound(&self, file: &str) -> Option<Vec<u8>> {
+        kit_get(&format!("sound/{file}")).or_else(|| {
+            PAK_SOUNDS.with(|s| {
+                s.borrow()
+                    .iter()
+                    .find(|(n, _)| n == file)
+                    .map(|(_, b)| b.clone())
+            })
+        })
+    }
+
+    /// Keeps the sound as a WAV at once, and asks the page for the Ogg, which `kit_ogg` swaps in.
+    fn save_sound(&self, name: &str, recipe: &str, pcm: &Pcm) -> Result<String, String> {
+        if !last_harvest_sound::valid_id(name) {
+            return Err("a sound's name is lowercase letters, digits, - and _".into());
+        }
+        let wav = last_harvest_sound::wav(pcm);
+        kit_drop(&format!("sound/{name}.ogg"));
+        kit_put(&format!("sound/{name}.wav"), &wav);
+        kit_put(&format!("recipe/{name}"), recipe.as_bytes());
+        let save = SAVES.with(|s| {
+            let (n, latest) = &mut *s.borrow_mut();
+            *n += 1;
+            latest.insert(name.to_string(), *n);
+            *n
+        });
+        super::call(
+            "oggKit",
+            &[
+                name.into(),
+                js_sys::Uint8Array::from(&wav[..]).into(),
+                save.into(),
+            ],
+        );
+        Ok(format!("{name}.wav"))
+    }
+
+    fn delete_sound(&self, name: &str) -> Result<(), String> {
+        let keys = [
+            format!("sound/{name}.wav"),
+            format!("sound/{name}.ogg"),
+            format!("recipe/{name}"),
+        ];
+        if keys.iter().all(|k| kit_get(k).is_none()) {
+            return Err("it's the game's own sound".into());
+        }
+        keys.iter().for_each(|k| kit_drop(k));
+        Ok(())
+    }
+
+    fn recipe_names(&self) -> Vec<String> {
+        kit_names("recipe/", "")
+    }
+
+    fn recipe(&self, name: &str) -> Option<String> {
+        kit_get(&format!("recipe/{name}")).and_then(|b| String::from_utf8(b).ok())
+    }
+
+    fn take_ids(&self) -> Vec<String> {
+        kit_names("take/", ".flac")
+    }
+
+    fn read_take(&self, id: &str) -> Option<Vec<u8>> {
+        kit_get(&format!("take/{id}.flac"))
+    }
+
+    fn take_meta(&self, id: &str) -> Option<String> {
+        kit_get(&format!("take/{id}.txt")).and_then(|b| String::from_utf8(b).ok())
+    }
+
+    fn save_take(&self, id: &str, flac: Option<&[u8]>, meta: &str) -> Result<(), String> {
+        if !last_harvest_sound::valid_id(id) {
+            return Err("a take's name is lowercase letters, digits, - and _".into());
+        }
+        match flac {
+            Some(bytes) => kit_put(&format!("take/{id}.flac"), bytes),
+            None if self.read_take(id).is_none() => return Err(format!("there's no take {id}")),
+            None => {}
+        }
+        kit_put(&format!("take/{id}.txt"), meta.as_bytes());
+        Ok(())
+    }
+
+    fn delete_take(&self, id: &str) -> Result<(), String> {
+        kit_drop(&format!("take/{id}.flac"));
+        kit_drop(&format!("take/{id}.txt"));
+        Ok(())
     }
 
     fn delete_card(&self, name: &str) -> Result<(), String> {
@@ -324,6 +502,7 @@ impl Store for LocalStore {
         }
         super::call("clearSounds", &[]);
         self.sounds.borrow_mut().clear();
+        KIT.with(|k| k.borrow_mut().clear());
         Ok(())
     }
 

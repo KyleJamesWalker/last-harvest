@@ -1,8 +1,8 @@
-# The colors the game's own art is drawn in: the tileset's 22, then each color added for something it lacks.
+# The colors the game's art is drawn in, the placeholders included.
 # The editors start from these, and a test keeps the game's drawings and coats to them, so add a color here, with
 # what it's for, before drawing with it. One color a line, as Lospec's .hex files have them.
 
-# The tileset's own
+# The first colors
 FFFFFF
 EAC9DA
 D1CBAB
@@ -26,20 +26,20 @@ C24723
 241E1E
 000000
 
-# Lantern light, gold and brass: the tileset has no yellow
+# Lantern light, gold and brass
 E8D27A
 D8B04A
 A07E30
 
-# Fire and blasts, brighter than the tileset's orange
+# Fire and blasts, brighter than the rust below
 D98A3C
 
-# Denim, glass and steel: the tileset has no blue
+# Denim, glass and steel
 5A78A0
 3E5678
 2E5470
 
-# Bottles, plants and medicine: the tileset has no green
+# Bottles, plants and medicine
 7AA062
 557A46
 3A5232

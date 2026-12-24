@@ -300,7 +300,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits, Onl
 - **Stats** lists the chosen difficulty's records, including the best damage a second over a whole run. It also counts the cards and mod packs that loaded.
 - **History**, from Stats with A or its button, shows the last 10 runs, newest first, five to a page. Each run lists its difficulty, Turned or Home at dawn, its time, level and damage a second, and the powerups it ended with. Left and Right turn the page. A run on a difficulty this copy of the game doesn't have, such as a mod's, counts toward the 10 but isn't listed until the difficulty is back.
 - **Replays**, from Stats with X or its button, lists the last 10 nights this device recorded (5 in a browser), newest first, with their date in UTC. A or a tap plays one on the run's screens, as it was played. A pauses, and Left and Right set the speed from 0.25x to 8x. While paused or at the end, Right or Y steps one tick forward and Left one back. Held, Left and Right scrub back and forward, from a tick a frame to 8x speed after a second. On the strip, Slower and Faster become Back and Step, and holding one down scrubs the same way. Then X opens photo mode on that tick. L1 and R1 switch whose view it follows in a night with more than one player. A won night's replay marks its [highlights](#night-in-photos) on the strip's bar: Up or Next photo jumps to the next one and Down or Previous photo to the one before, paused on its moment. In photo mode over a replay, L1 with Right or Left, or the bottom screen's buttons, does the same and keeps photo mode open. X or Photo pauses and opens [photo mode](#screenshots-and-photo-mode) on that moment, from the view it follows, with all its settings; leaving it goes back to the paused replay where it was. B leaves. Faster than 2x it plays without sound. If the replay stops matching the recording, it pauses there and names the time and tick. Watching changes no records or unlocks.
-- **Credits** names who made the game, its art, its template and its font, then the source and license of the art, font and sounds, then every open-source crate built into the game under its license. Left and Right, L1 and R1, Up and Down, A, or the buttons beside Back turn the page.
+- **Credits** names who made the game, its template, its font and the tileset that inspired it, then the source and license of the font and sounds, then every open-source crate built into the game under its license. Left and Right, L1 and R1, Up and Down, A, or the buttons beside Back turn the page.
 - **Online** hosts or joins a night with players on other devices. See [Online](#online).
 - **Daily** opens the day's daily night. See [Daily night](#daily-night).
 
@@ -349,7 +349,7 @@ The daily night is the same night for every player with the same version of the 
 - **Opening it:** Daily opens once you have reached dawn on 2 nights, counting every difficulty. Until then its page says how many dawns you have.
 - **The night:** Normal difficulty, as the farmer, alone. You start with the pistol and knife plus one weapon the day picks. The cards deal from 11 powerups: your three starting weapons and 8 the day draws from every powerup in the game, whether or not you have unlocked it. Nothing is found during a daily night.
 - **Score:** reaching dawn ranks first, then kills, then how long you lasted. Play as often as you like; your best run of the day counts, and the page forgets it the next day. A daily night also counts in your records like any other night.
-- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline". A run played with your own mods, cards, maps or farms isn't posted, then or later, and the Daily page and the end of the night say so; it still counts as your best on this device. A mod with only sounds, texts, a font or a tileset image doesn't stop a post.
+- **The board:** in a build with a store's leaderboards, the page shows the day's best scores. Elsewhere it says "No board offline". A run played with your own mods, cards, maps or farms isn't posted, then or later, and the Daily page and the end of the night say so; it still counts as your best on this device. A mod with only sounds, texts, a font or a sprite texture doesn't stop a post.
 
 The night follows the device's clock, so a device set to the wrong date plays another day's night. Mod packs that change the rules also change the night.
 
@@ -615,6 +615,12 @@ A weapon in `powerups.txt` opens as a weapon page:
 - **Try it** opens the weapon range in a new tab, with unsaved changes. Allow pop-ups if the browser blocks it.
 
 Export all carries changed data files into the mod pack.
+
+### Sounds
+
+The Sounds heading records and edits the pack's sounds. Open **Record and import**, press Record, and make each sound with a short pause between. Keep the takes, and the editor saves each sound it found as its own take. Import a sound file brings in a recording from elsewhere.
+
+Open a take and press Make a sound, then name it after the cue it replaces, such as `groan-5` or `kill-ghoul`. Add edits from the list on the right: trim, fades, level, low and high cut, denoise, pitch, speed, echo and more. Space plays the result, and Audition plays it the way the game would, over the ambience. Save keeps it, and Export all puts it in the pack. The browser asks before it lets the page use the microphone.
 
 ### The weapon range
 

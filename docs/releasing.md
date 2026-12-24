@@ -50,7 +50,7 @@ Without `BUTLER_API_KEY` or `ITCH_TARGET`, releases skip itch.io. The repository
 - The game in `play/` and the card editor in `editor/`.
 - `game_data.pak` at the root, which both pages fetch.
 
-The script refuses stale manual tables. The workflow checks that the site holds exactly the expected files and that neither wasm build includes the tileset.
+The script refuses stale manual tables. The workflow checks that the site holds exactly the expected files and that neither wasm build includes the private art.
 
 ## itch.io
 

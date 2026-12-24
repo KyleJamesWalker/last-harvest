@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 host="${RGDS_HOST:-root@anbernic.local}"
 ports=/mnt/sdcard/PORTS
 . scripts/lib/target.sh
+. scripts/lib/icon.sh
 scripts/build-device.sh
 cargo run -q -p last-harvest-pack
 game="$ports/last-harvest"
@@ -14,5 +15,6 @@ scp -q target/game_data.pak "$host:$game/data/game_data.pak"
 scp -q assets/data-README.txt "$host:$game/data/README.txt"
 scripts/sync-data.sh "$host" "$game/data"
 scp -q assets/LastHarvest.sh "$host:$ports/LastHarvest.sh"
-scp -q assets/private/icons/rgds-boxart.png "$host:$ports/Imgs/LastHarvest.png"
+icon rgds-boxart.png target/boxart.png
+scp -q target/boxart.png "$host:$ports/Imgs/LastHarvest.png"
 echo "installed: Ports > LastHarvest"

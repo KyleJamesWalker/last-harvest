@@ -5678,9 +5678,10 @@ mod tests {
             h.map.standing(tx, ty).is_none(),
             "the player stands in a lane"
         );
-        let stalk = h
-            .map
-            .standing(tx + 1, ty + 1)
+        // Lanes run along some rows and columns too, so one of these may be bare.
+        let stalk = [[1, 1], [2, 1], [1, 2], [2, 2]]
+            .into_iter()
+            .find_map(|[x, y]| h.map.standing(tx + x, ty + y))
             .expect("corn beside the lane");
         assert!(
             stalk.tall > 1 && stalk.sway.degrees > 0.0,

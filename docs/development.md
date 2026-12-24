@@ -5,24 +5,17 @@ This page covers setup, the build, the tests and the checks a pull request must 
 ## Requirements
 
 - Rust 1.100.1, pinned in `rust-toolchain.toml`; rustup installs it, with clippy and rustfmt, on the first `cargo` command.
-- The tileset in `assets/private/`. See [Setup](#setup).
 - For the device build: the `aarch64-unknown-linux-gnu` target, [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) 0.24 or later and [Zig](https://ziglang.org).
 - For the web builds: the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version in `Cargo.lock`. The web scripts stop with the install command when the version differs.
 
 ## Setup
 
-Every build reads the tileset from `assets/private/`. That folder is a submodule of a private repository, because the tileset's license forbids redistribution. It also holds the edited sprites, recorded sounds, and the cards, props, maps and mods that the deploy scripts copy to the device.
+The game builds from this repository alone, with a plain shape in the game's colors for each sprite and synthesized sounds. The real art is in `assets/private/`, a submodule of a private repository. It also holds the icons, recorded sounds, and the cards, props, maps and mods that the deploy scripts copy to the device.
 
-With access to the private repository:
+With access to the private repository, fetch the art:
 
 ```sh
 git submodule update --init
-```
-
-Without access, buy the [Zombie Apocalypse Tileset](https://ittaimanero.itch.io/zombie-apocalypse-tileset) and extract it. The game then builds with the tileset's own sprites.
-
-```sh
-scripts/assets.sh <path to the tileset zip>   # extracts to assets/private/zombie-apocalypse/
 ```
 
 For the device build, also run:
@@ -78,6 +71,7 @@ cargo test --workspace
 | Check | When to run it |
 |---|---|
 | `cargo deny check advisories` | Before a dependency change. Allow an advisory only in `deny.toml`, with its reason. |
+| `uv run tools/sound-mcp/server.py` | An MCP server for the editors' Sounds pages, through the remote door. See its README. |
 | `python3 tools/csp.py` | After editing an inline `<script>` in a web page. Each page's Content-Security-Policy allows its inline script by hash. |
 | `python3 tools/manual_items.py` | After changing `powerups.txt` or `enemies.txt`. It fills the manual's weapon, passive and zombie tables. |
 | `shellcheck --severity=error scripts/*.sh assets/LastHarvest.sh` | After editing a shell script. |
@@ -190,7 +184,7 @@ Under the normal rules most builds kill nearly every zombie that rises by level 
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `ci.yml` | Every pull request and push to `main` | Clippy, the tests, the Windows, muOS and wasm builds, the no-tileset check on both wasm builds, `manual_items.py --check`, `csp.py --check`, `third_party.py --credits --check` and shellcheck |
+| `ci.yml` | Every pull request and push to `main` | Clippy, the tests, the Windows, muOS and wasm builds, the check that neither wasm build holds the private art, `manual_items.py --check`, `csp.py --check`, `third_party.py --credits --check` and shellcheck |
 | `audit.yml` | Every pull request, push to `main`, and each Monday | `cargo deny check advisories` against `Cargo.lock` |
 | `build.yml` | Called by `release.yml`, and on pull requests that touch the build | The Android, muOS and desktop packages |
 | `release.yml` | A published GitHub release | Every package, GitHub Pages and itch.io. See [releasing](releasing.md). |
@@ -203,13 +197,14 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 |---|---|
 | `crates/game` | Scenes, rules, input model, save format and data tables. No platform code. The loop is `App::tick` (app), then `Game::update`, then `Harvest::update`. |
 | `crates/game/*.txt` | The data files: the game's rules, and its words in each language in `strings.txt`. Code asks for words by key with `strings::tr` and `trf`; a test fails on a key missing from any language. See [modding](modding.md#data-files). |
-| `crates/game/art.txt` | The sprite catalog. `build.rs` cuts each sprite from the tileset and packs one texture. |
+| `crates/game/art.txt` | The sprite catalog: each sprite's name, placeholder and stand. `build.rs` packs the private art, or the placeholders without it, into one texture. |
 | `crates/game/placeholder` | Original placeholder art, such as the upgrade icons. A sprite saved in the editor replaces its placeholder. |
 | `crates/render` | The OpenGL renderer: GL 3.3 on macOS, GLES 3.0 on the device. |
 | `crates/app` | The device, desktop, Android, muOS and web binaries: windows, input, audio, saves, crash log and debug mode. |
 | `crates/editor` | The sprite editor and the card editor (`web/`). |
 | `crates/sprite-server` | Serves the sprite editor to an iPad on the local network. |
 | `crates/pack` | Reads and writes data packs. Its binary builds `game_data.pak` and mod packs. |
+| `crates/sound` | Decodes, edits, measures and encodes sounds for the editors' Sounds pages: recipes, takes and auditions. |
 | `crates/net` | WebRTC peers in a matchbox signaling room, each with a reliable and an unreliable channel. Native and browser builds. Nothing uses it yet. |
 | `crates/lobby` | The online co-op lobby: room codes, the join handshake, ready-up, start and drop-in. No transport of its own. See [online](online.md). |
 | `crates/platform` | The hooks a store or console plugs into: achievements, cloud saves, metrics, the store overlay, input glyphs and the daily leaderboard. The public build's backend does nothing but send play stats when the build names a metrics Worker (`crates/app/src/sink.rs`, with the channel from `crates/app/src/channel.rs`); a recording backend lets tests check the calls. The metrics events, their outbox and the crash reports are in `crates/app/src/metrics.rs`. Another crate runs the desktop game with its own backend through `last_harvest::desktop::run`. |
@@ -218,7 +213,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `scripts` | Build, deploy, install, debug, capture, web and Pages scripts. |
 | `tools` | Python checks and generators for the manual, the CSP hashes and the third-party licenses. |
 | `assets` | The font, the launchers, the data folder README and the Pages site. |
-| `assets/private` | The private submodule: the tileset, edited sprites, sounds, and test cards, props, maps and mods. |
+| `assets/private` | The private submodule: the art, icons, sounds, and test cards, props, maps and mods. |
 
 ## Environment variables
 

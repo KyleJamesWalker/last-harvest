@@ -292,8 +292,7 @@ pub fn prop_text(f: &PropFields) -> String {
 
 /// The depth `turned` or `turned N` gives: Some(None) for none said, None when N isn't a depth.
 pub fn turned_depth(text: &str) -> Option<Option<f32>> {
-    let (depth, cut) = crate::turned(text)?;
-    (cut.is_empty() && depth.is_none_or(|d| (1.0..=64.0).contains(&d))).then_some(depth)
+    crate::turned(text).filter(|depth| depth.is_none_or(|d| (1.0..=64.0).contains(&d)))
 }
 
 fn yes_no(word: &str) -> Option<bool> {

@@ -1,4 +1,4 @@
-//! Sprites from the Zombie Apocalypse Tileset, packed at build time from `art.txt`.
+//! The sprites `art.txt` lists, packed at build time.
 
 use std::sync::RwLock;
 

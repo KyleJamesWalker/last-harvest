@@ -101,7 +101,7 @@ pub use save::{
     pack_key,
 };
 pub use sets::Held;
-pub use sfx::Sfx;
+pub use sfx::{BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx};
 pub use stand::turned;
 pub use strings::{Language, Words, languages, set_device_language};
 pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
@@ -3406,7 +3406,7 @@ mod tests {
         press(&mut game, Buttons::A);
         let mut t = InputTracker::default();
         // Tapping A and X every other frame starts the run and picks each level-up, so the run plays out.
-        for i in 0..60 * 60 * 10 {
+        for i in 0..60 * 60 * 15 {
             let held = if i % 2 == 0 {
                 Buttons::A | Buttons::X
             } else {

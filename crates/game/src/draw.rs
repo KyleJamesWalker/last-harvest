@@ -26,7 +26,7 @@ pub enum Shape {
         r: f32,
         color: Color,
     },
-    /// Pixel art from the tileset, top-left at (x, y), each texel `scale` pixels across, rotated about its center.
+    /// A sprite, top-left at (x, y), each texel `scale` pixels across, rotated about its center.
     /// Only the top `show` fraction of its rows is drawn.
     Art {
         art: Art,
