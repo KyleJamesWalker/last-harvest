@@ -4,34 +4,42 @@
 #
 #   [id]          start of an achievement: lowercase letters, digits and _, never changed once a store has it
 #   name  Text    its title
+#   name.es Text  the title in another language strings.txt has, after the English
 #   when  kills N | night SECONDS | level N | nights N | dawns N | breakers N | breaker_dawns N
 #                 as powerups.txt's unlock, over every difficulty's records: kills, nights, dawns and breakers add
 #                 up, night and level are the best single run
 
 [first_night]
 name  First Night
+name.es Primera noche
 when  nights 1
 
 [kills_100]
 name  Pest Control
+name.es Control de plagas
 when  kills 100
 
 [kills_1000]
 name  Thinning the Herd
+name.es Rebaño diezmado
 when  kills 1000
 
 [kills_10000]
 name  Harvest of the Dead
+name.es La cosecha de los muertos
 when  kills 10000
 
 [night_300]
 name  Halfway to Dawn
+name.es A medio camino del alba
 when  night 300
 
 [level_10]
 name  Seasoned
+name.es Curtido
 when  level 10
 
 [nights_10]
 name  Regular
+name.es Cliente habitual
 when  nights 10
