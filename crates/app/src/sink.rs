@@ -127,8 +127,12 @@ mod native {
 
     impl Poster {
         pub fn new(endpoint: String, platform: String, key: Option<String>) -> Self {
+            let tls = ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(last_harvest_net::tls_provider())
+                .build();
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .timeout_global(Some(TIMEOUT))
+                .tls_config(tls)
                 .build()
                 .into();
             let (jobs, queue) = mpsc::channel();
