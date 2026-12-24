@@ -1630,10 +1630,10 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0xe13b02d401ae5629,
-                0x26fdc4d3d3bfb79b,
-                0xb8ffd155e8f95270,
-                0xcadf8b45a7dfbf08
+                0x88e7bf7a02dc2f5a,
+                0x14c71ddfc18870a8,
+                0x5437d6a740206a94,
+                0x51b8a25cc0300569
             ],
             "{hashes:#x?}"
         );

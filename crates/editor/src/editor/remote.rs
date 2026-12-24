@@ -457,6 +457,7 @@ impl Editor {
                     text(404, "no such sprite")
                 }
             }
+            (_, ["sound", rest @ ..]) => self.sound_remote(method, rest, path_full, body),
             _ => text(404, "no such call"),
         }
     }

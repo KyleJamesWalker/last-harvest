@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/game", "crates/render", "crates/app", "crates/editor", "crates/sprite-server", "crates/pack", "crates/net", "crates/relay", "crates/lobby", "crates/platform"]
+members = ["crates/game", "crates/render", "crates/app", "crates/editor", "crates/sprite-server", "crates/pack", "crates/net", "crates/relay", "crates/lobby", "crates/platform", "crates/sound"]
 
 [workspace.package]
 edition = "2024"
@@ -19,3 +19,12 @@ codegen-units = 1
 # Symbols and line tables keep crash.log backtraces readable on the device.
 strip = "none"
 debug = "line-tables-only"
+
+[profile.dev.package.last-harvest-sound]
+opt-level = 3
+
+[profile.dev.package.nnnoiseless]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3

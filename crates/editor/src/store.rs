@@ -2,6 +2,7 @@
 
 use crate::history::Commit;
 use crate::sprite::Sprite;
+use last_harvest_sound::Pcm;
 
 pub trait Store {
     /// Every sprite to choose from, with whether each has a saved copy.
@@ -55,6 +56,59 @@ pub trait Store {
     /// The sound groups among the game's sounds that a weapon's `sound` can name, as `sound_groups` finds them.
     fn sound_groups(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// The sound files kept here, such as `groan-2.ogg`: the game's on this machine, the mod's in the browser.
+    fn sound_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn read_sound(&self, _file: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Keeps the sound a recipe made as `<name>.ogg`, in place of any other file of that name, and the recipe
+    /// beside its takes; returns the file name written.
+    fn save_sound(&self, _name: &str, _recipe: &str, _pcm: &Pcm) -> Result<String, String> {
+        Err("sounds can't be kept here".into())
+    }
+
+    /// Removes a sound's file and its recipe.
+    fn delete_sound(&self, _name: &str) -> Result<(), String> {
+        Err("sounds can't be kept here".into())
+    }
+
+    /// Every sound that has a recipe, by name.
+    fn recipe_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn recipe(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    /// Every take kept here, by id.
+    fn take_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A take's sound, as FLAC.
+    fn read_take(&self, _id: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// A take's tags, credit, license and note, as `TakeMeta` writes them.
+    fn take_meta(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    /// Keeps a take: its FLAC, or the one kept already with None, and its words.
+    fn save_take(&self, _id: &str, _flac: Option<&[u8]>, _meta: &str) -> Result<(), String> {
+        Err("takes can't be kept here".into())
+    }
+
+    fn delete_take(&self, _id: &str) -> Result<(), String> {
+        Err("takes can't be kept here".into())
     }
 
     /// Removes the card the part `name` belongs to for good, as the mod editor's Delete does.
@@ -1269,6 +1323,8 @@ pub use fs::FsStore;
 mod fs {
     use std::path::PathBuf;
 
+    use last_harvest_sound::Pcm;
+
     use super::{Store, cards, props};
     use crate::history::{Commit, Repo};
     use crate::sprite::{self, CardKind, Sprite};
@@ -1369,6 +1425,39 @@ mod fs {
                 .collect()
         }
 
+        /// Sound files keep to a `sounds` folder beside the sprites, and takes and recipes to `sounds-src`.
+        fn sounds(&self) -> PathBuf {
+            self.dir.with_file_name("sounds")
+        }
+
+        fn sounds_src(&self) -> PathBuf {
+            self.dir.with_file_name("sounds-src")
+        }
+
+        fn take_path(&self, id: &str, ext: &str) -> Option<PathBuf> {
+            last_harvest_sound::valid_id(id)
+                .then(|| self.sounds_src().join("takes").join(format!("{id}.{ext}")))
+        }
+
+        fn recipe_path(&self, name: &str) -> Option<PathBuf> {
+            last_harvest_sound::valid_id(name)
+                .then(|| self.sounds_src().join(format!("{name}.txt")))
+        }
+
+        /// The file names in `dir` ending in `ext`, without it, that are good ids, sorted.
+        fn stems(dir: &std::path::Path, ext: &str) -> Vec<String> {
+            let found = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            let mut out: Vec<String> = found
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    name.strip_suffix(ext).map(str::to_string)
+                })
+                .filter(|s| last_harvest_sound::valid_id(s))
+                .collect();
+            out.sort();
+            out
+        }
+
         fn enemy_path(&self, id: &str) -> PathBuf {
             self.folder(CardKind::Enemy)
                 .join(format!("{id}{}", CardKind::Enemy.extension()))
@@ -1384,6 +1473,99 @@ mod fs {
     }
 
     impl Store for FsStore {
+        fn sound_files(&self) -> Vec<String> {
+            let found = std::fs::read_dir(self.sounds())
+                .into_iter()
+                .flatten()
+                .flatten();
+            let mut out: Vec<String> = found
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|f| f.ends_with(".ogg") || f.ends_with(".wav"))
+                .filter(|f| last_harvest_sound::valid_id(&f[..f.len() - 4]))
+                .collect();
+            out.sort();
+            out
+        }
+
+        fn read_sound(&self, file: &str) -> Option<Vec<u8>> {
+            let stem = file
+                .strip_suffix(".ogg")
+                .or_else(|| file.strip_suffix(".wav"))?;
+            last_harvest_sound::valid_id(stem)
+                .then(|| std::fs::read(self.sounds().join(file)).ok())
+                .flatten()
+        }
+
+        fn save_sound(&self, name: &str, recipe: &str, pcm: &Pcm) -> Result<String, String> {
+            let path = self
+                .recipe_path(name)
+                .ok_or("a sound's name is lowercase letters, digits, - and _")?;
+            let ogg = last_harvest_sound::ogg(pcm, 0.5)?;
+            for dir in [self.sounds(), self.sounds_src()] {
+                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            let file = format!("{name}.ogg");
+            let out = self.sounds().join(&file);
+            std::fs::write(&out, ogg).map_err(|e| format!("{}: {e}", out.display()))?;
+            let _ = std::fs::remove_file(self.sounds().join(format!("{name}.wav")));
+            std::fs::write(&path, recipe).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(file)
+        }
+
+        fn delete_sound(&self, name: &str) -> Result<(), String> {
+            let path = self.recipe_path(name).ok_or("not a sound's name")?;
+            let _ = std::fs::remove_file(path);
+            for ext in ["ogg", "wav"] {
+                let _ = std::fs::remove_file(self.sounds().join(format!("{name}.{ext}")));
+            }
+            Ok(())
+        }
+
+        fn recipe_names(&self) -> Vec<String> {
+            Self::stems(&self.sounds_src(), ".txt")
+        }
+
+        fn recipe(&self, name: &str) -> Option<String> {
+            std::fs::read_to_string(self.recipe_path(name)?).ok()
+        }
+
+        fn take_ids(&self) -> Vec<String> {
+            Self::stems(&self.sounds_src().join("takes"), ".flac")
+        }
+
+        fn read_take(&self, id: &str) -> Option<Vec<u8>> {
+            std::fs::read(self.take_path(id, "flac")?).ok()
+        }
+
+        fn take_meta(&self, id: &str) -> Option<String> {
+            std::fs::read_to_string(self.take_path(id, "txt")?).ok()
+        }
+
+        fn save_take(&self, id: &str, flac: Option<&[u8]>, meta: &str) -> Result<(), String> {
+            let audio = self
+                .take_path(id, "flac")
+                .ok_or("a take's name is lowercase letters, digits, - and _")?;
+            let words = self.take_path(id, "txt").ok_or("not a take's name")?;
+            let dir = self.sounds_src().join("takes");
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            match flac {
+                Some(bytes) => std::fs::write(&audio, bytes)
+                    .map_err(|e| format!("{}: {e}", audio.display()))?,
+                None if !audio.exists() => return Err(format!("there's no take {id}")),
+                None => {}
+            }
+            std::fs::write(&words, meta).map_err(|e| format!("{}: {e}", words.display()))
+        }
+
+        fn delete_take(&self, id: &str) -> Result<(), String> {
+            for ext in ["flac", "txt"] {
+                if let Some(p) = self.take_path(id, ext) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+            Ok(())
+        }
+
         fn sound_groups(&self) -> Vec<String> {
             let found = std::fs::read_dir(self.dir.with_file_name("sounds"))
                 .into_iter()

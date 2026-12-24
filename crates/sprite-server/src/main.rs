@@ -51,6 +51,10 @@ fn sprite_file(file: &str) -> bool {
         )
 }
 
+fn listed(lines: Vec<String>) -> String {
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
 fn bytes(found: Option<Vec<u8>>) -> Reply {
     found.map_or_else(
         || text(404, "not found"),
@@ -203,6 +207,68 @@ fn handle(store: &FsStore, web: &Path, method: &Method, url: &str, body: &[u8]) 
                 Err(e) => text(400, e),
             }
         }
+        (Method::Get, ["api", "sound-files"]) => text(200, listed(store.sound_files())),
+        (Method::Get, ["api", "sound-file", file]) => bytes(store.read_sound(file)),
+        (Method::Put, ["api", "sound", name]) => {
+            let files = unbundle(body).unwrap_or_default();
+            let part = |n: &str| {
+                files
+                    .iter()
+                    .find(|(f, _)| f == n)
+                    .map(|(_, b)| b.as_slice())
+            };
+            // Written back from its parsed form, so only a recipe reaches the folder.
+            let recipe = part("recipe.txt")
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .ok_or_else(|| "no recipe".to_string())
+                .and_then(last_harvest_sound::Recipe::parse);
+            let pcm = part("sound.wav")
+                .ok_or_else(|| "no sound".to_string())
+                .and_then(last_harvest_sound::decode);
+            match (recipe, pcm) {
+                (Ok(r), Ok(p)) => store
+                    .save_sound(name, &r.to_text(), &p)
+                    .map_or_else(|e| text(400, e), |f| text(200, f)),
+                (Err(e), _) | (_, Err(e)) => text(400, e),
+            }
+        }
+        (Method::Delete, ["api", "sound", name]) => store
+            .delete_sound(name)
+            .map_or_else(|e| text(400, e), |()| text(200, "deleted")),
+        (Method::Get, ["api", "recipes"]) => text(200, listed(store.recipe_names())),
+        (Method::Get, ["api", "recipe", name]) => store
+            .recipe(name)
+            .map_or_else(|| text(404, "no such recipe"), |t| text(200, t)),
+        (Method::Get, ["api", "takes"]) => text(200, listed(store.take_ids())),
+        (Method::Get, ["api", "take", file]) => match file.rsplit_once('.') {
+            Some((id, "flac")) => bytes(store.read_take(id)),
+            Some((id, "txt")) => bytes(store.take_meta(id).map(String::into_bytes)),
+            _ => text(404, "a take is <id>.flac or <id>.txt"),
+        },
+        (Method::Put, ["api", "take", id]) => {
+            let files = unbundle(body).unwrap_or_default();
+            let part = |n: &str| {
+                files
+                    .iter()
+                    .find(|(f, _)| f == n)
+                    .map(|(_, b)| b.as_slice())
+            };
+            let flac = part("take.flac");
+            if flac
+                .is_some_and(|b| !b.starts_with(b"fLaC") || last_harvest_sound::decode(b).is_err())
+            {
+                return text(400, "a take is a FLAC file");
+            }
+            let meta = last_harvest_sound::TakeMeta::parse(&String::from_utf8_lossy(
+                part("take.txt").unwrap_or_default(),
+            ));
+            store
+                .save_take(id, flac, &meta.to_text())
+                .map_or_else(|e| text(400, e), |()| text(200, "saved"))
+        }
+        (Method::Delete, ["api", "take", id]) => store
+            .delete_take(id)
+            .map_or_else(|e| text(400, e), |()| text(200, "deleted")),
         (_, ["api", ..]) => text(404, "no such call"),
         (Method::Get, ["play", file]) => match web.parent().map(|t| t.join("web-game")) {
             Some(game) => serve(&game, file, "build the web game with scripts/web-game.sh"),
@@ -369,6 +435,53 @@ mod tests {
             catalog: root.join("art.txt"),
             cards: root.join("enemies"),
         }
+    }
+
+    #[test]
+    fn keeps_takes_and_renders_sounds_the_way_the_web_editor_does() {
+        let s = store("sounds");
+        let web = Path::new("/nonexistent");
+        let call = |m: Method, url: &str, body: &[u8]| handle(&s, web, &m, url, body);
+        let pcm = last_harvest_sound::Pcm::mono(
+            8000,
+            (0..4000).map(|i| (i as f32 * 0.1).sin() * 0.3).collect(),
+        );
+        let flac = last_harvest_sound::flac(&pcm).unwrap();
+        let take = bundle(&[
+            ("take.txt".into(), b"tags zombie\nbogus line\n".to_vec()),
+            ("take.flac".into(), flac.clone()),
+        ]);
+        assert_eq!(call(Method::Put, "/api/take/moan-001", &take).0, 200);
+        assert_eq!(call(Method::Get, "/api/takes", b"").2, b"moan-001\n");
+        assert_eq!(call(Method::Get, "/api/take/moan-001.flac", b"").2, flac);
+        assert_eq!(
+            call(Method::Get, "/api/take/moan-001.txt", b"").2,
+            b"tags zombie\n",
+            "only a take's words are kept"
+        );
+        let fake = bundle(&[("take.flac".into(), b"RIFFnope".to_vec())]);
+        assert_eq!(call(Method::Put, "/api/take/bad", &fake).0, 400);
+        assert_eq!(call(Method::Put, "/api/take/..%2Fx", &take).0, 400);
+        let sound = bundle(&[
+            ("recipe.txt".into(), b"take moan-001\ngain -3\n".to_vec()),
+            ("sound.wav".into(), last_harvest_sound::wav(&pcm)),
+        ]);
+        let (status, _, file) = call(Method::Put, "/api/sound/groan-7", &sound);
+        assert_eq!((status, file.as_slice()), (200, b"groan-7.ogg".as_slice()));
+        assert_eq!(
+            call(Method::Get, "/api/sound-files", b"").2,
+            b"groan-7.ogg\n"
+        );
+        let ogg = call(Method::Get, "/api/sound-file/groan-7.ogg", b"").2;
+        assert!(ogg.starts_with(b"OggS"));
+        assert_eq!(
+            call(Method::Get, "/api/recipe/groan-7", b"").2,
+            b"take moan-001\ngain -3\n"
+        );
+        let bad = bundle(&[("recipe.txt".into(), b"rm -rf\n".to_vec())]);
+        assert_eq!(call(Method::Put, "/api/sound/x", &bad).0, 400);
+        assert_eq!(call(Method::Delete, "/api/sound/groan-7", b"").0, 200);
+        assert_eq!(call(Method::Get, "/api/recipes", b"").2, b"");
     }
 
     #[test]

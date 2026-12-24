@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-gEabgotNyXXAyIYtRGk3HYDKh0TyFu2nQjEGzNnlXPk='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-IKU0idf9lVOZHwVNbpEM36A3DmAhmCpp1q8aZElAzEQ='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -119,6 +119,24 @@
     };
   });
   const SOUND = "sound:";
+  // The sound pages' takes, recipes and sounds, by the editor's own keys.
+  const KIT = "kit:";
+  const quota = e => e?.name === "QuotaExceededError" ? "the browser's storage for this page is full" : e;
+  let audio, playing, mic, micTurn = 0;
+  const context = () => audio ??= new AudioContext();
+  // 16-bit WAV of the first two channels of an AudioBuffer.
+  const wavOf = buffer => {
+    const channels = Math.min(buffer.numberOfChannels, 2), n = buffer.length;
+    const out = new DataView(new ArrayBuffer(44 + n * channels * 2));
+    const text = (at, s) => [...s].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+    text(0, "RIFF"); out.setUint32(4, 36 + n * channels * 2, true); text(8, "WAVEfmt ");
+    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, channels, true);
+    out.setUint32(24, buffer.sampleRate, true); out.setUint32(28, buffer.sampleRate * channels * 2, true);
+    out.setUint16(32, channels * 2, true); out.setUint16(34, 16, true); text(36, "data"); out.setUint32(40, n * channels * 2, true);
+    const data = [...Array(channels)].map((_, c) => buffer.getChannelData(c));
+    for (let i = 0, at = 44; i < n; i++) for (let c = 0; c < channels; c++, at += 2) out.setInt16(at, Math.max(-1, Math.min(1, data[c][i])) * 32767, true);
+    return new Uint8Array(out.buffer);
+  };
   const said = text => window.dispatchEvent(new CustomEvent("lastharvest-said", { detail: text }));
   const starts = (bytes, magic) => [...magic].every((c, i) => bytes[i] === c.charCodeAt(0));
 
@@ -142,6 +160,14 @@
       input.onchange = async () => {
         for (const file of input.files) {
           let name = file.name, bytes = new Uint8Array(await file.arrayBuffer());
+          if (event === "lastharvest-take" && !["RIFF", "OggS", "fLaC"].some(m => starts(bytes, m))) {
+            try {
+              bytes = wavOf(await new OfflineAudioContext(1, 1, 44100).decodeAudioData(bytes.slice().buffer));
+            } catch {
+              said(`This browser can't read ${name} as a sound`);
+              continue;
+            }
+          }
           if (event === "lastharvest-sound" && !starts(bytes, "OggS")) {
             said(`Converting ${name} to Ogg…`);
             try {
@@ -205,6 +231,60 @@
       localStorage.removeItem("last-harvest-range");
       for (const key of Object.keys(localStorage).filter(k => k.startsWith("last-harvest-sound:"))) localStorage.removeItem(key);
       files("readwrite", s => s.delete(IDBKeyRange.bound(SOUND, SOUND + "￿"))).catch(e => said(`Couldn't clear the sounds: ${e}`));
+      files("readwrite", s => s.delete(IDBKeyRange.bound(KIT, KIT + "￿"))).catch(e => said(`Couldn't clear the takes: ${e}`));
+    },
+    putKit(key, bytes) {
+      files("readwrite", s => s.put({ key, bytes }, KIT + key)).catch(e => said(`Couldn't keep ${key}: ${quota(e)}`));
+    },
+    dropKit(key) {
+      files("readwrite", s => s.delete(KIT + key)).catch(e => said(`Couldn't drop ${key}: ${e}`));
+    },
+    // A sound made on the sound pages, as WAV, comes back to the editor as Ogg once encoded.
+    async oggKit(name, wav, save) {
+      try {
+        const bytes = await this.ogg(wav);
+        window.dispatchEvent(new CustomEvent("lastharvest-kit-ogg", { detail: { name, bytes, save } }));
+      } catch (e) {
+        said(`${name} stays a WAV: ${e?.message ?? e}`);
+      }
+    },
+    playPcm(chans, rate) {
+      this.stopPcm();
+      const ctx = context(), buffer = ctx.createBuffer(chans.length, chans[0].length, rate);
+      chans.forEach((c, i) => buffer.copyToChannel(c, i));
+      playing = Object.assign(ctx.createBufferSource(), { buffer });
+      playing.connect(ctx.destination);
+      ctx.resume().then(() => playing?.start()).catch(() => {});
+    },
+    stopPcm() {
+      try { playing?.stop(); } catch {}
+      playing = undefined;
+    },
+    // The microphone, mono, handed to the editor in chunks as lastharvest-mic.
+    async micStart() {
+      const turn = ++micTurn;
+      const fail = why => turn === micTurn && window.dispatchEvent(new CustomEvent("lastharvest-mic-failed", { detail: why }));
+      if (!navigator.mediaDevices?.getUserMedia) return fail("this page isn't served securely, so the browser won't share the microphone; record on the Mac");
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        // Stop may have been pressed while the browser was asking.
+        if (turn !== micTurn) return stream.getTracks().forEach(t => t.stop());
+        const ctx = context(), source = ctx.createMediaStreamSource(stream), tap = ctx.createScriptProcessor(4096, 1, 1);
+        tap.onaudioprocess = e => window.dispatchEvent(new CustomEvent("lastharvest-mic", { detail: { samples: e.inputBuffer.getChannelData(0).slice(), rate: ctx.sampleRate } }));
+        source.connect(tap);
+        tap.connect(ctx.destination);
+        mic = { stream, source, tap };
+        await ctx.resume();
+      } catch (e) {
+        fail(e?.name === "NotAllowedError" ? "the browser wasn't allowed to use it" : String(e?.message ?? e));
+      }
+    },
+    micStop() {
+      micTurn++;
+      mic?.tap.disconnect();
+      mic?.source.disconnect();
+      mic?.stream.getTracks().forEach(t => t.stop());
+      mic = undefined;
     },
     dropSound(id) {
       files("readwrite", s => s.delete(SOUND + id)).catch(e => said(`Couldn't drop the sound: ${e}`));
@@ -269,6 +349,7 @@
     }
   }
   window.lastHarvestSounds = await files("readonly", s => s.getAll(IDBKeyRange.bound(SOUND, SOUND + "￿"))).catch(() => []);
+  window.lastHarvestKit = await files("readonly", s => s.getAll(IDBKeyRange.bound(KIT, KIT + "￿"))).catch(() => []);
   init();
 </script>
 </body>
