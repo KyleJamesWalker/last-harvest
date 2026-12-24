@@ -213,6 +213,12 @@ pub(crate) fn with_outline<T>(
     })
 }
 
+/// The name of the packed sprite a frame is of.
+#[cfg(test)]
+pub(crate) fn name(art: Art) -> &'static str {
+    ALL.iter().find(|(_, f)| f.contains(&art)).unwrap().0
+}
+
 /// Held by tests that set the live sprites or the players' props, which every test in the run shares.
 #[cfg(test)]
 pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
