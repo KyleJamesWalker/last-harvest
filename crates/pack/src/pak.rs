@@ -381,7 +381,7 @@ impl Pak {
             })
         };
         let known = |file: &str| {
-            [STAND_FILE, CLEAR_FILE, SIDES_FILE, OUTLINE_FILE].contains(&file)
+            ["top.png", STAND_FILE, CLEAR_FILE, SIDES_FILE, OUTLINE_FILE].contains(&file)
                 || numbered(file, ".png", frames.len())
                 || numbered(file, SIDES_PNG, most)
         };
@@ -400,6 +400,12 @@ impl Pak {
             clear: text(CLEAR_FILE)?,
             sides: text(SIDES_FILE)?,
             outline: text(OUTLINE_FILE)?,
+            top: self
+                .get(&format!("{dir}top.png"))
+                .map(|b| {
+                    crate::card::decode_plain("top.png", b, last_harvest_game::SPRITE_MAX_FRAME)
+                })
+                .transpose()?,
             side_art: if side_art.iter().any(Option::is_some) {
                 side_art
             } else {

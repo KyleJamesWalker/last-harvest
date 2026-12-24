@@ -53,6 +53,8 @@ pub struct SpriteFiles {
     /// `sides.txt` and `outline.txt`: its style in the 3D view, such as `black` and `thin`.
     pub sides: Option<String>,
     pub outline: Option<String>,
+    /// `top.png`: the strip that colors its depth.
+    pub top: Option<([u32; 2], Vec<u8>)>,
     /// `0_sides.png` and so on: the picture each frame's painted sides take their colors from, where it has one.
     pub side_art: Vec<Option<([u32; 2], Vec<u8>)>>,
 }
@@ -281,6 +283,7 @@ pub fn print_of(data: &Data) -> u64 {
                 s.stand.as_deref().unwrap_or("").as_bytes(),
                 s.clear.as_deref().unwrap_or("").as_bytes(),
             ])
+            .chain(s.top.iter().map(|(_, px)| px.as_slice()))
             .chain(s.outline.as_deref().map(str::as_bytes))
             .chain(s.sides.as_deref().map(str::as_bytes))
             .chain(s.side_art.iter().flatten().map(|(_, px)| px.as_slice()))

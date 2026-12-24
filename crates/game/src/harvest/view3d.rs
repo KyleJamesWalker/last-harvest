@@ -62,6 +62,12 @@ pub(super) struct Face {
 /// `top` is a strip whose colors cap the sprite's columns; packed sprites carry their own, the editor's are passed in.
 fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
     static OWN: [OnceLock<Vec<Vec<Face>>>; 2] = [OnceLock::new(), OnceLock::new()];
+    if !art.is_live() && top != art.top() && !top.is_some_and(Art::is_live) {
+        return STYLED.of((art, reach, top, Sides::Edge, Outline::None), || {
+            let (rect, strip) = (art.rect(), top.map(Art::rect));
+            extrude(&art::pixels(), rect, reach, strip, false, art.detail())
+        });
+    }
     if art.is_live() || top != art.top() {
         return art::with_pixels(art, |pixels| {
             extrude(
@@ -69,7 +75,7 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
                 art.rect(),
                 reach,
                 top.map(Art::rect),
-                None,
+                false,
                 art.detail(),
             )
         })
@@ -81,7 +87,7 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
             a.rect(),
             reach,
             a.top().map(Art::rect),
-            None,
+            false,
             a.detail(),
         )
     };
@@ -105,8 +111,7 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
 /// `faces` of a sprite drawn in `style`.
 fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<Face> {
     let (mut sides, outline) = (style.sides(), style.outline());
-    let picture = art.sides().filter(|_| sides == Sides::Painted);
-    if sides == Sides::Painted && picture.is_none() {
+    if sides == Sides::Painted && top.is_none() {
         sides = Sides::Edge;
     }
     if sides == Sides::Edge && outline == Outline::None {
@@ -114,10 +119,10 @@ fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<
     }
     let make = |pixels: &[u8]| {
         let (rect, d) = (art.rect(), art.detail());
-        let (top, picture) = (top.map(Art::rect), picture.map(Art::rect));
-        let mut all = extrude(pixels, rect, reach, top, picture, d);
+        let painted = sides == Sides::Painted;
+        let mut all = extrude(pixels, rect, reach, top.map(Art::rect), painted, d);
         let black = sides == Sides::Black;
-        let line = rim::faces(pixels, rect, d, outline, black, reach == Reach::Deep);
+        let line = rim::faces(pixels, rect, d, outline, black);
         // The faces that show from the front or the back come first.
         let flat = line.partition_point(|f| f.normal[2] != 0.0);
         let sides = all.split_off(2);
@@ -236,14 +241,14 @@ enum Reach {
 
 /// The faces of the sprite at `rect` in `pixels`, `d` texture pixels to a game pixel: the front and back at full
 /// detail, and the sides along the outline of `d`-pixel blocks, each solid where any of its pixels is, so a detailed
-/// sprite costs about as many faces as a plain one. `painted` is a picture the sprite's size whose pixels color the
-/// sides beside them, where it has any.
+/// sprite costs about as many faces as a plain one. `top` colors the depth over each column, front row first, and with
+/// `painted` the sides too.
 fn extrude(
     pixels: &[u8],
     rect: [u16; 4],
     reach: Reach,
     top: Option<[u16; 4]>,
-    painted: Option<[u16; 4]>,
+    painted: bool,
     d: u8,
 ) -> Vec<Face> {
     let [rx, ry, w, h] = rect.map(|v| v as i32);
@@ -326,23 +331,34 @@ fn extrude(
             .find(|&(ix, iy)| solid(ix, iy) && !dark(ix, iy))
             .unwrap_or((sx, sy))
     };
-    let [px, py, ..] = painted.unwrap_or(rect).map(|v| v as i32);
-    // The painted pixel for the edge of a block facing away from (dx, dy), when the block's whole edge is painted.
-    let brush = |x: i32, y: i32, dx: i32, dy: i32| {
-        painted?;
-        let (sx, sy) = start(x, y, dx, dy);
-        (0..d)
-            .map(|k| {
-                if dx != 0 {
-                    (sx, y * d + k)
-                } else {
-                    (x * d + k, sy)
-                }
-            })
-            .filter(|&(ix, iy)| ix < w && iy < h)
-            .all(|(ix, iy)| pixels[(((py + iy) * ATLAS_W as i32 + px + ix) * 4 + 3) as usize] > 0)
-            .then_some((sx, sy))
+    // Whether strip pixel (c, r) is painted.
+    let strip = top.map(|s| s.map(|v| v as i32));
+    let inked = |c: i32, r: i32| {
+        strip.is_some_and(|[tx, ty, tw, _]| {
+            c < tw && pixels[(((ty + r) * ATLAS_W as i32 + tx + c) * 4 + 3) as usize] > 0
+        })
     };
+    let rows = strip.map_or(0, |s| s[3]);
+    // A strip column's runs of rows, each painted or clear, where any is painted.
+    let bands = |c: i32| {
+        let mut runs: Vec<(i32, i32, bool)> = Vec::new();
+        for r in 0..rows {
+            let on = inked(c, r);
+            match runs.last_mut() {
+                Some(run) if run.2 == on => run.1 = r + 1,
+                _ => runs.push((r, r + 1, on)),
+            }
+        }
+        runs.iter().any(|r| r.2).then_some(runs)
+    };
+    let deep = |r: i32| r as f32 / rows as f32;
+    // The strip's texture rows from front to back, a single one by its middle.
+    let along = |a: i32, b: i32| {
+        let ty = strip.map_or(0, |s| s[1]) as f32;
+        let inset = if b == a + 1 { 0.5 } else { 0.0 };
+        [(ty + a as f32 + inset) / ah, (ty + b as f32 - inset) / ah]
+    };
+    let across = |c: i32| (strip.map_or(0, |s| s[0]) as f32 + c as f32 + 0.5) / aw;
     for x in 0..cw {
         for (side, at, nx) in [(-1, x, -1.0), (1, x + 1, 1.0)] {
             let edge = |y: i32| opaque(x, y) && !opaque(x + side, y);
@@ -352,41 +368,52 @@ fn extrude(
                     y += 1;
                     continue;
                 }
-                let from = |y: i32| {
-                    let col = brush(x, y, -side, 0).map(|(ix, _)| (ix, true));
-                    col.unwrap_or_else(|| (inside(x, y, -side, 0).0, false))
-                };
-                let (y0, picked) = (y, from(y));
-                while y < ch && edge(y) && from(y) == picked {
+                let from = |y: i32| inside(x, y, -side, 0).0;
+                let brush = |y: i32| painted.then(|| start(x, y, -side, 0).0);
+                let (y0, col, stroke) = (y, from(y), brush(y));
+                let runs = stroke.and_then(&bands);
+                while y < ch
+                    && edge(y)
+                    && brush(y) == stroke
+                    && (from(y) == col || runs.as_ref().is_some_and(|r| r.iter().all(|r| r.2)))
+                {
                     y += 1;
                 }
-                let (col, brushed) = picked;
-                let (left, over) = if brushed { (px, py - ry) } else { (rx, 0) };
-                let (xf, uc) = (edge_x(at) as f32, (left as f32 + col as f32 + 0.5) / aw);
+                let xf = edge_x(at) as f32;
                 let (ya, yb) = (edge_y(y0), edge_y(y));
-                out.push(Face {
-                    corners: [
-                        [xf, ya as f32, 0.0],
-                        [xf, ya as f32, 1.0],
-                        [xf, yb as f32, 1.0],
-                        [xf, yb as f32, 0.0],
-                    ],
-                    uv: [uc, v(over + ya), uc, v(over + yb)],
-                    normal: [nx, 0.0, 0.0],
-                    dark: false,
-                });
+                let uc = (rx as f32 + col as f32 + 0.5) / aw;
+                for (r0, r1, on) in runs.unwrap_or_else(|| vec![(0, 1, false)]) {
+                    let whole = stroke.and_then(&bands).is_none();
+                    let (za, zb) = if whole {
+                        (0.0, 1.0)
+                    } else {
+                        (deep(r0), deep(r1))
+                    };
+                    let (fa, fb) = (ya as f32, yb as f32);
+                    let (corners, uv) = if on {
+                        let (us, [va, vb]) = (across(stroke.unwrap_or(0)), along(r0, r1));
+                        (
+                            [[xf, fa, zb], [xf, fb, zb], [xf, fb, za], [xf, fa, za]],
+                            [us, vb, us, va],
+                        )
+                    } else {
+                        (
+                            [[xf, fa, za], [xf, fa, zb], [xf, fb, zb], [xf, fb, za]],
+                            [uc, v(ya), uc, v(yb)],
+                        )
+                    };
+                    out.push(Face {
+                        corners,
+                        uv,
+                        normal: [nx, 0.0, 0.0],
+                        dark: false,
+                    });
+                }
             }
         }
     }
-    // A strip pixel the top of block column `x` takes instead, where the strip has one.
-    let capped = |x: i32| {
-        let [tx, ty, tw, _] = top?.map(|v| v as i32);
-        let c = x * d + d / 2;
-        let i = ((ty * ATLAS_W as i32 + tx + c) * 4 + 3) as usize;
-        (c < tw && pixels[i] > 0)
-            .then_some(((tx + c) as f32 + 0.5) / aw)
-            .map(|u| (u, (ty as f32 + 0.5) / ah))
-    };
+    // The strip's bands over block column `x`.
+    let capped = |x: i32| bands(x * d + d / 2);
     for y in 0..ch {
         for (side, at, ny) in [(-1, y, 1.0), (1, y + 1, -1.0)] {
             let edge = |x: i32| opaque(x, y) && !opaque(x, y + side);
@@ -397,41 +424,30 @@ fn extrude(
                     continue;
                 }
                 let yf = edge_y(at) as f32;
-                if let Some((_, row)) = brush(x, y, 0, -side) {
-                    let x0 = x;
-                    while x < cw && edge(x) && brush(x, y, 0, -side).is_some_and(|p| p.1 == row) {
-                        x += 1;
-                    }
-                    let vc = (py as f32 + row as f32 + 0.5) / ah;
-                    let (xa, xb) = (edge_x(x0), edge_x(x));
-                    out.push(Face {
-                        corners: [
-                            [xa as f32, yf, 1.0],
-                            [xb as f32, yf, 1.0],
-                            [xb as f32, yf, 0.0],
-                            [xa as f32, yf, 0.0],
-                        ],
-                        uv: [u(px - rx + xa), vc, u(px - rx + xb), vc],
-                        normal: [0.0, ny, 0.0],
-                        dark: false,
-                    });
-                    continue;
-                }
-                if let Some((uc, vc)) = capped(x).filter(|_| side == -1) {
+                if let Some(runs) = capped(x).filter(|_| side == -1) {
                     let (xa, xb) = (edge_x(x) as f32, edge_x(x + 1) as f32);
-                    out.push(Face {
-                        corners: [[xa, yf, 1.0], [xb, yf, 1.0], [xb, yf, 0.0], [xa, yf, 0.0]],
-                        uv: [uc, vc, uc, vc],
-                        normal: [0.0, ny, 0.0],
-                        dark: false,
-                    });
+                    let own = (ry as f32 + inside(x, y, 0, -side).1 as f32 + 0.5) / ah;
+                    for (r0, r1, on) in runs {
+                        let (za, zb) = (deep(r0), deep(r1));
+                        let uv = if on {
+                            let (us, [va, vb]) = (across(x * d + d / 2), along(r0, r1));
+                            [us, vb, us, va]
+                        } else {
+                            [u(edge_x(x)), own, u(edge_x(x + 1)), own]
+                        };
+                        out.push(Face {
+                            corners: [[xa, yf, zb], [xb, yf, zb], [xb, yf, za], [xa, yf, za]],
+                            uv,
+                            normal: [0.0, ny, 0.0],
+                            dark: false,
+                        });
+                    }
                     x += 1;
                     continue;
                 }
                 let (x0, row) = (x, inside(x, y, 0, -side).1);
                 while x < cw
                     && edge(x)
-                    && brush(x, y, 0, -side).is_none()
                     && inside(x, y, 0, -side).1 == row
                     && (side != -1 || capped(x).is_none())
                 {
@@ -522,10 +538,8 @@ fn place(
         back,
         depth,
         tint,
-        style,
         ..
     } = pose;
-    let shell = style.sides() != Sides::Black;
     let (rn, un) = (right.normalize_or_zero(), up.normalize_or_zero());
     for f in used {
         let place = |[x, y, z]: [f32; 3]| {
@@ -541,29 +555,12 @@ fn place(
             } else {
                 (tint, f.uv)
             };
-            let corners = if f.dark && shell {
-                corners.map(|c| behind(eye, c, depth))
-            } else {
-                corners
-            };
             out.push(Card {
                 tint,
                 ..Card::new(corners, uv, normal)
             });
         }
     }
-}
-
-/// A point `by` farther from `eye`, or as far as the ground: a shell drawn there looks the same but never covers the
-/// steps of its own figure.
-fn behind(eye: Vec3, at: Vec3, by: f32) -> Vec3 {
-    let (ray, drop) = (at - eye, eye.y - at.y);
-    let most = if drop > 0.0 {
-        (eye.y / drop).max(1.0)
-    } else {
-        f32::INFINITY
-    };
-    eye + ray * (1.0 + by / ray.length().max(by)).min(most)
 }
 
 /// Puts a sprite fixed to the map, with its left edge at `left` and its bottom row meeting the ground at `base`,
@@ -578,6 +575,7 @@ fn fixed(out: &mut Vec<Card>, eye: Vec3, a: Art, how: Stand, left: f32, base: f3
             Pose {
                 tint,
                 style: a.style(),
+                top: a.top(),
                 ..Pose::upright(
                     Vec3::new(left * PX, 0.0, base * PX),
                     Vec3::X,
@@ -715,10 +713,10 @@ fn part_faces(a: Art, rows: [u16; 2]) -> Held<Face> {
     let [top, bottom] = rows.map(|r| (r * d as u16).min(h));
     let rect = [rx, ry + top, w, bottom - top];
     if a.is_live() {
-        return art::with_pixels(a, |px| extrude(px, rect, Reach::Deep, None, None, d)).into();
+        return art::with_pixels(a, |px| extrude(px, rect, Reach::Deep, None, false, d)).into();
     }
     PARTS.of((a, rows), || {
-        extrude(&art::pixels(), rect, Reach::Deep, None, None, d)
+        extrude(&art::pixels(), rect, Reach::Deep, None, false, d)
     })
 }
 

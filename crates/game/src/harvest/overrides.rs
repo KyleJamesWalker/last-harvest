@@ -223,6 +223,12 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
                 drawn.add(size, copy, detail)?
             });
         }
+        if let Some((at, px)) = &s.top {
+            if at[0] != size[0] || px.len() != (at[0] * at[1] * 4) as usize {
+                return Err("a top strip is as wide as its frame".into());
+            }
+            o.top = Some(drawn.add(*at, hard(px), detail)?);
+        }
         let own = |i: usize| s.side_art.get(i).and_then(Option::as_ref);
         if let Some((at, px)) = own(if n > 0 { k % n } else { k }).or(own(0)) {
             if *at != size || px.len() != (at[0] * at[1] * 4) as usize {

@@ -6,8 +6,8 @@ use crate::style::Outline;
 
 /// `palette.txt`'s 0D0A10.
 pub(super) const COLOR: [f32; 3] = [13.0 / 255.0, 10.0 / 255.0, 16.0 / 255.0];
-/// How deep behind the picture the line lies, of the figure's depth: its rectangles run on under the picture.
-const BEHIND: f32 = 0.1;
+/// How far behind a detailed picture the line lies, of its depth, so its part-filled cells never fight it.
+const BEHIND: f32 = 0.02;
 
 /// Which cells of a picture are solid, on a grid with room for a line on the left, right and top.
 struct Grid {
@@ -71,17 +71,14 @@ impl Grid {
     }
 }
 
-/// Dark faces for the sprite at `rect`, `d` texture pixels to a game pixel: the line's, front and back, then the
-/// sides along it. With `solid` they are a dark figure's own sides. Without, they are the far sides of a shell around
-/// one that keeps its colors, so the line shows only past the figure's edge and never between its front and sides.
-/// `around` is for a sprite that can also be seen from behind.
+/// Dark faces for the sprite at `rect`, `d` texture pixels to a game pixel: the line around its front and around its
+/// back, of which one ever faces the camera, then a dark figure's own sides when `solid`.
 pub(super) fn faces(
     pixels: &[u8],
     rect: [u16; 4],
     d: u8,
     outline: Outline,
     solid: bool,
-    around: bool,
 ) -> Vec<Face> {
     let [rx, ry, w, h] = rect.map(usize::from);
     let d = d.max(1) as usize;
@@ -108,8 +105,6 @@ pub(super) fn faces(
     if !lined && !solid {
         return Vec::new();
     }
-    let (front, away) = if solid { (BEHIND, 1.0) } else { (1.0, -1.0) };
-    let shape = if lined { own.grown() } else { own };
     let unit = d as f32 / m as f32;
     let at = |x: usize, y: usize| [(x as f32 - 1.0) * unit, (y as f32 - 1.0) * unit];
     let dark = |corners, normal| Face {
@@ -120,17 +115,18 @@ pub(super) fn faces(
     };
     let mut out = Vec::new();
     if lined {
+        let behind = if d > 1 { BEHIND } else { 0.0 };
         // Every cell the picture doesn't fill, which a detailed one's edge cells may not.
-        let mut left: Vec<usize> = (0..gw * gh)
-            .filter(|&i| shape.solid[i])
-            .filter(|&i| {
-                let (x, y) = cell(i);
-                !inside(x, y) || covers(y - 1, h).any(|j| covers(x - 1, w).any(|i| !opaque(i, j)))
-            })
-            .collect();
+        let mut line = own.grown();
+        for i in 0..gw * gh {
+            let (x, y) = cell(i);
+            line.solid[i] &=
+                !inside(x, y) || covers(y - 1, h).any(|j| covers(x - 1, w).any(|i| !opaque(i, j)));
+        }
+        let mut left: Vec<usize> = (0..gw * gh).filter(|&i| line.solid[i]).collect();
         let mut rects: Vec<[usize; 4]> = left
             .iter()
-            .flat_map(|&i| shape.around(i % gw, i / gw))
+            .flat_map(|&i| line.around(i % gw, i / gw))
             .collect();
         rects.sort_unstable();
         rects.dedup();
@@ -143,7 +139,6 @@ pub(super) fn faces(
             let Some(&r) = rects.iter().max_by_key(most) else {
                 break;
             };
-            // No bigger than what it covers, so the least of it lies hidden under the picture.
             let mut fit = [gw, gh, 0, 0];
             left.retain(|&i| {
                 let (x, y) = cell(i);
@@ -159,13 +154,16 @@ pub(super) fn faces(
                 !held
             });
             let ([x0, y0], [x1, y1]) = (at(fit[0], fit[1]), at(fit[2], fit[3]));
-            for (z, n) in [(front, -1.0), (1.0 - front, 1.0)] {
+            for (z, n) in [(behind, -1.0), (1.0 - behind, 1.0)] {
                 out.push(dark(
                     [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]],
                     [0.0, 0.0, n],
                 ));
             }
         }
+    }
+    if !solid {
+        return out;
     }
     // Runs of bare edge become one face each.
     let runs = |n: usize, bare: &dyn Fn(usize) -> bool| {
@@ -182,43 +180,26 @@ pub(super) fn faces(
     };
     for x in 0..gw {
         for (side, edge, n) in [(-1, x, -1.0), (1, x + 1, 1.0)] {
-            let bare = |y: usize| {
-                shape.at(x as isize, y as isize) && !shape.at(x as isize + side, y as isize)
-            };
+            let bare =
+                |y: usize| own.at(x as isize, y as isize) && !own.at(x as isize + side, y as isize);
             for (from, to) in runs(gh, &bare) {
                 let ([xf, y0], [_, y1]) = (at(edge, from), at(edge, to));
                 out.push(dark(
                     [[xf, y0, 0.0], [xf, y0, 1.0], [xf, y1, 1.0], [xf, y1, 0.0]],
-                    [n * away, 0.0, 0.0],
+                    [n, 0.0, 0.0],
                 ));
-                if !solid && to == gh {
-                    // Seen from above, a shell's far side ends in a spike by the foot. This squares it off, and shows
-                    // only when that side does.
-                    let xi = xf - n * unit;
-                    for z in [0.0, 1.0].into_iter().take(1 + around as usize) {
-                        out.push(dark(
-                            [[xi, y0, z], [xf, y0, z], [xf, y1, z], [xi, y1, z]],
-                            [-n, 0.0, 0.0],
-                        ));
-                    }
-                }
             }
         }
     }
     for y in 0..gh {
         for (side, edge, n) in [(-1, y, 1.0), (1, y + 1, -1.0)] {
-            // The shell stays open on the ground, where its floor would show around the feet.
-            if !solid && edge == gh {
-                continue;
-            }
-            let bare = |x: usize| {
-                shape.at(x as isize, y as isize) && !shape.at(x as isize, y as isize + side)
-            };
+            let bare =
+                |x: usize| own.at(x as isize, y as isize) && !own.at(x as isize, y as isize + side);
             for (from, to) in runs(gw, &bare) {
                 let ([x0, yf], [x1, _]) = (at(from, edge), at(to, edge));
                 out.push(dark(
                     [[x0, yf, 1.0], [x1, yf, 1.0], [x1, yf, 0.0], [x0, yf, 0.0]],
-                    [0.0, n * away, 0.0],
+                    [0.0, n, 0.0],
                 ));
             }
         }

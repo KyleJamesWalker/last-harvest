@@ -85,6 +85,7 @@ pub(crate) struct Over {
     /// Itself when the 3D view clears no color.
     pub solid: Option<Art>,
     pub style: Style,
+    pub top: Option<Art>,
     /// The picture its painted sides take their colors from.
     pub sides: Option<Art>,
 }
@@ -307,8 +308,8 @@ impl Art {
 
     /// The top strip drawn for this sprite in the editor: one row whose colors cap its columns in the 3D view.
     pub fn top(self) -> Option<Art> {
-        if over(self.0 as usize).is_some_and(|o| o.rect.is_some()) {
-            return None;
+        if let Some(o) = over(self.0 as usize).filter(|o| o.rect.is_some() || o.top.is_some()) {
+            return o.top;
         }
         TOPS.get(self.0 as usize).copied().flatten()
     }
