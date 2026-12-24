@@ -272,4 +272,18 @@ mod tests {
             "every face the zombie had"
         );
     }
+
+    #[test]
+    fn the_bench_veils_only_the_zombies_behind_its_player() {
+        let mut h = Harvest::bench([40, 40]);
+        let most = (0..12)
+            .map(|k| {
+                h.me_mut().view_yaw = k as f32 * std::f32::consts::TAU / 12.0;
+                h.veil(1.0);
+                h.veil(1.0);
+                shown(&h).iter().filter(|&&a| a < 1.0).count()
+            })
+            .max();
+        assert!((1..40).contains(&most.unwrap()), "{most:?} of 300");
+    }
 }

@@ -6,6 +6,8 @@ Last Harvest is a zombie survivors-like for the ANBERNIC RG DS Plus. It also pla
 
 Your weapons fire on their own. You move, turn, throw grenades and pick upgrades.
 
+The camera follows behind you. Zombies and other players who get between it and you turn see-through while they hide you.
+
 ### Buttons and keys
 
 | Action | RG DS | Keyboard and mouse |

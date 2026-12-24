@@ -1905,6 +1905,8 @@ impl Harvest {
                 i as f32 * 0.1,
             );
             z.dir = norm(sub(h.me().pos, pos));
+            z.id = h.next_id;
+            h.next_id += 1;
             h.zombies.push(z);
         }
         for i in 0..40 {
