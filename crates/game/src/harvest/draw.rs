@@ -1286,9 +1286,10 @@ impl Harvest {
             let color = if pl.alive() { WHITE } else { RED };
             let name = self.teammate_name(p);
             let [x0, y0, x1, y1] = self.seen_box();
-            let shown = view3d::to_screen(view_proj, pl.pos, 22.0).filter(|([x, y], _)| {
-                (x0 + 40.0..x1 - 40.0).contains(x) && (y0 + 60.0..y1 - 40.0).contains(y)
-            });
+            let shown =
+                view3d::to_screen(view_proj, pl.pos, pl.tall() + 7.0).filter(|([x, y], _)| {
+                    (x0 + 40.0..x1 - 40.0).contains(x) && (y0 + 60.0..y1 - 40.0).contains(y)
+                });
             if let Some(([x, y], _)) = shown {
                 c.label(name, x, y - 30.0, 30.0, color, Align::Center);
                 continue;

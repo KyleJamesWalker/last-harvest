@@ -124,6 +124,11 @@ impl Player {
         self.down.is_none()
     }
 
+    /// How tall their look stands, in map pixels.
+    pub fn tall(&self) -> f32 {
+        super::players::look(&self.look).look.walk[0][0].h()
+    }
+
     /// Left the night and sunk out of it: nothing draws or names them.
     pub fn sunk_away(&self) -> bool {
         self.left && self.down.is_some_and(|t| t >= super::TURN_SINK)

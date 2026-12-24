@@ -860,10 +860,7 @@ impl Harvest {
             .and_then(|i| self.zombies.get(i).map(|z| (z, self.lies_dead(i))));
         let marked = match (p.setting, picked, p.props.last()) {
             (Setting::Pose, Some((z, true)), _) => Some((z.pos, 4.0)),
-            (Setting::Pose, Some((z, false)), _) => Some((
-                z.pos,
-                z.art(Facing::Front).h() * if z.boss { 2.0 } else { 1.0 },
-            )),
+            (Setting::Pose, Some((z, false)), _) => Some((z.pos, z.tall())),
             (Setting::Props, _, Some(d)) => Some((d.at, d.art.h())),
             _ => None,
         };

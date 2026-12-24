@@ -28,6 +28,8 @@ const MAX_CORPSES: usize = 60;
 const MAX_FLASHES: usize = 4;
 const POPUP_TIME: f32 = 0.7;
 pub(super) const CORPSE_FALL: f32 = 0.22;
+/// Numbers rise from no higher than this, in map pixels, or one over the Harvester would leave the screen.
+const POPUP_MOST: f32 = 40.0;
 const CORPSE_STAY: f32 = 7.0;
 const CORPSE_SINK: f32 = 1.2;
 /// Trauma lost per second; shake is trauma squared, so small knocks fade fast.
@@ -164,6 +166,8 @@ pub enum Tone {
 #[derive(Clone)]
 pub struct Popup {
     pub pos: [f32; 2],
+    /// How tall whoever it came from stands, in map pixels.
+    pub tall: f32,
     pub value: u32,
     pub tone: Tone,
     pub age: f32,
@@ -179,7 +183,7 @@ impl Popup {
             1.3 - (k - 0.15) * 0.5
         };
         (
-            18.0 + 14.0 * (1.0 - fm::powi(1.0 - k, 2)),
+            self.tall.min(POPUP_MOST) + 2.0 + 14.0 * (1.0 - fm::powi(1.0 - k, 2)),
             pop * if self.tone == Tone::Hit { 1.0 } else { 1.4 },
         )
     }
@@ -749,7 +753,8 @@ impl Juice {
         }
     }
 
-    pub fn popup(&mut self, pos: [f32; 2], amount: f32, tone: Tone) {
+    /// Shows `amount` over the head of whoever stands `tall` at `pos`.
+    pub fn popup(&mut self, pos: [f32; 2], tall: f32, amount: f32, tone: Tone) {
         if matches!(tone, Tone::Hit | Tone::Crit) {
             self.dealt += amount;
             self.tally.add(amount);
@@ -760,6 +765,7 @@ impl Juice {
         let jitter = [self.fx.range(-4.0, 4.0), self.fx.range(-2.0, 2.0)];
         self.popups.push(Popup {
             pos: [pos[0] + jitter[0], pos[1] + jitter[1]],
+            tall,
             value: amount.round().max(1.0) as u32,
             tone,
             age: 0.0,
@@ -858,7 +864,7 @@ mod tests {
             0.3,
             1.0,
         );
-        a.popup([0.0; 2], 12.0, Tone::Hit);
+        a.popup([0.0; 2], 16.0, 12.0, Tone::Hit);
         assert_eq!(
             a.rng.next_u32(),
             b.rng.next_u32(),
@@ -917,6 +923,17 @@ mod tests {
             4,
             "a style with no impact sparks throws none"
         );
+    }
+
+    #[test]
+    fn a_number_rises_from_over_the_head_it_came_from() {
+        let mut a = Juice::new(1);
+        for tall in [16.0, 24.0, 30.0] {
+            a.popup([0.0; 2], tall, 12.0, Tone::Hit);
+            assert!(a.popups.last().unwrap().rise().0 > tall);
+        }
+        a.popup([0.0; 2], 60.0, 12.0, Tone::Hit);
+        assert!(a.popups.last().unwrap().rise().0 < 45.0, "still on screen");
     }
 
     #[test]
