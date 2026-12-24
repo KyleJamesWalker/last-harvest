@@ -6528,8 +6528,9 @@ mod tests {
         e.act(Action::DeleteFrame, false);
         assert_eq!(e.sprite.frames.len(), 3);
         let mut e = editor_on("KID_FRONT");
+        let n = e.sprite.frames.len();
         e.act(Action::AddFrame, false);
-        assert_eq!(e.sprite.frames.len(), 4, "a zombie's walk can grow");
+        assert_eq!(e.sprite.frames.len(), n + 1, "a zombie's walk can grow");
         let mut e = editor_on("BARREL");
         e.act(Action::AddFrame, false);
         assert_eq!(e.sprite.frames.len(), 2, "other sprites are free");
@@ -6917,12 +6918,14 @@ mod tests {
         assert_eq!(e.sprite.worn, [at(10, 10)], "the first goes on every frame");
         e.act(Action::Frame(1), false);
         click_pixel(&mut e, 10, 11);
-        assert_eq!(e.sprite.worn, [at(10, 10), at(10, 11), at(10, 10)]);
+        let mut placed = vec![at(10, 10); e.sprite.frames.len()];
+        placed[1] = at(10, 11);
+        assert_eq!(e.sprite.worn, placed);
         e.mouse_down(e.grid().0, false, true);
         e.mouse_up();
         assert_eq!(e.sprite.worn, [at(0, 0)], "Shift puts it on every frame");
         e.key(Key::Undo);
-        assert_eq!(e.sprite.worn, [at(10, 10), at(10, 11), at(10, 10)]);
+        assert_eq!(e.sprite.worn, placed);
         e.act(Action::Save, false);
         assert_eq!(
             std::fs::read_to_string(dir.join("sprites/PLAYER_FRONT/grenade.txt")).unwrap(),
