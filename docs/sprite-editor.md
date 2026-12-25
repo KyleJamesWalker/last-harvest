@@ -128,7 +128,7 @@ A sprite that a `ground.txt` crop line names shows its place in the crop over th
 
 The game's own sprites follow the card rules where the game needs them. A zombie's walk and attack take 1 to 8 frames, its flash, hurt and dead parts take 3.
 
-The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cycle covers the same ground however many steps it has, so more steps play faster, and Play shows them at the game's pace. `PLAYER_FLASH`, which blinks after a hit, takes one frame per facing, or one for each walking frame: all of front's, then side's, then back's. `PLAYER_HURT` takes 3.
+The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cycle covers the same ground however many steps it has, so more steps play faster, and Play shows them at the game's pace. `PLAYER_FLASH`, which blinks after a hit, takes one frame per facing, or one for each walking frame: all of front's, then side's, then back's. `PLAYER_SHOOT`, the walk with a gun up, takes one frame of the walk's size for each walking frame in the same order; with any other count or size, the player walks as usual while shooting. `PLAYER_HURT` takes 3.
 
 ## Data pages
 

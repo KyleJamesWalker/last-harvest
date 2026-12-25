@@ -565,6 +565,7 @@ impl Extract {
                         0
                     }
                     | if pl.left { P_LEFT } else { 0 }
+                    | if pl.aiming > 0.0 { P_AIMING } else { 0 }
                     | match pl.lead {
                         Some(super::leader::Lead::Leading(_)) => P_LEADING,
                         Some(super::leader::Lead::Picking { .. }) => P_PICKING,
@@ -1500,6 +1501,41 @@ mod tests {
                 .any(|t| t.1.kind == T_MONEY && t.1.data[..2] == [9, 5]),
             "its XP and its hearts"
         );
+    }
+
+    #[test]
+    fn a_client_sees_each_player_hold_a_gun_up_while_they_do() {
+        let mut h = Harvest::calm(3).with_players(2);
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let mut up = vec![0; client.players.len()];
+        for tick in 1..=120u32 {
+            let shot = |on: bool| if on { STEP } else { 0.0 };
+            h.players[0].aiming = shot((30..60).contains(&tick));
+            h.players[1].aiming = shot((30..45).contains(&tick));
+            if tick.is_multiple_of(SEND_EVERY) {
+                for p in host.snapshot(extract.world(&h, tick, &[0, 0])) {
+                    if let Some(part) = link.receive(&p) {
+                        mirror.apply(&part);
+                    }
+                }
+                let (s, e) = link.ack();
+                host.ack(s, e);
+            }
+            mirror.advance(STEP);
+            client.client_frame(&mirror, STEP, &mut Vec::new());
+            for (n, p) in up.iter_mut().zip(&client.players) {
+                *n += (p.aiming > 0.0) as u32;
+            }
+        }
+        up.sort();
+        assert!(up[0].abs_diff(15) <= 3 && up[1].abs_diff(30) <= 3, "{up:?}");
     }
 
     #[test]

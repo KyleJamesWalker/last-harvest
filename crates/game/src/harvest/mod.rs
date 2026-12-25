@@ -229,7 +229,8 @@ pub fn outlined() -> Vec<([u16; 4], f32)> {
     let looks = roster().enemies.iter().map(|e| &e.look);
     let mut all = Vec::new();
     for look in looks.chain(players::looks().iter().map(|l| &l.look)) {
-        let frames = look.walk.iter().chain(&look.attack).chain(&look.blink);
+        let frames = look.walk.iter().chain(&look.attack);
+        let frames = frames.chain(&look.blink).chain(&look.aim);
         let frames = frames.flatten().chain(&look.flash).chain(&look.hurt);
         for a in frames.chain(look.dead.iter().flatten()) {
             let line = look.style_of(*a).outline().width() * a.texels() as f32;
@@ -253,24 +254,44 @@ fn player_flash(frames: &[Art]) -> ([Art; 3], [Vec<Art>; 3]) {
     (flash, blink)
 }
 
+/// The player's shooting frames per facing: one of the same size for each walking frame, else none. A pack that draws
+/// the walk but not these keeps its own figure.
+fn player_aim(
+    walk: &[Vec<Art>; 3],
+    frames: &[Art],
+    redrawn: impl Fn(&Art) -> bool,
+) -> [Vec<Art>; 3] {
+    let size = |a: Art| (a.w(), a.h());
+    let mut walked = walk.iter().flatten();
+    let fits = frames.len() == walk.iter().map(Vec::len).sum::<usize>()
+        && walked
+            .clone()
+            .zip(frames)
+            .all(|(w, a)| size(*w) == size(*a));
+    if !fits || walked.any(&redrawn) && !frames.iter().all(redrawn) {
+        return Default::default();
+    }
+    let mut left = frames.iter().copied();
+    walk.each_ref()
+        .map(|w| left.by_ref().take(w.len()).collect())
+}
+
 fn player_look() -> Look {
     let (flash, blink) = player_flash(&art::PLAYER_FLASH);
+    let walk = [
+        art::PLAYER_FRONT.to_vec(),
+        art::PLAYER_SIDE.to_vec(),
+        art::PLAYER_BACK.to_vec(),
+    ];
     Look {
-        walk: [
-            art::PLAYER_FRONT.to_vec(),
-            art::PLAYER_SIDE.to_vec(),
-            art::PLAYER_BACK.to_vec(),
-        ],
         flash,
         hurt: art::PLAYER_HURT,
         blink,
-        aim: std::array::from_fn(|f| {
-            let each = art::PLAYER_SHOOT.len() / 3;
-            art::PLAYER_SHOOT[f * each..(f + 1) * each].to_vec()
-        }),
+        aim: player_aim(&walk, &art::PLAYER_SHOOT, |a| a.is_redrawn()),
         dead: None,
         attack: Default::default(),
         style: Style::default(),
+        walk,
     }
 }
 
@@ -7881,6 +7902,33 @@ mod tests {
     }
 
     #[test]
+    fn the_player_holds_a_gun_up_only_in_frames_that_match_the_walk() {
+        let front = art::PLAYER_FLASH;
+        let each = front.len() / 3;
+        let walk: [Vec<Art>; 3] = std::array::from_fn(|f| front[f * each..(f + 1) * each].to_vec());
+        let up = |frames: &[Art], redrawn: &[Art]| {
+            let aim = player_aim(&walk, frames, |a| redrawn.contains(a));
+            assert!(aim == walk || aim.iter().all(Vec::is_empty));
+            aim == walk
+        };
+        assert!(up(&front, &[]));
+        assert!(!up(&front[1..], &[]), "one short");
+        assert!(!up(&vec![art::BARREL; front.len()], &[]), "another size");
+        assert!(up(&front, &front), "a pack that draws both");
+        let other = vec![art::PLAYER_HURT[0]; front.len()];
+        assert!(player_aim(&walk, &other, |a| walk[1].contains(a)) == <[Vec<Art>; 3]>::default());
+
+        let mut h = Harvest::calm(3);
+        let look = Look {
+            aim: std::array::from_fn(|_| vec![art::BARREL; player_look().walk[0].len()]),
+            ..player_look()
+        };
+        assert_ne!(art_for(&h, ME, &look, Facing::Side), art::BARREL);
+        h.me_mut().aiming = 0.1;
+        assert_eq!(art_for(&h, ME, &look, Facing::Side), art::BARREL);
+    }
+
+    #[test]
     fn the_players_flash_has_a_frame_for_each_facing_or_each_walking_frame() {
         let nine: Vec<Art> = (0..9).map(Art).collect();
         let (flash, blink) = player_flash(&nine[..3]);
@@ -7893,7 +7941,6 @@ mod tests {
         let mut h = Harvest::calm(3);
         let look = Look {
             blink,
-            aim: Default::default(),
             ..player_look()
         };
         let shown = |h: &Harvest| art_for(h, ME, &look, Facing::Side);
