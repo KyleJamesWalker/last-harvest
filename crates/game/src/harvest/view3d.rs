@@ -261,10 +261,16 @@ enum Reach {
 /// Runs of a strip column's rows, from one up to another, each painted or clear.
 type Bands = Vec<(i32, i32, bool)>;
 
+/// How far a side's face can run from `from`, below `to`. `at` is whether a pixel is on the side's edge, false for one
+/// inside the sprite, where the face is hidden, and None for one that ends the run.
+pub(super) fn side_run(from: i32, to: i32, at: impl Fn(i32) -> Option<bool>) -> i32 {
+    let run = (from..to).map_while(|k| at(k).map(|edge| (k, edge)));
+    run.filter(|r| r.1).last().map_or(0, |(k, _)| k + 1 - from)
+}
+
 /// The faces of the sprite at `rect` in `pixels`, `d` texture pixels to a game pixel: the front and back at full
-/// detail, and the sides along the outline of `d`-pixel blocks, each solid where any of its pixels is, so a detailed
-/// sprite costs about as many faces as a plain one. `top` colors the depth over each column, front row first, and with
-/// `painted` the sides too.
+/// detail, and the sides along its outline. A detailed sprite's sides share faces wherever that draws the same, as its
+/// outline has more steps. `top` colors the depth over each column, front row first, and with `painted` the sides too.
 fn extrude(
     pixels: &[u8],
     rect: [u16; 4],
@@ -282,11 +288,6 @@ fn extrude(
             && y < h
             && pixels[(((ry + y) * ATLAS_W as i32 + rx + x) * 4 + 3) as usize] > 0
     };
-    let (cw, ch) = ((w + d - 1) / d, (h + d - 1) / d);
-    let opaque = |x: i32, y: i32| (0..d).any(|j| (0..d).any(|i| solid(x * d + i, y * d + j)));
-    // A block edge in texture pixels.
-    let edge_x = |x: i32| (x * d).min(w);
-    let edge_y = |y: i32| (y * d).min(h);
     let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
     let u = |x: i32| (rx + x) as f32 / aw;
     let v = |y: i32| (ry + y) as f32 / ah;
@@ -318,30 +319,11 @@ fn extrude(
             line: 0.0,
         },
     ];
-    // Runs of edge blocks become one face each, textured with the pixels just inside the outline
+    // Runs of edge pixels become one face each, textured with the pixels just inside the outline
     // stretched along the depth, so a wall's side shows its planks rather than its black border.
     let dark = |x: i32, y: i32| {
         let i = (((ry + y) * ATLAS_W as i32 + rx + x) * 4) as usize;
         pixels[i] as u32 + pixels[i + 1] as u32 + pixels[i + 2] as u32 <= 40
-    };
-    // The block's first solid pixel in from its edge facing away from (dx, dy), row by row or column by column.
-    let start = |x: i32, y: i32, dx: i32, dy: i32| {
-        let (x0, y0) = (
-            if dx < 0 { x * d + d - 1 } else { x * d },
-            if dy < 0 { y * d + d - 1 } else { y * d },
-        );
-        (0..d)
-            .flat_map(|a| {
-                (0..d).map(move |k| {
-                    if dx != 0 {
-                        (x0 + dx * k, y * d + a)
-                    } else {
-                        (x * d + a, y0 + dy * k)
-                    }
-                })
-            })
-            .find(|&(ix, iy)| solid(ix, iy))
-            .unwrap_or((x0, y0))
     };
     let inside = |x: i32, y: i32, dx: i32, dy: i32| {
         let steps = d * match reach {
@@ -349,11 +331,38 @@ fn extrude(
             Reach::Thin => 2,
             Reach::Deep => 4,
         };
-        let (sx, sy) = start(x, y, dx, dy);
         (0..steps)
-            .map(|k| (sx + dx * k, sy + dy * k))
+            .map(|k| (x + dx * k, y + dy * k))
             .find(|&(ix, iy)| solid(ix, iy) && !dark(ix, iy))
-            .unwrap_or((sx, sy))
+            .unwrap_or((x, y))
+    };
+    // How many of a side's first `n` pixels one face can color, and the column or row it takes them from: `own` gives
+    // each pixel's, None when hidden. A detailed sprite may use any column or row that draws the same.
+    let shared = |n: i32,
+                  lines: i32,
+                  own: &dyn Fn(i32) -> Option<i32>,
+                  at: &dyn Fn(i32, i32) -> (i32, i32)| {
+        let first = own(0).unwrap_or(0);
+        if d == 1 {
+            let same = (0..n).take_while(|&k| own(k) == Some(first));
+            return (same.count() as i32, first);
+        }
+        let color = |k: i32, line: i32| {
+            let (x, y) = at(k, line);
+            let i = (((ry + y) * ATLAS_W as i32 + rx + x) * 4) as usize;
+            &pixels[i..i + 4]
+        };
+        let wanted: Vec<_> = (0..n).map(|k| own(k).map(|line| color(k, line))).collect();
+        let mut best = (0, first);
+        for line in std::iter::once(first).chain(0..lines) {
+            let same =
+                (0..n).take_while(|&k| wanted[k as usize].is_none_or(|c| c == color(k, line)));
+            let to = same.filter(|&k| wanted[k as usize].is_some()).last();
+            if let Some(k) = to.filter(|&k| k >= best.0) {
+                best = (k + 1, line);
+            }
+        }
+        best
     };
     // Whether strip pixel (c, r) is painted.
     let strip = top.map(|s| s.map(|v| v as i32));
@@ -383,39 +392,44 @@ fn extrude(
         [(ty + a as f32 + inset) / ah, (ty + b as f32 - inset) / ah]
     };
     let across = |c: i32| (strip.map_or(0, |s| s[0]) as f32 + c as f32 + 0.5) / aw;
-    for x in 0..cw {
+    for x in 0..w {
         for (side, at, nx) in [(-1, x, -1.0), (1, x + 1, 1.0)] {
-            let edge = |y: i32| opaque(x, y) && !opaque(x + side, y);
+            let edge = |y: i32| solid(x, y) && !solid(x + side, y);
+            let runs = painted.then(|| bands(x)).flatten();
             let mut y = 0;
-            while y < ch {
+            while y < h {
                 if !edge(y) {
                     y += 1;
                     continue;
                 }
-                let from = |y: i32| inside(x, y, -side, 0).0;
-                let brush = |y: i32| painted.then(|| start(x, y, -side, 0).0);
-                let (y0, col, stroke) = (y, from(y), brush(y));
-                let runs = stroke.and_then(&bands);
-                while y < ch
-                    && edge(y)
-                    && brush(y) == stroke
-                    && (from(y) == col || runs.as_ref().is_some_and(|r| r.iter().all(|r| r.2)))
-                {
-                    y += 1;
-                }
-                let xf = edge_x(at) as f32;
-                let (ya, yb) = (edge_y(y0), edge_y(y));
+                let y0 = y;
+                let most = side_run(y0, h, |y| match edge(y) {
+                    true => Some(true),
+                    false => (d > 1 && solid(x, y)).then_some(false),
+                });
+                let (n, col) = if runs.as_ref().is_some_and(|r| r.iter().all(|r| r.2)) {
+                    (most, x)
+                } else {
+                    shared(
+                        most,
+                        w,
+                        &|k| edge(y0 + k).then(|| inside(x, y0 + k, -side, 0).0),
+                        &|k, c| (c, y0 + k),
+                    )
+                };
+                y += n;
+                let xf = at as f32;
                 let uc = (rx as f32 + col as f32 + 0.5) / aw;
-                let whole = runs.is_none();
-                for (r0, r1, on) in runs.unwrap_or_else(|| vec![(0, 1, false)]) {
-                    let (za, zb) = if whole {
+                let whole = [(0, 1, false)];
+                for &(r0, r1, on) in runs.as_deref().unwrap_or(&whole) {
+                    let (za, zb) = if runs.is_none() {
                         (0.0, 1.0)
                     } else {
                         (deep(r0), deep(r1))
                     };
-                    let (fa, fb) = (ya as f32, yb as f32);
+                    let (fa, fb) = (y0 as f32, y as f32);
                     let (corners, uv) = if on {
-                        let (us, [va, vb]) = (across(stroke.unwrap_or(0)), along(r0, r1));
+                        let (us, [va, vb]) = (across(x), along(r0, r1));
                         (
                             [[xf, fa, zb], [xf, fb, zb], [xf, fb, za], [xf, fa, za]],
                             [us, vb, us, va],
@@ -423,7 +437,7 @@ fn extrude(
                     } else {
                         (
                             [[xf, fa, za], [xf, fa, zb], [xf, fb, zb], [xf, fb, za]],
-                            [uc, v(ya), uc, v(yb)],
+                            [uc, v(y0), uc, v(y)],
                         )
                     };
                     out.push(Face {
@@ -437,88 +451,62 @@ fn extrude(
             }
         }
     }
-    // The strip over block column `x`, as runs of texture columns with their bands: a single row colors the block by
-    // its middle column.
-    let capped = |x: i32| -> Vec<(i32, i32, Bands)> {
-        let (a, b) = (edge_x(x), edge_x(x + 1));
-        if rows < 2 {
-            return Vec::from_iter(bands(x * d + d / 2).map(|runs| (a, b, runs)));
-        }
-        let cols: Vec<_> = (a..b).map(&bands).collect();
-        if cols.iter().all(Option::is_none) {
-            return Vec::new();
-        }
-        let mut out: Vec<(i32, i32, Bands)> = Vec::new();
-        for (c, runs) in (a..b).zip(cols) {
-            let runs = runs.unwrap_or_else(|| vec![(0, rows, false)]);
-            match out.last_mut() {
-                Some(last) if last.2 == runs => last.1 = c + 1,
-                _ => out.push((c, c + 1, runs)),
-            }
-        }
-        out
-    };
     let strip_x = strip.map_or(0, |s| s[0]) as f32;
-    for y in 0..ch {
+    for y in 0..h {
         for (side, at, ny) in [(-1, y, 1.0), (1, y + 1, -1.0)] {
-            let edge = |x: i32| opaque(x, y) && !opaque(x, y + side);
+            let edge = |x: i32| solid(x, y) && !solid(x, y + side);
+            let cap = |x: i32| (side == -1).then(|| bands(x)).flatten();
             let mut x = 0;
-            while x < cw {
+            while x < w {
                 if !edge(x) {
                     x += 1;
                     continue;
                 }
-                let yf = edge_y(at) as f32;
-                let caps = if side == -1 { capped(x) } else { Vec::new() };
-                if !caps.is_empty() {
-                    let own = (ry as f32 + inside(x, y, 0, -side).1 as f32 + 0.5) / ah;
-                    for (a, b, runs) in caps {
-                        for (r0, r1, on) in runs {
-                            let (xa, xb) = (a as f32, b as f32);
-                            let (za, zb) = (deep(r0), deep(r1));
-                            let [va, vb] = along(r0, r1);
-                            let uv = if !on {
-                                [u(a), own, u(b), own]
-                            } else if rows < 2 {
-                                let mid = across(x * d + d / 2);
-                                [mid, vb, mid, va]
-                            } else {
-                                [(strip_x + xa) / aw, vb, (strip_x + xb) / aw, va]
-                            };
-                            out.push(Face {
-                                corners: [[xa, yf, zb], [xb, yf, zb], [xb, yf, za], [xa, yf, za]],
-                                uv,
-                                normal: [0.0, ny, 0.0],
-                                dark: false,
-                                line: 0.0,
-                            });
-                        }
-                    }
-                    x += 1;
-                    continue;
-                }
-                let (x0, row) = (x, inside(x, y, 0, -side).1);
-                while x < cw
-                    && edge(x)
-                    && inside(x, y, 0, -side).1 == row
-                    && (side != -1 || capped(x).is_empty())
-                {
-                    x += 1;
-                }
-                let vc = (ry as f32 + row as f32 + 0.5) / ah;
-                let (xa, xb) = (edge_x(x0), edge_x(x));
-                out.push(Face {
-                    corners: [
-                        [xa as f32, yf, 1.0],
-                        [xb as f32, yf, 1.0],
-                        [xb as f32, yf, 0.0],
-                        [xa as f32, yf, 0.0],
-                    ],
-                    uv: [u(xa), vc, u(xb), vc],
-                    normal: [0.0, ny, 0.0],
-                    dark: false,
-                    line: 0.0,
+                let (x0, runs) = (x, cap(x));
+                let most = side_run(x0, w, |x| match edge(x) {
+                    true => (cap(x) == runs).then_some(true),
+                    false => (d > 1 && solid(x, y)).then_some(false),
                 });
+                // A plain sprite's strip colors each column in a face of its own.
+                let most = if d == 1 && runs.is_some() { 1 } else { most };
+                let (n, row) = if runs.as_ref().is_some_and(|r| r.iter().all(|r| r.2)) {
+                    (most, y)
+                } else {
+                    shared(
+                        most,
+                        h,
+                        &|k| edge(x0 + k).then(|| inside(x0 + k, y, 0, -side).1),
+                        &|k, r| (x0 + k, r),
+                    )
+                };
+                x += n;
+                let (yf, xa, xb) = (at as f32, x0 as f32, x as f32);
+                let own = (ry as f32 + row as f32 + 0.5) / ah;
+                let whole = [(0, 1, false)];
+                for &(r0, r1, on) in runs.as_deref().unwrap_or(&whole) {
+                    let (za, zb) = if runs.is_none() {
+                        (0.0, 1.0)
+                    } else {
+                        (deep(r0), deep(r1))
+                    };
+                    let uv = if on {
+                        let [va, vb] = along(r0, r1);
+                        if rows < 2 && n == 1 {
+                            [across(x0), vb, across(x0), va]
+                        } else {
+                            [(strip_x + xa) / aw, vb, (strip_x + xb) / aw, va]
+                        }
+                    } else {
+                        [u(x0), own, u(x), own]
+                    };
+                    out.push(Face {
+                        corners: [[xa, yf, zb], [xb, yf, zb], [xb, yf, za], [xa, yf, za]],
+                        uv,
+                        normal: [0.0, ny, 0.0],
+                        dark: false,
+                        line: 0.0,
+                    });
+                }
             }
         }
     }
@@ -2572,22 +2560,20 @@ mod tests {
         let eye = Vec3::new(-4.0, 5.0, 9.0);
         for ((a, how), (b, fine_how)) in stands(&plain).into_iter().zip(stands(&fine)) {
             assert_eq!((b.detail(), b.w(), b.h()), (2, a.w(), a.h()));
-            assert_eq!(quads(a, how), quads(b, fine_how), "{how:?}: as many faces");
-            let corners = |a: Art, how: Stand| {
+            let (most, fine) = (quads(a, how), quads(b, fine_how));
+            assert!(fine <= most, "{how:?}: {fine} faces, not {most}");
+            let bounds = |a: Art, how: Stand| {
                 let mut out = Vec::new();
                 fixed(&mut out, eye, a, how, 3.0, 60.0, [1.0; 3]);
-                let mut c: Vec<[i32; 3]> = out
-                    .iter()
-                    .flat_map(|c| c.corners)
-                    .map(|p| (p / PX * 100.0).round().as_ivec3().to_array())
-                    .collect();
-                c.sort();
-                c
+                let at = out.iter().flat_map(|c| c.corners);
+                let (lo, hi) =
+                    at.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+                [lo, hi].map(|v| (v / PX * 100.0).round())
             };
             assert_eq!(
-                corners(a, how),
-                corners(b, fine_how),
-                "{how:?}: the same faces in the world"
+                bounds(a, how),
+                bounds(b, fine_how),
+                "{how:?}: the same size"
             );
         }
         assert_eq!(
@@ -2598,47 +2584,181 @@ mod tests {
         art::set_live_detail(Vec::new());
     }
 
-    #[test]
-    fn a_detailed_sprite_has_the_sides_of_its_plain_outline_and_the_same_size() {
-        // An L of opaque game pixels, drawn once plain and once at detail 2 with a stray pixel cut from one block.
-        let shape = ["##.", "#..", "###"];
-        let mut pixels = vec![0u8; ATLAS_W as usize * 4 * 6];
-        let mut put = |x: usize, y: usize| {
-            pixels[(y * ATLAS_W as usize + x) * 4..][..4].copy_from_slice(&[200, 150, 100, 255])
+    /// A picture at the texture's top-left, a letter a color and `.` clear, over a strip of three rows at row 40 that
+    /// paints some of its columns.
+    fn drawn(rows: &[&str]) -> (Vec<u8>, [u16; 4], [u16; 4]) {
+        let mut px = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut dot = |x: usize, y: usize, rgb: [u8; 3]| {
+            let i = (y * ATLAS_W as usize + x) * 4;
+            px[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         };
-        for (y, row) in shape.iter().enumerate() {
-            for (x, _) in row.chars().enumerate().filter(|(_, c)| *c == '#') {
-                put(x, y);
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)]
-                    .into_iter()
-                    .filter(|&d| (x, y, d) != (2, 2, (1, 1)))
-                {
-                    put(8 + 2 * x + dx, 2 * y + dy);
+        for (y, row) in rows.iter().enumerate() {
+            for (x, c) in row.bytes().enumerate().filter(|&(_, c)| c != b'.') {
+                dot(x, y, if c == b'k' { [5; 3] } else { [c; 3] });
+            }
+        }
+        let w = rows[0].len();
+        for x in 0..w {
+            for y in 0..[0, 1, 3, 3][x / 2 % 4] {
+                dot(x, 40 + y, [200, y as u8, 0]);
+            }
+        }
+        let rect = |y, h| [0, y, w as u16, h];
+        (px, rect(0, rows.len() as u16), rect(40, 3))
+    }
+
+    /// A figure with slopes, a hole, an arm apart from its body and a dark edge in places.
+    const FIGURE: [&str; 12] = [
+        "......kk........",
+        ".....kaak.......",
+        "....kaaabk......",
+        "...aaa.bbbk.....",
+        "..aaaa.bbbbb..k.",
+        ".aaakaabbbbbb.kk",
+        "aaa.kaabbb.bbbcc",
+        "aa..aaabbb..bccc",
+        ".a..aaabbbb.....",
+        "....aa..bbb.....",
+        "...kaa...bbk....",
+        "..kkkk...kkkk...",
+    ];
+
+    #[test]
+    fn a_detailed_sprites_sides_follow_its_outline_with_no_gap_and_keep_its_colors() {
+        let (px, rect, strip) = drawn(&FIGURE);
+        let [w, h] = [rect[2], rect[3]].map(i32::from);
+        let color = |x: i32, y: i32| px[((y * ATLAS_W as i32 + x) * 4) as usize];
+        let solid = |x: i32, y: i32| {
+            (0..w).contains(&x)
+                && (0..h).contains(&y)
+                && FIGURE[y as usize].as_bytes()[x as usize] != b'.'
+        };
+        for (d, reach, top, dark) in [
+            (2, Reach::Thin, None, false),
+            (4, Reach::Deep, None, false),
+            (2, Reach::Thin, Some(strip), false),
+            (2, Reach::Thin, None, true),
+        ] {
+            let sides = if dark {
+                rim::sides(&px, rect, d)
+            } else {
+                extrude(&px, rect, reach, top, false, d).split_off(2)
+            };
+            for y in 0..h {
+                for x in 0..w {
+                    for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                        // The faces over this side of the pixel, and how much of its depth they cover.
+                        let (mut deep, mut shown) = (0.0, Vec::new());
+                        for f in &sides {
+                            let of = |k: usize| f.corners.map(|c| c[k]);
+                            let span = |v: [f32; 4]| {
+                                (
+                                    v.into_iter().fold(9e9, f32::min),
+                                    v.into_iter().fold(-9e9, f32::max),
+                                )
+                            };
+                            let ([x0, x1], [y0, y1]) =
+                                (<[f32; 2]>::from(span(of(0))), <[f32; 2]>::from(span(of(1))));
+                            let (mx, my) = (x as f32 + 0.5, y as f32 + 0.5);
+                            let here = if dx != 0 {
+                                x0 == mx + 0.5 * dx as f32 && y0 < my && my < y1
+                            } else {
+                                y0 == my + 0.5 * dy as f32 && x0 < mx && mx < x1
+                            };
+                            if !here || [f.normal[0], -f.normal[1]] != [dx as f32, dy as f32] {
+                                continue;
+                            }
+                            let (z0, z1) = span(of(2));
+                            deep += z1 - z0;
+                            let at = |a: f32, b: f32, k: f32, side: u32| {
+                                ((a + (b - a) * k) * side as f32) as i32
+                            };
+                            let (ku, kv) = (
+                                (mx - x0) / (x1 - x0).max(1.0),
+                                (my - y0) / (y1 - y0).max(1.0),
+                            );
+                            let [u0, v0, u1, v1] = f.uv;
+                            shown.push((
+                                at(u0, u1, if dx == 0 { ku } else { 0.0 }, ATLAS_W),
+                                at(v0, v1, if dy == 0 { kv } else { 0.0 }, ATLAS_H),
+                            ));
+                        }
+                        let at = format!("detail {d}, {x} {y} toward {dx} {dy}");
+                        if !solid(x, y) {
+                            assert_eq!(deep, 0.0, "{at}: a side off the figure");
+                        } else if !solid(x + dx, y + dy) {
+                            assert!(
+                                (deep - 1.0).abs() < 1e-5,
+                                "{at}: covered {deep} of its depth"
+                            );
+                            if top.is_none() && !dark {
+                                let steps = match reach {
+                                    Reach::Thin if dx != 0 => 1,
+                                    Reach::Thin => 2,
+                                    Reach::Deep => 4,
+                                };
+                                let from = (0..steps * d as i32)
+                                    .map(|k| (x - dx * k, y - dy * k))
+                                    .find(|&(x, y)| solid(x, y) && color(x, y) > 40)
+                                    .unwrap_or((x, y));
+                                let (u, v) = shown[0];
+                                assert_eq!(color(u, v), color(from.0, from.1), "{at}");
+                            }
+                        }
+                    }
                 }
             }
         }
-        let plain = extrude(&pixels, [0, 0, 3, 3], Reach::Thin, None, false, 1);
-        let fine = extrude(&pixels, [8, 0, 6, 6], Reach::Thin, None, false, 2);
-        assert_eq!(
-            fine.len(),
-            plain.len(),
-            "a block missing a pixel still counts as solid"
-        );
-        let reach = |faces: &[Face]| {
-            faces
-                .iter()
-                .flat_map(|f| f.corners)
-                .fold(0.0f32, |m, c| m.max(c[0]).max(c[1]))
+    }
+
+    #[test]
+    fn a_detailed_sprite_shares_faces_that_draw_the_same() {
+        let sides = |rows: &[&str], d| {
+            let (px, rect, _) = drawn(rows);
+            let n = extrude(&px, rect, Reach::Deep, None, false, d).len() - 2;
+            (n, rim::sides(&px, rect, d).len())
         };
         assert_eq!(
-            reach(&fine),
-            2.0 * reach(&plain),
-            "in texture pixels; `place` scales them by the detail"
+            sides(&["a...", "aa..", "aaa.", "aaaa"], 2),
+            (10, 10),
+            "one across and one down each step, the back and the foot"
         );
-        assert!(
-            fine.iter().all(|f| f.uv[0] >= 8.0 / ATLAS_W as f32),
-            "sides take their colors from the detailed pixels"
+        let bump = [".aa", ".aa", "aaa", ".aa", ".aa"];
+        assert_eq!(
+            [1, 2].map(|d| sides(&bump, d)),
+            [(8, 8), (7, 7)],
+            "the side runs on behind the bump"
         );
+        let dark = ["aaa", "kaa", "aaa"];
+        assert_eq!(
+            [1, 2].map(|d| sides(&dark, d)),
+            [(6, 4), (4, 4)],
+            "the side takes a column with every row's color"
+        );
+    }
+
+    #[test]
+    fn a_plain_sprites_faces_stay_as_they_are() {
+        let (px, rect, strip) = drawn(&FIGURE);
+        let (mut n, mut hash) = (0, 0xcbf2_9ce4_8422_2325u64);
+        let mut put = |all: Vec<Face>| {
+            n += all.len();
+            for f in all {
+                let [u0, v0, u1, v1] = f.uv;
+                let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
+                let uv = [u0 * aw, v0 * ah, u1 * aw, v1 * ah];
+                for v in f.corners.as_flattened().iter().chain(&uv).chain(&f.normal) {
+                    hash = (hash ^ (v * 12.0).round() as i64 as u64).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        };
+        for reach in [Reach::Thin, Reach::Deep] {
+            for (top, painted) in [(None, false), (Some(strip), false), (Some(strip), true)] {
+                put(extrude(&px, rect, reach, top, painted, 1));
+            }
+        }
+        put(rim::sides(&px, rect, 1));
+        assert_eq!((n, hash), (546, 10_213_515_688_554_508_565));
     }
 
     #[test]
