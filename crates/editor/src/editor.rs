@@ -5642,7 +5642,7 @@ impl Editor {
         }
         let d = self.sprite.detail as usize;
         if d > 1 {
-            // The game's pixels, and the blocks only partly filled.
+            // The game's pixels, and a carving's blocks only partly filled.
             let line = [1.0, 1.0, 1.0, 0.25];
             for x in (0..=f.w).step_by(d) {
                 clip(c, o[0] + x as f32 * zoom, o[1], 1.0, h, line);
@@ -5650,10 +5650,10 @@ impl Editor {
             for y in (0..=f.h).step_by(d) {
                 clip(c, o[0], o[1] + y as f32 * zoom, w, 1.0, line);
             }
-            let partial = if self.view == Some(TOP) {
-                Vec::new()
-            } else {
+            let partial = if self.stand == CARVE && self.view != Some(TOP) {
                 f.partial_blocks(d)
+            } else {
+                Vec::new()
             };
             let (s, mark) = (d as f32 * zoom, [1.0, 0.35, 0.65, 0.95]);
             for &(bx, by) in &partial {
@@ -5669,7 +5669,7 @@ impl Editor {
             }
             if !partial.is_empty() {
                 let said = format!(
-                    "{} game pixels part filled: their 3D sides take the whole pixel",
+                    "{} game pixels part filled: the carving takes the whole pixel",
                     partial.len()
                 );
                 c.label(

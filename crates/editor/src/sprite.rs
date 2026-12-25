@@ -147,8 +147,8 @@ impl Frame {
         }
     }
 
-    /// The `d`-pixel blocks, by column and row, that are only partly filled: the game draws their pixels as painted,
-    /// but their sides in 3D stand at the block's edge.
+    /// The `d`-pixel blocks, by column and row, that are only partly filled: a carving fills the
+    /// whole block.
     pub fn partial_blocks(&self, d: usize) -> Vec<(usize, usize)> {
         let d = d.max(1);
         let (bw, bh) = (self.w.div_ceil(d), self.h.div_ceil(d));
