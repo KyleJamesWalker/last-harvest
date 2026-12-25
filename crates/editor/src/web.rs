@@ -1211,7 +1211,7 @@ mod modding {
     }
 
     /// An atlas with none of the game's art in it but flat colors where the ground tiles go, so a card in the
-    /// previews walks on a plain floor rather than in the dark, and the white square 3D outlines are drawn with.
+    /// previews walks on a plain floor rather than in the dark, and the white square black 3D sides are drawn with.
     fn plain_ground() -> Vec<u8> {
         const FLAT: [(&str, [u8; 3]); 8] = [
             ("DIRT", [74, 60, 44]),

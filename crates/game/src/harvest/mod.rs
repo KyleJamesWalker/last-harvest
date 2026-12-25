@@ -221,6 +221,24 @@ impl Look {
     }
 }
 
+/// Each picture of a zombie or a player that has a line around it in the 3D view, as its part of the texture and the
+/// line's width in texture pixels.
+pub fn outlined() -> Vec<([u16; 4], f32)> {
+    let looks = roster().enemies.iter().map(|e| &e.look);
+    let mut all = Vec::new();
+    for look in looks.chain(players::looks().iter().map(|l| &l.look)) {
+        let frames = look.walk.iter().chain(&look.attack).chain(&look.blink);
+        let frames = frames.flatten().chain(&look.flash).chain(&look.hurt);
+        for a in frames.chain(look.dead.iter().flatten()) {
+            let line = look.style_of(*a).outline().width() * a.detail() as f32;
+            if line > 0.0 {
+                all.push((a.rect(), line));
+            }
+        }
+    }
+    all
+}
+
 /// The player's flash frames as one per facing, and one per walking frame when there are that many: front's, then
 /// side's, then back's.
 fn player_flash(frames: &[Art]) -> ([Art; 3], [Vec<Art>; 3]) {

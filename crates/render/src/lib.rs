@@ -1,4 +1,5 @@
 mod atlas;
+mod lines;
 pub mod split;
 
 use glow::HasContext;
@@ -174,6 +175,8 @@ const KIND_CIRCLE: f32 = 1.0;
 const KIND_TEXTURE: f32 = 2.0;
 const KIND_ART: f32 = 3.0;
 const UV_INSET: f32 = 0.01;
+/// The art texture is twice the packed one's width: the right half holds the pictures with a line around them.
+const ART_W: u32 = 2 * art::ATLAS_W;
 
 pub struct Renderer {
     program: glow::Program,
@@ -188,6 +191,11 @@ pub struct Renderer {
     art: glow::Texture,
     /// The data set the art texture was loaded from.
     art_set: u32,
+    /// The art texture's pixels when a host set its own.
+    own_art: Option<Vec<u8>>,
+    lines: lines::Lines,
+    /// Whether the pictures the data outlines are in `lines` yet.
+    lined: bool,
     /// The card shader by [tinted][flash]: most cards are neither, and the device's GPU is short on fill rate,
     /// so the plain variant skips the per-pixel tint and the flash lighting.
     card_programs: [[CardProgram; 2]; 2],
@@ -225,8 +233,32 @@ impl CardBatch {
         self.clear.len() / (CLEAR_FLOATS * 4)
     }
 
-    /// Fills the batch from `cards` seen from `eye`.
-    pub fn build(&mut self, cards: &[Card], eye: last_harvest_game::scene3d::Vec3) {
+    /// Fills the batch from `cards` seen from `eye`. `lined` gives a card with a line its picture's part of the art
+    /// texture.
+    pub fn build(
+        &mut self,
+        cards: &[Card],
+        eye: last_harvest_game::scene3d::Vec3,
+        mut lined: impl FnMut(&Card) -> Placed,
+    ) {
+        let mut push_card = |out: &mut Vec<f32>, card: &Card, alpha: Option<f32>| {
+            if card.line > 0.0 {
+                let (corners, uv) = lined(card);
+                push_card(
+                    out,
+                    &Card {
+                        corners,
+                        uv,
+                        ..*card
+                    },
+                    alpha,
+                );
+            } else {
+                let [u0, v0, u1, v1] = card.uv;
+                let uv = [u0 * 0.5, v0, u1 * 0.5, v1];
+                push_card(out, &Card { uv, ..*card }, alpha);
+            }
+        };
         self.opaque.clear();
         self.clear.clear();
         self.order.clear();
@@ -256,6 +288,33 @@ impl CardBatch {
             );
         }
     }
+}
+
+/// Where a card with a line goes, and its part of the art texture.
+type Placed = ([last_harvest_game::scene3d::Vec3; 4], [f32; 4]);
+
+/// The art texture's part for a card with a line, whose picture `lines` keeps; without room for it, the picture alone,
+/// and false.
+fn placed(lines: &mut lines::Lines, pixels: &[u8], card: &Card) -> (Placed, bool) {
+    let (aw, ah, line) = (art::ATLAS_W as f32, art::ATLAS_H as f32, card.line);
+    let [u0, v0, u1, v1] = card.uv;
+    let (x0, y0) = (u0 * aw + line, v0 * ah + line);
+    let (x1, y1) = (u1 * aw - line, v1 * ah);
+    let rect = [x0, y0, x1 - x0, y1 - y0].map(|v| v.round() as u16);
+    let over = |[x, y, w, h]: [f32; 4]| {
+        let (tw, th) = (ART_W as f32, art::ATLAS_H as f32);
+        [x / tw, y / th, (x + w) / tw, (y + h) / th]
+    };
+    if let Some([x, y, w, h]) = lines.place(pixels, rect, line) {
+        let at = [x + art::ATLAS_W as usize, y, w, h];
+        return ((card.corners, over(at.map(|v| v as f32))), true);
+    }
+    let [w, h] = [rect[2] as f32, rect[3] as f32];
+    let [a, b, c, d] = card.corners;
+    let across = (b - a) * (line / (w + 2.0 * line));
+    let down = (d - a) * (line / (h + line));
+    let corners = [a + across + down, b - across + down, c - across, d + across];
+    ((corners, over(rect.map(f32::from))), false)
 }
 
 fn push_card(out: &mut Vec<f32>, card: &Card, alpha: Option<f32>) {
@@ -494,18 +553,19 @@ impl Renderer {
             );
             let art = gl.create_texture()?;
             gl.bind_texture(glow::TEXTURE_2D, Some(art));
-            let (aw, ah) = (art::ATLAS_W as i32, art::ATLAS_H as i32);
             gl.tex_image_2d(
                 glow::TEXTURE_2D,
                 0,
                 glow::RGBA8 as i32,
-                aw,
-                ah,
+                ART_W as i32,
+                art::ATLAS_H as i32,
                 0,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&art::pixels())),
+                glow::PixelUnpackData::Slice(None),
             );
+            let all = [art::ATLAS_W, art::ATLAS_H].map(|v| v as usize);
+            load(gl, [0, 0], all, &art::pixels());
             for (param, value) in [
                 (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
                 (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
@@ -530,6 +590,9 @@ impl Renderer {
                 texture,
                 art,
                 art_set: last_harvest_game::data::set_number(),
+                own_art: None,
+                lines: lines::Lines::default(),
+                lined: false,
                 card_programs,
                 card_vao,
                 card_vbo,
@@ -546,20 +609,17 @@ impl Renderer {
     /// Replaces the art texture's pixels; `pixels` must match the packed texture's size.
     pub fn set_art(&mut self, gl: &glow::Context, pixels: &[u8]) {
         assert_eq!(pixels.len(), art::pixels().len());
+        self.load_art(gl, pixels);
+        self.own_art = Some(pixels.to_vec());
+    }
+
+    fn load_art(&mut self, gl: &glow::Context, pixels: &[u8]) {
+        self.lines.clear();
+        self.lined = false;
+        let all = [art::ATLAS_W, art::ATLAS_H].map(|v| v as usize);
         unsafe {
             gl.bind_texture(glow::TEXTURE_2D, Some(self.art));
-            let (aw, ah) = (art::ATLAS_W as i32, art::ATLAS_H as i32);
-            gl.tex_sub_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                0,
-                0,
-                aw,
-                ah,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(pixels)),
-            );
+            load(gl, [0, 0], all, pixels);
         }
     }
 
@@ -568,7 +628,8 @@ impl Renderer {
         let now = last_harvest_game::data::set_number();
         if now != self.art_set {
             self.art_set = now;
-            self.set_art(gl, &art::pixels());
+            self.own_art = None;
+            self.load_art(gl, &art::pixels());
         }
     }
 
@@ -622,7 +683,7 @@ impl Renderer {
                 } => {
                     let [ax, ay, aw, ah] = art.rect().map(f32::from);
                     let ah = ah * show;
-                    let (sw, sh) = (art::ATLAS_W as f32, art::ATLAS_H as f32);
+                    let (sw, sh) = (ART_W as f32, art::ATLAS_H as f32);
                     // Nearest sampling at a fractional scale can land a hair outside the sprite and pick up its neighbor.
                     let (u0, u1) = ((ax + UV_INSET) / sw, (ax + aw - UV_INSET) / sw);
                     let uv = [
@@ -709,8 +770,37 @@ impl Renderer {
         }
     }
 
+    /// Batches `cards`, with every new picture that has a line ready to load.
+    fn build(&mut self, cards: &[Card], eye: last_harvest_game::scene3d::Vec3) {
+        let game;
+        let pixels: &[u8] = match &self.own_art {
+            Some(own) => own,
+            None => {
+                game = art::pixels();
+                &game
+            }
+        };
+        // All of them at once: loading a few a frame would stall the device's GPU as each first shows.
+        if !std::mem::replace(&mut self.lined, true) && self.own_art.is_none() {
+            for (rect, line) in last_harvest_game::outlined() {
+                self.lines.place(pixels, rect, line);
+            }
+        }
+        let mut full = false;
+        self.batch.build(cards, eye, |c| {
+            let (at, room) = placed(&mut self.lines, pixels, c);
+            full |= !room;
+            at
+        });
+        if full {
+            self.lines.clear();
+            self.batch
+                .build(cards, eye, |c| placed(&mut self.lines, pixels, c).0);
+        }
+    }
+
     fn draw_cards(&mut self, gl: &glow::Context, scene: &CardScene, view_proj: [f32; 16]) {
-        self.batch.build(&scene.cards, scene.eye);
+        self.build(&scene.cards, scene.eye);
         let (plain, opaque, clear) = (
             self.batch.plain,
             self.batch.opaque_cards(),
@@ -723,6 +813,14 @@ impl Renderer {
             gl.disable(glow::BLEND);
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.art));
+            for b in self.lines.new.drain(..) {
+                load(
+                    gl,
+                    [art::ATLAS_W as usize + b.at[0], b.at[1]],
+                    b.size,
+                    &b.rgba,
+                );
+            }
             gl.bind_vertex_array(Some(self.card_vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.card_vbo));
             gl.buffer_data_u8_slice(
@@ -829,6 +927,24 @@ impl Renderer {
             self.verts
                 .extend_from_slice(&[px, py, lx, ly, r, g, b, a, kind, u, v]);
         }
+    }
+}
+
+/// Loads `size` RGBA pixels into the bound texture at `at`.
+unsafe fn load(gl: &glow::Context, at: [usize; 2], size: [usize; 2], rgba: &[u8]) {
+    let ([x, y], [w, h]) = (at.map(|v| v as i32), size.map(|v| v as i32));
+    unsafe {
+        gl.tex_sub_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            x,
+            y,
+            w,
+            h,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(rgba)),
+        );
     }
 }
 
@@ -948,6 +1064,10 @@ mod tests {
         );
     }
 
+    fn no_line(_: &Card) -> Placed {
+        unreachable!()
+    }
+
     fn card_at(z: f32, alpha: f32) -> Card {
         let c = |x: f32, y: f32| Vec3::new(x, y, z);
         Card {
@@ -973,7 +1093,7 @@ mod tests {
             card_at(-5.0, 0.3),
         ];
         let mut batch = CardBatch::default();
-        batch.build(&cards, Vec3::ZERO);
+        batch.build(&cards, Vec3::ZERO, no_line);
         assert_eq!(
             (batch.plain, batch.opaque_cards(), batch.clear_cards()),
             (1, 2, 3)
@@ -1008,6 +1128,7 @@ mod tests {
                 card_at(-5.0, 0.5),
             ],
             Vec3::ZERO,
+            no_line,
         );
         assert_eq!((batch.clear_cards(), batch.veiled), (4, 2));
         let z_of = |k: usize| batch.clear[k * 4 * CLEAR_FLOATS + 2];
@@ -1015,13 +1136,53 @@ mod tests {
     }
 
     #[test]
+    fn a_card_with_a_line_takes_its_picture_from_the_right_half_and_costs_one_card() {
+        let texel = [1.0 / art::ATLAS_W as f32, 1.0 / art::ATLAS_H as f32];
+        // A picture 8 by 4 at (16, 32), with a line a pixel wide.
+        let card = Card {
+            uv: [15.0, 31.0, 25.0, 36.0],
+            line: 1.0,
+            ..card_at(-1.0, 1.0)
+        };
+        let [u0, v0, u1, v1] = card.uv;
+        let uv = [u0 * texel[0], v0 * texel[1], u1 * texel[0], v1 * texel[1]];
+        let card = Card { uv, ..card };
+        let px = vec![255; (art::ATLAS_W * art::ATLAS_H * 4) as usize];
+        let mut lines = lines::Lines::default();
+        let ((corners, uv), room) = placed(&mut lines, &px, &card);
+        assert!(room && corners == card.corners);
+        assert_eq!(lines.new[0].size, [10, 5]);
+        assert!(uv[0] > 0.5);
+        assert!(((uv[2] - uv[0]) * ART_W as f32 - 10.0).abs() < 1e-3);
+        assert!(((uv[3] - uv[1]) * art::ATLAS_H as f32 - 5.0).abs() < 1e-3);
+        let mut batch = CardBatch::default();
+        let both = [card_at(-2.0, 1.0), card];
+        batch.build(&both, Vec3::ZERO, |c| placed(&mut lines, &px, c).0);
+        assert_eq!(
+            (batch.plain, batch.opaque_cards(), lines.new.len()),
+            (2, 2, 1)
+        );
+        assert_eq!(batch.opaque[2 * CARD_FLOATS + 3], 0.5, "the left half's");
+
+        // Too wide to keep with its line.
+        let uv = [-texel[0], v0 * texel[1], 1.0, v1 * texel[1]];
+        let other = Card { uv, ..card };
+        let ((corners, _), room) = placed(&mut lines, &px, &other);
+        assert!(
+            !room && corners[0].x > 0.0 && corners[0].y < 1.0,
+            "the picture alone"
+        );
+        assert_eq!((corners[2].y, corners[3].y), (0.0, 0.0));
+    }
+
+    #[test]
     fn an_opaque_scene_has_no_see_through_cards_and_a_batch_reuses_its_room() {
         let cards: Vec<Card> = (0..50).map(|i| card_at(-(i as f32), 1.0)).collect();
         let mut batch = CardBatch::default();
-        batch.build(&cards, Vec3::ZERO);
+        batch.build(&cards, Vec3::ZERO, no_line);
         assert_eq!((batch.opaque_cards(), batch.clear_cards()), (50, 0));
         let room = (batch.opaque.capacity(), batch.opaque.as_ptr());
-        batch.build(&cards, Vec3::ZERO);
+        batch.build(&cards, Vec3::ZERO, no_line);
         assert_eq!(
             (batch.opaque.capacity(), batch.opaque.as_ptr()),
             room,

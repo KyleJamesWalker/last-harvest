@@ -74,6 +74,11 @@ impl Outline {
         ["none", "thin", "full"][self as usize]
     }
 
+    /// In game pixels.
+    pub fn width(self) -> f32 {
+        [0.0, 0.5, 1.0][self as usize]
+    }
+
     pub fn parse(text: &str) -> Result<Self, String> {
         read("outline", text, &Self::ALL.map(|v| (v.name(), v)))
     }
