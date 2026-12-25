@@ -3,12 +3,29 @@
 //!
 //! A spec is `X Y` or `hide` for each frame, split by `;`; the last one carries on to any frames after it.
 
+use crate::detail::Detail;
+
 /// Where one frame wears the grenade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Worn {
     /// The worn sprite's middle pixel sits on this pixel of the frame.
     At([u8; 2]),
     Hidden,
+}
+
+impl Worn {
+    /// The same spot of a figure drawn at `to` instead of `from`: a block's middle going up, and the block going down.
+    pub fn at_detail(self, from: Detail, to: Detail) -> Self {
+        let (from, to) = (u16::from(from.texels), u16::from(to.texels));
+        let at = |v: u8| {
+            let up = (to / from).saturating_sub(1) / 2;
+            (u16::from(v) * to / from + up).min(255) as u8
+        };
+        match self {
+            Self::At(p) => Self::At(p.map(at)),
+            Self::Hidden => Self::Hidden,
+        }
+    }
 }
 
 /// The facings a player card's chunk names, in its rows' order.
@@ -83,20 +100,38 @@ pub fn card_text(facings: &[Vec<Worn>; 3]) -> String {
         .collect()
 }
 
-/// Where a frame `w` by `h` with alpha `alpha(x, y)` wears the grenade when nothing says: on the right hip, a pixel in
-/// from the outline a little below the middle.
-pub fn default_at(w: usize, h: usize, alpha: impl Fn(usize, usize) -> bool) -> [u8; 2] {
+/// Where a frame `w` by `h` with alpha `alpha(x, y)` wears the grenade when nothing says: on the right hip, a game
+/// pixel in from the outline a little below the middle.
+pub fn default_at(
+    w: usize,
+    h: usize,
+    detail: Detail,
+    alpha: impl Fn(usize, usize) -> bool,
+) -> [u8; 2] {
+    // Older cards always wore it one texture pixel in, however fine.
+    let inset = if detail.is_old() { 1 } else { detail.texels };
     let y = (h * 2 / 3).min(h.saturating_sub(1));
     let x = (0..w)
         .rev()
         .find(|&x| alpha(x, y))
-        .map_or(w / 2, |x| x.saturating_sub(1));
+        .map_or(w / 2, |x| x.saturating_sub(inset.into()));
     [x as u8, y as u8]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spot_keeps_its_place_on_the_figure_at_any_detail() {
+        let [half, plain, two, _] = Detail::ALL;
+        let spots = |from, to, at| Worn::At(at).at_detail(from, to);
+        assert_eq!(spots(half, plain, [3, 10]), Worn::At([6, 20]));
+        assert_eq!(spots(half, two, [3, 10]), Worn::At([13, 41]));
+        assert_eq!(spots(two, half, [13, 41]), Worn::At([3, 10]));
+        assert_eq!(spots(plain, half, [7, 21]), Worn::At([3, 10]));
+        assert_eq!(Worn::Hidden.at_detail(half, plain), Worn::Hidden);
+    }
 
     #[test]
     fn a_spec_reads_a_pixel_per_frame_or_hide() {
@@ -154,7 +189,7 @@ mod tests {
             crate::art::PLAYER_BACK[0],
         ];
         for (a, [x, y]) in farmer.iter().filter_map(|a| Some((a, a.worn_at()?))) {
-            let k = a.detail() as f32;
+            let k = a.texels() as f32;
             assert!(
                 (x as f32) < a.w() * k && (y as f32) < a.h() * k,
                 "the farmer wears it on the frame"
@@ -165,11 +200,16 @@ mod tests {
     #[test]
     fn without_a_spec_the_grenade_sits_inside_the_right_edge_below_the_middle() {
         // A 6x6 figure filling columns 1 to 4.
-        assert_eq!(default_at(6, 6, |x, _| (1..=4).contains(&x)), [3, 4]);
         assert_eq!(
-            default_at(6, 6, |_, _| false),
+            default_at(6, 6, Detail::HALF, |x, _| (1..=4).contains(&x)),
+            [3, 4]
+        );
+        assert_eq!(
+            default_at(6, 6, Detail::HALF, |_, _| false),
             [3, 4],
             "an empty frame wears it in the middle"
         );
+        let doubled = |x: usize, _| (2..=9).contains(&x);
+        assert_eq!(default_at(12, 12, Detail::PLAIN, doubled), [7, 8]);
     }
 }

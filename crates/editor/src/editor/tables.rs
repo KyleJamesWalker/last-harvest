@@ -283,12 +283,12 @@ impl Editor {
                 });
                 self.refresh_weapon();
                 self.sprite = Sprite {
-                    detail: 1,
+                    detail: Detail::PLAIN,
                     alpha: Vec::new(),
                     style: Default::default(),
                     worn: Vec::new(),
                     name: name.into(),
-                    frames: vec![Frame::blank(16, 16)],
+                    frames: vec![Frame::blank(32, 32)],
                     views: None,
                     footprint: None,
                     roof: None,

@@ -469,11 +469,11 @@ impl Editor {
         self.leave_sound();
         (self.map, self.data, self.data_link) = (None, None, None);
         self.sprite = Sprite {
-            detail: 1,
+            detail: Detail::PLAIN,
             alpha: Vec::new(),
             worn: Vec::new(),
             name: name.into(),
-            frames: vec![Frame::blank(16, 16)],
+            frames: vec![Frame::blank(32, 32)],
             views: None,
             footprint: None,
             roof: None,

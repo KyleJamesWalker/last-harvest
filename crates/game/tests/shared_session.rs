@@ -20,7 +20,7 @@ const HASH: [u8; 32] = [
 
 fn shared() -> Data {
     let card = Card {
-        detail: 1,
+        detail: last_harvest_game::detail::Detail::HALF,
         worn: String::new(),
         name: "test_a.enemy.png".into(),
         text: "[test_a]\nname Test A\nchance 1\n".into(),

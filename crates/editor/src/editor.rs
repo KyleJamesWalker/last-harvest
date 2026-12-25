@@ -1,6 +1,7 @@
 //! The editing pane: sprite list, pixel canvas, tools, palette and frames, laid out on a 1024x768 canvas.
 
 use last_harvest_game::art::{self, Art};
+use last_harvest_game::detail::Detail;
 use last_harvest_game::worn::{self, Worn};
 use last_harvest_game::{Align, Canvas, Color, Depth, FIGURE_DEPTH, Outline, Stand, Style, alpha};
 
@@ -47,7 +48,8 @@ const THUMB: f32 = 64.0;
 const FAMILY_MAX: usize = 6;
 /// How opaque Onion draws the previous frame.
 const ONION: f32 = 0.3;
-const MAX_SIZE: usize = 128;
+/// The most pixels a side a sprite can be resized to, however fine; its most in the game is half that.
+const MAX_SIZE: usize = 256;
 const STANDS: [&str; 6] = ["Prop", "Slab", "Figure", "Ground", "Carve", "Turned"];
 const CARVE: u8 = 4;
 const TURNED: u8 = 5;
@@ -595,7 +597,7 @@ type Snapshot = (
     Option<[Frame; 2]>,
     [Option<Frame>; 5],
     Vec<Worn>,
-    u8,
+    Detail,
 );
 
 /// One of the pictures a sprite may have or not, by its view.
@@ -800,12 +802,12 @@ impl Editor {
         let loaded = store.load(name);
         let broken = loaded.is_none() && store.read(name, "0.png").is_some();
         let sprite = loaded.unwrap_or(Sprite {
-            detail: 1,
+            detail: Detail::PLAIN,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),
             name: if broken { String::new() } else { name.into() },
-            frames: vec![Frame::blank(16, 16)],
+            frames: vec![Frame::blank(32, 32)],
             views: None,
             footprint: None,
             roof: None,
@@ -996,14 +998,16 @@ impl Editor {
         }
     }
 
-    /// How many game pixel columns of the frame on show hold a pixel: how thick it is seen from above.
+    /// How many game pixels across the frame on show is drawn: how thick it is seen from above.
     fn outline_width(&self) -> f32 {
-        let (f, d) = (&self.sprite.frames[self.frame], self.sprite.detail as i32);
+        let (f, detail) = (&self.sprite.frames[self.frame], self.sprite.detail);
+        let d = i32::from(detail.block());
         let filled = |x: i32| (0..f.h as i32).any(|y| f.get(x, y).is_some_and(|p| p[3] > 0));
         ((0..(f.w as i32 + d - 1) / d)
             .filter(|&b| (b * d..b * d + d).any(filled))
-            .count() as f32)
-            .max(1.0)
+            .count() as f32
+            / f32::from(detail.grid))
+        .max(1.0)
     }
 
     /// Whether the sprite stands by its views, carved or turned, and has them.
@@ -1305,7 +1309,21 @@ impl Editor {
         self.sprite
             .views
             .as_ref()
-            .map_or(self.height as usize, |v| v[0].h)
+            .map_or(self.in_texels(self.height), |v| v[0].h)
+    }
+
+    /// `size` game pixels in the open sprite's own.
+    fn in_texels(&self, size: f32) -> usize {
+        (size * f32::from(self.sprite.detail.texels)).round() as usize
+    }
+
+    /// The most pixels a side the open sprite's frames and views can have.
+    fn most_side(&self) -> usize {
+        if self.is_card() {
+            last_harvest_game::card_frame_most(self.sprite.detail) as usize
+        } else {
+            (MAX_SIZE / 2 * usize::from(self.sprite.detail.texels)).min(MAX_SIZE)
+        }
     }
 
     /// The stand as saved, or a guess from the name and size when none was.
@@ -1323,7 +1341,7 @@ impl Editor {
             .find(|(n, _)| *n == self.sprite.name)
             .and_then(|(_, a)| a.first().copied());
         let open = self.open_prop_fields().map_or(0, |f| f.open);
-        let (f, d) = (self.current(), self.sprite.detail as f32);
+        let (f, d) = (self.current(), f32::from(self.sprite.detail.texels));
         self.depth =
             last_harvest_game::default_prop_depth(f.w as f32 / d, f.h as f32 / d, packed, open);
         self.height = 10.0;
@@ -2953,6 +2971,8 @@ impl Editor {
 
     fn act(&mut self, a: Action, shift: bool) {
         let step = if shift { 8 } else { 1 };
+        // A stand's numbers move by a pixel of the sprite's own grid.
+        let nudge = step as f32 / f32::from(self.sprite.detail.grid);
         let any_sprite = matches!(
             a,
             Action::Ask(Ask::New)
@@ -3450,12 +3470,7 @@ impl Editor {
                 } else {
                     (w, h + d * step)
                 };
-                let detail = self.sprite.detail as usize;
-                let max = if self.is_card() {
-                    last_harvest_game::card_frame_most(detail as u8) as usize
-                } else {
-                    MAX_SIZE.max(sprite::CARD_MAX_FRAME * detail)
-                } as i32;
+                let max = self.most_side() as i32;
                 if (w > max || h > max) && self.is_card() {
                     self.say(format!("A card's frames are at most {max}x{max} pixels"));
                 }
@@ -3494,7 +3509,7 @@ impl Editor {
                     self.remember();
                     self.sprite.views = Some(sprite::block_views(
                         &self.sprite.frames[self.frame],
-                        self.height as usize,
+                        self.in_texels(self.height),
                     ));
                 }
                 match s {
@@ -3508,9 +3523,9 @@ impl Editor {
                 }
                 self.fit_strip();
             }
-            Action::Depth(d) if self.stand == CARVE => {
-                self.resize_views(self.view_height() as i32 + d * step * self.sprite.detail as i32)
-            }
+            Action::Depth(d) if self.stand == CARVE => self.resize_views(
+                self.view_height() as i32 + d * step * i32::from(self.sprite.detail.block()),
+            ),
             Action::Depth(_) if self.stand == 0 && self.fold > 0.0 => {
                 self.say("A folded prop is as deep as its roof: move the fold instead")
             }
@@ -3520,21 +3535,22 @@ impl Editor {
                 } else {
                     &mut self.height
                 };
-                *size = (*size + (d * step) as f32)
+                *size = (*size + d as f32 * nudge)
                     .clamp(1.0, if self.stand == TURNED { 64.0 } else { 96.0 });
                 self.fit_strip();
                 self.stand_touched = true;
                 self.changed = true;
             }
             Action::Float(d) => {
-                self.lift = (self.lift + (d * step) as f32).clamp(0.0, 96.0);
+                self.lift = (self.lift + d as f32 * nudge).clamp(0.0, 96.0);
                 self.stand_touched = true;
                 self.changed = true;
             }
             Action::Fold(d) => {
-                let rows =
-                    (self.sprite.frames[self.frame].h / self.sprite.detail as usize) as f32 - 1.0;
-                self.fold = (self.fold + (d * step) as f32).clamp(0.0, rows.max(0.0));
+                let detail = self.sprite.detail;
+                let own = self.sprite.frames[self.frame].h / usize::from(detail.block());
+                let rows = (own as f32 - 1.0) / f32::from(detail.grid);
+                self.fold = (self.fold + d as f32 * nudge).clamp(0.0, rows.max(0.0));
                 if !self.stands_whole() && self.view == Some(TOP) {
                     self.view = None;
                 }
@@ -3637,7 +3653,9 @@ impl Editor {
             .store
             .version(&id, &name, "stand.txt")
             .map(|t| String::from_utf8_lossy(&t).trim().to_string());
-        if let Some(s) = loaded {
+        let said = self.store.version(&id, &name, sprite::DETAIL_FILE);
+        if let Some(mut s) = loaded {
+            s.detail = version_detail(said.as_deref(), s.frames[0].w, world_width(&self.sprite));
             self.sprite = s;
             self.frame = 0;
             self.view = None;
@@ -3671,7 +3689,7 @@ impl Editor {
     /// Sets how tall the carving is, keeping the views' bottoms on the ground.
     /// Rows lowering the height cut off are kept, and come back as it rises; past them, the top row repeats.
     fn resize_views(&mut self, height: i32) {
-        let h = height.clamp(1, MAX_SIZE as i32) as usize;
+        let h = height.clamp(1, self.most_side() as i32) as usize;
         let Some(views) = &self.sprite.views else {
             return;
         };
@@ -3901,11 +3919,11 @@ impl Editor {
                 self.snapshot()
             } else {
                 (
-                    vec![Frame::blank(16, 16)],
+                    vec![Frame::blank(32, 32)],
                     None,
                     Default::default(),
                     Vec::new(),
-                    1,
+                    Detail::PLAIN,
                 )
             };
             let card = crate::store::props::id(&name)
@@ -3921,7 +3939,7 @@ impl Editor {
                 Default::default()
             };
             self.sprite = Sprite {
-                detail: 1,
+                detail: Detail::PLAIN,
                 alpha: Vec::new(),
                 style: Default::default(),
                 worn: Vec::new(),
@@ -4051,14 +4069,17 @@ impl Editor {
     /// Steps the detail down or up, redrawing the frames, views, top strip and grenade spots so the sprite keeps its
     /// size in the game: up copies each pixel into a block to paint over, down keeps each block's most common color.
     fn step_detail(&mut self, by: i32) {
-        let (from, at) = (
-            self.sprite.detail,
-            art::DETAILS
-                .iter()
-                .position(|&d| d == self.sprite.detail)
-                .unwrap_or(0),
-        );
-        let to = art::DETAILS[(at as i32 + by).clamp(0, art::DETAILS.len() as i32 - 1) as usize];
+        let from = self.sprite.detail;
+        let at = |d: Detail| Detail::ALL.iter().position(|k| k.texels == d.texels);
+        let steps = Detail::ALL
+            .iter()
+            .filter(|d| !self.is_card() || last_harvest_game::card_takes(**d))
+            .count();
+        // Up from one of the older grid's finer details is the same picture on the finer grid.
+        let regrid = by > 0 && from.is_old() && from.block() > 1;
+        let by = if regrid { 0 } else { by };
+        let to =
+            Detail::ALL[(at(from).unwrap_or(0) as i32 + by).clamp(0, steps as i32 - 1) as usize];
         if to == from {
             return;
         }
@@ -4081,17 +4102,22 @@ impl Editor {
             *f = f.redetailed(from, to);
         }
         self.trimmed = Default::default();
-        self.sprite.worn = sprite::redetailed_worn(&self.sprite.worn, from, to);
+        for w in &mut self.sprite.worn {
+            *w = w.at_detail(from, to);
+        }
         self.sprite.detail = to;
         self.fit_strip();
         self.selection = None;
         self.dirty = true;
         self.changed = true;
         self.fit();
-        self.say(if to > from {
-            format!("Detail {to}x: {to}x{to} of these pixels make one in the game, so paint finer over the copy")
+        let (name, k) = (to.name(), to.texels / from.texels);
+        self.say(if regrid {
+            format!("Detail {name}x: as drawn, but a carving and what it blocks now follow each pixel")
+        } else if k > 1 {
+            format!("Detail {name}x: each pixel is {k}x{k} now, as big in the game, so paint finer over the copy")
         } else {
-            format!("Detail {to}x: each block kept its most common color; Undo brings the detail back")
+            format!("Detail {name}x: each block kept its most common color; Undo brings the detail back")
         });
     }
 
@@ -4327,12 +4353,12 @@ impl Editor {
     /// How many rows its Top strip has: its depth in its own pixels.
     fn strip_rows(&self) -> usize {
         let deep = if self.stand == 0 && !self.is_card() {
-            self.depth.round() as usize
+            self.depth
         } else {
-            FIGURE_DEPTH as usize
+            FIGURE_DEPTH as f32
         };
-        let most = last_harvest_game::PROP_MAX_FRAME as usize;
-        (deep * self.sprite.detail as usize).clamp(1, most)
+        let most = self.sprite.detail.frame_most() as usize;
+        self.in_texels(deep).clamp(1, most)
     }
 
     /// Opens its Top strip to paint, as many rows as it is deep; a new one starts in the colors its tops have now.
@@ -4388,7 +4414,7 @@ impl Editor {
 
     /// The live sprites' details, by place, for the previews: all of a sprite's pictures share its detail, and a map's
     /// props each their own.
-    pub fn live_detail(&self) -> Vec<u8> {
+    pub fn live_detail(&self) -> Vec<Detail> {
         if self.map.is_some() {
             return self
                 .map_props
@@ -4398,12 +4424,7 @@ impl Editor {
                 })
                 .collect();
         }
-        let shows = self.sprite.detail > 1 && self.data.is_none();
-        if shows {
-            vec![self.sprite.detail; self.live.len()]
-        } else {
-            Vec::new()
-        }
+        vec![self.sprite.detail; self.live.len()]
     }
 
     /// The first frame Play shows: a player walks through its steps, past the frame it stands in.
@@ -4443,7 +4464,9 @@ impl Editor {
             None => {
                 let f = &self.sprite.frames[self.frame];
                 Some((
-                    worn::default_at(f.w, f.h, |x, y| f.px[y * f.w + x][3] > 0),
+                    worn::default_at(f.w, f.h, self.sprite.detail, |x, y| {
+                        f.px[y * f.w + x][3] > 0
+                    }),
                     true,
                 ))
             }
@@ -5150,7 +5173,7 @@ impl Editor {
             CARVE => c.label(
                 format!(
                     "Height {} px",
-                    self.view_height() / self.sprite.detail as usize
+                    self.view_height() as f32 / f32::from(self.sprite.detail.texels)
                 ),
                 SIDE_X,
                 645.0,
@@ -5215,7 +5238,13 @@ impl Editor {
         }
         if self.takes_detail() {
             c.label(
-                format!("Detail {}x", self.sprite.detail),
+                {
+                    let name = self.sprite.detail.name();
+                    match name.strip_suffix(" old") {
+                        Some(name) => format!("Detail {name}x old"),
+                        None => format!("Detail {name}x"),
+                    }
+                },
                 SIDE_X,
                 DETAIL_Y + 4.0,
                 18.0,
@@ -5640,9 +5669,9 @@ impl Editor {
         if self.mirror {
             clip(c, o[0] + w / 2.0 - 1.0, o[1], 2.0, h, [0.4, 0.8, 1.0, 0.5]);
         }
-        let d = self.sprite.detail as usize;
+        let d = usize::from(self.sprite.detail.block());
         if d > 1 {
-            // The game's pixels, and a carving's blocks only partly filled.
+            // The pixels of the sprite's grid, and a carving's blocks only partly filled.
             let line = [1.0, 1.0, 1.0, 0.25];
             for x in (0..=f.w).step_by(d) {
                 clip(c, o[0] + x as f32 * zoom, o[1], 1.0, h, line);
@@ -5669,7 +5698,7 @@ impl Editor {
             }
             if !partial.is_empty() {
                 let said = format!(
-                    "{} game pixels part filled: the carving takes the whole pixel",
+                    "{} blocks part filled: the carving takes the whole block",
                     partial.len()
                 );
                 c.label(
@@ -5686,12 +5715,17 @@ impl Editor {
             .grenade_at()
             .filter(|_| self.wears_grenade() && self.tool_now() == Tool::Grenade)
         {
-            // The grenade is drawn in game pixels, `d` of the frame's pixels each.
-            let (g, d) = (
+            // Each of the grenade's own pixels is `d` of the frame's, its middle one on the spot picked.
+            let (g, fine) = (
                 Frame::from_art(art::GRENADE_WORN),
-                self.sprite.detail as f32,
+                art::GRENADE_WORN.detail(),
             );
-            let corner = |a: u8, n: usize| a as f32 + 0.5 - (0.5 + (n / 2) as f32) * d;
+            let texels = f32::from(self.sprite.detail.texels);
+            let d = texels / f32::from(fine.texels);
+            let corner = |a: u8, n: usize| {
+                let middle = (n / usize::from(fine.block()) / 2) as f32 + 0.5;
+                a as f32 + 0.5 - middle / f32::from(fine.grid) * texels
+            };
             let (gx, gy) = (corner(ax, g.w), corner(ay, g.h));
             for y in 0..g.h {
                 for x in 0..g.w {
@@ -5722,7 +5756,7 @@ impl Editor {
             clip(
                 c,
                 o[0],
-                o[1] + self.fold * zoom - 1.0,
+                o[1] + self.fold * f32::from(self.sprite.detail.texels) * zoom - 1.0,
                 w,
                 2.0,
                 [1.0, 0.6, 0.2, 0.8],
@@ -5782,6 +5816,22 @@ impl Editor {
             }
         }
     }
+}
+
+/// How wide a sprite is in the game.
+fn world_width(s: &Sprite) -> f32 {
+    s.frames[0].w as f32 / f32::from(s.detail.texels)
+}
+
+/// The detail of a committed version whose frames are `w` pixels wide and whose `detail.txt` is `said`: one from before
+/// the finer grid counted from the older one, which its width tells when the sprite is `wide` game pixels.
+fn version_detail(said: Option<&[u8]>, w: usize, wide: f32) -> Detail {
+    let said = said.and_then(|b| std::str::from_utf8(b).ok());
+    let now = said.map_or(Ok(Detail::PLAIN), Detail::parse);
+    let now = now.unwrap_or_default();
+    let then = Detail::of(now.block(), 1).unwrap_or(now);
+    let fits = |d: &Detail| w as f32 / f32::from(d.texels) == wide;
+    [now, then].into_iter().find(fits).unwrap_or(now)
 }
 
 /// Draws the part of a rectangle that falls on the pixel canvas.
@@ -6031,7 +6081,7 @@ mod tests {
         let card = last_harvest_pack::card::read("ghoul.enemy.png", &bytes).unwrap();
         assert_eq!(
             card.sheet.len(),
-            (16 * 3 * 16 * 6 * 4) as usize,
+            (32 * 3 * 32 * 6 * 4) as usize,
             "a drawn dead part saves a sixth row"
         );
         assert!(e.figure_frames().unwrap().1);
@@ -6428,7 +6478,7 @@ mod tests {
             e.sprite
                 .frames
                 .iter()
-                .all(|f| (f.w, f.h) == (16, 16) && f.px.iter().any(|p| p[3] > 0)),
+                .all(|f| (f.w, f.h) == (32, 32) && f.px.iter().any(|p| p[3] > 0)),
             "it starts from a figure"
         );
         assert_ne!(
@@ -6593,7 +6643,7 @@ mod tests {
             "it spits and burrows once saved"
         );
         assert_eq!(f.blood, Some([r, g, b]), "and bleeds its own color");
-        assert_eq!(saved.frame, [16, 16]);
+        assert_eq!(saved.frame, [32, 32]);
         let side = Editor::new(Box::new(store()), "CARD_GHOUL_SIDE");
         assert_eq!(
             side.sprite.frames[0].get(0, 0),
@@ -6642,8 +6692,8 @@ mod tests {
         .unwrap();
         assert_eq!(
             saved.frame,
-            [16, 16],
-            "a five-wide sheet still has 16-pixel frames"
+            [32, 32],
+            "a five-wide sheet still has 32-pixel frames"
         );
         let mut hurt = Editor::new(Box::new(store()), "CARD_LONG_HURT");
         hurt.act(Action::AddFrame, false);
@@ -6955,6 +7005,12 @@ mod tests {
         }
     }
 
+    fn coarsest(e: &mut Editor) {
+        while e.sprite.detail != Detail::HALF {
+            e.act(Action::Detail(-1), false);
+        }
+    }
+
     #[test]
     fn a_figures_detail_redraws_its_frames_at_the_same_game_size_and_undoes() {
         let dir = tmp().join("detail");
@@ -6965,13 +7021,14 @@ mod tests {
             cards: dir.join("enemies"),
         };
         let mut e = Editor::new(Box::new(store()), "PLAYER_SIDE");
+        coarsest(&mut e);
         let plain = e.sprite.frames.clone();
         e.sprite.worn = vec![Worn::At([3, 10])];
         assert!(e.takes_detail());
         buttons_fit(&e);
         e.draw(&mut Canvas::default());
         e.act(Action::Detail(1), false);
-        assert_eq!(e.sprite.detail, 2);
+        assert_eq!(e.sprite.detail, Detail::PLAIN);
         assert_eq!(
             (e.sprite.frames[0].w, e.sprite.frames[0].h),
             (plain[0].w * 2, plain[0].h * 2)
@@ -6992,25 +7049,25 @@ mod tests {
         e.act(Action::Save, false);
         assert_eq!(
             std::fs::read_to_string(dir.join("sprites/PLAYER_SIDE/detail.txt")).unwrap(),
-            "2\n"
+            "1\n"
         );
         let again = Editor::new(Box::new(store()), "PLAYER_SIDE");
         assert_eq!(
             (again.sprite.detail, again.sprite.frames[0].w),
-            (2, plain[0].w * 2)
+            (Detail::PLAIN, plain[0].w * 2)
         );
         e.key(Key::Undo);
         assert_eq!(
             (e.sprite.detail, &e.sprite.frames),
-            (1, &plain),
+            (Detail::HALF, &plain),
             "undo takes the detail back too"
         );
         e.act(Action::Detail(-1), false);
-        assert_eq!(e.sprite.detail, 1, "1 is the least");
+        assert_eq!(e.sprite.detail, Detail::HALF, "the least");
         e.act(Action::Save, false);
-        assert!(
-            !dir.join("sprites/PLAYER_SIDE/detail.txt").exists(),
-            "detail 1 needs no file"
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sprites/PLAYER_SIDE/detail.txt")).unwrap(),
+            "0.5\n"
         );
         e.view = Some(0);
         assert!(
@@ -7037,9 +7094,11 @@ mod tests {
         type_in(&mut e, "card ghost");
         e.key(Key::Enter);
         e.act(Action::Save, false);
+        assert_eq!(e.sprite.detail, Detail::PLAIN, "a new card's");
         e.act(Action::Detail(1), false);
         e.act(Action::Detail(1), false);
-        assert_eq!(e.sprite.detail, 4);
+        let most = Detail::parse("2").unwrap();
+        assert_eq!(e.sprite.detail, most, "a card's sheet has room for no more");
         buttons_fit(&e);
         e.act(Action::Save, false);
         let saved = last_harvest_pack::card::read_as(
@@ -7048,11 +7107,11 @@ mod tests {
             &std::fs::read(dir.join("enemies/ghost.enemy.png")).unwrap(),
         )
         .unwrap();
-        assert_eq!((saved.detail, saved.frame), (4, [64, 64]));
+        assert_eq!((saved.detail, saved.frame), (most, [64, 64]));
         e.switch_to("CARD_GHOST_HURT".into());
         assert_eq!(
             (e.sprite.detail, e.sprite.frames[0].w),
-            (4, 64),
+            (most, 64),
             "every part is redrawn at the card's detail"
         );
         e.act(Action::Width(1), false);
@@ -7202,7 +7261,7 @@ mod tests {
         e.act(Action::Height(4), false);
         e.act(Action::Save, false);
         let hurt = Editor::new(Box::new(store()), "CARD_TALL_HURT");
-        assert_eq!((hurt.sprite.frames[0].w, hurt.sprite.frames[0].h), (16, 20));
+        assert_eq!((hurt.sprite.frames[0].w, hurt.sprite.frames[0].h), (32, 36));
     }
 
     #[test]
@@ -7218,8 +7277,8 @@ mod tests {
         e.act(Action::Ask(Ask::New), false);
         type_in(&mut e, "card big");
         e.key(Key::Enter);
-        e.act(Action::Height(60), false);
-        assert_eq!(e.current().h, sprite::CARD_MAX_FRAME);
+        e.act(Action::Height(120), false);
+        assert_eq!(e.current().h, 128, "64 game pixels");
         let path = dir.join("enemies/big.enemy.png");
         std::fs::write(&path, b"not a png").unwrap();
         click_pixel(&mut e, 0, 0);
@@ -7781,7 +7840,8 @@ mod tests {
         e.key(Key::Enter);
         assert!(e.ask.is_none());
         assert_eq!(e.sprite.name, "BIG_ROCK");
-        assert_eq!((e.current().w, e.current().h), (16, 16));
+        assert_eq!((e.current().w, e.current().h), (32, 32));
+        assert_eq!(e.sprite.detail, Detail::PLAIN);
     }
 
     #[test]
@@ -7828,6 +7888,7 @@ mod tests {
     #[test]
     fn carving_starts_from_a_block_and_paints_on_the_views() {
         let mut e = editor();
+        coarsest(&mut e);
         e.act(Action::Stand(CARVE), false);
         let [south, east] = e.sprite.views.clone().unwrap();
         assert_eq!((south.w, east.w, south.h), (e.sprite.frames[0].w, 16, 10));
@@ -9645,6 +9706,7 @@ mod tests {
     #[test]
     fn a_slab_floats_as_set() {
         let mut e = editor();
+        coarsest(&mut e);
         e.act(Action::Stand(1), false);
         e.act(Action::Float(1), true);
         buttons_fit(&e);
@@ -9701,6 +9763,7 @@ mod tests {
     #[test]
     fn turned_stands_up_the_east_view_alone() {
         let mut e = editor();
+        coarsest(&mut e);
         e.act(Action::Stand(TURNED), false);
         let outline = e.outline_width();
         assert_eq!(
@@ -10184,6 +10247,7 @@ mod tests {
     #[test]
     fn a_figure_gets_a_top_strip_that_starts_as_the_3d_view_would_color_it() {
         let mut e = editor();
+        coarsest(&mut e);
         let mut f = Frame::blank(3, 4);
         for (x, y, p) in [
             (0, 0, [10, 10, 10, 255]),
@@ -10235,6 +10299,7 @@ mod tests {
     #[test]
     fn delete_clears_the_selection_and_cut_copies_first() {
         let mut e = editor();
+        coarsest(&mut e);
         e.key(Key::Char('s'));
         e.mouse_down(at(&e, 0, 0), false, false);
         e.drag(at(&e, 15, 15));
@@ -10249,6 +10314,7 @@ mod tests {
     #[test]
     fn a_footprint_is_optional_and_carves_from_its_own_outline() {
         let mut e = editor();
+        coarsest(&mut e);
         e.act(Action::Stand(CARVE), false);
         let n = e.sprite.frames.len();
         assert_eq!(e.surfaces().len(), n + 2, "no footprint until one is added");
@@ -10347,6 +10413,7 @@ mod tests {
     #[test]
     fn a_prop_folds_its_roof_rows_flat_and_saves_the_fold() {
         let mut e = editor();
+        coarsest(&mut e);
         e.act(Action::Stand(0), false);
         assert!(e.buttons().iter().any(|b| b.action == Action::Fold(1)));
         assert!(
@@ -11054,9 +11121,10 @@ mod tests {
             &std::fs::read(dir.join("props/tank.prop.png")).unwrap(),
         )
         .unwrap();
+        let finer = Detail::parse("2").unwrap();
         assert_eq!(
             (saved.detail, saved.frame),
-            (2, [plain[0].0 as u32 * 2, plain[0].1 as u32 * 2])
+            (finer, [plain[0].0 as u32 * 2, plain[0].1 as u32 * 2])
         );
         let again = Editor::new(
             Box::new(FsStore {
@@ -11066,7 +11134,7 @@ mod tests {
             }),
             "PROP_TANK",
         );
-        assert_eq!((again.sprite.detail, sizes(&again)), (2, sizes(&e)));
+        assert_eq!((again.sprite.detail, sizes(&again)), (finer, sizes(&e)));
     }
 
     #[test]
@@ -11213,6 +11281,7 @@ mod tests {
         let store = style_store("top-strip");
         let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");
+        coarsest(&mut e);
         e.act(Action::Stand(0), false);
         e.depth = 8.0;
         e.act(Action::Detail(1), false);
@@ -11233,8 +11302,8 @@ mod tests {
         e.current_mut().set(0, 15, red);
         e.act(Action::Height(1), false);
         assert_eq!(size(&e), 16, "it follows the depth");
-        e.act(Action::Depth(2), false);
-        assert_eq!(size(&e), 20);
+        e.act(Action::Depth(4), false);
+        assert_eq!(size(&e), 20, "a step is a pixel deep");
         let last = |e: &Editor| e.sprite.top.as_ref().unwrap().get(0, 19);
         assert_eq!(last(&e), Some(red), "its back row goes on");
         e.act(Action::Frame(0), false);
@@ -11266,8 +11335,9 @@ mod tests {
     fn a_one_row_top_strip_stays_one_row_until_its_depth_is_painted() {
         let store = style_store("one-row");
         let mut e = Editor::new(Box::new(store()), "SKINNY_FRONT");
+        coarsest(&mut e);
         e.act(Action::Stand(FIGURE), false);
-        let row = sprite::top_strip(&e.sprite.frames[0], 1, false);
+        let row = sprite::top_strip(&e.sprite.frames[0], e.sprite.detail, false);
         e.sprite.top = Some(row.clone());
         e.act(Action::Detail(1), false);
         e.act(Action::Width(1), false);
@@ -11313,7 +11383,7 @@ mod tests {
             buttons_fit(&e);
             e.current_mut().set(3, 2, red);
             let painted = e.sprite.top.clone();
-            assert_eq!(painted.as_ref().unwrap().h, 3);
+            assert_eq!(painted.as_ref().unwrap().h, 6);
             e.act(Action::Save, false);
 
             let mut again = Editor::new(Box::new(store()), &open);

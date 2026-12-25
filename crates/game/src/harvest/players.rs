@@ -334,7 +334,7 @@ pub(super) struct Packed {
     /// Where walk frames wear a ready grenade, for those whose card says.
     pub worn: Vec<(Art, Worn)>,
     /// Each rect's detail, by place.
-    pub detail: Vec<u8>,
+    pub detail: Vec<crate::detail::Detail>,
     /// Frames with their Top strips.
     pub tops: Vec<(Art, Art)>,
 }
@@ -604,7 +604,7 @@ mod tests {
     fn player_cards_pack_after_the_others_and_skip_repeats() {
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
         let card = |text: &str| Card {
-            detail: 1,
+            detail: crate::detail::Detail::HALF,
             worn: String::new(),
             name: "p.player.png".into(),
             text: text.into(),

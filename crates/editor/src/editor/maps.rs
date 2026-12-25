@@ -72,7 +72,7 @@ const LINE_ROW: f32 = 36.0;
 pub(super) const PROP_PALETTE_ROWS: usize = 4;
 /// A player's prop packed for the previews: its fields, how many pictures it packed before its 3D copies, how many
 /// copies, and its detail.
-pub(super) type MapProp = (PropFields, usize, usize, u8);
+pub(super) type MapProp = (PropFields, usize, usize, Detail);
 
 /// The place of each prop's frames among those packed for the previews, with its Top strip's, which is its last.
 pub(super) fn tops_at(props: &[MapProp]) -> Vec<(usize, usize)> {
@@ -789,12 +789,12 @@ impl Editor {
         (self.data, self.data_link) = (None, None);
         self.leave_sound();
         self.sprite = Sprite {
-            detail: 1,
+            detail: Detail::PLAIN,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),
             name: name.into(),
-            frames: vec![Frame::blank(16, 16)],
+            frames: vec![Frame::blank(32, 32)],
             views: None,
             footprint: None,
             roof: None,
@@ -2141,7 +2141,7 @@ mod prop_tests {
         );
         assert_eq!(
             e.live_detail(),
-            [1; 4],
+            [Detail::PLAIN; 4],
             "each of a prop's pictures at its detail"
         );
         e.set_live(vec![Art(1), Art(2), Art(3), Art(4)]);

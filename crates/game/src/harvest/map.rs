@@ -122,16 +122,22 @@ impl Prop {
         let outline = match self.blocks_as.stand() {
             Some(art::Stand::Slab { .. } | art::Stand::Turned { .. }) => self.blocks_as,
             Some(art::Stand::Carve { footprint, .. }) => footprint.unwrap_or(self.blocks_as),
-            _ => return Some(clip(self.area, x, y)).filter(|b| b[2] > b[0] && b[3] > b[1]),
+            _ => {
+                let b = clip(self.area, x, y, self.blocks_as.detail().grid);
+                return Some(b).filter(|b| b[2] > b[0] && b[3] > b[1]);
+            }
         };
+        let grid = f32::from(outline.detail().grid);
         let (cx, cy) = (x as f32 * TILE - self.x, y as f32 * TILE - self.y);
-        let span =
-            |c: f32, n: usize| (c.max(0.0) as usize).min(n)..((c + TILE).max(0.0) as usize).min(n);
+        let span = |c: f32, n: usize| {
+            let at = |v: f32| ((v * grid).max(0.0) as usize).min(n);
+            at(c)..at(c + TILE)
+        };
         art::with_outline(outline, |solid, [w, h]| {
             let mut b: Option<[f32; 4]> = None;
             for j in span(cy, h) {
                 for i in span(cx, w).filter(|&i| solid(i, j)) {
-                    let (lx, ly) = (i as f32 - cx, j as f32 - cy);
+                    let (lx, ly) = (i as f32 - cx * grid, j as f32 - cy * grid);
                     b = Some(b.map_or([lx, ly, lx + 1.0, ly + 1.0], |b| {
                         [
                             b[0].min(lx),
@@ -142,7 +148,7 @@ impl Prop {
                     }));
                 }
             }
-            b.map(|b| b.map(|v| v as u8))
+            b.map(|b| b.map(|v| v as u8 * (HALVES / outline.detail().grid)))
         })
     }
 
@@ -313,7 +319,7 @@ pub struct Map {
     standing: Vec<Option<Stalk>>,
     /// Cells nobody walks through.
     solid: Vec<bool>,
-    /// Within each solid cell, the box its props fill, which is all the player bumps into there, and a second box
+    /// Within each solid cell, the box its props fill in half pixels, which is all the player bumps into there, and a second box
     /// where a fence's side joins it, or `NO_BOX`.
     shape: Vec<[[u8; 4]; 2]>,
     /// Solid cells that stop shots too.
@@ -343,7 +349,9 @@ fn thickness(art: Art, tw: usize, th: usize, open_rows: usize) -> f32 {
     if let Some(art::Stand::Prop { depth }) = art.stand() {
         depth
     } else if let Some(art::Stand::Fold { rows }) = art.stand() {
-        rows.clamp(1.0, (art.h() - 1.0).max(1.0)).floor()
+        let grid = f32::from(art.detail().grid);
+        let row = rows.clamp(1.0 / grid, (art.h() - 1.0 / grid).max(1.0 / grid));
+        (row * grid).floor() / grid
     } else if tw * th >= 4 {
         ((th - open_rows.min(th - 1)) as f32 * TILE).max(8.0)
     } else {
@@ -376,14 +384,16 @@ fn one_of(rng: &mut Rng, set: &'static [Art]) -> &'static [Art] {
     &set[k..k + 1]
 }
 
-/// A whole cell's box, as x0, y0, x1, y1 pixels from its corner.
-const WHOLE: [u8; 4] = [0, 0, TILE as u8, TILE as u8];
+/// How many steps of a cell's box make a pixel: a sprite's finest grid.
+const HALVES: u8 = 2;
+/// A whole cell's box, as x0, y0, x1, y1 half pixels from its corner.
+const WHOLE: [u8; 4] = [0, 0, TILE as u8 * HALVES, TILE as u8 * HALVES];
 const NO_BOX: [u8; 4] = [0; 4];
 
-/// The part of world rect `area` inside cell (x, y), as a box from its corner.
-fn clip(area: [f32; 4], x: usize, y: usize) -> [u8; 4] {
+/// The part of world rect `area` inside cell (x, y), as a box from its corner, on a sprite's `grid`.
+fn clip(area: [f32; 4], x: usize, y: usize, grid: u8) -> [u8; 4] {
     let (cx, cy) = (x as f32 * TILE, y as f32 * TILE);
-    let at = |v: f32, c: f32| (v - c).clamp(0.0, TILE) as u8;
+    let at = |v: f32, c: f32| ((v - c).clamp(0.0, TILE) * f32::from(grid)) as u8 * (HALVES / grid);
     [
         at(area[0], cx),
         at(area[1], cy),
@@ -410,7 +420,7 @@ fn opaque_bounds(a: Art) -> [f32; 4] {
             (Some(&x0), Some(&y0), Some(&x1), Some(&y1)) => [x0, y0, x1 + 1, y1 + 1],
             _ => [0, 0, w, h],
         };
-        found.map(|v| v as f32)
+        found.map(|v| v as f32 / f32::from(a.detail().grid))
     })
 }
 
@@ -586,7 +596,7 @@ impl Map {
                     };
                     let (cx, cy) = (tx * TILE, ty * TILE);
                     let overlaps = |b: [u8; 4]| {
-                        let [bx0, by0, bx1, by1] = b.map(f32::from);
+                        let [bx0, by0, bx1, by1] = b.map(|v| f32::from(v) / f32::from(HALVES));
                         bx1 > bx0
                             && x0 < cx + bx1
                             && x1 > cx + bx0
@@ -902,11 +912,12 @@ impl Map {
                 continue;
             }
             let i = self.i(tx, ty);
-            let [cx0, _, cx1, _] = clip([x0, ty as f32 * TILE, x1, (ty + 1) as f32 * TILE], tx, ty);
+            let cell = [x0, ty as f32 * TILE, x1, (ty + 1) as f32 * TILE];
+            let [cx0, _, cx1, _] = clip(cell, tx, ty, p.blocks_as.detail().grid);
             joins.push((k, i, [cx0, 0, cx1, self.shape[i][0][1]]));
         }
         for (k, i, b) in joins {
-            self.props[k].reach = b[3] as f32;
+            self.props[k].reach = f32::from(b[3]) / f32::from(HALVES);
             self.shape[i][1] = if self.shape[i][1][2] > self.shape[i][1][0] {
                 union(self.shape[i][1], b)
             } else {
@@ -1630,10 +1641,10 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x88e7bf7a02dc2f5a,
-                0x14c71ddfc18870a8,
-                0x5437d6a740206a94,
-                0x51b8a25cc0300569
+                0x90217124d095a0c4,
+                0x0193c6a1e11d1534,
+                0x573977d1cf9ecf0b,
+                0xde5fdb116f9ae1d5
             ],
             "{hashes:#x?}"
         );
@@ -1902,26 +1913,65 @@ mod tests {
         assert!(map.hits((x0 + x1) / 2.0, y1 + 2.5, half));
     }
 
+    /// What `a` blocks as a prop at tile (2, 2), standing as `how` says with its top `open` rows open.
+    fn blocks_of(
+        a: Art,
+        how: Option<art::Stand>,
+        open: usize,
+    ) -> (Vec<bool>, Vec<[[u8; 4]; 2]>, [f32; 4]) {
+        let mut f = super::super::props::prop_fields("[detail_test]").unwrap();
+        f.open = open;
+        super::super::props::set_props(vec![(f, vec![(vec![a], how)])]);
+        let mut map = Map::blank(16, 12);
+        map.prop(Vec::leak(vec![a]), 0.0, 2, 2);
+        super::super::props::set_props(Vec::new());
+        (map.solid.clone(), map.shape.clone(), map.props[0].area)
+    }
+
     #[test]
-    fn a_detail_2_prop_blocks_what_its_plain_sprite_does() {
+    fn a_finer_prop_blocks_what_its_plain_sprite_does() {
         let _lock = art::test_lock();
         let plain = [art::WRECK_V[0], art::GAS_STATION, art::HAY];
-        let fine = art::live_detailed(&plain, 2);
-        let named = plain.iter().zip(&fine).enumerate().map(|(i, (&a, &b))| {
-            let mut f = super::super::props::prop_fields(&format!("[detail_test_{i}]")).unwrap();
-            f.open = open_of(a);
-            (f, vec![(vec![b], a.stand())])
-        });
-        super::super::props::set_props(named.collect());
-        for (a, b) in plain.into_iter().zip(fine) {
-            let place = |a: Art| {
-                let mut map = Map::blank(16, 12);
-                map.prop(Vec::leak(vec![a]), 0.0, 2, 2);
-                (map.solid, map.shape, map.props[0].cells, map.props[0].area)
-            };
-            assert_eq!(place(a), place(b), "{a:?}");
+        for grid in [None, Some(2)] {
+            let fine = art::live_detailed(&plain, 2, grid);
+            for (a, b) in plain.into_iter().zip(fine) {
+                let blocks = |art| blocks_of(art, a.stand(), open_of(a));
+                assert_eq!(blocks(a), blocks(b), "{a:?}");
+            }
         }
-        super::super::props::set_props(Vec::new());
+        art::set_live_detail(Vec::new());
+    }
+
+    #[test]
+    fn a_pixel_of_the_finer_grid_blocks_half_a_game_pixel() {
+        use crate::detail::Detail;
+        let _lock = art::test_lock();
+        let slab = Some(art::Stand::Slab {
+            height: 4.0,
+            lift: 0.0,
+        });
+        let [x, y, ..] = art::SCRATCH.rect().map(usize::from);
+        let mut px = art::pixels().to_vec();
+        // Three of its pixels in from the left and one down, 21 across and 10 down.
+        for (i, j) in (1..11).flat_map(|j| (3..24).map(move |i| (i, j))) {
+            px[((y + j) * art::ATLAS_W as usize + x + i) * 4 + 3] = 255;
+        }
+        let rect = [x as u16, y as u16, 32, 32];
+        for (detail, box_of) in [
+            (Detail::PLAIN, [3, 1, 24, 11]),
+            (Detail::of(2, 1).unwrap(), [2, 0, 24, 12]),
+        ] {
+            let a = art::set_live(vec![rect], px.clone())[0];
+            art::set_live_detail(vec![detail]);
+            let (solid, shape, _) = blocks_of(a, slab, 0);
+            let at = 2 * 16 + 2;
+            assert!(solid[at]);
+            assert_eq!(shape[at][0], box_of, "{detail:?}");
+        }
+        let mut map = Map::blank(6, 6);
+        (map.solid[2 * 6 + 2], map.shape[2 * 6 + 2]) = (true, [[3, 1, 24, 11], NO_BOX]);
+        let hits = |left: f32| map.hits(2.0 * TILE + left - 1.0, 2.0 * TILE + 3.0, [1.0, 1.0]);
+        assert!(!hits(1.5) && hits(1.6), "it starts a pixel and a half in");
         art::set_live_detail(Vec::new());
     }
 

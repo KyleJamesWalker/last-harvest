@@ -405,12 +405,12 @@ impl Editor {
     fn close_open(&mut self) {
         (self.map, self.data, self.data_link) = (None, None, None);
         self.sprite = Sprite {
-            detail: 1,
+            detail: Detail::PLAIN,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),
             name: String::new(),
-            frames: vec![Frame::blank(16, 16)],
+            frames: vec![Frame::blank(32, 32)],
             views: None,
             footprint: None,
             roof: None,
@@ -706,12 +706,14 @@ impl Editor {
                     "[{id}]\nname        {}\n",
                     id[..1].to_ascii_uppercase() + &id[1..]
                 );
-                let frames = sprite::card_template();
+                let template = sprite::card_template();
+                let finer = |f: &Frame| f.redetailed(Detail::HALF, Detail::PLAIN);
+                let frames: Vec<Frame> = template.iter().map(finer).collect();
                 names
                     .iter()
                     .zip(frames.chunks(sprite::CARD_PART_FRAMES))
                     .map(|(name, f)| Sprite {
-                        detail: 1,
+                        detail: Detail::PLAIN,
                         alpha: Vec::new(),
                         style: Default::default(),
                         worn: Vec::new(),

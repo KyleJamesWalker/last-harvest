@@ -4,12 +4,13 @@
 #
 # A sprite's pictures are the private ones in assets/private/sprites/NAME: 0.png, 1.png and so on, with what else the
 # sprite editor saves there. A folder there with no line here adds a new sprite, and a paints.txt packs its frames once
-# in each coat. Without them, the sprite is its placeholder, which is frame ; frame ; ... of:
+# in each coat. The pictures have two pixels to a game pixel across and down, or what the folder's detail.txt says: 0.5
+# is one, 2 is four and 4 is eight. Without them, the sprite is its placeholder, which is frame ; frame ; ... of:
 #
-#   SHAPE COLOR W H [xN]     a plain shape in a color from palette.txt, N times, each with its mark elsewhere:
-#                            tile, block, disc, post, cross, wedge, a strip down the left or right, or a figure from
+#   SHAPE COLOR W H [xN]     a plain shape W by H game pixels in a color from palette.txt, N times, each with its mark
+#                            elsewhere: tile, block, disc, post, cross, wedge, a strip down the left or right, or a figure from
 #                            its front, side or back
-#   png FILE [xN]            a picture in this folder, split into N frames side by side
+#   png FILE [xN]            a picture in this folder at detail 0.5, split into N frames side by side
 #   solid W H                opaque white, for tinted particles
 #   blank W H                clear, for the sprite editor's scratch space
 #
@@ -122,7 +123,7 @@ CHEST           png placeholder/chest.png  @prop 8
 QUICK_MARK      png placeholder/quick_mark.png x2  @ground
 WHITE           solid 4 4
 # The sprite editor draws the sprite it is working on here.
-SCRATCH         blank 256 256
+SCRATCH         blank 512 512
 
 # Wildlife
 CROW_FLY        wedge 1F2A45 16 16 x3

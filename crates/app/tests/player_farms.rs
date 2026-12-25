@@ -3,6 +3,7 @@
 mod common;
 
 use last_harvest::pak;
+use last_harvest_game::detail::Detail;
 use last_harvest_game::{MapSource, data, farm_ids, use_player_farm};
 use last_harvest_pack::{self as pack, card};
 
@@ -11,7 +12,7 @@ fn player(id: &str, farm: &str) -> Vec<u8> {
         card::Kind::Player,
         &format!("[{id}]\nname {id}\nfarm {farm}\n"),
         "",
-        1,
+        Detail::HALF,
         48,
         80,
         5,

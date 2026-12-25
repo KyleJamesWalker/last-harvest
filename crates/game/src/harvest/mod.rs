@@ -60,8 +60,8 @@ use crate::rng::Rng;
 use crate::{Buttons, Color, Difficulty, Input, SCREEN_H, SCREEN_W, Sfx, Tier};
 use enemies::Enemy;
 pub use enemies::{
-    ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, flash_pixel,
-    frame_limits, hurt_pixel, kind_ids,
+    ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, card_takes,
+    flash_pixel, frame_limits, hurt_pixel, kind_ids,
 };
 pub use enemies::{
     CardFields, FLAGS as CARD_FLAGS, NUMBERS as CARD_NUMBERS, SpawnMix, card_fields,
@@ -78,7 +78,7 @@ pub use map::{
     set_ground as set_map_ground, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 use map::{Map, TILE};
-pub use overrides::MAX_FRAME as SPRITE_MAX_FRAME;
+pub use overrides::{MAX_FRAME as SPRITE_MAX_FRAME, untagged as untagged_detail};
 use player::{ME, Player, PlayerId};
 pub use players::{
     BASE_KEYS as PLAYER_BASE_KEYS, ID_MAX as PLAYER_ID_MAX, PlayerFields, PlayerLook,
@@ -230,7 +230,7 @@ pub fn outlined() -> Vec<([u16; 4], f32)> {
         let frames = look.walk.iter().chain(&look.attack).chain(&look.blink);
         let frames = frames.flatten().chain(&look.flash).chain(&look.hurt);
         for a in frames.chain(look.dead.iter().flatten()) {
-            let line = look.style_of(*a).outline().width() * a.detail() as f32;
+            let line = look.style_of(*a).outline().width() * a.texels() as f32;
             if line > 0.0 {
                 all.push((a.rect(), line));
             }
@@ -1200,13 +1200,12 @@ fn player_worn(h: &Harvest, p: PlayerId, facing: Facing) -> Option<([u8; 2], f32
 /// Where the worn grenade's top-left goes on frame `a`, in game pixels, for its middle on the frame's texture pixel
 /// `at`, mirrored with the frame.
 fn worn_corner(at: [u8; 2], a: Art, flip: bool) -> [f32; 2] {
-    let (g, k) = (art::GRENADE_WORN, a.detail() as f32);
+    let (g, k) = (art::GRENADE_WORN, a.texels() as f32);
+    let grid = f32::from(g.detail().grid);
     let [x, y] = at.map(|v| (v as f32 + 0.5) / k);
     let x = if flip { a.w() - x } else { x };
-    [
-        x - 0.5 - (g.w() / 2.0).floor(),
-        y - 0.5 - (g.h() / 2.0).floor(),
-    ]
+    let half = |size: f32| (0.5 + (size * grid / 2.0).floor()) / grid;
+    [x - half(g.w()), y - half(g.h())]
 }
 
 /// Seconds since player `p` fell, if they have.
@@ -6659,16 +6658,30 @@ mod tests {
 
     #[test]
     fn the_worn_grenade_centers_on_its_pixel_and_mirrors_with_the_frame() {
+        let _lock = art::test_lock();
         let g = art::GRENADE_WORN;
-        assert_eq!((g.w(), g.h()), (3.0, 4.0));
-        let farmer = art::PLAYER_FRONT[0];
-        assert_eq!(farmer.w(), 16.0);
-        assert_eq!(worn_corner([11, 10], farmer, false), [10.0, 8.0]);
-        assert_eq!(
-            worn_corner([11, 10], farmer, true),
-            [3.0, 8.0],
-            "pixel 11 of 16 mirrors to pixel 4"
-        );
+        let grid = f32::from(g.detail().grid);
+        // Its middle pixel's middle, from the corner it is drawn at.
+        let middle = |size: f32| ((size * grid / 2.0).floor() + 0.5) / grid;
+        let [x, y, ..] = art::SCRATCH.rect();
+        for (texels, on_grid) in [(1, 1), (2, 1), (2, 2), (4, 2)] {
+            let k = u16::from(texels);
+            let farmer = art::set_live(vec![[x, y, 16 * k, 16 * k]], art::pixels().to_vec())[0];
+            art::set_live_detail(vec![crate::detail::Detail::of(texels, on_grid).unwrap()]);
+            assert_eq!(farmer.w(), 16.0);
+            let at = [11, 10].map(|v| v * texels);
+            let want = at.map(|v| (f32::from(v) + 0.5) / f32::from(texels));
+            for (flip, x) in [(false, want[0]), (true, 16.0 - want[0])] {
+                let corner = worn_corner(at, farmer, flip);
+                let center = [corner[0] + middle(g.w()), corner[1] + middle(g.h())];
+                assert_eq!(
+                    center,
+                    [x, want[1]],
+                    "{texels} on {on_grid}, flipped: {flip}"
+                );
+            }
+        }
+        art::set_live_detail(Vec::new());
     }
 
     #[test]

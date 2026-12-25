@@ -7,6 +7,7 @@
 //! its id, name and `about`, and it always walks three frames.
 
 use last_harvest_game::data::Card;
+use last_harvest_game::detail::Detail;
 use last_harvest_game::{CARD_MAX_FRAME as MAX_FRAME, Depth, FIGURE_DEPTH, MAX_WALK};
 
 pub const KEYWORD: &str = "last-harvest-enemy";
@@ -20,6 +21,9 @@ const MAX_DETAIL: u32 = 4;
 /// How many of a card's pixels make one game pixel, when more than one. Its own chunk, so a game from before it reads
 /// the card, drawn that many times bigger.
 const DETAIL_KEYWORD: &str = "last-harvest-detail";
+/// How many pixels of a card's or prop's own grid make one game pixel, when more than one. Its own chunk, so a game from
+/// before it draws the file at the same size.
+const GRID_KEYWORD: &str = "last-harvest-grid";
 const ROWS_KEYWORD: &str = "last-harvest-rows";
 /// Where a player card wears its ready grenade, as `worn::parse_card` reads it. Its own chunk, so a game from before
 /// it reads the card all the same.
@@ -81,7 +85,7 @@ pub(crate) struct Decoded {
     pub sheet: Vec<u8>,
     pub rows: Option<String>,
     pub worn: Option<String>,
-    pub detail: Option<String>,
+    pub detail: Result<Detail, String>,
 }
 
 /// Reads a plain PNG no bigger than `max` as its size and RGBA; `name` is for messages.
@@ -179,11 +183,8 @@ pub(crate) fn decode(
             .find(|t| t.keyword == key)
             .map(|t| t.text.clone())
     };
-    let (rows, worn, detail) = (
-        latin1(ROWS_KEYWORD),
-        latin1(WORN_KEYWORD),
-        latin1(DETAIL_KEYWORD),
-    );
+    let (rows, worn) = (latin1(ROWS_KEYWORD), latin1(WORN_KEYWORD));
+    let detail = detail_of(latin1(DETAIL_KEYWORD), latin1(GRID_KEYWORD));
     Ok(Decoded {
         text,
         w: frame.width,
@@ -195,16 +196,20 @@ pub(crate) fn decode(
     })
 }
 
-/// The detail a `last-harvest-detail` chunk says, 1 without one.
-pub(crate) fn detail_of(chunk: Option<&str>) -> Result<u8, String> {
-    match chunk {
-        None => Ok(1),
-        Some(t) => t
-            .parse::<u8>()
-            .ok()
-            .filter(|d| last_harvest_game::art::DETAILS.contains(d))
-            .ok_or_else(|| format!("{DETAIL_KEYWORD} is {t:?}, but a detail is 1, 2 or 4")),
-    }
+/// The detail a file's chunks say, `Detail::HALF` without any.
+fn detail_of(texels: Option<String>, grid: Option<String>) -> Result<Detail, String> {
+    let number = |chunk: &Option<String>| chunk.as_ref().map_or(Some(1), |t| t.parse().ok());
+    number(&texels)
+        .zip(number(&grid))
+        .and_then(|(texels, grid)| Detail::of(texels, grid))
+        .ok_or_else(|| {
+            let said = |chunk: Option<String>| chunk.unwrap_or_else(|| "1".into());
+            format!(
+                "{DETAIL_KEYWORD} is {:?} and {GRID_KEYWORD} is {:?}, but a detail is 1, 2 or 4 on grid 1, or 2, 4 or 8 on grid 2",
+                said(texels),
+                said(grid)
+            )
+        })
 }
 
 /// Writes a PNG of an RGBA sheet `w` by `h` with `text` under `keyword`, and rows, worn and detail chunks when given.
@@ -216,7 +221,7 @@ pub(crate) fn encode(
     h: u32,
     rows: Option<&str>,
     worn: &str,
-    detail: u8,
+    detail: Detail,
     sheet: &[u8],
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -237,13 +242,11 @@ pub(crate) fn encode(
             .write_text_chunk(&png::text_metadata::TEXtChunk::new(WORN_KEYWORD, worn))
             .map_err(|e| e.to_string())?;
     }
-    if detail > 1 {
-        writer
-            .write_text_chunk(&png::text_metadata::TEXtChunk::new(
-                DETAIL_KEYWORD,
-                detail.to_string(),
-            ))
-            .map_err(|e| e.to_string())?;
+    for (keyword, value) in [(DETAIL_KEYWORD, detail.texels), (GRID_KEYWORD, detail.grid)] {
+        if value > 1 {
+            let chunk = png::text_metadata::TEXtChunk::new(keyword, value.to_string());
+            writer.write_text_chunk(&chunk).map_err(|e| e.to_string())?;
+        }
     }
     writer.write_image_data(sheet).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
@@ -262,7 +265,13 @@ pub fn read_as(kind: Kind, name: &str, bytes: &[u8]) -> Result<Card, String> {
         worn,
         detail,
     } = decode(kind.keyword(), kind.noun(), name, bytes, MAX_SHEET)?;
-    let detail = detail_of(detail.as_deref()).map_err(|e| fail(&e))?;
+    let detail = detail.map_err(|e| fail(&e))?;
+    if !last_harvest_game::card_takes(detail) {
+        return Err(fail(&format!(
+            "its detail is {}, but a card's is at most 2",
+            detail.name()
+        )));
+    }
     let fields = (kind == Kind::Enemy)
         .then(|| last_harvest_game::card_fields(&text).ok())
         .flatten();
@@ -279,7 +288,7 @@ pub fn read_as(kind: Kind, name: &str, bytes: &[u8]) -> Result<Card, String> {
     };
     let cols = fields.map_or(3, |f| f.cols()) as u32;
     let strip = if Depth::painted_in(&text) {
-        FIGURE_DEPTH * detail as u32
+        FIGURE_DEPTH * detail.texels as u32
     } else {
         0
     };
@@ -297,8 +306,10 @@ pub fn read_as(kind: Kind, name: &str, bytes: &[u8]) -> Result<Card, String> {
     let most = last_harvest_game::card_frame_most(detail);
     if frame.iter().any(|&side| side > most) {
         return Err(fail(&format!(
-            "its frames are {}x{}, but the game draws them at most {most} pixels a side at detail {detail}",
-            frame[0], frame[1]
+            "its frames are {}x{}, but the game draws them at most {most} pixels a side at detail {}",
+            frame[0],
+            frame[1],
+            detail.name()
         )));
     }
     // A chunk this game can't read only costs the card its grenade's place, so a newer card still loads.
@@ -315,9 +326,9 @@ pub fn read_as(kind: Kind, name: &str, bytes: &[u8]) -> Result<Card, String> {
     })
 }
 
-/// Writes an enemy card from its text and a five-row RGBA sheet `w` by `h` pixels.
+/// Writes an enemy card on the older grid from its text and a five-row RGBA sheet `w` by `h` pixels.
 pub fn write(text: &str, w: u32, h: u32, sheet: &[u8]) -> Result<Vec<u8>, String> {
-    write_as(Kind::Enemy, text, "", 1, w, h, 5, sheet)
+    write_as(Kind::Enemy, text, "", Detail::HALF, w, h, 5, sheet)
 }
 
 /// Writes a card of `kind` from its text, its worn chunk (none when empty), its detail and an RGBA sheet `w` by `h`
@@ -327,7 +338,7 @@ pub fn write_as(
     kind: Kind,
     text: &str,
     worn: &str,
-    detail: u8,
+    detail: Detail,
     w: u32,
     h: u32,
     rows: u32,
@@ -483,8 +494,9 @@ mod tests {
     #[test]
     fn a_painted_card_holds_a_strip_for_each_row_and_no_other_does() {
         for kind in [Kind::Enemy, Kind::Player] {
-            for detail in [1u8, 2, 4] {
-                let d = detail as u32;
+            for (texels, grid) in [(1, 1), (2, 1), (4, 1), (2, 2), (4, 2)] {
+                let detail = Detail { texels, grid };
+                let d = u32::from(texels);
                 let read = |line: &str, rows: u32, strip: u32| {
                     let h = rows * (d + strip);
                     let sheet: Vec<u8> = (0..3 * d * h * 4).map(|i| i as u8).collect();
@@ -553,7 +565,7 @@ mod tests {
             Kind::Player,
             "[jo]\nname Jo\nabout Up early.",
             "",
-            1,
+            Detail::HALF,
             24,
             40,
             5,
@@ -584,7 +596,7 @@ mod tests {
             read_as(
                 kind,
                 "jo",
-                &write_as(kind, "[jo]", worn, 1, 24, 40, 5, &sheet).unwrap(),
+                &write_as(kind, "[jo]", worn, Detail::HALF, 24, 40, 5, &sheet).unwrap(),
             )
             .unwrap()
             .worn
@@ -606,57 +618,72 @@ mod tests {
         );
     }
 
+    /// A player card of `side`-pixel frames as it reads back.
+    fn round_trip(side: u32, texels: u8, grid: u8) -> Result<Card, String> {
+        let sheet = vec![9u8; (3 * side * 5 * side * 4) as usize];
+        let detail = Detail { texels, grid };
+        let png = write_as(
+            Kind::Player,
+            "[jo]",
+            "",
+            detail,
+            3 * side,
+            5 * side,
+            5,
+            &sheet,
+        );
+        read_as(Kind::Player, "jo", &png.unwrap())
+    }
+
     #[test]
     fn a_detail_chunk_lets_frames_run_past_the_limit_up_to_the_texture_cap() {
-        let side = 2 * MAX_FRAME;
-        let sheet = vec![9u8; (3 * side * 5 * side * 4) as usize];
-        let fine = read_as(
-            Kind::Player,
-            "jo",
-            &write_as(Kind::Player, "[jo]", "", 2, 3 * side, 5 * side, 5, &sheet).unwrap(),
-        )
-        .unwrap();
-        assert_eq!((fine.detail, fine.frame), (2, [side, side]));
-        let plain = read_as(
-            Kind::Player,
-            "jo",
-            &write_as(Kind::Player, "[jo]", "", 1, 3 * side, 5 * side, 5, &sheet).unwrap(),
-        );
-        assert!(plain.err().unwrap().contains("at most 64 pixels"));
-        let big = 4 * MAX_FRAME;
-        let sheet = vec![9u8; (3 * big * 5 * big * 4) as usize];
-        let over = read_as(
-            Kind::Player,
-            "jo",
-            &write_as(Kind::Player, "[jo]", "", 4, 3 * big, 5 * big, 5, &sheet).unwrap(),
-        );
+        for grid in [1, 2] {
+            let fine = round_trip(2 * MAX_FRAME, 2, grid).unwrap();
+            assert_eq!(fine.detail, Detail { texels: 2, grid });
+            assert_eq!(fine.frame, [2 * MAX_FRAME; 2]);
+            let over = round_trip(4 * MAX_FRAME, 4, grid).err().unwrap();
+            assert!(
+                over.contains("at most 128 pixels a side at detail 2"),
+                "held to the atlas's 128: {over}"
+            );
+        }
+        let plain = round_trip(2 * MAX_FRAME, 1, 1).err().unwrap();
+        assert!(plain.contains("at most 64 pixels"), "{plain}");
+    }
+
+    #[test]
+    fn a_cards_chunks_say_its_detail_and_one_without_is_as_it_always_was() {
+        for (texels, grid) in [(1, 1), (2, 1), (4, 1), (2, 2), (4, 2)] {
+            let detail = Detail { texels, grid };
+            assert_eq!(round_trip(8, texels, grid).unwrap().detail, detail);
+        }
+        let fine = round_trip(8, 8, 2).err().unwrap();
         assert!(
-            over.err()
-                .unwrap()
-                .contains("at most 128 pixels a side at detail 4"),
-            "detail 4 is held to the atlas's 128"
+            fine.contains("its detail is 4, but a card's is at most 2"),
+            "{fine}"
         );
-        let small = vec![9u8; 3 * 8 * 5 * 8 * 4];
-        let plain = read_as(
-            Kind::Player,
-            "jo",
-            &write_as(Kind::Player, "[jo]", "", 1, 24, 40, 5, &small).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(plain.detail, 1, "no chunk at detail 1");
-        let odd = encode(Kind::Player.keyword(), "[jo]", 24, 40, None, "", 3, &small).unwrap();
-        assert!(
-            read_as(Kind::Player, "jo", &odd)
-                .err()
-                .unwrap()
-                .contains("detail is 1, 2 or 4")
-        );
+        let bytes = |detail| {
+            let sheet = vec![9u8; 24 * 40 * 4];
+            write_as(Kind::Player, "[jo]", "", detail, 24, 40, 5, &sheet).unwrap()
+        };
+        let holds = |detail, keyword: &str| {
+            let png = bytes(detail);
+            png.windows(keyword.len()).any(|w| w == keyword.as_bytes())
+        };
+        assert!(!holds(Detail::HALF, DETAIL_KEYWORD) && !holds(Detail::HALF, GRID_KEYWORD));
+        let old = Detail { texels: 2, grid: 1 };
+        assert!(holds(old, DETAIL_KEYWORD) && !holds(old, GRID_KEYWORD));
+        assert!(holds(Detail::PLAIN, DETAIL_KEYWORD) && holds(Detail::PLAIN, GRID_KEYWORD));
+        for (texels, grid) in [(3, 1), (8, 1), (1, 2), (2, 3)] {
+            let e = round_trip(8, texels, grid).err().unwrap();
+            assert!(e.contains("a detail is 1, 2 or 4"), "{e}");
+        }
     }
 
     #[test]
     fn a_rows_chunk_adds_a_dead_row() {
         let sheet = vec![9u8; 3 * 8 * 6 * 8 * 4];
-        let bytes = write_as(Kind::Enemy, "[a]", "", 1, 24, 48, 6, &sheet).unwrap();
+        let bytes = write_as(Kind::Enemy, "[a]", "", Detail::HALF, 24, 48, 6, &sheet).unwrap();
         assert_eq!(read("a.enemy.png", &bytes).unwrap().frame, [8, 8]);
         let five = write("[a]", 24, 48, &sheet).unwrap();
         assert!(
@@ -673,7 +700,7 @@ mod tests {
                 kind,
                 text,
                 "",
-                1,
+                Detail::HALF,
                 32,
                 rows * 8,
                 rows,

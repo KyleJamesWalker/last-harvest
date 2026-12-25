@@ -2,6 +2,7 @@
 
 use std::sync::RwLock;
 
+use crate::detail::Detail;
 use crate::sets::{Held, PerSet};
 use crate::style::Style;
 use crate::worn::Worn;
@@ -16,7 +17,7 @@ struct Live {
     /// Where live frames wear a ready grenade, as `Art::worn` says.
     worn: Vec<(Art, Worn)>,
     /// Each live sprite's detail, by place, as `Art::detail` says.
-    detail: Vec<u8>,
+    detail: Vec<Detail>,
     /// Each live sprite's alpha, by place, as `Art::alpha` says.
     alpha: Vec<f32>,
     /// Each live sprite's style, by place, as `Art::style` says.
@@ -42,9 +43,6 @@ static LIVE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 pub(crate) fn live_generation() -> u64 {
     LIVE_GENERATION.load(std::sync::atomic::Ordering::Acquire)
 }
-
-/// The details a sprite can be drawn at: how many texture pixels make one game pixel across and down.
-pub const DETAILS: [u8; 3] = [1, 2, 4];
 
 /// Sprites from enemy cards, drawn into the texture's free rows at startup and numbered after the packed ones.
 static ADDED: PerSet<Vec<[u16; 4]>> = PerSet::new();
@@ -82,12 +80,14 @@ pub(crate) fn set_added_worn(worn: Vec<(Art, Worn)>) {
 }
 
 /// Each added sprite's detail, by place, as `Art::detail` says.
-static ADDED_DETAIL: PerSet<Vec<u8>> = PerSet::new();
+static ADDED_DETAIL: PerSet<Vec<Detail>> = PerSet::new();
 
 /// A pack's change to one packed sprite, by place: its frame drawn elsewhere, its stand, and its copy for the 3D view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Over {
     pub rect: Option<[u16; 4]>,
+    /// Its frame's detail, when it draws one.
+    pub detail: Option<Detail>,
     pub stand: Option<Stand>,
     /// Itself when the 3D view clears no color.
     pub solid: Option<Art>,
@@ -117,7 +117,7 @@ pub(crate) fn as_own(art: Art) -> bool {
 }
 
 /// Sets the added sprites' rects and details; the texture the game reads must already hold their pixels.
-pub(crate) fn set_added(rects: Vec<[u16; 4]>, detail: Vec<u8>) {
+pub(crate) fn set_added(rects: Vec<[u16; 4]>, detail: Vec<Detail>) {
     ADDED.set(rects);
     ADDED_DETAIL.set(detail);
 }
@@ -166,8 +166,8 @@ pub fn set_live_worn(worn: Vec<(Art, Worn)>) {
     LIVE.write().unwrap().worn = worn;
 }
 
-/// Sets the live sprites' details, by place; those left out are drawn at 1.
-pub fn set_live_detail(detail: Vec<u8>) {
+/// Sets the live sprites' details, by place; those left out are plain.
+pub fn set_live_detail(detail: Vec<Detail>) {
     LIVE.write().unwrap().detail = detail;
 }
 
@@ -195,13 +195,14 @@ pub(crate) fn with_pixels<T>(art: Art, f: impl FnOnce(&[u8]) -> T) -> T {
     }
 }
 
-/// Runs `f` on a sprite's outline in game pixels, solid where any of a pixel's texture pixels is, and its size.
+/// Runs `f` on a sprite's outline in pixels of its own grid, solid where any of a pixel's texture pixels is, and its
+/// size.
 pub(crate) fn with_outline<T>(
     art: Art,
     f: impl FnOnce(&dyn Fn(usize, usize) -> bool, [usize; 2]) -> T,
 ) -> T {
     let [rx, ry, w, h] = art.rect().map(usize::from);
-    let d = art.detail() as usize;
+    let d = usize::from(art.detail().block());
     with_pixels(art, |px| {
         let solid = |x: usize, y: usize| {
             x < w && y < h && px[((ry + y) * ATLAS_W as usize + rx + x) * 4 + 3] > 0
@@ -226,13 +227,22 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Live copies of packed sprites drawn `d` times finer, each pixel a `d` by `d` block, at detail `d`.
+/// Live copies of packed sprites drawn `d` times finer, each pixel a `d` by `d` block, on `grid` or their own.
 #[cfg(test)]
-pub(crate) fn live_detailed(arts: &[Art], d: u16) -> Vec<Art> {
-    let mut px = pixels().to_vec();
+pub(crate) fn live_detailed(arts: &[Art], d: u16, grid: Option<u8>) -> Vec<Art> {
+    let detail = |a: &Art| Detail {
+        texels: a.detail().texels * d as u8,
+        grid: grid.unwrap_or(a.detail().grid),
+    };
+    let rects = arts.iter().map(|a| (a.rect(), d, detail(a)));
+    live_copies(pixels().to_vec(), rects.collect())
+}
+
+/// Live copies of parts of `px`, each drawn so many times finer at a detail.
+#[cfg(test)]
+pub(crate) fn live_copies(mut px: Vec<u8>, parts: Vec<([u16; 4], u16, Detail)>) -> Vec<Art> {
     let (mut x, mut y, mut shelf, mut rects) = (0u16, free_top() + 1, 0u16, Vec::new());
-    for a in arts {
-        let [ax, ay, w, h] = a.rect();
+    for &([ax, ay, w, h], d, _) in &parts {
         if x + w * d > ATLAS_W as u16 {
             (x, y, shelf) = (0, y + shelf + 1, 0);
         }
@@ -246,9 +256,8 @@ pub(crate) fn live_detailed(arts: &[Art], d: u16) -> Vec<Art> {
         rects.push([x, y, w * d, h * d]);
         (x, shelf) = (x + w * d + 1, shelf.max(h * d));
     }
-    let n = rects.len();
     let live = set_live(rects, px);
-    set_live_detail(vec![d as u8; n]);
+    set_live_detail(parts.iter().map(|p| p.2).collect());
     live
 }
 
@@ -367,7 +376,10 @@ impl Art {
                 .map(|&(_, w)| w);
         }
         match WORN.get(self.0 as usize) {
-            Some(spec) => spec.and_then(|s| crate::worn::parse(s).ok()?.first().copied()),
+            Some(spec) => {
+                let worn = spec.and_then(|s| crate::worn::parse(s).ok()?.first().copied());
+                worn.map(|w| w.at_detail(DETAIL[self.0 as usize], self.detail()))
+            }
             None => ADDED_WORN
                 .get()
                 .and_then(|v| v.iter().find(|(a, _)| *a == self))
@@ -375,7 +387,7 @@ impl Art {
         }
     }
 
-    /// Where this frame wears a ready grenade: where it says, else on its right hip; None when it hides it.
+    /// Where this frame wears a ready grenade, in its texture pixels: where it says, else on its right hip; None when it hides it.
     pub fn worn_at(self) -> Option<[u8; 2]> {
         match self.worn() {
             Some(Worn::At(p)) => Some(p),
@@ -384,7 +396,8 @@ impl Art {
                 let [x, y, w, h] = self.rect().map(usize::from);
                 let stride = (ATLAS_W as usize) * 4;
                 Some(with_pixels(self, |px| {
-                    crate::worn::default_at(w, h, |i, j| px[(y + j) * stride + (x + i) * 4 + 3] > 0)
+                    let alpha = |i, j| px[(y + j) * stride + (x + i) * 4 + 3] > 0;
+                    crate::worn::default_at(w, h, self.detail(), alpha)
                 }))
             }
         }
@@ -395,11 +408,11 @@ impl Art {
         self.0 as usize >= count()
     }
 
-    /// How many texture pixels make one game pixel across and down: 1, 2 or 4.
-    pub fn detail(self) -> u8 {
+    /// How finely it is drawn: its folder's `detail.txt`, its card's or prop's chunks, or the editor's.
+    pub fn detail(self) -> Detail {
         let i = self.0 as usize;
         if let Some(&d) = DETAIL.get(i) {
-            return d;
+            return over(i).and_then(|o| o.detail).unwrap_or(d);
         }
         let d = if i < count() {
             ADDED_DETAIL
@@ -409,7 +422,12 @@ impl Art {
         } else {
             LIVE.read().unwrap().detail.get(i - count()).copied()
         };
-        d.unwrap_or(1)
+        d.unwrap_or_default()
+    }
+
+    /// Texture pixels to a game pixel across and down.
+    pub fn texels(self) -> u8 {
+        self.detail().texels
     }
 
     /// How opaque it draws, from `alpha::MIN` to 1: its folder's `alpha.txt`, its prop's `alpha` line, or the
@@ -443,14 +461,14 @@ impl Art {
         live.style.get(i - count()).copied().unwrap_or_default()
     }
 
-    /// Width in game pixels: its texture pixels over its detail.
+    /// Width in game pixels.
     pub fn w(self) -> f32 {
-        self.rect()[2] as f32 / self.detail() as f32
+        self.rect()[2] as f32 / self.texels() as f32
     }
 
-    /// Height in game pixels: its texture pixels over its detail.
+    /// Height in game pixels.
     pub fn h(self) -> f32 {
-        self.rect()[3] as f32 / self.detail() as f32
+        self.rect()[3] as f32 / self.texels() as f32
     }
 
     /// The average color of its opaque pixels, red, green and blue from 0 to 1; None for an editor's live sprite.

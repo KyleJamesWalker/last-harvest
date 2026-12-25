@@ -3,6 +3,7 @@
 
 use last_harvest_game::art::{self, ATLAS_H, ATLAS_W, Art, Stand};
 use last_harvest_game::data::{self, Data, SpriteFiles};
+use last_harvest_game::detail::Detail;
 use last_harvest_game::{Depth, Outline};
 
 const BODY: [u8; 4] = [0xC0, 0x30, 0x30, 255];
@@ -27,6 +28,7 @@ fn pixels(a: Art) -> Vec<[u8; 4]> {
 #[test]
 fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     let car = frames("CAR_H")[0];
+    let (hay, tree) = (frames("HAY_STACK")[0], frames("DEAD_TREE")[0]);
     let house = frames("HOUSE")[0];
     let (house_rect, house_solid) = (house.rect(), house.solid());
     // Ten by six: the top row sky, the rest body.
@@ -48,10 +50,30 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
                 depth: Some("tops+sides".into()),
                 outline: Some("full\n".into()),
                 top: Some(([10, 4], [90, 60, 40, 255].repeat(40))),
+                detail: None,
             },
             SpriteFiles {
                 name: "HOUSE".into(),
                 stand: Some("slab 3".into()),
+                ..SpriteFiles::default()
+            },
+            SpriteFiles {
+                name: "HAY_STACK".into(),
+                frames: vec![([31, 20], BODY.repeat(31 * 20))],
+                stand: Some("slab 3".into()),
+                top: Some(([31, 1], SKY.repeat(31))),
+                detail: Some("1\n".into()),
+                ..SpriteFiles::default()
+            },
+            SpriteFiles {
+                name: "DEAD_TREE".into(),
+                frames: vec![([8, 8], BODY.repeat(64))],
+                detail: Some("0.5".into()),
+                ..SpriteFiles::default()
+            },
+            SpriteFiles {
+                name: "STUMP".into(),
+                detail: Some("3".into()),
                 ..SpriteFiles::default()
             },
             SpriteFiles {
@@ -108,6 +130,15 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     assert!(pixels(solid)[..10].iter().all(|p| p[3] == 0), "without sky");
     assert_eq!(pixels(solid)[15], BODY);
 
+    assert_eq!((car.detail(), car.w()), (Detail::HALF, 10.0));
+    assert_eq!(
+        (hay.detail(), hay.w(), hay.h()),
+        (Detail::PLAIN, 15.5, 10.0)
+    );
+    assert_eq!(hay.solid().detail(), Detail::PLAIN);
+    assert_eq!(hay.top().map(|t| t.rect()[2]), Some(31));
+    assert_eq!((tree.detail(), tree.w()), (Detail::HALF, 8.0));
+
     assert_eq!(
         house.stand(),
         Some(Stand::Slab {
@@ -135,7 +166,8 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     assert!(said("sprites/PATH: stand.txt is"), "{notes:?}");
     assert!(said("sprites/BUSH: outline.txt: outline is"), "{notes:?}");
     assert!(said("sprites/BARREL: a top strip is"), "{notes:?}");
-    assert_eq!(notes.len(), 5, "{notes:?}");
+    assert!(said("sprites/STUMP: detail.txt: a detail is"), "{notes:?}");
+    assert_eq!(notes.len(), 6, "{notes:?}");
     assert_eq!(frames("GRASS")[0].rect(), grass_rect, "left as it was");
     assert!(data::fingerprint().is_some());
 }

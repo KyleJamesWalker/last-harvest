@@ -8,7 +8,7 @@ use last_harvest_game::{Tier, kill_sounds, player_looks};
 fn card(name: &str, text: &str, walk: u32) -> Card {
     let cols = walk.max(3);
     Card {
-        detail: 1,
+        detail: last_harvest_game::detail::Detail::HALF,
         worn: String::new(),
         name: name.into(),
         text: text.into(),

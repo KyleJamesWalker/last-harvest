@@ -238,6 +238,7 @@ pub fn farm_ids(files: impl IntoIterator<Item = String>) -> Vec<String> {
 /// Players' props as the editor sees them: one PNG each, opened as a sprite `PROP_<ID>` whose text rides along
 /// as its card text.
 pub mod props {
+    use last_harvest_game::detail::Detail;
     use last_harvest_pack::prop;
 
     use crate::sprite::{self, Frame, Sprite};
@@ -265,7 +266,7 @@ pub mod props {
         Vec<Frame>,
         Option<[Frame; 2]>,
         Vec<(&'static str, Frame)>,
-        u8,
+        Detail,
     );
 
     fn pictures(bytes: &[u8]) -> Option<Pictures> {
@@ -316,7 +317,7 @@ pub mod props {
             return Some(text.into_bytes());
         }
         if file == sprite::DETAIL_FILE {
-            return (detail > 1).then(|| format!("{detail}\n").into_bytes());
+            return Some(format!("{}\n", detail.name()).into_bytes());
         }
         if let Some((_, f)) = optional.iter().find(|(n, _)| *n == file) {
             return Some(sprite::encode_png(f));
@@ -354,7 +355,7 @@ pub mod props {
         let id = id(&sprite.name).ok_or("not a prop")?;
         let first = sprite.frames.first().ok_or("a prop has a frame")?;
         let (w, h, n) = (first.w, first.h, sprite.frames.len());
-        let max = last_harvest_game::PROP_MAX_FRAME as usize;
+        let max = sprite.detail.frame_most() as usize;
         if sprite.frames.iter().any(|f| (f.w, f.h) != (w, h))
             || w > max
             || h > max
@@ -498,6 +499,7 @@ pub mod props {
 
 /// Cards as the editor sees them: one PNG per card, opened as a part sprite for each row of its sheet.
 pub mod cards {
+    use last_harvest_game::detail::Detail;
     use last_harvest_game::{Depth, FIGURE_DEPTH};
     use last_harvest_pack::card;
 
@@ -553,9 +555,9 @@ pub mod cards {
     }
 
     /// How many rows each Top strip of a card with this text has; 0 when it has none.
-    fn strip_rows(text: &str, detail: u8) -> usize {
+    fn strip_rows(text: &str, detail: Detail) -> usize {
         if Depth::painted_in(text) {
-            FIGURE_DEPTH as usize * detail as usize
+            FIGURE_DEPTH as usize * usize::from(detail.texels)
         } else {
             0
         }
@@ -580,7 +582,7 @@ pub mod cards {
         let (_, row) = sprite::card_part(name)?;
         if file == sprite::DETAIL_FILE {
             let d = card::read_as(kind, "card", bytes).ok()?.detail;
-            return (d > 1).then(|| format!("{d}\n").into_bytes());
+            return Some(format!("{}\n", d.name()).into_bytes());
         }
         if file == sprite::WORN_FILE {
             let facing = worn(kind, bytes)
@@ -633,20 +635,27 @@ pub mod cards {
                 last_harvest_game::MAX_WALK
             ));
         }
+        if !last_harvest_game::card_takes(part.detail) {
+            return Err("a card's detail is at most 2x".into());
+        }
         let most = last_harvest_game::card_frame_most(part.detail) as usize;
         if w > most || h > most {
             return Err(format!(
-                "a card's frames are at most {most}x{most} pixels at detail {}",
-                part.detail
+                "a card's frames are at most {most}x{most} pixels at detail {}x",
+                part.detail.name()
             ));
         }
         let was = existing
             .and_then(|b| card::read_as(kind, "card", b).ok())
-            .map_or(1, |c| c.detail);
+            .map_or(Detail::HALF, |c| c.detail);
         let mut facings = existing
             .map(|b| worn(kind, b))
             .unwrap_or_default()
-            .map(|f| sprite::redetailed_worn(&f, was, part.detail));
+            .map(|f| {
+                f.into_iter()
+                    .map(|w| w.at_detail(was, part.detail))
+                    .collect()
+            });
         if kind == CardKind::Player && row < 3 {
             facings[row] = part.worn.clone();
         }
@@ -781,11 +790,6 @@ pub mod cards {
                         CardKind::Enemy => last_harvest_game::card_fields(&c.text)?.id,
                         CardKind::Player => last_harvest_game::player_fields(&c.text)?.id,
                     };
-                    if c.frame[0] > 64 || c.frame[1] > 64 {
-                        return Err(
-                            "its frames are over 64 pixels, more than the game takes".into()
-                        );
-                    }
                     return Ok((kind, id));
                 }
                 Err(e) => last = e,
@@ -801,7 +805,9 @@ pub mod cards {
 pub mod own {
     use last_harvest_game::art::{self, Art};
     use last_harvest_pack::browser::{SPRITE_KEY, from_text, to_text};
-    use last_harvest_pack::{CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE, SPRITES, STAND_FILE};
+    use last_harvest_pack::{
+        CLEAR_FILE, DEPTH_FILE, DETAIL_FILE, OUTLINE_FILE, SPRITES, STAND_FILE,
+    };
 
     use crate::sprite::{self, Frame, Sprite, TOP_FILE};
 
@@ -856,16 +862,18 @@ pub mod own {
     pub fn load(keyed: &dyn Keyed, name: &str) -> Option<Sprite> {
         let arts = frames(name)?;
         let mut sprite = Sprite::load_from(name, |file| read(keyed, name, file))?;
-        if read(keyed, name, "0.png").is_none() {
-            sprite.frames = arts
-                .iter()
-                .map(|a| {
-                    let [_, _, w, h] = a.rect();
-                    Frame::blank(w as usize, h as usize)
-                })
-                .collect();
+        let kept = |file: &str| read(keyed, name, file).is_some();
+        sprite.detail = match read(keyed, name, DETAIL_FILE) {
+            Some(_) => sprite.detail,
+            // Drawn by an editor from before the finer grid.
+            None if kept("0.png") || kept(TOP_FILE) => last_harvest_game::untagged_detail(name),
+            None => arts[0].detail(),
+        };
+        if !kept("0.png") {
+            let k = f32::from(sprite.detail.texels);
+            let blank = |a: &Art| Frame::blank((a.w() * k) as usize, (a.h() * k) as usize);
+            sprite.frames = arts.iter().map(blank).collect();
         }
-        sprite.detail = arts[0].detail();
         sprite.style = sprite.style.or(arts[0].style());
         Some(sprite)
     }
@@ -882,7 +890,8 @@ pub mod own {
         for k in keyed.keys() {
             let file = k.strip_prefix(&key(name, ""));
             if file.is_some_and(|f| {
-                f.ends_with(".png") || [CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE].contains(&f)
+                f.ends_with(".png")
+                    || [CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE, DETAIL_FILE].contains(&f)
             }) {
                 keyed.remove(&k);
             }
@@ -891,7 +900,8 @@ pub mod own {
             let png = file
                 .strip_suffix(".png")
                 .is_some_and(|n| n.parse::<usize>().is_ok());
-            if (png && drawn) || (file == TOP_FILE && strip) || file == CLEAR_FILE {
+            let detail = file == DETAIL_FILE && (drawn || strip);
+            if (png && drawn) || (file == TOP_FILE && strip) || file == CLEAR_FILE || detail {
                 keyed.set(&key(name, &file), &to_text(&bytes))?;
             }
         }
@@ -1067,7 +1077,7 @@ mod tests {
             paths(&mem),
             (0..car.len())
                 .map(|i| file(&format!("{i}.png")))
-                .chain([file("clear.txt")])
+                .chain([file("clear.txt"), file("detail.txt")])
                 .collect::<Vec<_>>(),
             "the game's own stand needs no stand.txt"
         );
@@ -1103,7 +1113,7 @@ mod tests {
         east.set(2, 0, [4, 5, 6, 255]);
         footprint.set(3, 2, [7, 8, 9, 255]);
         let blank = Sprite {
-            detail: 1,
+            detail: last_harvest_game::detail::Detail::HALF,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),
@@ -1184,7 +1194,7 @@ mod tests {
         let s = Sprite {
             name: "PROP_STACK".into(),
             worn: Vec::new(),
-            detail: 1,
+            detail: last_harvest_game::detail::Detail::HALF,
             style: Default::default(),
             alpha: Vec::new(),
             frames: vec![dot(4, 3, 0, 1)],
@@ -1281,10 +1291,21 @@ mod tests {
     fn identify_tells_enemy_and_player_cards_apart() {
         use super::cards::identify;
         use crate::sprite::CardKind;
+        use last_harvest_game::detail::Detail;
         use last_harvest_pack::card::{Kind, write_as};
         let sheet = vec![0u8; 24 * 40 * 4];
-        let enemy = write_as(Kind::Enemy, "[bat]", "", 1, 24, 40, 5, &sheet).unwrap();
-        let player = write_as(Kind::Player, "[jo]\nname Jo", "", 1, 24, 40, 5, &sheet).unwrap();
+        let enemy = write_as(Kind::Enemy, "[bat]", "", Detail::PLAIN, 24, 40, 5, &sheet).unwrap();
+        let player = write_as(
+            Kind::Player,
+            "[jo]\nname Jo",
+            "",
+            Detail::PLAIN,
+            24,
+            40,
+            5,
+            &sheet,
+        )
+        .unwrap();
         assert_eq!(
             identify("x.png", &enemy),
             Ok((CardKind::Enemy, "bat".into()))
@@ -1301,7 +1322,7 @@ mod tests {
             Kind::Player,
             "[jo]\nstart normal urumi",
             "",
-            1,
+            Detail::PLAIN,
             24,
             40,
             5,

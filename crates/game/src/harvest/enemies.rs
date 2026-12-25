@@ -3,6 +3,7 @@
 use super::Look;
 use crate::art::{self, ATLAS_H, ATLAS_W, Art};
 use crate::data::Card;
+use crate::detail::Detail;
 use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
 use crate::style::{Depth, FIGURE_DEPTH, Style};
@@ -75,8 +76,13 @@ pub const MAX_FRAME: u32 = 64;
 pub const MAX_TEXTURE_FRAME: u32 = 128;
 
 /// A card frame's most texture pixels a side at this detail.
-pub fn card_frame_most(detail: u8) -> u32 {
-    (MAX_FRAME * detail as u32).min(MAX_TEXTURE_FRAME)
+pub fn card_frame_most(detail: Detail) -> u32 {
+    (MAX_FRAME * detail.texels as u32).min(MAX_TEXTURE_FRAME)
+}
+
+/// Whether a card can be drawn at this detail: finer than 2, its frames would be too small.
+pub fn card_takes(detail: Detail) -> bool {
+    detail.is_old() || detail.texels <= 4
 }
 const PAD: u16 = 1;
 /// The farthest a ranged kind spits from, in pixels, and the longest a burrower stays up, in seconds.
@@ -706,12 +712,8 @@ pub(super) fn start() -> [u16; 3] {
 pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
     let [fw, fh] = card.frame;
     let row = fw * cols * 4;
-    let most = if art::DETAILS.contains(&card.detail) {
-        card_frame_most(card.detail)
-    } else {
-        return None;
-    };
-    let fits = (1..=most).contains(&fw) && (1..=most).contains(&fh);
+    let most = card_frame_most(card.detail);
+    let fits = card_takes(card.detail) && (1..=most).contains(&fw) && (1..=most).contains(&fh);
     let down = fh + strip_rows(card);
     [5, 6, 9]
         .into_iter()
@@ -721,7 +723,7 @@ pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
 /// How many of a card's pixels tall each of its Top strips is; 0 for a card without.
 fn strip_rows(card: &Card) -> u32 {
     if Depth::painted_in(&card.text) {
-        FIGURE_DEPTH * card.detail as u32
+        FIGURE_DEPTH * card.detail.texels as u32
     } else {
         0
     }
@@ -854,7 +856,7 @@ pub(super) fn draw_cell(
 type Kinds = (
     Vec<String>,
     Vec<[u16; 4]>,
-    Vec<u8>,
+    Vec<Detail>,
     Vec<Entry>,
     Vec<(Art, Art)>,
 );
@@ -1112,7 +1114,7 @@ mod tests {
             .flat_map(|i| [(i % 251) as u8, 40, 90, 255])
             .collect();
         Card {
-            detail: 1,
+            detail: Detail::HALF,
             worn: String::new(),
             name: "test.png".into(),
             text: text.into(),
@@ -1123,8 +1125,9 @@ mod tests {
 
     #[test]
     fn a_painted_cards_rows_take_their_strips_and_an_attack_without_one_its_walks() {
-        for detail in [1u8, 2, 4] {
-            let (d, side) = (detail as usize, 2 * detail as usize);
+        for (texels, grid) in [(1, 1), (2, 1), (4, 1), (2, 2), (4, 2)] {
+            let detail = Detail::of(texels, grid).unwrap();
+            let (d, side) = (texels as usize, 2 * texels as usize);
             let line = side * 3 * 4;
             let mut c = card(
                 "[ghoul]\nname Ghoul\nattack 1\ndepth tops",
@@ -1278,7 +1281,7 @@ mod tests {
         let [w, h] = [8u32, 8];
         let sheet = vec![255u8; (w * 5 * h * 5 * 4) as usize];
         let card = Card {
-            detail: 1,
+            detail: Detail::HALF,
             worn: String::new(),
             name: "long.enemy.png".into(),
             text: "[long]\nwalk 5".into(),
@@ -1311,7 +1314,7 @@ mod tests {
         sheet[..4].copy_from_slice(&[9, 8, 7, 255]);
         sheet[row * 6..row * 7].fill(0);
         let card = |text: &str, rows: usize| Card {
-            detail: 1,
+            detail: Detail::HALF,
             worn: String::new(),
             name: "x.enemy.png".into(),
             text: text.into(),
@@ -1403,7 +1406,7 @@ mod tests {
                 "{note}"
             );
         }
-        let many: Vec<Card> = (0..40)
+        let many: Vec<Card> = (0..120)
             .map(|i| card(&format!("[c{i}]"), [64, 64]))
             .collect();
         let (notes, ..) = pack(&many, base, &mut atlas, &mut start());

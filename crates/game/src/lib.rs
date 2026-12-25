@@ -10,6 +10,7 @@ mod credit;
 mod credits;
 mod daily;
 pub mod data;
+pub mod detail;
 mod difficulty;
 mod draw;
 pub mod fmath;
@@ -58,7 +59,6 @@ pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
 pub use font::drawable;
-pub use harvest::SPRITE_MAX_FRAME;
 pub use harvest::achievements;
 pub use harvest::online;
 pub use harvest::powerup_id;
@@ -66,10 +66,10 @@ pub use harvest::replay;
 pub use harvest::showcase::{CropShow, Figure, Showcase};
 pub use harvest::{
     ABOUT_MAX, CARD_FLAGS, CARD_MAX_FRAME, CARD_NUMBERS, CardFields, MAX_WALK, PLAYER_BASE_KEYS,
-    PLAYER_ID_MAX, PlayerFields, PlayerLook, SpawnMix, card_fields, card_frame_most, check_tables,
-    default_start, flash_pixel, frame_limits, hurt_pixel, kill_sound, kill_sounds, kill_weight,
-    night_minutes, player_fields, player_looks, player_powerups, set_card_field, set_player_farm,
-    set_player_start, spawn_mix, step_fps, use_player_farm, weapon_slots, weapons,
+    PLAYER_ID_MAX, PlayerFields, PlayerLook, SpawnMix, card_fields, card_frame_most, card_takes,
+    check_tables, default_start, flash_pixel, frame_limits, hurt_pixel, kill_sound, kill_sounds,
+    kill_weight, night_minutes, player_fields, player_looks, player_powerups, set_card_field,
+    set_player_farm, set_player_start, spawn_mix, step_fps, use_player_farm, weapon_slots, weapons,
 };
 pub use harvest::{
     ADDABLE, Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, table_with,
@@ -92,6 +92,7 @@ pub use harvest::{
     load_props_for_checks, named_props, prop_fields, prop_text, set_props, turned_depth,
 };
 pub use harvest::{SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
+pub use harvest::{SPRITE_MAX_FRAME, untagged_detail};
 pub use harvest::{SwingShow, outlined, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
