@@ -1,6 +1,7 @@
 //! Procedural farm map: a ground tile per cell, solid cells for collision, and props drawn in depth order.
 
 use crate::art::{self, Art};
+use crate::blocks::{HALVES, Outline, clip, tiles};
 use crate::rng::Rng;
 
 mod farm;
@@ -33,7 +34,7 @@ pub use text::{
     valid_id as valid_map_id,
 };
 
-pub const TILE: f32 = 16.0;
+pub use crate::blocks::TILE;
 
 /// A cell's crop: its piece on the map, and its piece and sway in 3D.
 pub type CellCrop = (Option<Art>, Option<Stalk>);
@@ -127,29 +128,8 @@ impl Prop {
                 return Some(b).filter(|b| b[2] > b[0] && b[3] > b[1]);
             }
         };
-        let grid = f32::from(outline.detail().grid);
-        let (cx, cy) = (x as f32 * TILE - self.x, y as f32 * TILE - self.y);
-        let span = |c: f32, n: usize| {
-            let at = |v: f32| ((v * grid).max(0.0) as usize).min(n);
-            at(c)..at(c + TILE)
-        };
-        art::with_outline(outline, |solid, [w, h]| {
-            let mut b: Option<[f32; 4]> = None;
-            for j in span(cy, h) {
-                for i in span(cx, w).filter(|&i| solid(i, j)) {
-                    let (lx, ly) = (i as f32 - cx * grid, j as f32 - cy * grid);
-                    b = Some(b.map_or([lx, ly, lx + 1.0, ly + 1.0], |b| {
-                        [
-                            b[0].min(lx),
-                            b[1].min(ly),
-                            b[2].max(lx + 1.0),
-                            b[3].max(ly + 1.0),
-                        ]
-                    }));
-                }
-            }
-            b.map(|b| b.map(|v| v as u8 * (HALVES / outline.detail().grid)))
-        })
+        let at = [x as f32 * TILE - self.x, y as f32 * TILE - self.y];
+        outlined(outline, |o| o.fill(at))
     }
 
     fn blocks(&self, x: usize, y: usize) -> bool {
@@ -370,10 +350,6 @@ pub(super) fn depth_of(a: Art) -> f32 {
     thickness(a, tiles(a.w()), tiles(a.h()), open_of(a))
 }
 
-fn tiles(px: f32) -> usize {
-    (px / TILE).ceil() as usize
-}
-
 /// One frame of a sprite the farm puts down, at random when it has several.
 fn one_of(rng: &mut Rng, set: &'static [Art]) -> &'static [Art] {
     let k = if set.len() > 1 {
@@ -384,23 +360,9 @@ fn one_of(rng: &mut Rng, set: &'static [Art]) -> &'static [Art] {
     &set[k..k + 1]
 }
 
-/// How many steps of a cell's box make a pixel: a sprite's finest grid.
-const HALVES: u8 = 2;
 /// A whole cell's box, as x0, y0, x1, y1 half pixels from its corner.
 const WHOLE: [u8; 4] = [0, 0, TILE as u8 * HALVES, TILE as u8 * HALVES];
 const NO_BOX: [u8; 4] = [0; 4];
-
-/// The part of world rect `area` inside cell (x, y), as a box from its corner, on a sprite's `grid`.
-fn clip(area: [f32; 4], x: usize, y: usize, grid: u8) -> [u8; 4] {
-    let (cx, cy) = (x as f32 * TILE, y as f32 * TILE);
-    let at = |v: f32, c: f32| ((v - c).clamp(0.0, TILE) * f32::from(grid)) as u8 * (HALVES / grid);
-    [
-        at(area[0], cx),
-        at(area[1], cy),
-        at(area[2], cx),
-        at(area[3], cy),
-    ]
-}
 
 fn union(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
     [
@@ -411,17 +373,20 @@ fn union(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
     ]
 }
 
+/// Runs `f` on the outline a picture blocks by.
+fn outlined<T>(a: Art, f: impl FnOnce(&Outline) -> T) -> T {
+    art::with_outline(a, |solid, size| {
+        f(&Outline {
+            solid,
+            size,
+            grid: a.detail().grid,
+        })
+    })
+}
+
 /// Where a picture's opaque pixels are, as x0, y0, x1, y1 from its top-left; the whole picture when none are.
 fn opaque_bounds(a: Art) -> [f32; 4] {
-    art::with_outline(a, |opaque, [w, h]| {
-        let cols: Vec<usize> = (0..w).filter(|&x| (0..h).any(|y| opaque(x, y))).collect();
-        let rows: Vec<usize> = (0..h).filter(|&y| (0..w).any(|x| opaque(x, y))).collect();
-        let found = match (cols.first(), rows.first(), cols.last(), rows.last()) {
-            (Some(&x0), Some(&y0), Some(&x1), Some(&y1)) => [x0, y0, x1 + 1, y1 + 1],
-            _ => [0, 0, w, h],
-        };
-        found.map(|v| v as f32 / f32::from(a.detail().grid))
-    })
+    outlined(a, |o| o.bounds())
 }
 
 impl Map {
@@ -1926,6 +1891,30 @@ mod tests {
         map.prop(Vec::leak(vec![a]), 0.0, 2, 2);
         super::super::props::set_props(Vec::new());
         (map.solid.clone(), map.shape.clone(), map.props[0].area)
+    }
+
+    #[test]
+    fn the_blocks_fingerprint_is_of_what_the_games_props_block() {
+        let fences = [&RAIL, &PICKET].into_iter();
+        let fences = fences.flat_map(|f| [f.top, f.side, f.bottom].map(|s| art::name(s[0])));
+        let names = map_props().iter().map(|k| k.name).chain(fences);
+        let mut lines: Vec<String> = Vec::new();
+        for name in names {
+            for a in named(name).unwrap() {
+                let mut map = Map::blank(16, 16);
+                let (tw, th) = map.prop_as(std::slice::from_ref(a), 0.0, 0, 0, 0, toughness(*a));
+                let mut line = format!("{name} {tw}x{th}");
+                for i in (0..map.solid.len()).filter(|&i| map.solid[i]) {
+                    line += &format!(" {},{}:{:?}", i % 16, i / 16, map.shape[i][0]);
+                }
+                lines.push(line + "\n");
+            }
+        }
+        lines.sort();
+        let hash = lines.concat().bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        assert_eq!(hash, art::BLOCKS_HASH, "{}", lines.concat());
     }
 
     #[test]

@@ -191,7 +191,7 @@ A page served over https, such as the published web game, can open only `wss://`
 
 A browser against a relay on this Mac: run the relay with `LAST_HARVEST_RELAY_ALLOWED_ORIGINS=http://localhost:8095` (the default), `scripts/web-game.sh --serve`, and open `http://localhost:8095/?relay=127.0.0.1:8080&host=HJKMN`; the start overlay's click joins or hosts.
 
-The join check compares `game_data.pak` fingerprints, apart from [content the host shares](#content-a-host-shares). A release's web, desktop, handheld and Android builds load the same shared pack and agree. A dev build with the `embed` feature (`cargo run -p last-harvest`) prints the same as `target/game_data.pak` of its commit, so it plays the web build of that commit.
+The join check compares `game_data.pak` fingerprints, which count the ground the game's own props block but not how they look, apart from [content the host shares](#content-a-host-shares). A release's web, desktop, handheld and Android builds load the same shared pack and agree. A dev build with the `embed` feature (`cargo run -p last-harvest`) prints the same as `target/game_data.pak` of its commit, so it plays the web build of that commit.
 
 A browser runs the game only while its tab shows: a hidden tab draws no frames, so a web host stalls the night for every client, and a hidden web client stops sending input and turns after 10 seconds. Keep the game's tab in front.
 

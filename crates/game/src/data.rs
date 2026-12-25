@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::art::{ATLAS_H, ATLAS_W};
+use crate::art::{self, ATLAS_H, ATLAS_W};
 use crate::detail::Detail;
 use crate::sets::{self, ForSet, Held, PerSet};
 
@@ -225,8 +225,16 @@ pub fn set_number() -> u32 {
     sets::current()
 }
 
+/// What the game's own props blocked before the print counted it; art that blocks the same adds nothing to a print.
+const BLOCKED_AT_FIRST: u64 = 0xf21c_8c5b_1e26_a498;
+
 /// The hash `install` gives `data`.
 pub fn print_of(data: &Data) -> u64 {
+    print_on(data, art::BLOCKS_HASH)
+}
+
+/// The print of `data` with the game's own art blocking what `blocks` is the hash of.
+fn print_on(data: &Data, blocks: u64) -> u64 {
     fn text(t: &Option<String>) -> &[u8] {
         t.as_deref().unwrap_or("").as_bytes()
     }
@@ -294,7 +302,16 @@ pub fn print_of(data: &Data) -> u64 {
             .chain(s.depth.as_deref().map(str::as_bytes))
             .chain(s.detail.as_deref().map(str::as_bytes))
     });
-    crate::replay::fingerprint(tables.chain(cards).chain(farms).chain(maps).chain(sprites))
+    let blocked = blocks.to_le_bytes();
+    let art = (blocks != BLOCKED_AT_FIRST).then_some(&blocked[..]);
+    crate::replay::fingerprint(
+        tables
+            .chain(cards)
+            .chain(farms)
+            .chain(maps)
+            .chain(sprites)
+            .chain(art),
+    )
 }
 
 /// Keeps the app's account of what it loaded; the first one stays.
@@ -670,6 +687,15 @@ mod tests {
             })
         };
         assert_ne!(sprite(None), sprite(Some("1")));
+    }
+
+    #[test]
+    fn art_that_blocks_other_ground_changes_the_print() {
+        let data = Data::default();
+        let print = |blocks| print_on(&data, blocks);
+        assert_ne!(print(1), print(BLOCKED_AT_FIRST));
+        assert_ne!(print(1), print(2));
+        assert_eq!(print_of(&data), print(art::BLOCKS_HASH));
     }
 
     #[test]

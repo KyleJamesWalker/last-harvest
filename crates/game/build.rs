@@ -12,6 +12,8 @@ mod paint;
 #[allow(dead_code)]
 #[path = "src/alpha.rs"]
 mod alpha;
+#[path = "src/blocks.rs"]
+mod blocks;
 #[allow(dead_code)]
 #[path = "src/detail.rs"]
 mod detail;
@@ -372,6 +374,82 @@ fn paint_of(dir: &Path) -> paint::Paint {
     )
 }
 
+/// Whether maps lay a sprite as a prop: a fence piece, or one `props.txt` lists.
+fn is_prop(name: &str, props: &str) -> bool {
+    name.starts_with("RAIL_")
+        || name.starts_with("PICKET_")
+        || props
+            .lines()
+            .any(|l| l.trim().strip_prefix('[') == Some(&format!("{name}]")))
+}
+
+/// What a prop's frame blocks with no walk-through rows, a line of its size in tiles and each tile's box, as
+/// `Map::prop_as` lays it.
+fn blocked(how: &str, img: &Image, detail: Detail, dir: &Path) -> String {
+    fn outlined<T>(img: &Image, d: Detail, f: impl FnOnce(&blocks::Outline) -> T) -> T {
+        let n = u32::from(d.block());
+        let solid = |x: usize, y: usize| {
+            let (x, y) = (x as u32 * n, y as u32 * n);
+            (y..(y + n).min(img.h)).any(|y| {
+                (x..(x + n).min(img.w)).any(|x| img.rgba[((y * img.w + x) * 4 + 3) as usize] > 0)
+            })
+        };
+        f(&blocks::Outline {
+            solid: &solid,
+            size: [img.w.div_ceil(n) as usize, img.h.div_ceil(n) as usize],
+            grid: d.grid,
+        })
+    }
+    let [w, h] = [img.w, img.h].map(|v| v as f32 / f32::from(detail.texels));
+    let (tw, th) = (blocks::tiles(w), blocks::tiles(h));
+    let [x0, y0, x1, y1] = outlined(img, detail, |o| o.bounds());
+    let carved = how == "carve"
+        && ["south.png", "east.png"]
+            .iter()
+            .all(|f| decode(&dir.join(f)).is_ok());
+    let above = ["carve", "slab", "turned"].contains(&how.split(' ').next().unwrap());
+    let footprint = carved
+        .then(|| decode(&dir.join("footprint.png")).ok())
+        .flatten();
+    let mut area = [x0, y0.min(y1 - 1.0), x1, y1];
+    if !above {
+        let size = || {
+            how.split(' ')
+                .nth(1)
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        let grid = f32::from(detail.grid);
+        let depth = match how.split(' ').next().unwrap() {
+            "prop" => size(),
+            "fold" => {
+                let least = 1.0 / grid;
+                (size().clamp(least, (h - least).max(least)) * grid).floor() / grid
+            }
+            "" if tw * th >= 4 => (y1 - area[1]).max(8.0),
+            _ if tw * th >= 4 => (th as f32 * blocks::TILE).max(8.0),
+            _ => 3.0,
+        };
+        area = [x0, (h - depth.max(1.0)).max(y0), x1, h];
+    }
+    let from = |v: f32| (v / blocks::TILE) as usize;
+    let mut line = format!("{tw}x{th}");
+    for y in from(area[1])..blocks::tiles(area[3]) {
+        for x in from(area[0])..blocks::tiles(area[2]) {
+            let at = [x, y].map(|v| v as f32 * blocks::TILE);
+            let b = if above {
+                outlined(footprint.as_ref().unwrap_or(img), detail, |o| o.fill(at))
+            } else {
+                Some(blocks::clip(area, x, y, detail.grid)).filter(|b| b[2] > b[0] && b[3] > b[1])
+            };
+            if let Some(b) = b {
+                write!(line, " {x},{y}:{b:?}").unwrap();
+            }
+        }
+    }
+    line
+}
+
 /// What the generated code lists for each sprite.
 #[derive(Default)]
 struct Listed {
@@ -539,6 +617,10 @@ fn main() {
             images.len() - 1
         })
     };
+    let props_file = manifest.join("props.txt");
+    println!("cargo:rerun-if-changed={}", props_file.display());
+    let props = std::fs::read_to_string(&props_file).unwrap();
+    let mut stands_in_way: Vec<String> = Vec::new();
     let text = std::fs::read_to_string(&catalog).unwrap();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.split('#').next().unwrap().trim();
@@ -564,6 +646,16 @@ fn main() {
         } else {
             drawn
         };
+        if is_prop(name, &props) {
+            let dir = sprites.join(name);
+            for _ in 0..paint_of(&dir).copies() {
+                stands_in_way.extend(
+                    frames
+                        .iter()
+                        .map(|(img, d)| format!("{name} {}\n", blocked(how.trim(), img, *d, &dir))),
+                );
+            }
+        }
         list(
             &mut listed,
             &frames,
@@ -650,6 +742,9 @@ fn main() {
             .chain(atlas.rgba.iter().copied()),
     );
     writeln!(src, "/// Fingerprint of the packed texture and its rects; a data pack's atlas must carry the same one.\npub const ART_HASH: u64 = {hash:#018x};").unwrap();
+    stands_in_way.sort();
+    let hash = fnv1a(stands_in_way.concat().bytes());
+    writeln!(src, "/// Fingerprint of the tiles and boxes the game's own props block.\npub(crate) const BLOCKS_HASH: u64 = {hash:#018x};").unwrap();
     writeln!(
         src,
         "pub(crate) const RECTS: [[u16; 4]; {}] = [",
