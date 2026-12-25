@@ -25,12 +25,15 @@ out vec2 v_local;
 out vec4 v_color;
 out float v_kind;
 out vec2 v_uv;
+// Centroid: with MSAA, an edge pixel would otherwise sample past the sprite's edge.
+centroid out vec2 v_art;
 void main() {
     gl_Position = vec4(a_pos.x / u_size.x * 2.0 - 1.0, 1.0 - a_pos.y / u_size.y * 2.0, 0.0, 1.0);
     v_local = a_local;
     v_color = a_color;
     v_kind = a_kind;
     v_uv = a_uv;
+    v_art = a_uv;
 }
 "#;
 
@@ -39,12 +42,13 @@ in vec2 v_local;
 in vec4 v_color;
 in float v_kind;
 in highp vec2 v_uv;
+centroid in highp vec2 v_art;
 uniform sampler2D u_atlas;
 uniform sampler2D u_art;
 out vec4 o_color;
 void main() {
     if (v_kind > 2.5) {
-        o_color = texture(u_art, v_uv) * v_color;
+        o_color = texture(u_art, v_art) * v_color;
         return;
     }
     if (v_kind > 1.5) {
@@ -79,7 +83,7 @@ out vec3 v_flash;
 #endif
 uniform vec3 u_light;
 out vec3 v_world;
-out vec2 v_uv;
+centroid out vec2 v_uv;
 out float v_facing;
 #ifdef TINT
 out vec4 v_tint;
@@ -112,7 +116,7 @@ void main() {
 
 const CARD_FRAG: &str = r#"
 in vec3 v_world;
-in highp vec2 v_uv;
+centroid in highp vec2 v_uv;
 in float v_facing;
 #ifdef TINT
 in vec4 v_tint;
@@ -317,8 +321,18 @@ fn placed(lines: &mut lines::Lines, pixels: &[u8], card: &Card) -> (Placed, bool
     ((corners, over(rect.map(f32::from))), false)
 }
 
+/// `uv` drawn in a hair from its edges, where rounding can sample past them.
+fn inside([u0, v0, u1, v1]: [f32; 4]) -> [f32; 4] {
+    let inset = |a: f32, b: f32, size: u32| {
+        let by = (UV_INSET / size as f32).min((b - a).abs() / 2.0);
+        (a + by * (b - a).signum(), b - by * (b - a).signum())
+    };
+    let ((u0, u1), (v0, v1)) = (inset(u0, u1, ART_W), inset(v0, v1, art::ATLAS_H));
+    [u0, v0, u1, v1]
+}
+
 fn push_card(out: &mut Vec<f32>, card: &Card, alpha: Option<f32>) {
-    let [u0, v0, u1, v1] = card.uv;
+    let [u0, v0, u1, v1] = inside(card.uv);
     let uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
     let n = card.normal.to_array();
     let [r, g, b] = card.tint;
@@ -1048,6 +1062,32 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_pixel_samples_only_inside_its_sprite() {
+        for (vert, frag) in [(VERT, FRAG), (CARD_VERT, CARD_FRAG)] {
+            let at = frag.split("texture(u_art, ").nth(1).unwrap();
+            let at = at.split(')').next().unwrap();
+            assert!(vert.contains(&format!("\ncentroid out vec2 {at};")));
+            assert!(frag.contains(&format!("\ncentroid in highp vec2 {at};")));
+        }
+        let mut out = Vec::new();
+        let uv = [0.5, 0.25, 0.125, 0.75];
+        push_card(
+            &mut out,
+            &Card {
+                uv,
+                ..card_at(0.0, 1.0)
+            },
+            None,
+        );
+        for v in out.chunks(CARD_FLOATS) {
+            assert!(v[3] > uv[2] && v[3] < uv[0], "u {} is on the edge", v[3]);
+            assert!(v[4] > uv[1] && v[4] < uv[3], "v {} is on the edge", v[4]);
+        }
+        let point = [0.5; 4];
+        assert_eq!(inside(point), point);
+    }
+
+    #[test]
     fn a_widened_projection_scales_clip_x_and_y_only() {
         let m = last_harvest_game::scene3d::Mat4::from_cols_array(&[
             1.5, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.25, 0.5, -1.0, -1.0, 0.0, 0.0, -0.6, 0.0,
@@ -1162,7 +1202,8 @@ mod tests {
             (batch.plain, batch.opaque_cards(), lines.new.len()),
             (2, 2, 1)
         );
-        assert_eq!(batch.opaque[2 * CARD_FLOATS + 3], 0.5, "the left half's");
+        let u1 = batch.opaque[2 * CARD_FLOATS + 3];
+        assert!((u1 - 0.5).abs() < 1e-4, "the left half's: {u1}");
 
         // Too wide to keep with its line.
         let uv = [-texel[0], v0 * texel[1], 1.0, v1 * texel[1]];
