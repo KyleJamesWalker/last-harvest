@@ -34,7 +34,7 @@ The game's art is private. Commit sprites in the `assets/private` submodule and 
 | Search the sprite list | `/`, then type. Enter opens the first match. Esc, or a tap off the list, clears the filter. |
 | Mirror strokes left to right | M |
 | Show the previous frame faintly | O, or Onion |
-| Draw at finer pixels, same size in the game | Detail - and +. Going coarser keeps each block's most common color. |
+| Draw at finer pixels, same size in the game | Detail - and + step through `0.5`, `1`, `2` and `4`, up to `2` on a card. A new sprite is at `1`, 2 of its pixels to a game pixel. Going coarser keeps each block's most common color. See [Detail](modding.md#detail). |
 | Draw a sprite or prop see-through | Alpha - and + step the frame on show by a tenth, from 0.1 to 1. Shift steps every frame. |
 | Color a sprite's depth in the 3D view | Depth, in the 2.5D view, steps through `edge`, `black`, `tops` and `tops+sides`, on a sprite that stands as a Prop (unfolded) or a Figure and on any card. The last two open its [Top strip](modding.md#depth-and-outline), which starts in the colors its tops have now: paint each column from front, the first row, to back. The Top thumbnail beside the frames opens it again, the strip gains and loses rows with the prop's Depth, and Delete drops it. |
 | Outline a sprite in the 3D view | Outline, beside it, steps through `none`, `thin` and `full`. On a zombie's or player's `_FRONT` sprite, Depth and Outline cover the figure's other parts too, but each part has its own strip. |
