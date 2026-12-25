@@ -67,7 +67,7 @@ An uncompressed `last-harvest-detail` chunk of `2` or `4` draws a card or prop a
 
 - A card's frames can then reach 128 sheet pixels: 64 game pixels at detail 2, or 32 at detail 4.
 - A prop at detail 2 can reach 128 game pixels a side.
-- 3D sides, carving and blocked tiles follow the outline at game-pixel size.
+- 3D sides follow the outline at sheet-pixel size. Carving and blocked tiles follow it at game-pixel size.
 - A prop's `stand` numbers stay in game pixels, and `views` counts sheet pixels.
 - The game's own sprites take the same from a `detail.txt` beside their frames.
 - A game from before the chunk draws the card that many times bigger.

@@ -1,26 +1,16 @@
 //! A figure's dark sides in the 3D view.
 
-use super::view3d::Face;
+use super::view3d::{Face, side_run};
 use crate::art::ATLAS_W;
 
-/// Dark sides for the sprite at `rect`, `d` texture pixels to a game pixel, each game pixel solid where any of its
-/// texture pixels is.
+/// Dark sides along the outline of the sprite at `rect`, `d` texture pixels to a game pixel.
 pub(super) fn sides(pixels: &[u8], rect: [u16; 4], d: u8) -> Vec<Face> {
-    let [rx, ry, w, h] = rect.map(usize::from);
-    let d = d.max(1) as usize;
-    let (cw, ch) = (w.div_ceil(d), h.div_ceil(d));
-    let opaque = |x: usize, y: usize| pixels[((ry + y) * ATLAS_W as usize + rx + x) * 4 + 3] > 0;
-    // The texture pixels cell `i` covers, along a side `most` long.
-    let covers = |i: usize, most: usize| i * d..((i + 1) * d).min(most);
-    let own: Vec<bool> = (0..cw * ch)
-        .map(|i| covers(i / cw, h).any(|y| covers(i % cw, w).any(|x| opaque(x, y))))
-        .collect();
-    let solid = |x: isize, y: isize| {
-        (0..cw as isize).contains(&x)
-            && (0..ch as isize).contains(&y)
-            && own[y as usize * cw + x as usize]
+    let [rx, ry, w, h] = rect.map(i32::from);
+    let solid = |x: i32, y: i32| {
+        (0..w).contains(&x)
+            && (0..h).contains(&y)
+            && pixels[(((ry + y) * ATLAS_W as i32 + rx + x) * 4 + 3) as usize] > 0
     };
-    let at = |x: usize, y: usize| [(x * d) as f32, (y * d) as f32];
     let dark = |corners, normal| Face {
         corners,
         uv: [0.0; 4],
@@ -30,24 +20,29 @@ pub(super) fn sides(pixels: &[u8], rect: [u16; 4], d: u8) -> Vec<Face> {
     };
     let mut out = Vec::new();
     // Runs of bare edge become one face each.
-    let runs = |n: usize, bare: &dyn Fn(usize) -> bool| {
+    let runs = |n: i32, own: &dyn Fn(i32) -> bool, beside: &dyn Fn(i32) -> bool| {
         let mut runs = Vec::new();
         let mut i = 0;
         while i < n {
-            let run = (i..n).take_while(|&k| bare(k)).count();
+            let run = if own(i) && !beside(i) {
+                side_run(i, n, |k| match own(k) && !beside(k) {
+                    true => Some(true),
+                    false => (d > 1 && own(k)).then_some(false),
+                })
+            } else {
+                0
+            };
             if run > 0 {
-                runs.push((i, i + run));
+                runs.push((i as f32, (i + run) as f32));
             }
             i += run.max(1);
         }
         runs
     };
-    for x in 0..cw {
+    for x in 0..w {
         for (side, edge, n) in [(-1, x, -1.0), (1, x + 1, 1.0)] {
-            let bare =
-                |y: usize| solid(x as isize, y as isize) && !solid(x as isize + side, y as isize);
-            for (from, to) in runs(ch, &bare) {
-                let ([xf, y0], [_, y1]) = (at(edge, from), at(edge, to));
+            let xf = edge as f32;
+            for (y0, y1) in runs(h, &|y| solid(x, y), &|y| solid(x + side, y)) {
                 out.push(dark(
                     [[xf, y0, 0.0], [xf, y0, 1.0], [xf, y1, 1.0], [xf, y1, 0.0]],
                     [n, 0.0, 0.0],
@@ -55,12 +50,10 @@ pub(super) fn sides(pixels: &[u8], rect: [u16; 4], d: u8) -> Vec<Face> {
             }
         }
     }
-    for y in 0..ch {
+    for y in 0..h {
         for (side, edge, n) in [(-1, y, 1.0), (1, y + 1, -1.0)] {
-            let bare =
-                |x: usize| solid(x as isize, y as isize) && !solid(x as isize, y as isize + side);
-            for (from, to) in runs(cw, &bare) {
-                let ([x0, yf], [x1, _]) = (at(from, edge), at(to, edge));
+            let yf = edge as f32;
+            for (x0, x1) in runs(w, &|x| solid(x, y), &|x| solid(x, y + side)) {
                 out.push(dark(
                     [[x0, yf, 1.0], [x1, yf, 1.0], [x1, yf, 0.0], [x0, yf, 0.0]],
                     [0.0, n, 0.0],
