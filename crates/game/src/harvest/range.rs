@@ -596,19 +596,21 @@ impl Harvest {
         } else {
             format!("level {level}/{}", def.max)
         };
-        top.label(
-            format!("{}  {shown}  {how}", def.name.show()),
+        top.label_fit(
+            &format!("{}  {shown}  {how}", def.name.show()),
             28.0,
             72.0,
             32.0,
+            596.0,
             WHITE,
             Align::Left,
         );
-        top.label(
-            format!("{:.0} damage a second   vs {kind}", self.range_dps()),
+        top.label_fit(
+            &format!("{:.0} damage a second   vs {kind}", self.range_dps()),
             28.0,
             114.0,
             32.0,
+            596.0,
             GOLD,
             Align::Left,
         );

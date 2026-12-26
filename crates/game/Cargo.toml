@@ -14,6 +14,7 @@ embed = []
 glam = "0.34"
 libm = "0.2"
 last-harvest-lobby = { path = "../lobby" }
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
 [build-dependencies]
 png = "0.18"

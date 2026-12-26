@@ -3,6 +3,7 @@
 pub mod achievements;
 mod blend;
 mod camp;
+mod card;
 mod carve;
 mod draw;
 mod effects;

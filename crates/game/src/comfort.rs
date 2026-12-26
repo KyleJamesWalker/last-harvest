@@ -77,6 +77,11 @@ pub(crate) fn placed_at(k: f32, draw: impl FnOnce()) {
     FLOOR.set(floor);
 }
 
+/// `size`, or the least a split view of the canvas keeps readable.
+pub(crate) fn readable(size: f32) -> f32 {
+    size.max(FLOOR.get())
+}
+
 /// The size a label asked for at `size` draws at.
 pub(crate) fn text(size: f32) -> f32 {
     let size = size.max(FLOOR.get());

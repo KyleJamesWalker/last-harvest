@@ -1819,6 +1819,7 @@ dependencies = [
  "last-harvest-lobby",
  "libm",
  "png",
+ "ttf-parser",
 ]
 
 [[package]]

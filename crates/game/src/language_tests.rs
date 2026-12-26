@@ -426,7 +426,10 @@ fn misfits(en: &Screens, es: &Screens) -> Vec<String> {
             .into_iter()
             .filter(|(name, ..)| !was.contains(name))
             // The cards' keys lie over the dimmed kit, whose labels are its levels.
-            .filter(|(name, a, _)| !(name.contains("cards") && a.parse::<u32>().is_ok()))
+            .filter(|(name, a, _)| {
+                let cards = ["cards", "favoring", "banishing"];
+                !(cards.iter().any(|c| name.contains(c)) && a.parse::<u32>().is_ok())
+            })
             .map(|(name, a, b)| format!("{name}: {a:?} over {b:?}")),
     );
     for ((name, a), (_, b)) in en.iter().zip(es) {
