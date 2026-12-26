@@ -841,7 +841,7 @@ impl Harvest {
             let (sx, sy) = at(s.pos[0], s.pos[1]);
             let [r, g, b] = s.tint();
             c.art_rotated(
-                super::effects::effects().spit.looping(s.age),
+                s.art(),
                 sx,
                 sy,
                 scale,

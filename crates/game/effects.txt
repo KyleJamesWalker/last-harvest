@@ -24,7 +24,8 @@
 # what it leaves out comes from [bullet], which a gun without a `bullet` line fires.
 # A sprite standing as a slab lies flat and turns with the swing; anything else faces the camera.
 # A section with a name of your own is an effect a weapon in powerups.txt can play with `effect NAME` or
-# fire as its bullets with `bullet NAME`.
+# fire as its bullets with `bullet NAME`, or a ranged zombie in enemies.txt can shoot with `shot NAME`.
+# A zombie's shot draws its section's art, never a shot style: one wider than tall points right along its flight.
 
 [muzzle_pistol]
 art MUZZLE

@@ -479,7 +479,7 @@ In the card editor:
 
 ### effects.txt
 
-Each section names what an effect, swing, bullet, thrown item, pickup or animal plays. A section with a new name is a new effect a weapon can use.
+Each section names what an effect, swing, bullet, thrown item, pickup or animal plays. A section with a new name is a new effect a weapon or a ranged zombie can use.
 
 | Line | Sets |
 |---|---|
@@ -618,6 +618,9 @@ Each `[id]` section is one kind of zombie:
 | `per_minute` | Added to `chance` each minute |
 | `charge` | Its speed multiple within `tuning.txt`'s `charge_reach`. Default 1. |
 | `ranged` | How near it stops to spit, up to 160. Default 0, a biter. |
+| `shot` | The `effects.txt` section its shot plays. Default `spit`. |
+| `shot_speed` | Pixels a second its shot flies, 20 to 300. Default 0: `tuning.txt`'s `spit_speed`. |
+| `shot_every` | Seconds between its shots, 0.5 to 30. Default 0: `tuning.txt`'s `spit_every`. |
 | `burrow` | Seconds it stays up before it tunnels again, up to 60. Default 0, never. |
 | `rise_bite` | The share of its bite it lands while still climbing out, rooted, times `tuning.txt`'s `rise_bite`. 0 is harmless until it's out. Default 1. |
 | `depth`, `outline` | How its depth and outline draw in the 3D view. See [Depth and outline](#depth-and-outline). Its sprites' own when left out. |
@@ -628,7 +631,28 @@ Each `[id]` section is one kind of zombie:
 
 Each arriving zombie rolls a number from 0 to 1 and becomes the first kind, top to bottom, whose chance is above the roll. So a kind's share of arrivals is what its chance adds past the highest chance above it: under a `[big]` of 0.15, a `chance` of 0.2 is 5% of them. The Enemies page shows each kind's share over the night. Put the rarest kinds first, and end on one with no chance. A fallen player rises as the last kind.
 
-- A `ranged` zombie walks in until it is that near with a clear shot, then stands and spits. Each spit does its `damage`, flies slower than the player walks, and splashes on cover. `effects.txt`'s `[spit]` sets its look.
+- A `ranged` zombie walks in until it is that near with a clear shot, then stands and spits. It stands for half a second before each shot, the first included, or half of `shot_every` if that is shorter. The first half of its attack frames play as it raises the shot, and the rest as the shot leaves. Each shot does its `damage` and splashes on cover. By default it flies slower than the player walks.
+- `shot` gives a ranged zombie a projectile of its own. An unknown name is an error, which leaves a card out. Its section needs an `art` sprite; a shot style isn't drawn. A sprite wider than tall points along its flight on both screens, so draw it pointing right. Any other faces the camera in the 3D view. `[spit]` takes the zombie's `blood` color, and a shot of another name keeps its art's colors.
+
+  A pack brings a shot as a prop, `props/thorn.prop.png`, and a section for it in `add/effects.txt`:
+
+  ```
+  [thorn]
+  art PROP_THORN
+  fps 8
+  ```
+
+  The enemy card's text then names it:
+
+  ```
+  [thrower]
+  name       Thrower
+  ranged     90
+  shot       thorn
+  shot_speed 60
+  shot_every 2
+  attack     6
+  ```
 - A `burrow` zombie tunnels as a moving dirt mound that nothing can hit, chewing through fences in its way and following lures and a swarm's leader as walking zombies do. Within `burrow_reach` of the player, it breaks out and climbs out over `rise` seconds, biting as its `rise_bite` allows. `[mound]` and `[mound_breaks]` in `effects.txt` set its look.
 
 ### strings.txt

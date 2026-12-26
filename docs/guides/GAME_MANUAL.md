@@ -551,6 +551,8 @@ Rename and About set the name and the one-sentence about line; **EN** switches t
 - Arrives after (minutes), Arrival roll and Arrival roll added a minute. Each zombie rolls a number from 0 to 1 and becomes the first kind in the list whose arrival roll is above it, so a kind's share is only what the kinds above it leave. The chart shows the shares.
 - Charge: its speed near you, as a multiple.
 - Spits from (pixels) and Burrows after (seconds). 0 turns either off.
+- Shot speed and Seconds between shots, for a zombie that spits. 0 keeps the game's own.
+- Shot: < and > step what it shoots through the effects, your mod's own included.
 - Heavy, Leads hordes and Harvester toggles.
 - Blood: < and > step its blood color through the palette.
 - Drop own: removes the card's own death sound.
