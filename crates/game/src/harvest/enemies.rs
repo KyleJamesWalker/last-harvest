@@ -68,6 +68,8 @@ pub struct Roster {
 const MAX_KINDS: usize = 64;
 /// The most frames a walk cycle can have.
 pub const MAX_WALK: usize = 8;
+/// The most frames the player's own walk can have, the standing one included.
+const MAX_PLAYER_WALK: usize = 2 * MAX_WALK;
 /// What a sprite of each facing's attack frames is called, after its zombie's name.
 pub const ATTACK_PARTS: [&str; 3] = ["ATKFRONT", "ATKSIDE", "ATKBACK"];
 /// The most pixels a side of a card's frame can be.
@@ -292,8 +294,8 @@ fn look(prefix: &str) -> Result<Look, String> {
 }
 
 /// How many frames the editor should let a sprite have, when the game needs a set number or range: a hurt,
-/// dead or zombie's flash sprite holds one per facing, a walk and an attack have 1 to `MAX_WALK`, and the player's flash
-/// and shooting sprites have one per facing or per walking frame.
+/// dead or zombie's flash sprite holds one per facing, a walk and an attack have 1 to `MAX_WALK`, the player's walk
+/// up to `MAX_PLAYER_WALK`, and their flash and shooting sprites one per facing or per walking frame.
 pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
     let (prefix, part) = name.rsplit_once('_')?;
     let zombie = || {
@@ -303,11 +305,10 @@ pub fn frame_limits(name: &str) -> Option<(usize, usize)> {
             .find(|e| e.look.as_ref().is_some_and(|(_, p)| p == prefix))
     };
     match part {
-        "FLASH" | "SHOOT" if prefix == "PLAYER" => Some((3, 3 * MAX_WALK)),
+        "FLASH" | "SHOOT" if prefix == "PLAYER" => Some((3, 3 * MAX_PLAYER_WALK)),
         "FLASH" | "HURT" | "DEAD" if prefix == "PLAYER" || zombie().is_some() => Some((3, 3)),
-        "FRONT" | "SIDE" | "BACK" if prefix == "PLAYER" || zombie().is_some() => {
-            Some((1, MAX_WALK))
-        }
+        "FRONT" | "SIDE" | "BACK" if prefix == "PLAYER" => Some((1, MAX_PLAYER_WALK)),
+        "FRONT" | "SIDE" | "BACK" if zombie().is_some() => Some((1, MAX_WALK)),
         p if ATTACK_PARTS.contains(&p) && zombie().is_some() => Some((1, MAX_WALK)),
         _ => None,
     }
@@ -1353,9 +1354,9 @@ mod tests {
 
     #[test]
     fn frame_limits_hold_stills_to_three_and_walks_to_a_range() {
-        assert_eq!(frame_limits("PLAYER_FRONT"), Some((1, MAX_WALK)));
-        assert_eq!(frame_limits("PLAYER_FLASH"), Some((3, 3 * MAX_WALK)));
-        assert_eq!(frame_limits("PLAYER_SHOOT"), Some((3, 3 * MAX_WALK)));
+        assert_eq!(frame_limits("PLAYER_FRONT"), Some((1, MAX_PLAYER_WALK)));
+        assert_eq!(frame_limits("PLAYER_FLASH"), Some((3, 3 * MAX_PLAYER_WALK)));
+        assert_eq!(frame_limits("PLAYER_SHOOT"), Some((3, 3 * MAX_PLAYER_WALK)));
         assert_eq!(frame_limits("PLAYER_HURT"), Some((3, 3)));
         assert_eq!(frame_limits("KID_HURT"), Some((3, 3)));
         assert_eq!(frame_limits("BIG_SIDE"), Some((1, MAX_WALK)));
