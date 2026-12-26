@@ -43,6 +43,8 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
         .max()
         .unwrap_or(1);
     let alpha = |(r, d): View, x: usize, y: usize| {
+        #[cfg(test)]
+        tests::READS.set(tests::READS.get() + 1);
         let [rx, ry, rw, rh] = r.map(usize::from);
         let k = usize::from(d.block());
         let [x, y] = [x, y].map(|c| c * usize::from(d.grid) / grid);
@@ -215,6 +217,8 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
 
 /// Covers the set cells of a `w` by `h` grid with rectangles, greedily: [x0, y0, x1, y1] with exclusive ends.
 fn rects(w: usize, h: usize, set: impl Fn(usize, usize) -> bool) -> Vec<[f32; 4]> {
+    #[cfg(test)]
+    tests::SWEEPS.set(tests::SWEEPS.get() + 1);
     let mut taken = vec![false; w * h];
     let mut out = Vec::new();
     for y in 0..h {
@@ -245,6 +249,13 @@ fn rects(w: usize, h: usize, set: impl Fn(usize, usize) -> bool) -> Vec<[f32; 4]
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// View pixels looked up in the texture, and layers searched for faces.
+        pub static READS: Cell<usize> = const { Cell::new(0) };
+        pub static SWEEPS: Cell<usize> = const { Cell::new(0) };
+    }
 
     /// A texture with three rects side by side: top `w`x`d`, south `w`x`h`, east `d`x`h`, all opaque unless `hole` says.
     fn texture(
@@ -290,6 +301,22 @@ mod tests {
         assert_eq!(q.len(), 5, "top and four sides; the bottom is never seen");
         let top = q.iter().find(|q| q.normal == [0.0, 1.0, 0.0]).unwrap();
         assert_eq!(top.corners[2], [6.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_bigger_solid_reads_each_view_once_and_searches_no_more_layers() {
+        for n in [4, 32] {
+            let (px, stride, v) = texture(n, n, n, |_, _, _| false);
+            READS.set(0);
+            SWEEPS.set(0);
+            carve(&px, stride, &v);
+            assert_eq!(
+                READS.get(),
+                4 * n * n,
+                "the top twice, as its own footprint"
+            );
+            assert_eq!(SWEEPS.get(), 6, "the top in both colors and four sides");
+        }
     }
 
     #[test]
