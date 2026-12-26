@@ -24,6 +24,8 @@ no_weapons.en no weapons
 no_weapons.es ningún arma
 starts.en {0} starts with {1}
 starts.es {0}: empieza con {1}
+locked.en Locked: {0}
+locked.es Bloqueado: {0}
 
 [menu]
 play.en Play
@@ -756,6 +758,8 @@ ready_one.en Something new can be found
 ready_one.es Ya puedes encontrar algo nuevo
 ready_many.en {0} new powerups can be found
 ready_many.es Ya puedes encontrar {0} mejoras nuevas
+opened.en You can now play as {0}
+opened.es Ya puedes jugar con {0}
 damage.en Damage
 damage.es Daño
 per_second.en Per sec

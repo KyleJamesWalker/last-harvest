@@ -335,7 +335,7 @@ Settings from the pause menu leave out Enemies, Mod packs, Game folder, Online r
 Play opens a page with a row each for the player, the map and the difficulty, then Start. It remembers your last choices and opens on Start, so A on Play, then A again, plays a night as you last set it up.
 
 - **Up and Down** choose a row; **Left and Right**, or a tap on a row's arrows, change it. A on the player or the map row steps it on.
-- **Player** shows your player card walking, with its name, its about line and the weapons it starts with. On two screens the top screen shows it large. Player cards come from `data/players` and the mod packs.
+- **Player** shows your player card walking, with its name, its about line and the weapons it starts with. On two screens the top screen shows it large. Player cards come from `data/players` and the mod packs. A card can be locked: it then shows as a dark silhouette with what opens it, counted over every difficulty together, and Start waits until you pick another. The end screen says when a night opens one.
 - **Map** picks a hand-made map, or a random farm.
 - **Difficulty** names the difficulty and what it means. See [Difficulties](#difficulties).
 - **Start**, A on it or Start anywhere on the page plays. B or Back goes back to the menu.

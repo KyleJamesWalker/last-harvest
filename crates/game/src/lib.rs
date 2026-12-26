@@ -323,6 +323,8 @@ pub struct Game {
     setup_row: usize,
     /// The card each seat past player 1 picked on Play's page; none dresses them as `with_players` does.
     seat_looks: [Option<save::LookId>; SEATS],
+    /// The locked card each seat is looking at on Play's page, which it can't play.
+    looked_at: [Option<save::LookId>; SEATS],
     /// What the game wants of the platform's store or console hooks, until the app takes it.
     asks: Vec<Ask>,
     /// The platform has somewhere to send play stats, so the game asks the player whether to share them.
@@ -432,6 +434,7 @@ impl Game {
             replays_asked: false,
             setup_row: 0,
             seat_looks: [None; SEATS],
+            looked_at: [None; SEATS],
             asks: Vec::new(),
             metrics_offered: false,
             separate: None,
@@ -473,25 +476,42 @@ impl Game {
 
     /// Asks for every achievement the records have earned, over every difficulty, whether or not it was before.
     fn ask_achievements(&mut self) {
-        let all = self
-            .save
+        let all = self.progress_over_all();
+        self.asks
+            .extend(achievements::reached(&all).map(Ask::Unlock));
+    }
+
+    /// Every difficulty's records together, which open achievements and player cards.
+    pub(crate) fn progress_over_all(&self) -> harvest::Progress {
+        let start = harvest::Progress {
+            everything: self.unlock_all,
+            ..harvest::Progress::default()
+        };
+        self.save
             .records
             .iter()
             .filter(|(id, _)| !id.as_str().is_empty())
-            .fold(harvest::Progress::default(), |p, (_, r)| {
-                harvest::Progress {
-                    kills: p.kills.saturating_add(r.kills),
-                    best: p.best.max(r.best),
-                    best_level: p.best_level.max(r.best_level),
-                    nights: p.nights.saturating_add(r.nights),
-                    dawns: p.dawns.saturating_add(r.dawns),
-                    breakers: p.breakers.saturating_add(r.breakers),
-                    breaker_dawns: p.breaker_dawns.saturating_add(r.breaker_dawns),
-                    ..p
-                }
-            });
-        self.asks
-            .extend(achievements::reached(&all).map(Ask::Unlock));
+            .fold(start, |p, (_, r)| harvest::Progress {
+                kills: p.kills.saturating_add(r.kills),
+                best: p.best.max(r.best),
+                best_level: p.best_level.max(r.best_level),
+                nights: p.nights.saturating_add(r.nights),
+                dawns: p.dawns.saturating_add(r.dawns),
+                breakers: p.breakers.saturating_add(r.breakers),
+                breaker_dawns: p.breaker_dawns.saturating_add(r.breaker_dawns),
+                ..p
+            })
+    }
+
+    /// The end screen's line for the player's own cards that opened since `before`.
+    fn opened_since(&self, before: &harvest::Progress) -> Option<String> {
+        let now = self.progress_over_all();
+        let names: Vec<&str> = harvest::own_player_looks()
+            .iter()
+            .filter(|l| !l.unlock.met(before) && l.unlock.met(&now))
+            .map(|l| l.name.show())
+            .collect();
+        (!names.is_empty()).then(|| trf("over.opened", &[&names.join(", ")]))
     }
 
     /// What R2 or photo mode asked to capture, if anything; the app saves the frame it just drew.
@@ -621,7 +641,7 @@ impl Game {
             breaker_dawns: s.breaker_dawns,
             found: s.found,
             everything: self.unlock_all,
-            hidden: harvest::hidden_powerups(self.save.player.as_str()),
+            hidden: harvest::hidden_powerups(&self.seat_card(0)),
         }
     }
 
@@ -727,7 +747,7 @@ impl Game {
             }
             Scene::Harvest | Scene::Single => {
                 self.sounds.push(Sfx::Start);
-                let player = self.save.player.as_str().to_string();
+                let player = self.seat_card(0);
                 let setup = replay::Setup {
                     map: self.save.map.as_str().to_string(),
                     difficulty: self.save.difficulty,
@@ -1351,6 +1371,7 @@ impl Game {
                     r.found |= flow.found;
                 }
                 if let Some(run) = flow.ended {
+                    let before = self.progress_over_all();
                     let p = self.progress_at(run.difficulty).after(run);
                     if let Some(r) = self.save.records_mut(run.difficulty) {
                         (
@@ -1371,6 +1392,7 @@ impl Game {
                             p.breaker_dawns,
                         );
                     }
+                    h.set_opened(self.opened_since(&before));
                     self.save.record(run);
                     if !h.is_client() {
                         self.asks.push(Ask::RunEnded(run));

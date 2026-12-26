@@ -1099,6 +1099,7 @@ impl Harvest {
                         1 => Some(tr("over.ready_one").to_string()),
                         n => Some(trf("over.ready_many", &[&n])),
                     },
+                    self.opened.clone(),
                     self.credit.clone(),
                 ];
                 for (k, line) in news.into_iter().flatten().enumerate() {

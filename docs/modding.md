@@ -58,6 +58,11 @@ A player card, `<id>.player.png`, changes the player's look and can change the s
 - Optional `hp`, `speed` and `magnet` lines for the start of a run. The rest come from `tuning.txt`.
 - Optional `depth` and `outline` lines. See [Depth and outline](#depth-and-outline). With a painted depth, the sheet carries Top strips as [an enemy card](#enemy-cards)'s does.
 - An optional `farm ID` line: the [farm](#a-players-own-farm) this player's runs lay out and paint with. Without one, or when no pack brings that farm, the player plays on the game's.
+- An optional `unlock CONDITION` line, such as `unlock dawns 1`, that locks the player until it is met. It takes a [powerup's conditions](#powerupstxt), but counts every difficulty's records together. Without one, or with `unlock start`, the player is open from the first night.
+
+Play's page shows a locked player as a silhouette with its name and its condition, and no night starts with it. A save that names one plays as the farmer, and keeps the choice for when it opens. The end screen of the night that opens a player says so.
+
+A line the game doesn't read leaves the whole card out, with a note. So a version of the game from before `unlock` leaves out a card that has one, and still reads every other card.
 
 An optional uncompressed `last-harvest-worn` chunk says where the walking frames wear a ready grenade. Each `front`, `side` or `back` line gives `X Y` per frame, split by `;`, and the last pair carries on. `hide` leaves the grenade off. A facing without a line wears it on the right hip. The game's own player keeps the same in `grenade.txt` beside its frames.
 

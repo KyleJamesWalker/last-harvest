@@ -1788,26 +1788,31 @@ impl Game {
     /// Player 1's card walking on the top screen, turning through its facings, under its name.
     pub(crate) fn draw_player(&self, c: &mut Canvas) {
         let looks = crate::player_looks();
-        let Some(p) = looks
-            .iter()
-            .find(|l| l.id == self.save.player.as_str())
-            .or(looks.first())
-        else {
+        let id = self.shown_card(0);
+        let Some(p) = looks.iter().find(|l| l.id == id).or(looks.first()) else {
             return;
         };
+        let lock = self.card_lock(&p.id);
         c.rect(0.0, 560.0, SCREEN_W, 208.0, [0.1, 0.08, 0.07, 1.0]);
         let (facing, flip) =
             [(0, false), (1, false), (2, false), (1, true)][(self.clock / 1.5) as usize % 4];
         let walk = &p.look.walk[facing];
         let frame = crate::harvest::strolling(walk, self.clock);
         let scale = 300.0 / frame.h().max(frame.w());
+        if lock.is_some() {
+            c.circle(SCREEN_W / 2.0, 450.0, 150.0, crate::setup::MOON);
+        }
         c.art(
             frame,
             SCREEN_W / 2.0 - frame.w() * scale / 2.0,
             600.0 - frame.h() * scale,
             scale,
             flip,
-            WHITE,
+            if lock.is_some() {
+                crate::setup::SHADE
+            } else {
+                WHITE
+            },
         );
         fit_label(
             c,
@@ -1819,15 +1824,19 @@ impl Game {
             HOT,
             Align::Center,
         );
+        let (said, color) = match &lock {
+            Some(how) => (trf("player.locked", &[how]), HOT),
+            None => (p.about.show().to_string(), WHITE),
+        };
         wrap_label(
             c,
-            p.about.show(),
+            &said,
             SCREEN_W / 2.0,
             118.0,
             28.0,
             SCREEN_W - 80.0,
             2,
-            WHITE,
+            color,
             Align::Center,
         );
         let note = if looks.len() > 1 {
@@ -1842,6 +1851,9 @@ impl Game {
             tr("player.add_more").to_string()
         };
         c.label(note, SCREEN_W / 2.0, 200.0, 26.0, DIM, Align::Center);
+        if lock.is_some() {
+            return;
+        }
         let d = self.save.difficulty;
         let start = p.start_names(d.tier());
         let kit = if start.is_empty() {
@@ -2132,9 +2144,10 @@ impl Game {
         let r = roster();
         let harvester = r.enemies.get(r.harvester).map(|e| e.look.walk[0][0]);
         let looks = crate::player_looks();
+        let id = self.seat_card(0);
         let player = looks
             .iter()
-            .find(|l| l.id == self.save.player.as_str())
+            .find(|l| l.id == id)
             .or(looks.first())
             .map(|p| p.look.walk[0][0]);
         let (walk, cards, grenades, map) = if touch {

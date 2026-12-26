@@ -619,9 +619,9 @@ impl Game {
                 }
                 Happening::Content(bytes, pak) => {
                     let taken = self.take_content(&bytes, pak);
-                    let identity = taken.then(|| self.identity());
+                    let now = taken.then(|| (self.identity(), self.local_cards()));
                     if let Some(net) = self.net.as_mut() {
-                        net.loaded(identity);
+                        net.loaded(now);
                     }
                 }
                 Happening::Seat(seat, card) => {
@@ -981,6 +981,7 @@ impl Game {
     }
 
     pub(crate) fn lobby_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
+        let look = self.seat_card(0);
         let Some(net) = self.net.as_mut() else {
             self.page = Page::Online;
             return;
@@ -1022,7 +1023,7 @@ impl Game {
                 map: self.save.map.as_str().to_string(),
                 difficulty: self.save.difficulty.index(),
                 unlocked: Vec::new(),
-                options: vec![("look".into(), self.save.player.as_str().to_string())],
+                options: vec![("look".into(), look)],
             };
             match net.start(settings) {
                 Ok(start) => self.start_online(start),

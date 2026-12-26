@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use last_harvest_game::data::{self, Card, Data};
 use last_harvest_game::netplay::{RELIABLE, Request};
-use last_harvest_game::{Buttons, Game, Input};
+use last_harvest_game::{Buttons, Game, Input, Save};
 use last_harvest_lobby::{Host, HostConfig, HostEvent, Identity, Layer, RoomCode};
 
 const HOST: u128 = 1;
@@ -18,6 +18,18 @@ const HASH: [u8; 32] = [
     0x29, 0xd8, 0xf9, 0xd8, 0x08, 0x64, 0x34, 0xa6, 0x17, 0x59, 0xe4, 0x8c, 0xd3, 0x66, 0x2b, 0xbe,
 ];
 
+/// A player card, `unlock` line and all.
+fn jo(unlock: &str) -> Card {
+    Card {
+        detail: last_harvest_game::detail::Detail::HALF,
+        worn: String::new(),
+        name: "jo.player.png".into(),
+        text: format!("[jo]\nname Jo\n{unlock}"),
+        frame: [16, 16],
+        sheet: vec![255; 16 * 3 * 16 * 5 * 4],
+    }
+}
+
 fn shared() -> Data {
     let card = Card {
         detail: last_harvest_game::detail::Detail::HALF,
@@ -29,6 +41,7 @@ fn shared() -> Data {
     };
     Data {
         cards: vec![card],
+        players: vec![jo("")],
         ..Data::default()
     }
 }
@@ -81,6 +94,7 @@ impl Room {
     /// A guest seated with the host's content.
     fn joined() -> Room {
         let mut guest = Game::new(1);
+        guest.load(Save::parse("player=jo"));
         guest.set_online(true);
         let own = guest.identity_for_test();
         let layer = Layer {
@@ -112,13 +126,22 @@ impl Room {
         room.step(Buttons::A);
         room.idle(1.0);
         assert!(room.seated && data::is_shared());
+        assert_eq!(
+            room.host.members()[1].seats[0].card,
+            "jo",
+            "locked in the guest's own data, open in the host's"
+        );
         room
     }
 }
 
 #[test]
 fn a_guest_out_of_the_hosts_room_is_back_on_its_own_data() {
-    data::install(Data::default()).unwrap();
+    data::install(Data {
+        players: vec![jo("unlock dawns 2\n")],
+        ..Data::default()
+    })
+    .unwrap();
     data::set_taker(take);
     let own = data::fingerprint();
 

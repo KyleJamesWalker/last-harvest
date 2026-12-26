@@ -2,7 +2,7 @@
 
 use super::Look;
 use super::enemies::{draw_cell, draw_strips, place};
-use super::powerups::{Kind, book};
+use super::powerups::{Kind, Unlock, book};
 use crate::Tier;
 use crate::art::Art;
 use crate::data::Card;
@@ -26,6 +26,8 @@ pub struct PlayerLook {
     pub(crate) base: [Option<f32>; 3],
     /// The pack's farm this look plays on, by id; None for the game's.
     pub farm: Option<String>,
+    /// What opens it, counted over every difficulty; `Start` for one open from the first night.
+    pub unlock: Unlock,
 }
 
 /// What a player card's text says: its id, name and about, and the weapons it starts with at each difficulty, by id;
@@ -43,6 +45,8 @@ pub struct PlayerFields {
     pub farm: Option<String>,
     /// Its style in the 3D view.
     pub style: Style,
+    /// What opens it to be played; `Start` when the card has no `unlock`.
+    pub unlock: Unlock,
 }
 
 /// The numbers a player card can set over tuning.txt's, by key, in the order of `PlayerFields::base`.
@@ -147,12 +151,18 @@ fn farmer() -> PlayerLook {
         start: Default::default(),
         base: [None; 3],
         farm: None,
+        unlock: Unlock::Start,
     }
 }
 
 /// The looks to choose from: the farmer first, then the player cards.
 pub fn looks() -> &'static [PlayerLook] {
     LOOKS.get_or_init(|| vec![farmer()])
+}
+
+/// The looks of the game's own data, even while a host's is in use.
+pub fn own_looks() -> &'static [PlayerLook] {
+    LOOKS.own().get_or_init(|| vec![farmer()])
 }
 
 /// The look with `id`, or the farmer's when there's none.
@@ -194,8 +204,8 @@ pub(super) fn install(cards: Vec<PlayerLook>) {
 }
 
 /// A player card's settings, from its text: an `[id]` line, `name` and `about` lines, a `start DIFFICULTY
-/// WEAPON...` line for any difficulty whose starting weapons it sets, a `farm ID` line for a pack's farm, and
-/// `depth` and `outline` lines.
+/// WEAPON...` line for any difficulty whose starting weapons it sets, a `farm ID` line for a pack's farm, an
+/// `unlock` line, and `depth` and `outline` lines.
 pub fn player_fields(text: &str) -> Result<PlayerFields, String> {
     parse(text, true)
 }
@@ -209,6 +219,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
     let mut base = [None; 3];
     let mut farm = None;
     let mut style = Style::default();
+    let mut unlock = Unlock::Start;
     for (i, raw) in text.lines().enumerate() {
         let line = raw.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -277,6 +288,10 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
                 }
                 farm = Some(f.to_string());
             }
+            (None, ["unlock", ..]) if id.is_some() => {
+                unlock = Unlock::parse("unlock", &words[1..].join(" "))
+                    .map_err(|e| format!("line {n}: {e}"))?;
+            }
             (None, [key @ ("depth" | "outline"), v]) if id.is_some() => {
                 style
                     .read(key, v)
@@ -296,7 +311,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
             }
             _ => {
                 return Err(format!(
-                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, a depth, an outline and a farm, nothing else"
+                    "line {n}: a player card has its [id], a name, an about, start lines, hp, speed and magnet, a depth, an outline, a farm and an unlock, nothing else"
                 ));
             }
         }
@@ -321,6 +336,7 @@ fn parse(text: &str, check: bool) -> Result<PlayerFields, String> {
         base,
         farm,
         style,
+        unlock,
     })
 }
 
@@ -363,6 +379,7 @@ pub(super) fn pack(
             base,
             farm,
             style,
+            unlock,
         } = match parse(&card.text, false) {
             Ok(f) => f,
             Err(e) => {
@@ -441,6 +458,7 @@ pub(super) fn pack(
             start,
             base,
             farm,
+            unlock,
         });
     }
     Packed {
@@ -552,6 +570,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unlock_line_takes_a_powerups_conditions_and_a_card_without_one_is_open() {
+        let unlock = |line: &str| player_fields(&format!("[jo]\n{line}")).map(|f| f.unlock);
+        assert_eq!(unlock(""), Ok(Unlock::Start));
+        assert_eq!(unlock("unlock start"), Ok(Unlock::Start));
+        assert_eq!(unlock("unlock dawns 1"), Ok(Unlock::Dawns(1)));
+        for c in crate::unlock_conditions().into_iter().skip(1) {
+            assert!(unlock(&format!("unlock {c} 3")).is_ok(), "{c}");
+        }
+        for bad in ["unlock", "unlock dawns", "unlock dawns x", "unlock wins 3"] {
+            assert!(unlock(bad).unwrap_err().starts_with("line 2: "), "{bad}");
+        }
+    }
+
+    #[test]
     fn start_lines_are_set_and_cleared_one_difficulty_at_a_time() {
         let text = "[jo]\nname Jo\nstart easy pistol\n";
         let text = set_player_start(
@@ -591,6 +623,7 @@ mod tests {
             start: [None, start, None],
             base: [None; 3],
             farm: None,
+            unlock: Unlock::Start,
         };
         assert_eq!(jo.start_names(Tier::Normal), ["Pistol", "Knife"]);
     }

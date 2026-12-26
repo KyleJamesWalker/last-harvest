@@ -460,6 +460,20 @@ impl Unlock {
         })
     }
 
+    /// Its words as a data file writes them.
+    pub fn line(self) -> String {
+        match self {
+            Unlock::Start => "start".into(),
+            Unlock::Kills(n) => format!("kills {n}"),
+            Unlock::Night(n) => format!("night {n}"),
+            Unlock::Level(n) => format!("level {n}"),
+            Unlock::Nights(n) => format!("nights {n}"),
+            Unlock::Dawns(n) => format!("dawns {n}"),
+            Unlock::Breakers(n) => format!("breakers {n}"),
+            Unlock::BreakerDawns(n) => format!("breaker_dawns {n}"),
+        }
+    }
+
     pub fn met(self, p: &Progress) -> bool {
         p.everything
             || match self {

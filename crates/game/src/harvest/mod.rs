@@ -83,8 +83,8 @@ pub use overrides::{MAX_FRAME as SPRITE_MAX_FRAME, untagged as untagged_detail};
 use player::{ME, Player, PlayerId};
 pub use players::{
     BASE_KEYS as PLAYER_BASE_KEYS, ID_MAX as PLAYER_ID_MAX, PlayerFields, PlayerLook,
-    default_start, looks as player_looks, player_fields, player_powerups, set_player_farm,
-    set_player_start, use_player_farm, weapon_slots, weapons,
+    default_start, looks as player_looks, own_looks as own_player_looks, player_fields,
+    player_powerups, set_player_farm, set_player_start, use_player_farm, weapon_slots, weapons,
 };
 pub use powerups::{
     DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids, found_ids,
@@ -1403,6 +1403,8 @@ pub struct Harvest {
     ready: usize,
     /// What the end screen says of a host's content, and whether its store page opens from here.
     credit: Option<String>,
+    /// What the end screen says about the player cards this night opened.
+    opened: Option<String>,
     credit_link: bool,
     found_now: u64,
     /// Whether a level breaker took a weapon past its top this run.
@@ -1763,6 +1765,7 @@ impl Harvest {
             newly: Vec::new(),
             ready: 0,
             credit: None,
+            opened: None,
             credit_link: false,
             found_now: 0,
             broke: false,
@@ -3461,6 +3464,10 @@ impl Harvest {
 
     pub fn set_credit(&mut self, line: Option<String>) {
         self.credit = line;
+    }
+
+    pub fn set_opened(&mut self, line: Option<String>) {
+        self.opened = line;
     }
 
     pub fn set_credit_link(&mut self, on: bool) {

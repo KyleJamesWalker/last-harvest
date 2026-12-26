@@ -170,6 +170,16 @@ fn run(mut o: Opts) -> Result<(), String> {
             ids.join(", ")
         ));
     }
+    let new = last_harvest_game::Progress::default();
+    if let Some(l) = looks.iter().find(|l| Some(&l.id) == o.card.as_ref())
+        && !l.unlock.met(&new)
+        && std::env::var_os("LAST_HARVEST_UNLOCK_ALL").is_none()
+    {
+        return Err(format!(
+            "--card: {} is locked in a new save; LAST_HARVEST_UNLOCK_ALL=1 opens it",
+            l.id
+        ));
+    }
     let night = match o.mode.clone() {
         Mode::Join(code) if o.bots > 1 => {
             let mut kids = (0..o.bots)
@@ -361,6 +371,9 @@ impl Session {
         game.set_online(true);
         game.set_identity(VERSION, 0);
         game.unattended(o.card.as_deref(), o.level);
+        if std::env::var_os("LAST_HARVEST_UNLOCK_ALL").is_some() {
+            game.unlock_everything();
+        }
         if let Some(relay) = &o.relay {
             game.set_relay(relay);
         }

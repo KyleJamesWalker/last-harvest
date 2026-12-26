@@ -785,7 +785,7 @@ Environment:
   LAST_HARVEST_RANGE       the range scene's weapon, such as rifle:3, or a file of its section
   LAST_HARVEST_DEBUG       remote control on /tmp/last-harvest.ctl
   LAST_HARVEST_LOG_INPUT   log every gamepad event
-  LAST_HARVEST_UNLOCK_ALL  offer every powerup
+  LAST_HARVEST_UNLOCK_ALL  offer every powerup and open every player
   LAST_HARVEST_KIT         powerups every run starts with, such as scythe:3,crows
   LAST_HARVEST_CLOCK       seconds into the night every run starts
   LAST_HARVEST_BOTS        scripted co-op teammates every run starts with beside you, 1 to 3
