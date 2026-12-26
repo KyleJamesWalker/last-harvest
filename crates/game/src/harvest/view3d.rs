@@ -1326,10 +1326,9 @@ pub fn scene(h: &Harvest) -> CardScene {
     };
     let roll = roll + h.lean * 0.035;
     let bob = if h.eye().walk > 0.0 {
-        (h.eye().walk * crate::tuning::tuning().walk_fps * std::f32::consts::PI / 2.0)
-            .sin()
-            .abs()
-            * 0.04
+        // A quarter step late, so the camera dips as the walk's drawn body does.
+        let step = h.eye().walk * crate::tuning::tuning().walk_fps - 0.25;
+        0.015 * (0.5 - 0.5 * (step * std::f32::consts::TAU).cos())
     } else {
         0.0
     };

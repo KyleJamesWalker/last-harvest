@@ -7887,7 +7887,7 @@ mod tests {
             let t = tick as f32 / 60.0;
             assert_eq!(step_frame(3, t), 1 + (t * fps) as usize % 2, "at {t}");
         }
-        for frames in 2..=MAX_WALK {
+        for frames in 2..=2 * MAX_WALK {
             let steps = frames - 1;
             for k in 0..steps * 3 {
                 let t = (k as f32 + 0.5) / steps as f32 * cycle;
