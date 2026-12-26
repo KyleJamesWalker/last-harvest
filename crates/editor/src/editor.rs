@@ -13,6 +13,7 @@ mod cards;
 mod coats;
 mod crops;
 mod maps;
+mod pace;
 mod palette;
 mod remote;
 mod sounds;
@@ -735,6 +736,8 @@ pub struct Editor {
     /// Whether the stand has been changed since it was loaded or saved.
     stand_touched: bool,
     pub fps: f32,
+    /// The fps the open sprite was last given to match the game.
+    paced: f32,
     ask: Option<(Ask, String)>,
     /// A sprite to switch to once the current one's unsaved changes are saved or dropped.
     pending: Option<String>,
@@ -874,6 +877,7 @@ impl Editor {
             fold: 0.0,
             stand_touched: false,
             fps: 6.0,
+            paced: 6.0,
             ask: None,
             pending: None,
             held_import: None,
@@ -923,7 +927,7 @@ impl Editor {
         e.load_front_style();
         e.load_card_parts();
         e.load_crop();
-        e.pace_walk();
+        e.pace();
         e.data_link = e.data_link_for(name);
         e.reveal();
         if broken {
@@ -1457,18 +1461,7 @@ impl Editor {
             self.load_front_style();
             self.load_card_parts();
             self.load_crop();
-            if let Some(fps) = self
-                .sprite
-                .card
-                .as_deref()
-                .filter(|_| crate::store::props::id(name).is_some())
-                .and_then(|t| last_harvest_game::prop_fields(t).ok())
-                .map(|f| f.fps)
-                .filter(|v| *v > 0.0)
-            {
-                self.fps = fps;
-            }
-            self.pace_walk();
+            self.pace();
             self.stats &= self.is_card();
             self.coats_page &= !self.is_card();
             if self.tool == Tool::Grenade && !self.wears_grenade() {
@@ -3357,7 +3350,7 @@ impl Editor {
                 let copy = self.current().clone();
                 self.sprite.frames.insert(self.frame + 1, copy);
                 self.frame += 1;
-                self.pace_walk();
+                self.repace();
             }
             Action::DeleteFrame if self.view == Some(TOP) => {
                 self.remember();
@@ -3391,7 +3384,7 @@ impl Editor {
             Action::DeleteFrame if self.sprite.frames.len() > 1 => {
                 self.remember();
                 self.sprite.frames.remove(self.frame);
-                self.pace_walk();
+                self.repace();
                 self.frame = self.frame.min(self.sprite.frames.len() - 1);
             }
             Action::DeleteFrame => self.say("A sprite keeps at least one frame"),
@@ -3579,7 +3572,7 @@ impl Editor {
                 });
             }
             Action::Fps(d) => {
-                self.fps = (self.fps + d as f32).clamp(1.0, 30.0);
+                self.fps = (self.fps + d as f32).clamp(1.0, pace::MAX_FPS);
                 self.changed = true;
                 if let Some(mut f) = self
                     .sprite
@@ -3983,6 +3976,7 @@ impl Editor {
                 self.names.push((name.clone(), false));
             }
             self.reveal();
+            self.pace();
             self.say(format!("{name} is new: Save writes it to disk"));
         }
     }
@@ -4456,13 +4450,6 @@ impl Editor {
         (self.player_steps() && self.sprite.frames.len() > 1) as usize
     }
 
-    /// Plays a player's walk as fast as the game does.
-    fn pace_walk(&mut self) {
-        if self.player_steps() {
-            self.fps = last_harvest_game::step_fps(self.sprite.frames.len());
-        }
-    }
-
     /// Whether the grenade can be placed on the canvas now: a player's walking facing, its frames on show.
     fn wears_grenade(&self) -> bool {
         self.player_facing() && self.view.is_none() && !self.stats && !self.coats_page
@@ -4737,6 +4724,7 @@ impl Editor {
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
                     self.changed = true;
                     self.dirty = true;
+                    self.repace();
                 }
             }
             Key::Redo => {
@@ -4749,6 +4737,7 @@ impl Editor {
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
                     self.changed = true;
                     self.dirty = true;
+                    self.repace();
                 }
             }
             _ => {}
@@ -5289,7 +5278,7 @@ impl Editor {
         let f = self.current();
         if !self.none_open() {
             c.label(
-                format!("{} fps", self.fps),
+                format!("{} fps", (self.fps * 10.0).round() / 10.0),
                 SIDE_X,
                 708.0,
                 18.0,
@@ -5973,7 +5962,7 @@ mod tests {
     use crate::store::FsStore;
 
     /// Where this test's editor saves.
-    fn tmp() -> PathBuf {
+    pub(super) fn tmp() -> PathBuf {
         std::env::temp_dir().join(format!(
             "lh-editor-{}-{:?}",
             std::process::id(),
@@ -5981,7 +5970,7 @@ mod tests {
         ))
     }
 
-    fn editor_in(dir: &Path, catalog: PathBuf) -> Editor {
+    pub(super) fn editor_in(dir: &Path, catalog: PathBuf) -> Editor {
         Editor::new(
             Box::new(FsStore {
                 dir: dir.to_path_buf(),
@@ -6429,7 +6418,7 @@ mod tests {
         );
     }
 
-    fn type_in(e: &mut Editor, text: &str) {
+    pub(super) fn type_in(e: &mut Editor, text: &str) {
         text.chars().for_each(|ch| e.key(Key::Char(ch)));
     }
 
@@ -8745,8 +8734,8 @@ mod tests {
             };
             assert_eq!(
                 outside(&e).as_deref(),
-                Some("40"),
-                "the pistol keeps its later shots near the view"
+                Some("0"),
+                "the pistol keeps its later shots in view"
             );
             let pick = weapons::pick("outside");
             e.act(Action::WeaponTab(weapons::tab_of(pick)), false);
@@ -9313,7 +9302,7 @@ mod tests {
         e.act(Action::WeaponPick(weapons::pick("effect"), 1), false);
         e.act(Action::WeaponPick(weapons::pick("sound"), -1), false);
         e.act(Action::WeaponMax(1), false);
-        assert!(text(&e).contains("max 9\n") && text(&e).contains("pierce    0 0 0 0 1 1 1 1\noutside   40\ndoes gun\neffect muzzle_pistol\nsound throw\n\n"), "{}", text(&e));
+        assert!(text(&e).contains("max 9\n") && text(&e).contains("pierce    0 0 0 0 1 1 1 1\noutside   0\ndoes gun\neffect muzzle_pistol\nsound throw\n\n"), "{}", text(&e));
         let pattern = |e: &Editor| {
             e.data
                 .as_ref()

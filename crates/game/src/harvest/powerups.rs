@@ -1769,7 +1769,7 @@ mod tests {
         assert_eq!(tag("zone behind"), "BEHIND");
         assert_eq!(tag("targets each"), "");
         let pistol = book().defs.iter().find(|d| d.name == "Pistol").unwrap();
-        assert_eq!(pistol.zone_tag(), "AHEAD, THEN ALL ROUND");
+        assert_eq!(pistol.zone_tag(), "AHEAD");
     }
 
     #[test]

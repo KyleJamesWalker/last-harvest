@@ -3781,22 +3781,25 @@ mod tests {
 
     /// A level-8 pistol on a quiet farm with `n` zombies spread evenly all the way round it, each with a clear shot.
     fn ringed(n: usize) -> (Harvest, Vec<[f32; 2]>) {
-        ringed_at(n, 90.0)
+        placed((0..n).map(|k| k as f32 * TAU / n as f32))
     }
 
-    /// As `ringed`, the zombies `out` pixels or a little more from the player.
-    fn ringed_at(n: usize, out: f32) -> (Harvest, Vec<[f32; 2]>) {
+    /// As `ringed`, the zombies spread across the view ahead.
+    fn fanned(n: usize) -> (Harvest, Vec<[f32; 2]>) {
+        let half = crate::tuning::tuning().view_half * 0.8;
+        placed((0..n).map(|k| (2.0 * k as f32 / (n - 1) as f32 - 1.0) * half))
+    }
+
+    /// A level-8 pistol facing east, with a zombie 90 pixels or a little more away along each angle.
+    fn placed(angles: impl Iterator<Item = f32>) -> (Harvest, Vec<[f32; 2]>) {
         let mut h = with("pistol", [100.0, 0.0]);
         h.zombies.clear();
         h.me_mut().kit.weapons[0].level = 8;
         h.me_mut().kit.weapons[0].cd = 0.0;
-        let ways: Vec<[f32; 2]> = (0..n)
-            .map(|k| k as f32 * TAU / n as f32)
-            .map(|a| [fm::cos(a), fm::sin(a)])
-            .collect();
+        let ways: Vec<[f32; 2]> = angles.map(|a| [fm::cos(a), fm::sin(a)]).collect();
         let spot = |h: &Harvest, from: [f32; 2], way: [f32; 2]| {
             (0..12)
-                .map(|r| out + r as f32 * 4.0)
+                .map(|r| 90.0 + r as f32 * 4.0)
                 .map(|r| [from[0] + way[0] * r, from[1] + way[1] * r])
                 .find(|&p| open(h, p) && super::super::clear_shot(&h.map, from, p))
         };
@@ -3838,11 +3841,11 @@ mod tests {
     }
 
     #[test]
-    fn a_level_eight_burst_shoots_a_different_zombie_all_the_way_round_with_each_shot() {
+    fn a_level_eight_burst_shoots_a_different_zombie_in_view_with_each_shot() {
         let (h, _) = ringed(1);
         let n = h.stat(h.me().kit.weapons[0], Stat::Count) as usize;
         assert!(n >= 3, "a burst of several");
-        let (mut h, ways) = ringed_at(n, 20.0);
+        let (mut h, ways) = fanned(n);
         let gap = h.stat(h.me().kit.weapons[0], Stat::Gap);
         let fired = shots(&mut h, (n - 1) as f32 * gap + 0.02);
         let mut hit = aimed_at(&fired, &ways);
@@ -3855,13 +3858,13 @@ mod tests {
         assert_eq!(
             hit,
             (0..n).collect::<Vec<_>>(),
-            "a different zombie each shot, from every side"
+            "a different zombie each shot, across the view"
         );
     }
 
     #[test]
     fn a_burst_shoots_a_zombie_again_only_once_every_one_in_range_has_been_shot() {
-        let (mut h, ways) = ringed_at(3, 20.0);
+        let (mut h, ways) = fanned(3);
         let a = h.me().kit.weapons[0];
         let (n, gap) = (h.stat(a, Stat::Count) as usize, h.stat(a, Stat::Gap));
         assert!(n > 3, "more shots than zombies");
@@ -3906,8 +3909,8 @@ mod tests {
     fn a_bursts_outside_reach_keeps_its_later_shots_in_view_and_left_out_reaches_all_round() {
         assert_eq!(
             book().defs[book().index("pistol").unwrap()].outside,
-            Some(40.0),
-            "the pistol keeps its later shots near the view"
+            Some(0.0),
+            "the pistol keeps its later shots in view"
         );
         let (mut h, ways) = ringed(8);
         let (aim, half) = (h.me().aim, h.ahead_half());

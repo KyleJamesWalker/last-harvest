@@ -4,6 +4,9 @@ use crate::sets::PerSet;
 
 use crate::art::{self, Art};
 
+/// Frames a second for an effect without an `fps` line.
+pub const DEFAULT_FPS: f32 = 10.0;
+
 /// One effect: its frames, and how fast they play, or for a swing how long it lasts and how far out it sweeps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Effect {
@@ -361,7 +364,7 @@ pub fn parse(text: &str) -> Result<(Vec<Written>, Extra), String> {
             }
             let fresh = Written {
                 art: String::new(),
-                fps: 10.0,
+                fps: DEFAULT_FPS,
                 life: 0.2,
                 reach: 1.0,
                 color: None,
