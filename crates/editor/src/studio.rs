@@ -2,7 +2,7 @@
 //! on the left and the 2.5D view above the map on the right, each 4:3 like the device's screens.
 
 use last_harvest_game::art::{self, ATLAS_W};
-use last_harvest_game::{Align, Canvas, SCREEN_H, SCREEN_W, Showcase};
+use last_harvest_game::{Align, Canvas, SCREEN_H, SCREEN_W, Showcase, night_minutes};
 
 use crate::editor::Editor;
 use crate::store::Store;
@@ -17,6 +17,8 @@ const FARTHEST: f32 = 200.0;
 const PLAYER_SWITCH: [f32; 4] = [SCREEN_W - 300.0, 8.0, 290.0, 48.0];
 /// The switch under it for a player facing's ready grenade, shown only for a sprite that wears one.
 const GRENADE_SWITCH: [f32; 4] = [SCREEN_W - 300.0, 64.0, 290.0, 48.0];
+/// The slider for the time of night in the 2.5D view, which lights the map too.
+const NIGHT_BAR: [f32; 4] = [16.0, 122.0, 548.0, 48.0];
 /// Room the web page leaves for its toolbar, in CSS pixels: under the panes, or beside them on a phone held sideways.
 const TOOLBAR: f32 = 180.0;
 const BESIDE: f32 = 220.0;
@@ -100,6 +102,9 @@ pub struct Studio {
     map_lens: f32,
     /// The pane a press began in, which keeps the pointer until it lets go.
     held: Option<Pane>,
+    /// Minutes after dusk the previews are lit as, and whether its slider is being dragged.
+    night: f32,
+    on_bar: bool,
     /// How the previews' labels say to move them.
     pub hints: [&'static str; 2],
     /// Whether the player stands in the previews.
@@ -121,6 +126,8 @@ impl Studio {
             zoom: 2.0,
             map_lens: 2.0,
             held: None,
+            night: 0.0,
+            on_bar: false,
             hints: ["drag to turn, scroll to move closer", "scroll to zoom"],
             player: true,
             grenade: true,
@@ -214,6 +221,7 @@ impl Studio {
         last_harvest_game::art::set_live_worn(worn);
         self.showcase.wear_grenade(wears && self.grenade);
         self.showcase.show_player(self.player && !self.on_map);
+        self.showcase.at_night(self.night);
         self.showcase.update(dt, self.yaw, self.distance);
         packed.then_some(&self.atlas[..])
     }
@@ -299,6 +307,19 @@ impl Studio {
             [1.0, 1.0, 1.0, 0.9],
             Align::Center,
         );
+        let [x, y, w, h] = NIGHT_BAR;
+        view.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.5]);
+        let at = x + w * (self.night / night_minutes()).clamp(0.0, 1.0);
+        view.rect(x, y, at - x, h, [1.0, 0.75, 0.3, 0.25]);
+        view.rect(at - 3.0, y, 6.0, h, [1.0, 1.0, 1.0, 0.9]);
+        view.label(
+            self.night_label(),
+            x + w / 2.0,
+            y + 8.0,
+            28.0,
+            [1.0, 1.0, 1.0, 0.9],
+            Align::Center,
+        );
         for b in self.editor.style_switches() {
             let r = b.rect;
             view.rect(r.x, r.y, r.w, r.h, [0.0, 0.0, 0.0, 0.5]);
@@ -362,6 +383,11 @@ impl Studio {
             return;
         }
         self.held = Some(pane);
+        let [x, y, w, h] = NIGHT_BAR;
+        if pane == Pane::View && (x..x + w).contains(&p[0]) && (y..y + h).contains(&p[1]) {
+            self.on_bar = true;
+            self.slide_night(p[0]);
+        }
         if pane == Pane::Edit {
             self.editor.mouse_down(p, right, shift);
         }
@@ -370,6 +396,7 @@ impl Studio {
     /// The pointer moved to `p` in `pane`, by `dx` pane units across.
     pub fn motion(&mut self, pane: Pane, p: [f32; 2], dx: f32) {
         match self.held {
+            Some(Pane::View) if self.on_bar => self.slide_night(p[0]),
             Some(Pane::View) => self.yaw += dx * TURN,
             Some(Pane::Map) => {}
             _ if pane == Pane::Edit => self.editor.drag(p),
@@ -383,8 +410,28 @@ impl Studio {
         self.distance = (self.distance - closer).clamp(NEAREST, FARTHEST);
     }
 
+    /// Lights the previews as `minutes` after dusk, up to dawn.
+    pub fn set_night(&mut self, minutes: f32) {
+        self.night = minutes.clamp(0.0, night_minutes());
+    }
+
+    /// Sets the time of night from `x` in the 2.5D view, in steps of ten seconds.
+    fn slide_night(&mut self, x: f32) {
+        let minutes = (x - NIGHT_BAR[0]) / NIGHT_BAR[2] * night_minutes();
+        self.set_night((minutes * 6.0).round() / 6.0);
+    }
+
+    fn night_label(&self) -> String {
+        let clock = |minutes: f32| {
+            let s = (minutes * 60.0).round() as u32;
+            format!("{}:{:02}", s / 60, s % 60)
+        };
+        format!("Night: {} of {}", clock(self.night), clock(night_minutes()))
+    }
+
     pub fn release(&mut self) {
         self.held = None;
+        self.on_bar = false;
         self.editor.mouse_up();
     }
 
@@ -470,6 +517,34 @@ mod tests {
         }
         assert_eq!(s.distance, NEAREST);
         assert!(s.distance < 0.0, "past where the player would stand");
+    }
+
+    #[test]
+    fn the_night_slider_sets_the_time_without_turning_the_view() {
+        let dir = std::env::temp_dir().join(format!("studio-night-{}", std::process::id()));
+        let mut s = Studio::new(
+            Box::new(FsStore {
+                dir: dir.clone(),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            }),
+            "SKINNY_FRONT",
+        );
+        let ([x, y, w, h], yaw) = (NIGHT_BAR, s.yaw);
+        for b in s.editor.style_switches() {
+            assert!(b.rect.y + b.rect.h <= y, "clear of the switches");
+        }
+        assert_eq!(s.night_label(), "Night: 0:00 of 10:00");
+        s.press(Pane::View, [x + w / 2.0, y + h / 2.0], false, false);
+        assert_eq!(s.night_label(), "Night: 5:00 of 10:00");
+        s.motion(Pane::View, [x + w + 90.0, y + 200.0], 300.0);
+        assert_eq!(s.night_label(), "Night: 10:00 of 10:00", "held at dawn");
+        assert_eq!(s.yaw, yaw, "the view stays put");
+        s.release();
+        s.press(Pane::View, [500.0, 500.0], false, false);
+        s.motion(Pane::View, [600.0, 500.0], 100.0);
+        assert_ne!(s.yaw, yaw, "a drag elsewhere still turns it");
+        assert_eq!(s.night_label(), "Night: 10:00 of 10:00");
     }
 
     #[test]
