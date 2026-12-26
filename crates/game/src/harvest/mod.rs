@@ -87,8 +87,8 @@ pub use players::{
     player_powerups, set_player_farm, set_player_start, use_player_farm, weapon_slots, weapons,
 };
 pub use powerups::{
-    DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids, found_ids,
-    hidden_for as hidden_powerups, owners as powerup_owners, powerup_id, powerup_index,
+    DEFAULT_ARM, DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids,
+    found_ids, hidden_for as hidden_powerups, owners as powerup_owners, powerup_id, powerup_index,
     powerup_zones, sound_group, sound_groups, unlock_conditions, valid_sound_group, weapon_aims,
     weapon_behaviours, weapon_lands, weapon_levels, weapon_patterns, weapon_sound_names,
     weapon_stats, weapon_targets,
@@ -103,7 +103,7 @@ pub use props::{
 pub(crate) use props::{alpha_of, stand_of, style_of};
 pub use range::{ADDABLE, RangeSetup, effects_with, powerups_with, table_with};
 pub(crate) use view3d::drop_shared_shapes;
-use weapons::{Bolt, Decoy, Kit, Patch, Stake};
+use weapons::{Bolt, Decoy, Kit, Mine, Patch, Stake};
 
 /// Screen pixels per art pixel on the bottom screen's map, as `tuning.txt` [map] sets it.
 fn map_scale() -> f32 {
@@ -1392,6 +1392,7 @@ pub struct Harvest {
     bolts: Vec<Bolt>,
     decoys: Vec<Decoy>,
     stakes: Vec<Stake>,
+    mines: Vec<Mine>,
     next_id: u32,
     /// Money's worth of XP not yet a whole point, from a pawn shop's share.
     xp_frac: f32,
@@ -1758,6 +1759,7 @@ impl Harvest {
             bolts: Vec::new(),
             decoys: Vec::new(),
             stakes: Vec::new(),
+            mines: Vec::new(),
             next_id: 1,
             xp_frac: 0.0,
             progress: Progress::default(),
@@ -2734,6 +2736,7 @@ impl Harvest {
         self.move_bullets(dt, sounds);
         self.hazards(dt);
         self.decoys(dt, sounds);
+        self.mines(dt, sounds, flow);
         self.restock(dt);
         if let Some(by) = self.blow(dt, sounds) {
             flow.buzz(by, Rumble::Blast);
@@ -4147,8 +4150,9 @@ impl Harvest {
         self.thud((1, false), sounds);
     }
 
-    /// The run is over, but what's in flight isn't: shots fly on, grenades land, fires burn down and scarecrows
-    /// burst, still hurting the dead, while the dead wander. Nothing new is fired, and the run's numbers stay final.
+    /// The run is over, but what's in flight isn't: shots fly on, grenades land, fires burn down, scarecrows
+    /// burst and mines blow up, still hurting the dead, while the dead wander. Nothing new is fired, and the run's
+    /// numbers stay final.
     fn wind_down(&mut self, dt: f32, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
         for h in &mut self.hush {
             *h -= dt;
@@ -4165,6 +4169,7 @@ impl Harvest {
         self.move_bullets(dt, sounds);
         self.hazards(dt);
         self.decoys(dt, sounds);
+        self.mines(dt, sounds, flow);
         if let Some(by) = self.blow(dt, sounds) {
             flow.buzz(by, Rumble::Blast);
         }
@@ -4693,6 +4698,18 @@ impl Harvest {
     /// Damages zombies in `radius`, sets off barrels in it, and hurts the acting player if too close, never another.
     /// Bigger with the acting player's fuel drums' blast, area passive's reach and damage passives.
     fn explode(&mut self, c: [f32; 2], radius: f32, damage: f32, sounds: &mut Vec<Sfx>) {
+        self.explode_near(c, radius, damage, true, sounds);
+    }
+
+    /// `explode`, which hurts the acting player standing in it only when `hurts` says so.
+    fn explode_near(
+        &mut self,
+        c: [f32; 2],
+        radius: f32,
+        damage: f32,
+        hurts: bool,
+        sounds: &mut Vec<Sfx>,
+    ) {
         let m = self.actor().kit.mods;
         let t = crate::tuning::tuning();
         let (radius, damage, crit) = (
@@ -4741,7 +4758,11 @@ impl Harvest {
         }
         let playing = !matches!(self.phase, Phase::Over { .. });
         let own = self.actor();
-        if playing && own.alive() && len(sub(own.pos, c)) < radius * t.blast_near && own.hurt <= 0.0
+        if hurts
+            && playing
+            && own.alive()
+            && len(sub(own.pos, c)) < radius * t.blast_near
+            && own.hurt <= 0.0
         {
             let hurt = (t.blast_hurt - m.armor).max(1.0);
             let (at, tall) = (own.pos, own.tall());

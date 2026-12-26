@@ -86,9 +86,9 @@ pub use harvest::{
     set_farm, set_map_ground, table_kind, use_farm, use_farm_text, valid_farm_id, valid_map_id,
 };
 pub use harvest::{
-    DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups, unlock_conditions,
-    valid_sound_group, weapon_aims, weapon_behaviours, weapon_lands, weapon_levels,
-    weapon_patterns, weapon_sound_names, weapon_stats, weapon_targets,
+    DEFAULT_ARM, DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups,
+    unlock_conditions, valid_sound_group, weapon_aims, weapon_behaviours, weapon_lands,
+    weapon_levels, weapon_patterns, weapon_sound_names, weapon_stats, weapon_targets,
 };
 pub use harvest::{
     NamedProp, PROP_MAX_FRAME, PROP_MAX_FRAMES, PROP_PREFIX, PropByViews, PropFields,

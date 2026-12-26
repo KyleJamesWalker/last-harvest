@@ -64,6 +64,8 @@ pub enum Does {
     Lob,
     /// A cone ahead that wets what it reaches, for its `soak` to work on.
     Sprayer,
+    /// Plants charges behind the player; each arms, then blows up when a zombie comes near.
+    Mine,
 }
 
 /// What a lobbed weapon does where it lands.
@@ -124,7 +126,7 @@ pub enum Pattern {
 }
 
 /// Every weapon behaviour by the name `does` gives it.
-const DOES: [(&str, Does); 22] = [
+const DOES: [(&str, Does); 23] = [
     ("pistol", Does::Pistol),
     ("shotgun", Does::Shotgun),
     ("rifle", Does::Rifle),
@@ -147,6 +149,7 @@ const DOES: [(&str, Does); 22] = [
     ("blade", Does::Blade),
     ("lob", Does::Lob),
     ("sprayer", Does::Sprayer),
+    ("mine", Does::Mine),
 ];
 
 /// Names `does` also takes for a lob, with the `lands` and `bullet` each defaults to.
@@ -178,7 +181,7 @@ const LANDS: [(&str, Lands); 5] = [
 ];
 
 /// The names a weapon's `does` can give, in the file's order.
-pub fn weapon_behaviours() -> [&'static str; 22] {
+pub fn weapon_behaviours() -> [&'static str; 23] {
     DOES.map(|(k, _)| k)
 }
 
@@ -781,7 +784,7 @@ pub struct Def {
     pub effect: Option<String>,
     /// For a weapon that shoots, the effect its bullets fly as.
     pub bullet: Option<String>,
-    /// For a weapon that lands tacks, the effect its tacks lie as.
+    /// For a weapon that lands tacks or plants mines, the effect they lie as.
     pub patch: Option<String>,
     /// For a weapon, the sound it makes in place of its behaviour's own.
     pub sound: Option<Sound>,
@@ -816,6 +819,8 @@ pub struct Def {
     pub teammate: bool,
     /// For a lob, what it does where it lands.
     pub lands: Lands,
+    /// For mines, the seconds each takes to arm.
+    pub arm: f32,
     /// For a weapon, how each attack shakes the camera and lights the ground.
     pub feel: Feel,
     /// The player card whose own it is, offered only when that player is picked; None for every player.
@@ -847,6 +852,10 @@ pub const WEAPON_SOUNDS: [(&str, crate::Sfx); 6] = [
 pub const MAX_HOMING: f32 = 1440.0;
 pub const MAX_EXPLODE: f32 = 80.0;
 pub const MAX_ARC: f32 = 200.0;
+
+/// Seconds a mine takes to arm when `arm` is left out, and the most it can take.
+pub const DEFAULT_ARM: f32 = 0.6;
+pub const MAX_ARM: f32 = 10.0;
 
 /// The most sound groups one `powerups.txt` can name.
 const MAX_GROUPS: usize = 256;
@@ -1074,6 +1083,7 @@ pub fn parse(text: &str) -> Result<Book, String> {
                 charge: 0.0,
                 teammate: false,
                 lands: Lands::Blast,
+                arm: DEFAULT_ARM,
                 feel: Feel::default(),
                 player: None,
                 stats: Vec::new(),
@@ -1219,6 +1229,7 @@ pub fn parse(text: &str) -> Result<Book, String> {
             "homing" => def.homing = rest.parse::<f32>().ok().filter(|v| (0.0..=MAX_HOMING).contains(v)).ok_or_else(|| format!("{n}: homing is degrees a second a shot turns, 0 to {MAX_HOMING}, not {rest:?}"))?,
             "arc" => def.arc = rest.parse::<f32>().ok().filter(|v| (0.0..=MAX_ARC).contains(v)).ok_or_else(|| format!("{n}: arc is the pixels a shot climbs, 0 to {MAX_ARC}, not {rest:?}"))?,
             "explode" => def.explode = rest.parse::<f32>().ok().filter(|v| (0.0..=MAX_EXPLODE).contains(v)).ok_or_else(|| format!("{n}: explode is a blast's pixels, 0 to {MAX_EXPLODE}, not {rest:?}"))?,
+            "arm" => def.arm = rest.parse::<f32>().ok().filter(|v| (0.0..=MAX_ARM).contains(v)).ok_or_else(|| format!("{n}: arm is the seconds a mine takes to arm, 0 to {MAX_ARM}, not {rest:?}"))?,
             "through" => {
                 def.through = match rest {
                     "1" => true,
@@ -1726,6 +1737,15 @@ mod tests {
                 .unwrap_err()
                 .starts_with("4: teammate is 1 or 0")
         );
+        let arm = |v: &str| {
+            parse(&format!("[d]\nkind weapon\ndoes mine\narm {v}\nicon WHITE\n[cash]\nkind filler\nicon WHITE\n")).map(|b| (b.defs[0].does, b.defs[0].arm))
+        };
+        assert_eq!(arm("1.5"), Ok((Some(Does::Mine), 1.5)));
+        assert_eq!(arm("0"), Ok((Some(Does::Mine), 0.0)));
+        assert_eq!(g.defs[0].arm, DEFAULT_ARM, "when left out");
+        for bad in ["-1", "11", "soon"] {
+            assert!(arm(bad).unwrap_err().starts_with("4: arm is the seconds"));
+        }
         assert!(outside("-1").is_err() && outside("far").is_err());
     }
 

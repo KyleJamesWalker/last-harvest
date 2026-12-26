@@ -1697,6 +1697,26 @@ pub fn scene(h: &Harvest) -> CardScene {
             ),
         );
     }
+    for m in &h.mines {
+        let (a, q) = (m.art(), world(m.pos));
+        match a.stand() {
+            Some(Stand::Slab { height, lift }) => {
+                lying(&mut cards, eye, a, q, 0.0, height, lift, [1.0; 3])
+            }
+            Some(Stand::Ground) => flat(
+                &mut cards,
+                a,
+                q.x - a.w() * PX / 2.0,
+                q.z - a.h() * PX / 2.0,
+                DECAL_LIFT + 0.008,
+                [1.0; 3],
+            ),
+            _ => board(
+                &mut cards,
+                Board::new(a, false, m.pos, 0.0, CHARACTER_DEPTH),
+            ),
+        }
+    }
     for d in h
         .players
         .iter()
