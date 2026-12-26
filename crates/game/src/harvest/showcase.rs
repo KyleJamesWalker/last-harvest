@@ -1,6 +1,7 @@
 //! One sprite placed on a quiet farm and drawn the way the game draws both screens, for the sprite editor.
 
 use crate::fmath as fm;
+use crate::{SCREEN_H, SCREEN_W};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use super::juice::{CORPSE_FALL, Corpse};
@@ -276,6 +277,20 @@ impl Showcase {
         self.rebuild(barricade, true);
     }
 
+    /// Stands the sprite, and so the views, where its middle is at `p` on the canvas of `map(zoom, from)`.
+    pub fn place(&mut self, p: [f32; 2], zoom: f32, from: [f32; 2]) {
+        if let Some(at) = self.shown_at() {
+            let scale = map_scale() * zoom;
+            let middle = [SCREEN_W / 2.0, SCREEN_H / 2.0];
+            self.walk([0, 1].map(|i| from[i] + (p[i] - middle[i]) / scale - at[i]));
+        }
+    }
+
+    /// `from`, the middle of `map(zoom, from)`, scrolled `by` of its canvas.
+    pub fn scrolled(from: [f32; 2], by: [f32; 2], zoom: f32) -> [f32; 2] {
+        [0, 1].map(|i| from[i] + by[i] / (map_scale() * zoom))
+    }
+
     /// Moves the sprite, and so the views, `delta` map pixels, staying on the map.
     pub fn walk(&mut self, delta: [f32; 2]) {
         let (w, h) = (self.harvest.map.width_px(), self.harvest.map.height_px());
@@ -468,7 +483,7 @@ impl Showcase {
     }
 
     /// The map around the sprite, as on the bottom screen, magnified `zoom` times past the game's own scale.
-    pub fn map(&self, zoom: f32) -> Canvas {
+    pub fn map(&self, zoom: f32, from: Option<[f32; 2]>) -> Canvas {
         let mut c = Canvas {
             clear: [0.0, 0.0, 0.0, 1.0],
             ..Default::default()
@@ -476,9 +491,10 @@ impl Showcase {
         let h = &self.harvest;
         let Some(s) = &h.shown else { return c };
         let scale = map_scale() * zoom;
+        let at = from.unwrap_or(s.pos);
         let cam = [
-            s.pos[0] - view_w() / zoom / 2.0,
-            s.pos[1] - 8.0 - view_h() / zoom / 2.0,
+            at[0] - view_w() / zoom / 2.0,
+            at[1] - 8.0 - view_h() / zoom / 2.0,
         ];
         let wash = view3d::sky(h).wash;
         let tint: Color = [0, 1, 2, 3].map(|i| {
@@ -601,7 +617,12 @@ mod tests {
         // A sprite with no place of its own wears it where the game picks.
         s.show(vec![art::SKINNY_FRONT[0]], Stand::Figure { lift: 0.0 }, 6.0);
         s.update(0.01, Showcase::yaw(), 48.0);
-        let drawn = |s: &Showcase| (s.top().cards.unwrap().cards.len(), s.map(1.0).shapes.len());
+        let drawn = |s: &Showcase| {
+            (
+                s.top().cards.unwrap().cards.len(),
+                s.map(1.0, None).shapes.len(),
+            )
+        };
         let bare = drawn(&s);
         s.wear_grenade(true);
         let (cards, shapes) = drawn(&s);

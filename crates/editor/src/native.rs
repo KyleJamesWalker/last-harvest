@@ -152,6 +152,8 @@ impl App {
                 };
                 self.studio
                     .turn_view(arg("yaw").unwrap_or(0.0), arg("closer").unwrap_or(0.0));
+                self.studio
+                    .step(["right", "down"].map(|k| arg(k).unwrap_or(0.0)));
                 if let Some(minutes) = arg("night") {
                     self.studio.set_night(minutes);
                 }
