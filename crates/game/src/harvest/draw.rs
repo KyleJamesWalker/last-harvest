@@ -6,6 +6,7 @@
 use crate::strings::{tr, trf};
 use std::f32::consts::{PI, TAU};
 
+use super::card::{self, Words};
 use super::juice::{self, Tone};
 use super::map::TILE;
 use super::powerups::{Kind, Zone, book};
@@ -286,7 +287,15 @@ impl Harvest {
         } else {
             let x = SCREEN_W / 2.0 - (1.0 - back_out(k)) * 500.0;
             c.rect(0.0, 112.0, SCREEN_W, 64.0, [0.0, 0.0, 0.0, 0.45 * fade * k]);
-            c.label(b.text.clone(), x, 120.0, 44.0, color, Align::Center);
+            c.label_fit(
+                &b.text,
+                x,
+                120.0,
+                44.0,
+                SCREEN_W - 48.0,
+                color,
+                Align::Center,
+            );
         }
     }
 
@@ -1130,15 +1139,10 @@ impl Harvest {
         c.label(tr("over.per_second"), dps_x, top, size, dim, Align::Right);
         let line = |c: &mut Canvas, i: usize, name: &str, damage: f32, dps: f32, color: Color| {
             let y = top + (i as f32 + 1.0) * row_h;
-            c.label(name, x, y, size, color, Align::Left);
-            c.label(
-                grouped(damage.round() as u64),
-                damage_x,
-                y,
-                size,
-                color,
-                Align::Right,
-            );
+            let damage = grouped(damage.round() as u64);
+            let room = damage_x - x - 12.0 - crate::fit::text_width(&damage, size * k);
+            c.label_fit(name, x, y, size, room, color, Align::Left);
+            c.label(damage, damage_x, y, size, color, Align::Right);
             c.label(per_second(dps), dps_x, y, size, color, Align::Right);
         };
         let white = [1.0, 1.0, 1.0, a];
@@ -1697,18 +1701,6 @@ impl Harvest {
                 if b1 > b0 {
                     c.rect(b0, y, b1 - b0, h, [1.0, 1.0, 0.9, 0.12 * alpha]);
                 }
-                c.label(
-                    if to > def.max {
-                        tr("cards.breaker")
-                    } else {
-                        tr("cards.rare")
-                    },
-                    x + w - 28.0,
-                    y + 16.0,
-                    30.0,
-                    [GOLD[0], GOLD[1], GOLD[2], alpha],
-                    Align::Right,
-                );
             }
             let icon = 6.0;
             c.rect(
@@ -1726,91 +1718,31 @@ impl Harvest {
                 false,
                 [1.0, 1.0, 1.0, alpha],
             );
-            let left = x + 32.0 + 16.0 * icon;
-            let name_color = if on { GOLD } else { WHITE };
-            let name = def.name.show();
-            let wide = name.chars().count() as f32 * crate::menu::EM;
-            c.label_in(
-                name,
-                left,
-                y + 12.0,
-                40.0,
-                (SCREEN_W - left).max(wide * 40.0),
-                [name_color[0], name_color[1], name_color[2], alpha],
-                Align::Left,
-            );
-            if doomed && super::shapes::on() {
-                let size = crate::comfort::text(40.0);
-                let long = wide * size;
-                super::shapes::strike(c, left - 6.0, y + 12.0 + size * 0.62, long + 12.0, alpha);
-            }
-            let tag = match def.kind {
-                Kind::Filler => String::new(),
-                _ if self.favored == Some(ch.up) => trf("cards.favored", &[&to]),
-                _ if from == 0 && to > 1 => trf("cards.new_at", &[&to]),
-                _ if from == 0 => tr("cards.new").into(),
-                _ => trf("cards.level", &[&to]),
-            };
-            let zone = if def.zone.is_none() && def.kind == Kind::Passive {
-                tr("cards.passive").into()
-            } else {
-                def.zone_tag()
-            };
-            if ch.found {
-                c.label(
-                    tr("cards.found"),
-                    x + w - 28.0,
-                    y + 16.0,
-                    30.0,
-                    [FIND[0], FIND[1], FIND[2], alpha],
-                    Align::Right,
-                );
-            }
-            let tag_y = if ch.rare || ch.found {
-                y + 52.0
-            } else {
-                y + 16.0
-            };
-            let tag = format!("{zone}  {tag}");
-            let blurb = def.change(from, to);
-            let em = crate::menu::EM;
-            let least = blurb.chars().count() as f32 * em * 26.0;
-            let (mut room, mut blurb_y) = (x + w - 28.0 - left, y + 62.0);
-            if ch.rare || ch.found {
-                let beside = tag.chars().count() as f32 * em * crate::comfort::text(26.0) + 24.0;
-                if room - beside >= least {
-                    room -= beside;
-                } else {
-                    blurb_y = y + 92.0;
+            let favored = self.favored == Some(ch.up);
+            let words = Words::new(def, (from, to), ch.rare, ch.found, favored).laid_out();
+            let (left, right) = (x + card::LEFT, x + w - 28.0);
+            let mut put = |line: &card::Line, x: f32, color: Color, a: f32, align: Align| {
+                if line.text.is_empty() {
+                    return;
                 }
+                let color = [color[0], color[1], color[2], a];
+                c.label_exact(line.text.clone(), x, y + line.y, line.size, color, align);
+            };
+            let name_color = if on { GOLD } else { WHITE };
+            put(&words.name, left, name_color, alpha, Align::Left);
+            if let Some(corner) = &words.corner {
+                let color = if ch.found { FIND } else { GOLD };
+                put(corner, right, color, alpha, Align::Right);
             }
-            c.label_in(
-                &blurb,
-                left,
-                blurb_y,
-                26.0,
-                room.max(least),
-                [1.0, 1.0, 1.0, 0.75 * alpha],
-                Align::Left,
-            );
-            let mut tag_room = x + w - 28.0 - left;
-            if !(ch.rare || ch.found) {
-                tag_room -= wide * crate::comfort::text(40.0) + 16.0;
+            put(&words.tag, right, zone_color(def.zone), alpha, Align::Right);
+            for line in &words.blurb {
+                put(line, left, WHITE, 0.75 * alpha, Align::Left);
             }
-            c.label_in(
-                tag,
-                x + w - 28.0,
-                tag_y,
-                26.0,
-                tag_room,
-                [
-                    zone_color(def.zone)[0],
-                    zone_color(def.zone)[1],
-                    zone_color(def.zone)[2],
-                    alpha,
-                ],
-                Align::Right,
-            );
+            if doomed && super::shapes::on() {
+                let card::Line { text, size, y: at } = &words.name;
+                let long = crate::fit::text_width(text, *size);
+                super::shapes::strike(c, left - 6.0, y + at + size * 0.62, long + 12.0, alpha);
+            }
         }
     }
 }
