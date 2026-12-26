@@ -4,7 +4,8 @@
 //!   cargo run -p last-harvest-pack -- card <sheet.png> <enemy.txt> <name.enemy.png> [detail]
 //!   cargo run -p last-harvest-pack -- player <sheet.png> <player.txt> <name.player.png> [detail]
 //!   cargo run -p last-harvest-pack -- prop <sheet.png> <prop.txt> <name.prop.png> [detail]
-//!     detail: 2 or 4 when that many of the sheet's pixels make one game pixel across and down
+//!     detail: 0.5 (also without one), 1, 2 or 4: one, two, four or eight of the sheet's pixels make one game pixel
+//!     across and down; a card's is at most 2
 //!   cargo run -p last-harvest-pack -- show <a card, prop, map or pak>
 //!   cargo run -p last-harvest-pack -- mod <folder> <name.pak>       a mod: the folder's files at their paths in it
 //!   cargo run -p last-harvest-pack -- lay <base.pak> <folder> <out.pak>
@@ -13,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use last_harvest_game::art;
+use last_harvest_game::detail::Detail;
 use last_harvest_pack::{
     ATLAS, EFFECTS, ENEMIES, FARM, FARMS, FONT, GROUND, MANIFEST, POWERUPS, PROPS_TABLE, Pak,
     SOUNDS, STRINGS, TUNING, card, manifest, mod_manifest, write,
@@ -119,11 +121,23 @@ fn decode_sheet(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((info.width, info.height, rgba))
 }
 
+/// A card's or prop's frame size and detail, in words.
+fn frames(made: &last_harvest_game::data::Card) -> String {
+    let ([w, h], d) = (made.frame, made.detail);
+    let size = [w, h].map(|v| f32::from(v as u16) / f32::from(d.texels));
+    format!(
+        "{w}x{h} frames at detail {}, {} by {} in the game",
+        d.name(),
+        size[0],
+        size[1]
+    )
+}
+
 fn make_prop(
     sheet: &Path,
     text: &Path,
     out: &Path,
-    detail: u8,
+    detail: Detail,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let ext = last_harvest_pack::prop::EXTENSION;
     if !out.to_string_lossy().ends_with(ext) {
@@ -139,7 +153,7 @@ fn make_prop(
     let name = out.display().to_string();
     let made = last_harvest_pack::prop::read(&name, &bytes)?;
     std::fs::write(out, bytes)?;
-    println!("{name}: {}x{} frames", made.frame[0], made.frame[1]);
+    println!("{name}: {}", frames(&made));
     Ok(())
 }
 
@@ -148,7 +162,7 @@ fn make_card(
     sheet: &Path,
     text: &Path,
     out: &Path,
-    detail: u8,
+    detail: Detail,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !out.to_string_lossy().ends_with(kind.extension()) {
         return Err(format!(
@@ -174,7 +188,7 @@ fn make_card(
     let name = out.display().to_string();
     let made = card::read_as(kind, &name, &bytes)?;
     std::fs::write(out, bytes)?;
-    println!("{name}: {}x{} frames", made.frame[0], made.frame[1]);
+    println!("{name}: {}", frames(&made));
     Ok(())
 }
 
@@ -409,17 +423,7 @@ fn show(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let shown = path.to_string_lossy();
     if shown.ends_with(last_harvest_pack::prop::EXTENSION) {
         let p = last_harvest_pack::prop::read(&shown, &std::fs::read(path)?)?;
-        let detail = if p.detail > 1 {
-            format!(" at detail {}", p.detail)
-        } else {
-            String::new()
-        };
-        println!(
-            "{}x{} frames{detail}\n{}",
-            p.frame[0],
-            p.frame[1],
-            p.text.trim_end()
-        );
+        println!("{}\n{}", frames(&p), p.text.trim_end());
         return Ok(());
     }
     if let Some(name) = map_file(&shown) {
@@ -428,17 +432,7 @@ fn show(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     let kind = card::Kind::of(&path.to_string_lossy()).unwrap_or(card::Kind::Enemy);
     let card = card::read_as(kind, &path.display().to_string(), &std::fs::read(path)?)?;
-    let detail = if card.detail > 1 {
-        format!(" at detail {}", card.detail)
-    } else {
-        String::new()
-    };
-    println!(
-        "{}x{} frames{detail}\n{}",
-        card.frame[0],
-        card.frame[1],
-        card.text.trim_end()
-    );
+    println!("{}\n{}", frames(&card), card.text.trim_end());
     match kind {
         card::Kind::Enemy => {
             let f = last_harvest_game::card_fields(&card.text)?;
@@ -573,12 +567,8 @@ fn run(args: &[PathBuf], words: &[&str]) -> Result<(), Box<dyn std::error::Error
     match words {
         [kind @ ("card" | "player" | "prop"), _, _, _, rest @ ..] if rest.len() <= 1 => {
             let detail = match rest.first() {
-                None => 1,
-                Some(d) => d
-                    .parse()
-                    .ok()
-                    .filter(|d| art::DETAILS.contains(d))
-                    .ok_or_else(|| Usage(format!("{d} isn't a detail: 1, 2 or 4")))?,
+                None => Detail::HALF,
+                Some(d) => Detail::parse(d).map_err(Usage)?,
             };
             return match *kind {
                 "prop" => make_prop(&args[1], &args[2], &args[3], detail),

@@ -87,7 +87,7 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
     if !art.is_live() && top != art.top() && !top.is_some_and(Art::is_live) {
         return STYLED.of((art, reach, top, Depth::Edge, Outline::None), || {
             let (rect, strip) = (art.rect(), top.map(Art::rect));
-            extrude(&art::pixels(), rect, reach, strip, false, art.detail())
+            extrude(&art::pixels(), rect, reach, strip, false, art.texels())
         });
     }
     if art.is_live() || top != art.top() {
@@ -98,7 +98,7 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
                 reach,
                 top.map(Art::rect),
                 false,
-                art.detail(),
+                art.texels(),
             )
         })
         .into();
@@ -110,7 +110,7 @@ fn faces(art: Art, reach: Reach, top: Option<Art>) -> Held<Face> {
             reach,
             a.top().map(Art::rect),
             false,
-            a.detail(),
+            a.texels(),
         )
     };
     let own = &OWN[reach as usize];
@@ -140,7 +140,7 @@ fn figure_faces(art: Art, reach: Reach, top: Option<Art>, style: Style) -> Held<
         return faces(art, reach, top);
     }
     let make = |pixels: &[u8]| {
-        let (rect, d) = (art.rect(), art.detail());
+        let (rect, d) = (art.rect(), art.texels());
         let (strip, on_sides) = (top.map(Art::rect), depth == Depth::TopsSides);
         let mut all = extrude(pixels, rect, reach, strip, on_sides, d);
         if depth == Depth::Black {
@@ -227,7 +227,7 @@ fn clear_ends(a: Art) -> [f32; 2] {
         } else {
             (0..h).take_while(|&r| clear(r)).count()
         };
-        let d = a.detail() as f32;
+        let d = a.texels() as f32;
         [under as f32 / d, over as f32 / d]
     };
     if a.is_live() {
@@ -555,7 +555,7 @@ fn stand(out: &mut Vec<Card>, eye: Vec3, art: Art, flip: bool, pose: Pose, solid
         eye,
         if solid { &all[..] } else { &all[..sides] },
         [w, h],
-        1.0 / art.detail() as f32,
+        1.0 / art.texels() as f32,
         flip,
         pose,
     );
@@ -681,7 +681,7 @@ fn placed(prop: &super::map::Prop, t: f32) -> (Art, Stand, Vec3, [f32; 2]) {
             depth,
         ),
         Stand::Fold { rows } => {
-            let roof = fold_row(a, rows) as f32;
+            let roof = roof_depth(a, rows);
             (
                 Vec3::new(
                     (prop.x + a.w() * 0.5) * PX,
@@ -725,7 +725,7 @@ pub(super) fn dropped(
 ) {
     let deep = match how {
         Stand::Prop { depth } => depth,
-        Stand::Fold { rows } => fold_row(a, rows) as f32,
+        Stand::Fold { rows } => roof_depth(a, rows),
         _ => a.h(),
     };
     let (center, (s, c)) = (world(at), angle.sin_cos());
@@ -748,11 +748,11 @@ pub(super) fn dropped(
     }));
 }
 
-/// The faces of part of a sprite, the game rows `rows` of it, extruded as `stand` extrudes a whole one; worked out once
-/// for packed sprites and every time for live ones.
+/// The faces of part of a sprite, the rows `rows` of its own grid, extruded as `stand` extrudes a whole one; worked out
+/// once for packed sprites and every time for live ones.
 fn part_faces(a: Art, rows: [u16; 2]) -> Held<Face> {
-    let ([rx, ry, w, h], d) = (a.rect(), a.detail());
-    let [top, bottom] = rows.map(|r| (r * d as u16).min(h));
+    let ([rx, ry, w, h], d) = (a.rect(), a.texels());
+    let [top, bottom] = rows.map(|r| (r * u16::from(a.detail().block())).min(h));
     let rect = [rx, ry + top, w, bottom - top];
     if a.is_live() {
         return art::with_pixels(a, |px| extrude(px, rect, Reach::Deep, None, false, d)).into();
@@ -762,17 +762,29 @@ fn part_faces(a: Art, rows: [u16; 2]) -> Held<Face> {
     })
 }
 
-/// The top row of a sprite folded at `rows`: the rows above it its roof, the rest its front.
+/// How many whole rows of its own grid a sprite has.
+fn own_rows(a: Art) -> u16 {
+    (a.h() * f32::from(a.detail().grid)) as u16
+}
+
+/// The top row, on its own grid, of a sprite folded at game row `rows`: the rows above it its roof, the rest its front.
 fn fold_row(a: Art, rows: f32) -> u16 {
-    (rows as u16).clamp(1, (a.h() as u16).saturating_sub(1).max(1))
+    let row = (rows * f32::from(a.detail().grid)) as u16;
+    row.clamp(1, own_rows(a).saturating_sub(1).max(1))
+}
+
+/// How deep the roof of a sprite folded at game row `rows` reaches, in game pixels.
+fn roof_depth(a: Art, rows: f32) -> f32 {
+    f32::from(fold_row(a, rows)) / f32::from(a.detail().grid)
 }
 
 /// Stands a sprite folded at row `rows`: below it upright as the front, extruded back as deep as the rows above it, and
 /// those laid flat over it as the roof, with its left edge at `left` and its bottom row meeting the ground at `base`.
 fn folded(out: &mut Vec<Card>, eye: Vec3, a: Art, rows: f32, left: f32, base: f32, tint: [f32; 3]) {
-    let (fold, h) = (fold_row(a, rows), a.h() as u16);
-    let (roof, wall) = (fold as f32, (h - fold) as f32);
-    let (d, front) = (a.detail() as f32, Vec3::new(left * PX, 0.0, base * PX));
+    let (fold, h) = (fold_row(a, rows), own_rows(a));
+    let grid = f32::from(a.detail().grid);
+    let (roof, wall) = (f32::from(fold) / grid, f32::from(h - fold) / grid);
+    let (d, front) = (f32::from(a.texels()), Vec3::new(left * PX, 0.0, base * PX));
     let w = a.rect()[2] as f32;
     place(
         out,
@@ -858,9 +870,10 @@ fn turned(
 ) {
     let (x0, x1) = art::with_outline(a, |solid, [w, h]| {
         let filled = |x: usize| (0..h).any(|y| solid(x, y));
+        let grid = f32::from(a.detail().grid);
         (
-            (0..w).find(|&x| filled(x)).unwrap_or(0) as f32,
-            (0..w).rev().find(|&x| filled(x)).map_or(w, |x| x + 1) as f32,
+            (0..w).find(|&x| filled(x)).unwrap_or(0) as f32 / grid,
+            (0..w).rev().find(|&x| filled(x)).map_or(w, |x| x + 1) as f32 / grid,
         )
     });
     let depth = depth.unwrap_or(x1 - x0);
@@ -932,7 +945,7 @@ pub(super) fn quads(a: Art, how: Stand) -> usize {
         Stand::Figure { .. } => figure_faces(a, Reach::Thin, a.top(), a.style()).len(),
         Stand::Fold { rows } => {
             let fold = fold_row(a, rows);
-            part_faces(a, [0, fold]).len() + part_faces(a, [fold, a.h() as u16]).len()
+            part_faces(a, [0, fold]).len() + part_faces(a, [fold, own_rows(a)]).len()
         }
     }
 }
@@ -940,31 +953,29 @@ pub(super) fn quads(a: Art, how: Stand) -> usize {
 /// The carved solid for a sprite and its views, worked out once for packed sprites, and for live ones once each
 /// time the editor repacks them.
 fn carving(c: Carving) -> Held<carve::Quad> {
+    let view = |a: Art| (a.rect(), a.detail());
     let views = carve::Views {
-        top: c.top.rect(),
-        footprint: c.footprint.map(Art::rect),
-        south: c.south.rect(),
-        east: c.east.rect(),
-        north: c.north.map(Art::rect),
-        west: c.west.map(Art::rect),
+        top: view(c.top),
+        footprint: c.footprint.map(view),
+        south: view(c.south),
+        east: view(c.east),
+        north: c.north.map(view),
+        west: c.west.map(view),
     };
-    let d = c.top.detail();
     if c.top.is_live() {
-        type LiveCache = Mutex<(u64, HashMap<(Carving, u8), Vec<carve::Quad>>)>;
+        type LiveCache = Mutex<(u64, HashMap<Carving, Vec<carve::Quad>>)>;
         static LIVE_CACHE: OnceLock<LiveCache> = OnceLock::new();
         let generation = art::live_generation();
         let mut live = LIVE_CACHE.get_or_init(Default::default).lock().unwrap();
         if live.0 != generation {
             *live = (generation, HashMap::new());
         }
-        let quads = live.1.entry((c, d)).or_insert_with(|| {
-            art::with_pixels(c.top, |px| carve::carve(px, ATLAS_W as usize, &views, d))
+        let quads = live.1.entry(c).or_insert_with(|| {
+            art::with_pixels(c.top, |px| carve::carve(px, ATLAS_W as usize, &views))
         });
         return quads.clone().into();
     }
-    CARVED.of(c, || {
-        carve::carve(&art::pixels(), ATLAS_W as usize, &views, d)
-    })
+    CARVED.of(c, || carve::carve(&art::pixels(), ATLAS_W as usize, &views))
 }
 
 /// Places a carved solid with its north-west ground corner at `origin`.
@@ -2183,6 +2194,7 @@ pub fn scene(h: &Harvest) -> CardScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detail::Detail;
 
     #[test]
     fn a_sprites_clear_ends_are_the_rows_its_picture_leaves_empty() {
@@ -2195,7 +2207,7 @@ mod tests {
             }
         }
         let stalks = art::set_live(vec![[x as u16, y as u16, 4, 8]], px)[0];
-        art::set_live_detail(vec![1]);
+        art::set_live_detail(vec![Detail::HALF]);
         assert_eq!(
             clear_ends(stalks),
             [3.0, 2.0],
@@ -2497,7 +2509,7 @@ mod tests {
         );
         let _lock = art::test_lock();
         let live = art::set_live(vec![art::HAY.rect()], art::pixels().to_vec())[0];
-        art::set_live_solids(vec![(live, art::BUSH)]);
+        art::set_live_solids(vec![(live, art::BUSH[0])]);
         let cleared = cards(live);
         assert_eq!(
             on_ground(&cleared),
@@ -2506,81 +2518,95 @@ mod tests {
         );
         assert_eq!(
             cleared.len() - 1,
-            cards(art::BUSH).len(),
+            cards(art::BUSH[0]).len(),
             "the raised part is the 3D copy's"
         );
         art::set_live_solids(Vec::new());
     }
 
     #[test]
-    fn a_detail_2_prop_stands_folds_carves_and_turns_as_its_plain_sprite_does() {
+    fn a_finer_prop_stands_folds_carves_and_turns_as_its_plain_sprite_does() {
         let _lock = art::test_lock();
-        let Some(Stand::Turned { east, .. }) = art::RAIL_SIDE[0].stand() else {
-            panic!("the catalog turns the rail's sides")
-        };
-        let plain = [
-            art::GAS_STATION,
-            art::HAY_STACK,
-            art::CAR_H,
-            art::CAR_V,
-            art::RAIL_SIDE[0],
-            east,
-        ];
-        let fine = art::live_detailed(&plain, 2);
-        let stands = |a: &[Art]| {
-            let carve = Stand::Carve {
-                footprint: Some(a[2]),
-                roof: None,
-                south: a[2],
-                east: a[3],
-                north: None,
-                west: None,
+        // Rounded shapes with a dark hole: a house, a stack, a car from above and its end, a fence side and its board.
+        let sizes = [[80, 66], [32, 27], [33, 18], [18, 17], [4, 16], [16, 14]];
+        let [x, y, ..] = art::SCRATCH.rect();
+        let (mut px, mut left, mut rects) = (art::pixels().to_vec(), x, Vec::new());
+        for [w, h] in sizes {
+            for (i, j) in (0..h).flat_map(|j| (0..w).map(move |i| (i, j))) {
+                let edge = i.min(w - 1 - i) + j.min(h - 1 - j);
+                let color = match (edge, i % 5 + j % 3) {
+                    (0, _) => [0; 4],
+                    (1, _) => [10, 10, 10, 255],
+                    (_, 0) => [200, 90, 40, 255],
+                    _ => [90, 120, 60, 255],
+                };
+                let at = (y + j) as usize * ATLAS_W as usize + (left + i) as usize;
+                px[at * 4..][..4].copy_from_slice(&color);
+            }
+            rects.push([left, y, w, h]);
+            left += w + 1;
+        }
+        for grid in [1, 2] {
+            let parts = |d, detail| rects.iter().map(move |&r| (r, d, detail));
+            let finer = Detail { texels: 2, grid };
+            let all = parts(1, Detail::HALF).chain(parts(2, finer)).collect();
+            let live = art::live_copies(px.clone(), all);
+            let (plain, fine) = live.split_at(sizes.len());
+            let stands = |a: &[Art]| {
+                let carve = Stand::Carve {
+                    footprint: Some(a[2]),
+                    roof: None,
+                    south: a[2],
+                    east: a[3],
+                    north: None,
+                    west: None,
+                };
+                [
+                    (a[0], Stand::Fold { rows: 27.0 }),
+                    (a[1], Stand::Prop { depth: 6.0 }),
+                    (
+                        a[1],
+                        Stand::Slab {
+                            height: 8.0,
+                            lift: 2.0,
+                        },
+                    ),
+                    (a[1], Stand::Ground),
+                    (a[2], carve),
+                    (
+                        a[4],
+                        Stand::Turned {
+                            east: a[5],
+                            depth: None,
+                        },
+                    ),
+                ]
             };
-            [
-                (a[0], Stand::Fold { rows: 27.0 }),
-                (a[1], Stand::Prop { depth: 6.0 }),
-                (
-                    a[1],
-                    Stand::Slab {
-                        height: 8.0,
-                        lift: 2.0,
-                    },
-                ),
-                (a[1], Stand::Ground),
-                (a[2], carve),
-                (
-                    a[4],
-                    Stand::Turned {
-                        east: a[5],
-                        depth: None,
-                    },
-                ),
-            ]
-        };
-        let eye = Vec3::new(-4.0, 5.0, 9.0);
-        for ((a, how), (b, fine_how)) in stands(&plain).into_iter().zip(stands(&fine)) {
-            assert_eq!((b.detail(), b.w(), b.h()), (2, a.w(), a.h()));
-            let (most, fine) = (quads(a, how), quads(b, fine_how));
-            assert!(fine <= most, "{how:?}: {fine} faces, not {most}");
-            let bounds = |a: Art, how: Stand| {
-                let mut out = Vec::new();
-                fixed(&mut out, eye, a, how, 3.0, 60.0, [1.0; 3]);
-                let at = out.iter().flat_map(|c| c.corners);
-                let (lo, hi) =
-                    at.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
-                [lo, hi].map(|v| (v / PX * 100.0).round())
-            };
+            let eye = Vec3::new(-4.0, 5.0, 9.0);
+            for ((a, how), (b, fine_how)) in stands(plain).into_iter().zip(stands(fine)) {
+                assert_eq!((b.w(), b.h()), (a.w(), a.h()));
+                let (most, fine) = (quads(a, how), quads(b, fine_how));
+                assert!(fine <= most, "{how:?}: {fine} faces, not {most}");
+                let bounds = |a: Art, how: Stand| {
+                    let mut out = Vec::new();
+                    fixed(&mut out, eye, a, how, 3.0, 60.0, [1.0; 3]);
+                    let at = out.iter().flat_map(|c| c.corners);
+                    let (lo, hi) =
+                        at.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+                    [lo, hi].map(|v| (v / PX * 100.0).round())
+                };
+                assert_eq!(
+                    bounds(a, how),
+                    bounds(b, fine_how),
+                    "{how:?}: the same size"
+                );
+            }
             assert_eq!(
-                bounds(a, how),
-                bounds(b, fine_how),
-                "{how:?}: the same size"
+                roof_depth(fine[0], 27.0),
+                roof_depth(plain[0], 27.0),
+                "folds at the same game row"
             );
         }
-        assert_eq!(
-            fold_row(fine[0], 27.0),
-            fold_row(art::GAS_STATION, 27.0),
-            "folds at the same game row"
-        );
         art::set_live_detail(Vec::new());
     }
 
@@ -2917,6 +2943,18 @@ mod tests {
             h.juice.corpses.clear();
             let dark = |c: &&Card| c.tint == LINE_COLOR;
             let looks = |c: &Card| (c.corners, c.uv, c.tint, c.line);
+            // A line's width in game pixels, by the detail of the frame the card shows.
+            let wide = |c: &Card| {
+                let [u, v] = [0, 1].map(|i| (c.uv[i] + c.uv[i + 2]) / 2.0);
+                let (u, v) = (u * ATLAS_W as f32, v * ATLAS_H as f32);
+                let shows = |a: &Art| {
+                    let [x, y, w, h] = a.rect().map(f32::from);
+                    (x..x + w).contains(&u) && (y..y + h).contains(&v)
+                };
+                let all = (0..art::count() as u16).map(Art);
+                let a = all.into_iter().find(shows).unwrap();
+                c.line / f32::from(a.texels())
+            };
             (
                 all.len() - bare,
                 all.iter().filter(dark).count(),
@@ -2926,7 +2964,7 @@ mod tests {
                     .collect::<Vec<_>>(),
                 all.iter()
                     .filter(|c| c.line > 0.0)
-                    .map(|c| (c.line, c.normal.x < -0.9))
+                    .map(|c| (wide(c), c.normal.x < -0.9))
                     .collect::<Vec<_>>(),
             )
         };
@@ -2949,7 +2987,6 @@ mod tests {
             of(Depth::Black, Outline::Thin),
             of(Depth::Black, Outline::Full),
         ];
-        let d = art::SKINNY_FRONT[0].detail() as f32;
         for (i, how) in hows.into_iter().enumerate() {
             let own = draw(Style::default(), how, false);
             let [none, sides, half, full] = black.map(|s| draw(s, how, false));
@@ -2964,7 +3001,7 @@ mod tests {
             assert!(none.2.contains(&sides.2[0]) && sides.3.is_empty());
             assert_eq!(
                 [&shell, &half, &full].map(|s| s.3.clone()),
-                [0.5, 0.5, 1.0].map(|w| vec![(w * d, true)]),
+                [0.5, 0.5, 1.0].map(|w| vec![(w, true)]),
                 "{i}: a line around the picture facing the camera"
             );
             assert_eq!(

@@ -535,7 +535,7 @@ Other tools:
 
 - **Compare** shows the parts side by side.
 - **Hurt** and **Kill** play a hit or a death on the figure in the previews.
-- **Detail** - and + redraw a card or prop 2x finer or coarser at the same size in the game. Use it sparingly, since the rest of the game uses plain pixels.
+- **Detail** - and + redraw a card or prop 2x finer or coarser at the same size in the game. New ones start at 1x, which is 2 pixels to a game pixel. Cards and props from before that open at 0.5x and look the same as ever.
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
 - **Depth**, in the 2.5D view, colors the depth of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, tops or tops+sides. The last two open the **Top** strip to paint: as wide as a frame, with a row for each pixel of depth, the front first.
 - **Outline**, beside it, draws a dark line around the same: none, thin or full.

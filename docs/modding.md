@@ -19,13 +19,13 @@ cargo run -p last-harvest-pack -- show ghoul.pak                               #
 cargo run -p last-harvest-pack -- show old_farm.map.txt                        # whether a map reads, or its first mistake
 ```
 
-`card`, `player` and `prop` take an optional last argument, `2` or `4`, for the [detail](#detail). The packer refuses a mod pack whose tables the game would refuse. `lay` takes a mod pack's folder, writes a whole base pack that needs no mod beside it, and also refuses a file the game reads nothing from.
+`card`, `player` and `prop` take an optional last argument for the [detail](#detail): `0.5`, `1`, `2` or `4`. Without one the sheet is at `0.5`. The packer refuses a mod pack whose tables the game would refuse. `lay` takes a mod pack's folder, writes a whole base pack that needs no mod beside it, and also refuses a file the game reads nothing from.
 
 ## Enemy cards
 
 An enemy card, `<id>.enemy.png`, adds a kind of zombie or replaces the kind with the same id. A new kind goes just before the last kind in `enemies.txt`.
 
-The image holds the frames in rows. Every frame is the same size, up to 64 pixels, and the sheet is as wide as its longest row.
+The image holds the frames in rows. Every frame is the same size, up to 64 game pixels a side, and the sheet is as wide as its longest row.
 
 | Row | Frames |
 |---|---|
@@ -44,7 +44,7 @@ PNG chunks hold the rest:
 
 - `last-harvest-enemy`, a compressed `iTXt` chunk, holds the card's [`enemies.txt`](#enemiestxt) section, without `look`. Its optional `about` line holds one sentence, up to 80 Latin letters, digits and plain punctuation. `name.es` and `about.es` lines [translate them](#other-languages).
 - `lhSd`, an optional private chunk, holds the card's own death sound: a whole Ogg or WAV file of up to 512 KB. It plays as `kill-<id>` when the `sound` line names that cue. A sound file for the same cue in a pack or the sounds folder wins over it. A card whose sound is too big or damaged loads without it.
-- `last-harvest-detail`, optional and uncompressed. See [Detail](#detail).
+- `last-harvest-detail` and `last-harvest-grid`, optional and uncompressed. See [Detail](#detail).
 
 Some apps strip a PNG's text chunks when they save it again. Share the file itself.
 
@@ -63,14 +63,30 @@ An optional uncompressed `last-harvest-worn` chunk says where the walking frames
 
 ## Detail
 
-An uncompressed `last-harvest-detail` chunk of `2` or `4` draws a card or prop at finer pixels. That many sheet pixels make one game pixel across and down, so the figure keeps its size in the game.
+A sprite's detail says how many of its pixels make one game pixel, the unit that sizes, speeds and `stand` numbers use. A map tile is 16 game pixels.
 
-- A card's frames can then reach 128 sheet pixels: 64 game pixels at detail 2, or 32 at detail 4.
-- A prop at detail 2 can reach 128 game pixels a side.
-- 3D sides follow the outline at sheet-pixel size. Carving and blocked tiles follow it at game-pixel size.
-- A prop's `stand` numbers stay in game pixels, and `views` counts sheet pixels.
-- The game's own sprites take the same from a `detail.txt` beside their frames.
-- A game from before the chunk draws the card that many times bigger.
+| Detail | Pixels to a game pixel, across and down | A tile | Largest card frame | Largest prop or sprite frame |
+|---|---|---|---|---|
+| `0.5` | 1 | 16x16 | 64 | 256 |
+| `1` | 2 | 32x32 | 128 | 512 |
+| `2` | 4 | 64x64 | 128 | 512 |
+| `4` | 8 | 128x128 | Not for cards | 512 |
+
+`1` is the normal detail, and what New starts in the editors. `0.5` is for art from before it, and `2` and `4` add detail on top.
+
+A file with no detail draws at `0.5`, so older cards, props and packs look as they always have:
+
+- **Cards and props** say it in two uncompressed text chunks. `last-harvest-detail` is the pixels to a game pixel, `2`, `4` or `8`, and `last-harvest-grid` is `2`. The packer and the editors write both.
+- **Changes to the game's own sprites** say it in the folder's `detail.txt`: `0.5`, `1`, `2` or `4`.
+
+What follows the sprite's pixels, and what doesn't:
+
+- 3D sides follow the outline at every pixel.
+- Carvings and blocked tiles follow it at half a game pixel, whatever the detail, or a whole one at `0.5`. Fill every 2x2 block at `2`, or 4x4 at `4`. The editor counts the ones part filled.
+- `stand` numbers are in game pixels, and halves work, such as `prop 2.5`. `views` and `top` count the file's own pixels.
+- Every picture in one file or folder has the same detail.
+
+A card or prop with a `last-harvest-detail` chunk but no `last-harvest-grid` is from an earlier version of the game. It draws at the same size and carves and blocks by whole game pixels. A version from before both chunks draws the file that many times bigger.
 
 ## Alpha
 
@@ -110,7 +126,7 @@ The line runs around the face nearest the camera and outside the frame, so a fig
 
 ## Props
 
-A prop, `<id>.prop.png`, is a sprite for maps. Its frames sit side by side in one row, each up to 256 pixels a side. A map places it as `PROP_<ID>`, in upper case. A weapon's `icon`, an effect's `art`, a shot style's sprites and the random farm's scatter can also name it. The game draws props into the sprite texture after the cards.
+A prop, `<id>.prop.png`, is a sprite for maps. Its frames sit side by side in one row, each up to 256 game pixels a side. A map places it as `PROP_<ID>`, in upper case. A weapon's `icon`, an effect's `art`, a shot style's sprites and the random farm's scatter can also name it. The game draws props into the sprite texture after the cards.
 
 Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these lines that differ from the default:
 
@@ -129,7 +145,7 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `hp N` | Hit points before it breaks, 0 to 1000 | It never breaks |
 | `broken yes` | Its last frame shows once it breaks, and the rest animate | It vanishes |
 | `alpha N ...` | How opaque each frame draws. See [Alpha](#alpha). | Opaque |
-| `top N` | How many rows its [Top strip](#depth-and-outline) has, up to 256. The strip sits under the frames and any views, at the left. | None |
+| `top N` | How many rows its [Top strip](#depth-and-outline) has, up to 512. The strip sits under the frames and any views, at the left. | None |
 | `depth_color edge`, `black`, `tops` or `tops+sides` | What colors the depth of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
 | `outline none`, `thin` or `full` | A line around a standing prop or figure in 3D | `none` |
 
@@ -190,17 +206,18 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 
 | File | Changes |
 |---|---|
-| `0.png`, `1.png` and so on | The frames, with none missing. Give as many as the game's sprite has, or a number that goes into it: frame N then repeats every that many frames. A frame is 1 to 256 pixels a side, at the game's sprite's [detail](#detail). |
+| `0.png`, `1.png` and so on | The frames, with none missing. Give as many as the game's sprite has, or a number that goes into it: frame N then repeats every that many frames. A frame is up to 256 game pixels a side. |
+| `detail.txt` | The frames' and Top strip's [detail](#detail): `0.5`, `1`, `2` or `4`. Without it they are at `0.5`. |
 | `stand.txt` | How it stands in 3D: `prop N`, `fold N`, `slab N`, `slab N float N`, `figure`, `figure float N` or `ground`. See [stands](sprite-editor.md#stands). |
 | `clear.txt` | The colors the 3D view leaves out, as [No 3D](sprite-editor.md#no-3d) sets them: one hex color a line, such as `#5A6E3C`. An empty file leaves out none. |
 | `depth.txt` | What colors its [depth](#depth-and-outline): `edge`, `black`, `tops` or `tops+sides` |
-| `top.png` | Its Top strip, as wide as a frame |
+| `top.png` | Its Top strip, as wide as a frame. Without frames of its own, as wide as the game's at this detail. |
 | `outline.txt` | Its [outline](#depth-and-outline): `none`, `thin` or `full` |
 
 - New frames keep the game's other colors out of 3D unless `clear.txt` says otherwise.
 - A sprite that carves or turns keeps its frames' size unless `stand.txt` gives it another stand, since its views are drawn to that size.
 - Sprites that share an identical frame in the game share its change.
-- Packs layer file by file, so a later pack's `stand.txt` replaces an earlier pack's and leaves its frames.
+- Packs layer file by file, so a later pack's `stand.txt` replaces an earlier pack's and leaves its frames. A later pack's pictures at another detail replace all of the earlier pack's for that sprite.
 - The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
 - A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
 

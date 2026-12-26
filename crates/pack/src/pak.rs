@@ -5,6 +5,7 @@ use std::io::{Read, Seek, Write};
 use std::path::Path;
 
 use last_harvest_game::data::Origin;
+use last_harvest_game::detail::Detail;
 use last_harvest_game::{Words, art, drawable, languages};
 
 use crate::card::Kind;
@@ -34,7 +35,7 @@ pub const SOUNDS: &str = "sounds/";
 pub const ENEMY_CARDS: &str = "enemies/";
 pub const PLAYER_CARDS: &str = "players/";
 /// Changes to the game's own sprites: `sprites/<NAME>/0.png`, `1.png` and so on, `stand.txt`, `clear.txt`,
-/// `depth.txt`, `outline.txt` and `top.png`.
+/// `depth.txt`, `outline.txt`, `top.png` and `detail.txt`.
 pub const SPRITES: &str = "sprites/";
 pub const STAND_FILE: &str = "stand.txt";
 pub const DEPTH_FILE: &str = "depth.txt";
@@ -42,6 +43,8 @@ pub const OUTLINE_FILE: &str = "outline.txt";
 /// A sprite's Top strip, which its `depth.txt` colors its depth from.
 pub const TOP_FILE: &str = "top.png";
 pub const CLEAR_FILE: &str = "clear.txt";
+/// How finely a sprite's pictures are drawn; a pack's folder without one is on the older grid.
+pub const DETAIL_FILE: &str = last_harvest_game::detail::FILE;
 /// Sections a mod adds to the table of the same name, such as `add/powerups.txt`.
 pub const ADD: &str = "add/";
 
@@ -193,9 +196,26 @@ impl Pak {
     /// Lays a mod over this pack, all but its manifest; on an error only its `add/` sections are left out.
     pub fn overlay(&mut self, mut top: Pak) -> Result<(), String> {
         top.files.remove(MANIFEST);
+        for (name, _) in art::ALL {
+            self.drop_other_detail(name, &top);
+        }
         let (add, files) = top.files.into_iter().partition(|(p, _)| p.starts_with(ADD));
         self.files.extend(files);
         self.add_sections(add)
+    }
+
+    /// Drops this pack's pictures of a sprite that `top` draws at another detail, since a folder has only one.
+    fn drop_other_detail(&mut self, name: &str, top: &Pak) {
+        let dir = format!("{SPRITES}{name}/");
+        let picture = |p: &str| p.starts_with(&dir) && p.ends_with(".png");
+        let detail = |pak: &Pak| match pak.files.get(&format!("{dir}{DETAIL_FILE}")) {
+            Some(b) => Detail::parse(&String::from_utf8_lossy(b)).ok(),
+            None => Some(last_harvest_game::untagged_detail(name)),
+        };
+        if top.files.keys().any(|p| picture(p)) && detail(self) != detail(top) {
+            self.files
+                .retain(|p, _| !picture(p) && *p != format!("{dir}{DETAIL_FILE}"));
+        }
     }
 
     fn add_sections(&mut self, add: HashMap<String, Vec<u8>>) -> Result<(), String> {
@@ -359,7 +379,15 @@ impl Pak {
             )?);
         }
         let known = |file: &str| {
-            [TOP_FILE, STAND_FILE, CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE].contains(&file)
+            [
+                TOP_FILE,
+                STAND_FILE,
+                CLEAR_FILE,
+                DEPTH_FILE,
+                OUTLINE_FILE,
+                DETAIL_FILE,
+            ]
+            .contains(&file)
                 || file
                     .strip_suffix(".png")
                     .and_then(|n| n.parse::<usize>().ok())
@@ -370,7 +398,7 @@ impl Pak {
                 .is_some_and(|file| !known(file))
         }) {
             return Err(format!(
-                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {TOP_FILE}, {STAND_FILE}, {CLEAR_FILE}, {DEPTH_FILE} and {OUTLINE_FILE}"
+                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {TOP_FILE}, {STAND_FILE}, {CLEAR_FILE}, {DEPTH_FILE}, {OUTLINE_FILE} and {DETAIL_FILE}"
             ));
         }
         Ok(last_harvest_game::data::SpriteFiles {
@@ -380,6 +408,7 @@ impl Pak {
             clear: text(CLEAR_FILE)?,
             depth: text(DEPTH_FILE)?,
             outline: text(OUTLINE_FILE)?,
+            detail: text(DETAIL_FILE)?,
             top: Some(format!("{dir}{TOP_FILE}"))
                 .and_then(|path| Some((self.get(&path)?, path)))
                 .map(|(b, path)| {
@@ -637,6 +666,40 @@ mod tests {
         );
         assert_eq!(car.depth.as_deref(), Some("tops\n"));
         assert_eq!(car.top, Some(([2, 1], frame.to_vec())));
+    }
+
+    #[test]
+    fn a_later_pack_at_another_detail_replaces_a_sprites_pictures_and_keeps_its_texts() {
+        let (coarse, fine) = (png(2, 1, &[90; 8]), png(4, 2, &[90; 32]));
+        let old = || {
+            Pak::from_files(vec![
+                ("sprites/CAR_H/0.png".into(), coarse.clone()),
+                ("sprites/CAR_H/top.png".into(), coarse.clone()),
+                ("sprites/CAR_H/stand.txt".into(), b"prop 4".to_vec()),
+            ])
+        };
+        let new = |detail: &str| {
+            Pak::from_files(vec![
+                ("sprites/CAR_H/0.png".into(), fine.clone()),
+                ("sprites/CAR_H/detail.txt".into(), detail.into()),
+            ])
+        };
+        let mut pak = old();
+        pak.overlay(new("1\n")).unwrap();
+        let car = pak.sprites().remove(0).unwrap();
+        assert_eq!(car.frames[0].0, [4, 2]);
+        assert_eq!(car.detail.as_deref(), Some("1\n"));
+        assert_eq!((car.top, car.stand.as_deref()), (None, Some("prop 4")));
+
+        let mut pak = old();
+        pak.overlay(new("0.5\n")).unwrap();
+        let car = pak.sprites().remove(0).unwrap();
+        assert!(car.top.is_some(), "a pack without a detail is at 0.5");
+
+        let mut pak = new("1");
+        pak.overlay(old()).unwrap();
+        let car = pak.sprites().remove(0).unwrap();
+        assert_eq!((car.frames[0].0, car.detail), ([2, 1], None));
     }
 
     #[test]

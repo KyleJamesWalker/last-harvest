@@ -7,7 +7,7 @@ use last_harvest_game::data::{self, Card, Data};
 /// A prop of `frames` 8-pixel frames side by side, opaque all over.
 fn prop(name: &str, text: &str, frames: u32) -> Card {
     Card {
-        detail: 1,
+        detail: last_harvest_game::detail::Detail::HALF,
         worn: String::new(),
         name: name.into(),
         text: text.into(),

@@ -3,7 +3,8 @@
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::art::{ATLAS_H, ATLAS_W};
+use crate::art::{self, ATLAS_H, ATLAS_W};
+use crate::detail::Detail;
 use crate::sets::{self, ForSet, Held, PerSet};
 
 /// Files a data pack supplies; any it leaves out fall back to the built-in copy.
@@ -55,6 +56,8 @@ pub struct SpriteFiles {
     pub outline: Option<String>,
     /// `top.png`: its Top strip, as `Art::top` says.
     pub top: Option<([u32; 2], Vec<u8>)>,
+    /// `detail.txt`: how finely its pictures are drawn, as `Detail::parse` reads it; the older grid's when left out.
+    pub detail: Option<String>,
 }
 
 /// A pack's own farm: `farms/<id>.txt` lays it out in place of `farm.txt`, and `farms/<id>.ground.txt` lays its
@@ -92,9 +95,8 @@ pub struct Card {
     pub sheet: Vec<u8>,
     /// A player card's `last-harvest-worn` chunk, as `worn::parse_card` reads it; empty without one.
     pub worn: String,
-    /// How many of the sheet's pixels make one game pixel across and down: 1, 2 or 4, from its `last-harvest-detail`
-    /// chunk.
-    pub detail: u8,
+    /// How finely it is drawn, from its `last-harvest-detail` and `last-harvest-grid` chunks.
+    pub detail: Detail,
 }
 
 /// The game's own data, and a host's while this device plays with it.
@@ -223,8 +225,16 @@ pub fn set_number() -> u32 {
     sets::current()
 }
 
+/// What the game's own props blocked before the print counted it; art that blocks the same adds nothing to a print.
+const BLOCKED_AT_FIRST: u64 = 0xf21c_8c5b_1e26_a498;
+
 /// The hash `install` gives `data`.
 pub fn print_of(data: &Data) -> u64 {
+    print_on(data, art::BLOCKS_HASH)
+}
+
+/// The print of `data` with the game's own art blocking what `blocks` is the hash of.
+fn print_on(data: &Data, blocks: u64) -> u64 {
     fn text(t: &Option<String>) -> &[u8] {
         t.as_deref().unwrap_or("").as_bytes()
     }
@@ -261,7 +271,13 @@ pub fn print_of(data: &Data) -> u64 {
         .iter()
         .chain(&data.players)
         .chain(&data.props)
-        .flat_map(|c| [c.name.as_bytes(), c.text.as_bytes(), &c.sheet]);
+        .flat_map(|c| {
+            // Only what an older game wouldn't read adds to the print, so the rest keeps the one it had.
+            let tag = (!c.detail.is_old()).then(|| c.detail.name().as_bytes());
+            [c.name.as_bytes(), c.text.as_bytes(), &c.sheet]
+                .into_iter()
+                .chain(tag)
+        });
     let farms = data.farms.iter().flat_map(|f| {
         [
             f.id.as_bytes(),
@@ -284,8 +300,18 @@ pub fn print_of(data: &Data) -> u64 {
             .chain(s.top.iter().map(|(_, px)| px.as_slice()))
             .chain(s.outline.as_deref().map(str::as_bytes))
             .chain(s.depth.as_deref().map(str::as_bytes))
+            .chain(s.detail.as_deref().map(str::as_bytes))
     });
-    crate::replay::fingerprint(tables.chain(cards).chain(farms).chain(maps).chain(sprites))
+    let blocked = blocks.to_le_bytes();
+    let art = (blocks != BLOCKED_AT_FIRST).then_some(&blocked[..]);
+    crate::replay::fingerprint(
+        tables
+            .chain(cards)
+            .chain(farms)
+            .chain(maps)
+            .chain(sprites)
+            .chain(art),
+    )
 }
 
 /// Keeps the app's account of what it loaded; the first one stays.
@@ -627,6 +653,49 @@ mod tests {
             print_of(&Data::default()),
             "a native dev build and the web build of one commit agree"
         );
+    }
+
+    #[test]
+    fn a_detail_an_older_game_wouldnt_read_changes_the_print_and_no_other_does() {
+        let prop = |detail| Data {
+            props: vec![Card {
+                name: "log.prop.png".into(),
+                text: "[log]".into(),
+                frame: [2, 2],
+                sheet: vec![9; 16],
+                worn: String::new(),
+                detail,
+            }],
+            ..Default::default()
+        };
+        let print = |d| print_of(&prop(Detail::parse(d).unwrap()));
+        assert_eq!(
+            print("0.5"),
+            print("2 old"),
+            "as the game before either printed them"
+        );
+        assert_ne!(print("0.5"), print("1"));
+        assert_ne!(print("1"), print("2"));
+        let sprite = |detail: Option<&str>| {
+            print_of(&Data {
+                sprites: vec![SpriteFiles {
+                    name: "CAR_H".into(),
+                    detail: detail.map(String::from),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        };
+        assert_ne!(sprite(None), sprite(Some("1")));
+    }
+
+    #[test]
+    fn art_that_blocks_other_ground_changes_the_print() {
+        let data = Data::default();
+        let print = |blocks| print_on(&data, blocks);
+        assert_ne!(print(1), print(BLOCKED_AT_FIRST));
+        assert_ne!(print(1), print(2));
+        assert_eq!(print_of(&data), print(art::BLOCKS_HASH));
     }
 
     #[test]

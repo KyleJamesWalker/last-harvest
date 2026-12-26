@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use last_harvest_game::art::{self, ATLAS_W, Art};
+use last_harvest_game::detail::Detail;
 use last_harvest_game::paint::{self, Paint};
 use last_harvest_game::worn::{self, Worn};
 use last_harvest_game::{Depth, Outline, Stand, Style, alpha};
@@ -108,8 +109,8 @@ impl Frame {
 
     /// The frame drawn at detail `to` instead of `from`: each pixel copied into a block going up, and each block read as
     /// its most common opaque pixel going down, clear where it has none.
-    pub fn redetailed(&self, from: u8, to: u8) -> Self {
-        let (from, to) = (from.max(1) as usize, to.max(1) as usize);
+    pub fn redetailed(&self, from: Detail, to: Detail) -> Self {
+        let (from, to) = (usize::from(from.texels), usize::from(to.texels));
         if to >= from {
             let k = to / from;
             let px = (0..self.h * k)
@@ -205,8 +206,8 @@ pub struct Sprite {
     pub paint: Paint,
     /// Where each frame wears a ready grenade, the last carrying on; empty where the game picks.
     pub worn: Vec<Worn>,
-    /// How many of its pixels make one game pixel across and down: 1, 2 or 4.
-    pub detail: u8,
+    /// How finely its pictures are drawn.
+    pub detail: Detail,
     /// How opaque each frame draws, the last carrying on, as `alpha::parse` reads it; empty for opaque.
     pub alpha: Vec<f32>,
     /// How its depth and outline draw in the 3D view; a card or prop keeps its own in its text.
@@ -222,30 +223,16 @@ pub const CARD_FILE: &str = "enemy.txt";
 pub const CLEAR_FILE: &str = "clear.txt";
 /// Where a figure's frames wear a ready grenade, as `worn::parse` reads it.
 pub const WORN_FILE: &str = "grenade.txt";
-/// A figure's detail, when more than one of its pixels make a game pixel.
-pub const DETAIL_FILE: &str = "detail.txt";
 /// How opaque a sprite's frames draw, as `alpha::parse` reads it.
 pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
-pub use last_harvest_pack::{DEPTH_FILE, OUTLINE_FILE, TOP_FILE};
+pub use last_harvest_pack::{DEPTH_FILE, DETAIL_FILE, OUTLINE_FILE, TOP_FILE};
 
 /// An enemy card lists as nine sprites and a player card as the first six: `CARD_<ID>_FRONT` and so on, or
 /// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
 pub const CARD_PREFIX: &str = "CARD_";
 pub const PLAYER_CARD_PREFIX: &str = "PLAYER_CARD_";
 pub const PLAYER_SECTION: &str = "Player cards";
-/// Where frames wear a ready grenade once drawn at detail `to` instead of `from`: on the same spot of the figure.
-pub fn redetailed_worn(worn: &[Worn], from: u8, to: u8) -> Vec<Worn> {
-    let (from, to) = (from.max(1) as u32, to.max(1) as u32);
-    let at = |v: u8| ((v as u32 * to + (to / from).saturating_sub(1) / 2) / from).min(255) as u8;
-    worn.iter()
-        .map(|w| match *w {
-            Worn::At([x, y]) => Worn::At([at(x), at(y)]),
-            Worn::Hidden => Worn::Hidden,
-        })
-        .collect()
-}
-
 pub const CARD_PARTS: [&str; 9] = [
     "FRONT", "SIDE", "BACK", "FLASH", "HURT", "DEAD", "ATKFRONT", "ATKSIDE", "ATKBACK",
 ];
@@ -253,8 +240,6 @@ pub const CARD_PARTS: [&str; 9] = [
 pub const CARD_ATTACK: usize = 6;
 pub const CARD_PART_FRAMES: usize = 3;
 pub const CARD_SECTION: &str = "Enemy cards";
-/// The biggest frame a card can have, as the game reads cards.
-pub const CARD_MAX_FRAME: usize = 64;
 
 fn prefix(kind: CardKind) -> &'static str {
     match kind {
@@ -378,9 +363,9 @@ pub fn card_frame_name(row: usize, i: usize) -> String {
 
 /// One row of a Top strip as the 3D view colors a sprite's top without one: each column's first solid pixel, or the
 /// nearest below it that isn't outline-dark. `d` is its detail. A `deep` sprite, a prop, looks farther down.
-pub fn top_strip(f: &Frame, d: u8, deep: bool) -> Frame {
+pub fn top_strip(f: &Frame, d: Detail, deep: bool) -> Frame {
     let mut strip = Frame::blank(f.w, 1);
-    let far = d as i32 * if deep { 4 } else { 2 };
+    let far = i32::from(d.texels) * if deep { 4 } else { 2 };
     let dark = |p: &Rgba| p[0] as u32 + p[1] as u32 + p[2] as u32 <= 40;
     for x in 0..f.w as i32 {
         let solid = |y: i32| f.get(x, y).filter(|p| p[3] > 0);
@@ -621,9 +606,11 @@ impl Sprite {
         if broken.get() {
             return None;
         }
+        let mut detail = Detail::PLAIN;
         if frames.is_empty() {
             let (_, arts) = art::ALL.iter().find(|(n, _)| *n == name)?;
             frames = arts.iter().map(|&a| Frame::from_art(a)).collect();
+            detail = arts.first()?.detail();
         }
         // A sprite the catalog turns shows the east view it packs until one is saved.
         let packed_east = || match art::ALL
@@ -655,9 +642,8 @@ impl Sprite {
             .and_then(|b| worn::parse(&String::from_utf8(b).ok()?).ok())
             .unwrap_or_default();
         let detail = read(DETAIL_FILE)
-            .and_then(|b| String::from_utf8(b).ok()?.trim().parse().ok())
-            .filter(|d| art::DETAILS.contains(d))
-            .unwrap_or(1);
+            .and_then(|b| Detail::parse(&String::from_utf8(b).ok()?).ok())
+            .unwrap_or(detail);
         let alpha = read(ALPHA_FILE)
             .and_then(|b| alpha::parse(&String::from_utf8(b).ok()?).ok())
             .unwrap_or_default();
@@ -715,9 +701,7 @@ impl Sprite {
         let worn = self
             .worn_text()
             .map(|t| (WORN_FILE.to_string(), t.into_bytes()));
-        let detail = self
-            .detail_text()
-            .map(|t| (DETAIL_FILE.to_string(), t.into_bytes()));
+        let detail = [(DETAIL_FILE.to_string(), self.detail_text().into_bytes())];
         let alpha = self
             .alpha_text()
             .map(|t| (ALPHA_FILE.to_string(), t.into_bytes()));
@@ -750,9 +734,9 @@ impl Sprite {
         ]
     }
 
-    /// `detail.txt` as written, or None at detail 1.
-    pub fn detail_text(&self) -> Option<String> {
-        (self.detail > 1).then(|| format!("{}\n", self.detail))
+    /// `detail.txt` as written.
+    pub fn detail_text(&self) -> String {
+        format!("{}\n", self.detail.name())
     }
 
     /// `alpha.txt` as written, or None when every frame is opaque.
@@ -819,7 +803,7 @@ impl Sprite {
             (CLEAR_FILE, self.clear_text().unwrap_or_default()),
             (paint::FILE, self.paint.text()),
             (WORN_FILE, self.worn_text().unwrap_or_default()),
-            (DETAIL_FILE, self.detail_text().unwrap_or_default()),
+            (DETAIL_FILE, self.detail_text()),
             (ALPHA_FILE, self.alpha_text().unwrap_or_default()),
         ]
         .into_iter()
@@ -1071,24 +1055,20 @@ mod tests {
         let mut f = Frame::blank(3, 2);
         f.set(0, 0, [1, 2, 3, 255]);
         f.set(2, 1, [9, 9, 9, 255]);
-        let fine = f.redetailed(1, 4);
+        let two = Detail::parse("2").unwrap();
+        let fine = f.redetailed(Detail::HALF, two);
         assert_eq!(
             (fine.w, fine.h, fine.get(11, 7)),
             (12, 8, Some([9, 9, 9, 255]))
         );
-        assert_eq!(fine.redetailed(4, 1), f);
+        assert_eq!(fine.redetailed(two, Detail::HALF), f);
         let mut block = Frame::blank(2, 2);
         for (x, y, c) in [(0, 0, 5), (1, 0, 7), (0, 1, 7)] {
             block.set(x, y, [c, c, c, 255]);
         }
-        assert_eq!(block.redetailed(2, 1).px, [[7, 7, 7, 255]]);
         assert_eq!(
-            redetailed_worn(&[Worn::At([3, 10]), Worn::Hidden], 1, 2),
-            [Worn::At([6, 20]), Worn::Hidden]
-        );
-        assert_eq!(
-            redetailed_worn(&[Worn::At([7, 21])], 2, 1),
-            [Worn::At([3, 10])]
+            block.redetailed(Detail::PLAIN, Detail::HALF).px,
+            [[7, 7, 7, 255]]
         );
     }
 
@@ -1222,7 +1202,7 @@ mod tests {
     fn saves_and_loads_every_frame_and_drops_leftovers() {
         let dir = std::env::temp_dir().join(format!("lh-sprites-{}", std::process::id()));
         let mut s = Sprite {
-            detail: 1,
+            detail: Detail::HALF,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),
@@ -1255,7 +1235,7 @@ mod tests {
     #[test]
     fn a_sprites_files_bundle_and_come_back_whole() {
         let mut s = Sprite {
-            detail: 1,
+            detail: Detail::HALF,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),
@@ -1275,9 +1255,17 @@ mod tests {
         let files = unbundle(&bundle(&s.files())).unwrap();
         assert_eq!(
             files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
-            ["0.png", "1.png", "south.png", "east.png", "top.png"]
+            [
+                "0.png",
+                "1.png",
+                "south.png",
+                "east.png",
+                "top.png",
+                "detail.txt"
+            ]
         );
         let back = Sprite::from_files("THING", &files).unwrap();
+        assert_eq!(back.detail, Detail::HALF);
         assert_eq!(
             (back.frames, back.views, back.footprint, back.top),
             (s.frames, s.views, s.footprint, s.top)
@@ -1364,8 +1352,9 @@ mod tests {
     #[test]
     fn packed_sprites_load_from_the_texture() {
         let s = Sprite::load(Path::new("/nonexistent"), "BARREL").unwrap();
-        assert_eq!(s.frames[0].h, 16);
-        assert!((1..=16).contains(&s.frames[0].w));
+        let tile = 16 * usize::from(s.detail.texels);
+        assert_eq!(s.frames[0].h, tile);
+        assert!((1..=tile).contains(&s.frames[0].w));
         assert!(s.frames[0].px.iter().any(|p| p[3] > 0));
     }
 

@@ -387,6 +387,7 @@ impl Harvest {
                 _ => None,
             };
             pl.left = ps.flags & P_LEFT != 0;
+            pl.aiming = if ps.flags & P_AIMING != 0 { 0.01 } else { 0.0 };
             pl.lead_hp = ps.lead_hp as f32 / 255.0;
             pl.grenades = ps.grenades as f32 / 16.0;
             pl.ready_flash = if ps.flags & P_READY_FLASH != 0 {

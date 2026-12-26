@@ -50,6 +50,8 @@ pub const P_LEADING: u8 = 8;
 pub const P_PICKING: u8 = 16;
 /// Their device left the night: once sunk they stay under, unseen and unnamed.
 pub const P_LEFT: u8 = 32;
+/// Holding a gun up after a shot. A game that doesn't know it draws the walk.
+pub const P_AIMING: u8 = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlayerState {

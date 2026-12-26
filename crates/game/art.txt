@@ -4,12 +4,13 @@
 #
 # A sprite's pictures are the private ones in assets/private/sprites/NAME: 0.png, 1.png and so on, with what else the
 # sprite editor saves there. A folder there with no line here adds a new sprite, and a paints.txt packs its frames once
-# in each coat. Without them, the sprite is its placeholder, which is frame ; frame ; ... of:
+# in each coat. The pictures have two pixels to a game pixel across and down, or what the folder's detail.txt says: 0.5
+# is one, 2 is four and 4 is eight. Without them, the sprite is its placeholder, which is frame ; frame ; ... of:
 #
-#   SHAPE COLOR W H [xN]     a plain shape in a color from palette.txt, N times, each with its mark elsewhere:
-#                            tile, block, disc, post, cross, wedge, a strip down the left or right, or a figure from
+#   SHAPE COLOR W H [xN]     a plain shape W by H game pixels in a color from palette.txt, N times, each with its mark
+#                            elsewhere: tile, block, disc, post, cross, wedge, a strip down the left or right, or a figure from
 #                            its front, side or back
-#   png FILE [xN]            a picture in this folder, split into N frames side by side
+#   png FILE [xN]            a picture in this folder at detail 0.5, split into N frames side by side
 #   solid W H                opaque white, for tinted particles
 #   blank W H                clear, for the sprite editor's scratch space
 #
@@ -64,7 +65,7 @@ WRECK_V         block 787074 17 33 ; block 752F33 17 33 ; block 3F5250 17 33  @s
 
 # Scatter
 BUSHES          disc 435341 48 48  @slab 10
-BUSH            disc 63704A 16 16  @slab 8
+BUSH            disc 63704A 16 16 x3  @slab 8
 DEAD_TREE       cross 745C4E 16 16 x3  @prop 3
 STUMP           disc 836A56 16 16  @prop 7
 LOG             post 665048 16 16 x3  @prop 12
@@ -76,26 +77,28 @@ TOMBSTONE       block 787074 14 11  @prop 2
 SIGN            wedge F8E7A0 12 16 x3  @prop 2
 SIGN_LOW        wedge B5863D 12 16 x3  @prop 2
 BARRIER         block E69A62 16 16  @prop 2
-CORPSE          disc 5E1526 13 18 ; disc 5E1526 13 21 ; disc 5E1526 22 11 ; disc 5E1526 22 12  @ground
+CORPSE          disc 5E1526 15 13 ; disc 5E1526 12 14 ; disc 5E1526 15 13 ; disc 5E1526 12 14  @ground
 
 # Characters, one frame row per facing; HURT and FLASH are front, side, back
-PLAYER_FRONT    front 5A78A0 16 22 x5
-PLAYER_SIDE     side 5A78A0 16 22 x5
-PLAYER_BACK     back 5A78A0 16 22 x5  @figure
-PLAYER_HURT     front DB4A3C 16 22 ; side DB4A3C 16 22 ; back DB4A3C 16 22
-PLAYER_FLASH    front FBF6E6 16 22 x5 ; side FBF6E6 16 22 x5 ; back FBF6E6 16 22 x5
-SKINNY_FRONT    front 94A985 22 24 x8
-SKINNY_SIDE     side 94A985 22 24 x8
-SKINNY_BACK     back 94A985 22 24 x8
-SKINNY_FLASH    front FBF6E6 22 24 ; side FBF6E6 22 24 ; back FBF6E6 22 24
-BIG_FRONT       front 8C9152 26 30 x8
-BIG_SIDE        side 8C9152 26 30 x8
-BIG_BACK        back 8C9152 26 30 x8
-BIG_FLASH       front FBF6E6 26 30 ; side FBF6E6 26 30 ; back FBF6E6 26 30
-KID_FRONT       front C6CFA1 17 18 x4
-KID_SIDE        side C6CFA1 17 18 x4
-KID_BACK        back C6CFA1 17 18 x4
-KID_FLASH       front FBF6E6 17 18 ; side FBF6E6 17 18 ; back FBF6E6 17 18
+PLAYER_FRONT    front 5A78A0 14 16 x5
+PLAYER_SIDE     side 5A78A0 14 16 x5
+PLAYER_BACK     back 5A78A0 14 16 x5  @figure
+PLAYER_HURT     front DB4A3C 14 16 ; side DB4A3C 14 16 ; back DB4A3C 14 16
+PLAYER_FLASH    front FBF6E6 14 16 x5 ; side FBF6E6 14 16 x5 ; back FBF6E6 14 16 x5
+# The player's walk with both hands on a gun, one for each walking frame: all of front's, then side's, then back's
+PLAYER_SHOOT    front 5A78A0 14 16 x5 ; side 5A78A0 14 16 x5 ; back 5A78A0 14 16 x5
+SKINNY_FRONT    front 94A985 14 16 x8
+SKINNY_SIDE     side 94A985 16 16 x8
+SKINNY_BACK     back 94A985 14 16 x8
+SKINNY_FLASH    front FBF6E6 16 16 ; side FBF6E6 16 16 ; back FBF6E6 16 16
+BIG_FRONT       front 8C9152 22 20 x8
+BIG_SIDE        side 8C9152 22 20 x8
+BIG_BACK        back 8C9152 22 20 x8
+BIG_FLASH       front FBF6E6 25 20 ; side FBF6E6 25 20 ; back FBF6E6 25 20
+KID_FRONT       front C6CFA1 12 10 x4
+KID_SIDE        side C6CFA1 12 10 x4
+KID_BACK        back C6CFA1 12 10 x4
+KID_FLASH       front FBF6E6 12 10 ; side FBF6E6 12 10 ; back FBF6E6 12 10
 
 # Effects and pickups
 BLOOD_SPLAT     cross A3202F 16 16 x5
@@ -122,16 +125,16 @@ CHEST           png placeholder/chest.png  @prop 8
 QUICK_MARK      png placeholder/quick_mark.png x2  @ground
 WHITE           solid 4 4
 # The sprite editor draws the sprite it is working on here.
-SCRATCH         blank 256 256
+SCRATCH         blank 512 512
 
 # Wildlife
 CROW_FLY        wedge 1F2A45 16 16 x3
 CROW_PECK       disc 1F2A45 16 16 x4
 
 # Hit frames, front, side, back
-SKINNY_HURT     front DB4A3C 22 24 ; side DB4A3C 22 24 ; back DB4A3C 22 24
-BIG_HURT        front DB4A3C 26 30 ; side DB4A3C 26 30 ; back DB4A3C 26 30
-KID_HURT        front DB4A3C 17 18 ; side DB4A3C 17 18 ; back DB4A3C 17 18
+SKINNY_HURT     front DB4A3C 16 16 ; side DB4A3C 16 16 ; back DB4A3C 16 16
+BIG_HURT        front DB4A3C 25 20 ; side DB4A3C 25 20 ; back DB4A3C 25 20
+KID_HURT        front DB4A3C 12 10 ; side DB4A3C 12 10 ; back DB4A3C 12 10
 
 # Weapons: swings and thrusts are drawn pointing up, their top leading
 SCYTHE_SWING    png placeholder/scythe.png  @slab 2 float 5
@@ -140,13 +143,13 @@ MAUL_SMASH      png placeholder/maul.png  @slab 2 float 5
 DOG             png placeholder/dog.png x3  @prop 4
 DOG_ATTACK      png placeholder/dog_attack.png  @prop 4
 DRONE           png placeholder/drone.png x3  @figure float 16
-STAKE           png placeholder/flare.png  @prop 1
+STAKE           post A3202F 6 14  @prop 1
 TACKS           png placeholder/tacks.png  @slab 1
 FIRE            png placeholder/fire.png x3  @figure
-POP             png placeholder/fire.png x3  @figure
+POP             disc CC6E45 16 16 x3  @figure
 MOLOTOV         png placeholder/molotov.png  @prop 2
 FLARE           png placeholder/flare.png
-WIRE_COIL       png placeholder/tacks.png  @prop 2
+WIRE_COIL       disc 787074 7 7  @prop 2
 
 # On-screen touch controls: the stick's and turn strip's ring, knob and track, a button plate up and pressed, and
 # their icons
@@ -217,15 +220,15 @@ ICON_GRAIN_SHOVEL      png placeholder/icon_scythe.png
 ICON_JUMPER_CABLES     png placeholder/icon_zapper.png
 
 # Pickups
-ZOMBIE_HEART    disc DB4A3C 9 11 x6
+ZOMBIE_HEART    disc DB4A3C 6 7 x6
 
 # Bodies and later weapons
-BIG_DEAD        disc 8C9152 26 30 x3
+BIG_DEAD        disc 8C9152 25 20 x3
 BOTTLE_ROCKET   block CC6E45 16 16 x4  @prop 2
-KID_DEAD        disc C6CFA1 17 18 x3
+KID_DEAD        disc C6CFA1 12 10 x3
 NAIL            block C9BCA6 8 3
 SHOVEL_SWAT     wedge 76869A 48 40 x4  @slab 2 float 5
-SKINNY_DEAD     disc 94A985 22 24 x3
+SKINNY_DEAD     disc 94A985 16 16 x3
 STUMP_CHARGE    block A3202F 6 5
 VARMINT_MUZZLE  disc E8D27A 6 6 x2  @slab 1 float 4
 WIRE_PATCH      cross 787074 12 8  @slab 1

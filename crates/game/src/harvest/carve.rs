@@ -4,7 +4,9 @@
 //! Drawings from the north and the west, when given, only color the faces they look at; where they are clear, the
 //! south and east views color those faces as they do without them.
 
-/// One face of the solid. Corners are in pixels with x east, y up and z south from the north-west corner
+use crate::detail::Detail;
+
+/// One face of the solid. Corners are in game pixels with x east, y up and z south from the north-west corner
 /// on the ground; `uv` is in texture pixels, (u0, v0) at the first corner and (u1, v1) at the third.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
@@ -13,25 +15,39 @@ pub struct Quad {
     pub normal: [f32; 3],
 }
 
-/// The views as pixel rects in a texture `stride` pixels wide. The south view is as wide as the sprite;
-/// the east view is as wide as the sprite is tall, with south on its left; both are as tall as the solid.
+/// A view's pixel rect in the texture, and its detail.
+pub type View = ([u16; 4], Detail);
+
+/// The views in a texture `stride` pixels wide. The south view is as wide as the sprite; the east view is as wide as the
+/// sprite is tall, with south on its left; both are as tall as the solid.
 pub struct Views {
-    pub top: [u16; 4],
+    pub top: View,
     /// The outline seen from above, as tall and wide as `top`, when the sprite's own outline isn't it.
-    pub footprint: Option<[u16; 4]>,
-    pub south: [u16; 4],
-    pub east: [u16; 4],
+    pub footprint: Option<View>,
+    pub south: View,
+    pub east: View,
     /// Seen from the north, east on the left, and from the west, north on the left; as big as the south and east views.
-    pub north: Option<[u16; 4]>,
-    pub west: Option<[u16; 4]>,
+    pub north: Option<View>,
+    pub west: Option<View>,
 }
 
-/// Carves the solid from views drawn `k` texture pixels to a game pixel: a view's game pixel is solid where any of its
-/// texture pixels is, the solid is in game pixels, and its faces are textured at full detail.
-pub fn carve(pixels: &[u8], stride: usize, v: &Views, k: u8) -> Vec<Quad> {
-    let k = k.max(1) as usize;
-    let alpha = |r: [u16; 4], x: usize, y: usize| {
+/// Carves the solid on the finest of its views' grids: a view's own pixel is solid where any of its texture pixels is,
+/// and one of a coarser grid covers several of the solid's. Its faces are textured at full detail.
+pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
+    let grid = [v.top, v.south, v.east]
+        .into_iter()
+        .chain(v.footprint)
+        .chain(v.north)
+        .chain(v.west)
+        .map(|(_, d)| usize::from(d.grid))
+        .max()
+        .unwrap_or(1);
+    let alpha = |(r, d): View, x: usize, y: usize| {
+        #[cfg(test)]
+        tests::READS.set(tests::READS.get() + 1);
         let [rx, ry, rw, rh] = r.map(usize::from);
+        let k = usize::from(d.block());
+        let [x, y] = [x, y].map(|c| c * usize::from(d.grid) / grid);
         (0..k).any(|j| {
             (0..k).any(|i| {
                 let (tx, ty) = (x * k + i, y * k + j);
@@ -39,68 +55,88 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views, k: u8) -> Vec<Quad> {
             })
         })
     };
-    let size = |n: u16| (n as usize).div_ceil(k);
-    let (w, d) = (size(v.top[2]), size(v.top[3]));
-    let h = size(v.south[3].min(v.east[3]));
-    // A texture coordinate `c` game pixels in from `o`.
-    let kf = k as f32;
-    let t = |o: f32, c: f32| o + c * kf;
+    let size =
+        |n: u16, d: Detail| usize::from(n).div_ceil(d.block().into()) * grid / usize::from(d.grid);
+    let (w, d) = (size(v.top.0[2], v.top.1), size(v.top.0[3], v.top.1));
+    let h = size(v.south.0[3], v.south.1).min(size(v.east.0[3], v.east.1));
+    // Texture coordinates of `view`, `c` of the solid's pixels in from its left edge, and from its top.
+    let l = |(r, d): View, c: f32| r[0] as f32 + c * d.texels as f32 / grid as f32;
+    let t = |(r, d): View, c: f32| r[1] as f32 + c * d.texels as f32 / grid as f32;
     // `up` counts from the ground; the views' rows count down from the top.
     let footprint = v.footprint.unwrap_or(v.top);
-    let solid = |x: usize, z: usize, up: usize| {
-        alpha(footprint, x, z)
-            && alpha(v.south, x, h - 1 - up)
-            && alpha(v.east, d - 1 - z, h - 1 - up)
+    let mask = |view: View, across: usize, down: usize| -> Vec<bool> {
+        (0..across * down)
+            .map(|i| alpha(view, i % across, i / across))
+            .collect()
+    };
+    let (sprite, floor) = (mask(v.top, w, d), mask(footprint, w, d));
+    let (front, side) = (mask(v.south, w, h), mask(v.east, d, h));
+    let back = v.north.map(|n| mask(n, w, h));
+    let far_side = v.west.map(|n| mask(n, d, h));
+    let on_floor = |x: usize, z: usize| floor[z * w + x];
+    let in_front = |x: usize, up: usize| front[(h - 1 - up) * w + x];
+    let in_side = |z: usize, up: usize| side[(h - 1 - up) * d + d - 1 - z];
+    let solid = |x: usize, z: usize, up: usize| on_floor(x, z) && in_front(x, up) && in_side(z, up);
+    // Whether the solid's layer `b` hides all of layer `a`, which then has no faces that way: most of a building's do.
+    let hides_up = |a: usize, b: usize| {
+        (0..w).all(|x| !in_front(x, a) || in_front(x, b))
+            && (0..d).all(|z| !in_side(z, a) || in_side(z, b))
+    };
+    let hides_z = |a: usize, b: usize| {
+        (0..w).all(|x| !on_floor(x, a) || on_floor(x, b))
+            && (0..h).all(|up| !in_side(a, up) || in_side(b, up))
+    };
+    let hides_x = |a: usize, b: usize| {
+        (0..d).all(|z| !on_floor(a, z) || on_floor(b, z))
+            && (0..h).all(|up| !in_front(a, up) || in_front(b, up))
     };
     let mut out = Vec::new();
     let (wf, hf, df) = (w as f32, h as f32, d as f32);
-    let [tx, ty, sx, sy, ex, ey] = [
-        v.top[0], v.top[1], v.south[0], v.south[1], v.east[0], v.east[1],
-    ]
-    .map(f32::from);
 
     // Tops take the sprite's colors, or the footprint's where the footprint reaches past the sprite.
-    let painted = |x: usize, z: usize| alpha(v.top, x, z);
-    let [fx, fy] = [footprint[0], footprint[1]].map(f32::from);
-    for up in 0..h {
+    let painted = |x: usize, z: usize| sprite[z * w + x];
+    for up in (0..h).filter(|&up| up + 1 == h || !hides_up(up, up + 1)) {
         let open_above = |x: usize, z: usize| up + 1 == h || !solid(x, z, up + 1);
-        for (from_sprite, [ux, uy]) in [(true, [tx, ty]), (false, [fx, fy])] {
+        for (from_sprite, seen) in [(true, v.top), (false, footprint)] {
             for [x0, z0, x1, z1] in rects(w, d, |x, z| {
                 solid(x, z, up) && open_above(x, z) && painted(x, z) == from_sprite
             }) {
                 let y = (up + 1) as f32;
                 out.push(Quad {
                     corners: [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]],
-                    uv: [t(ux, x0), t(uy, z0), t(ux, x1), t(uy, z1)],
+                    uv: [l(seen, x0), t(seen, z0), l(seen, x1), t(seen, z1)],
                     normal: [0.0, 1.0, 0.0],
                 });
             }
         }
     }
     // Undersides, as of a roof overhanging its walls, take the colors the tops do.
-    for up in 1..h {
+    for up in (1..h).filter(|&up| !hides_up(up, up - 1)) {
         let open_below = |x: usize, z: usize| !solid(x, z, up - 1);
-        for (from_sprite, [ux, uy]) in [(true, [tx, ty]), (false, [fx, fy])] {
+        for (from_sprite, seen) in [(true, v.top), (false, footprint)] {
             for [x0, z0, x1, z1] in rects(w, d, |x, z| {
                 solid(x, z, up) && open_below(x, z) && painted(x, z) == from_sprite
             }) {
                 let y = up as f32;
                 out.push(Quad {
                     corners: [[x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0]],
-                    uv: [t(ux, x0), t(uy, z1), t(ux, x1), t(uy, z0)],
+                    uv: [l(seen, x0), t(seen, z1), l(seen, x1), t(seen, z0)],
                     normal: [0.0, -1.0, 0.0],
                 });
             }
         }
     }
     for z in 0..d {
-        for (dz, face) in [(1i32, 1.0f32), (-1, -1.0)] {
-            let open = |x: usize, up: usize| {
-                let n = z as i32 + dz;
-                n < 0 || n >= d as i32 || !solid(x, n as usize, up)
-            };
+        for (dz, face) in [(1, 1.0f32), (-1, -1.0)] {
+            let next = z.wrapping_add_signed(dz);
+            if next < d && hides_z(z, next) {
+                continue;
+            }
+            let open = |x: usize, up: usize| next >= d || !solid(x, next, up);
             let north = v.north.filter(|_| face < 0.0);
-            let from_north = |x: usize, r: usize| north.is_some_and(|n| alpha(n, w - 1 - x, r));
+            let from_north = |x: usize, r: usize| {
+                north.is_some() && back.as_ref().is_some_and(|b| b[r * w + w - 1 - x])
+            };
             for own in [false, true]
                 .into_iter()
                 .filter(|&own| !own || north.is_some())
@@ -110,11 +146,14 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views, k: u8) -> Vec<Quad> {
                 }) {
                     let zf = if face > 0.0 { z as f32 + 1.0 } else { z as f32 };
                     // Seen from the north, column c is x = w - 1 - c.
-                    let uv = match north.filter(|_| own).map(|n| n.map(f32::from)) {
-                        Some([nx, ny, ..]) => {
-                            [t(nx, wf - x0), t(ny, r0), t(nx, wf - x1), t(ny, r1)]
-                        }
-                        None => [t(sx, x0), t(sy, r0), t(sx, x1), t(sy, r1)],
+                    let uv = match north.filter(|_| own) {
+                        Some(n) => [l(n, wf - x0), t(n, r0), l(n, wf - x1), t(n, r1)],
+                        None => [
+                            l(v.south, x0),
+                            t(v.south, r0),
+                            l(v.south, x1),
+                            t(v.south, r1),
+                        ],
                     };
                     out.push(Quad {
                         corners: [
@@ -131,14 +170,17 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views, k: u8) -> Vec<Quad> {
         }
     }
     for x in 0..w {
-        for (dx, face) in [(1i32, 1.0f32), (-1, -1.0)] {
-            let open = |z: usize, up: usize| {
-                let n = x as i32 + dx;
-                n < 0 || n >= w as i32 || !solid(n as usize, z, up)
-            };
+        for (dx, face) in [(1, 1.0f32), (-1, -1.0)] {
+            let next = x.wrapping_add_signed(dx);
+            if next < w && hides_x(x, next) {
+                continue;
+            }
+            let open = |z: usize, up: usize| next >= w || !solid(next, z, up);
             let west = v.west.filter(|_| face < 0.0);
             // Seen from the east, south is on the left: column c is z = d - 1 - c. Seen from the west, column c is z.
-            let from_west = |c: usize, r: usize| west.is_some_and(|wv| alpha(wv, d - 1 - c, r));
+            let from_west = |c: usize, r: usize| {
+                west.is_some() && far_side.as_ref().is_some_and(|f| f[r * d + d - 1 - c])
+            };
             for own in [false, true]
                 .into_iter()
                 .filter(|&own| !own || west.is_some())
@@ -150,9 +192,9 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views, k: u8) -> Vec<Quad> {
                 }) {
                     let xf = if face > 0.0 { x as f32 + 1.0 } else { x as f32 };
                     let (south, north) = (df - c0, df - c1);
-                    let uv = match west.filter(|_| own).map(|wv| wv.map(f32::from)) {
-                        Some([wx, wy, ..]) => [t(wx, south), t(wy, r0), t(wx, north), t(wy, r1)],
-                        None => [t(ex, c0), t(ey, r0), t(ex, c1), t(ey, r1)],
+                    let uv = match west.filter(|_| own) {
+                        Some(wv) => [l(wv, south), t(wv, r0), l(wv, north), t(wv, r1)],
+                        None => [l(v.east, c0), t(v.east, r0), l(v.east, c1), t(v.east, r1)],
                     };
                     out.push(Quad {
                         corners: [
@@ -168,11 +210,15 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views, k: u8) -> Vec<Quad> {
             }
         }
     }
+    let corners = out.iter_mut().flat_map(|q| q.corners.iter_mut().flatten());
+    corners.for_each(|c| *c /= grid as f32);
     out
 }
 
 /// Covers the set cells of a `w` by `h` grid with rectangles, greedily: [x0, y0, x1, y1] with exclusive ends.
 fn rects(w: usize, h: usize, set: impl Fn(usize, usize) -> bool) -> Vec<[f32; 4]> {
+    #[cfg(test)]
+    tests::SWEEPS.set(tests::SWEEPS.get() + 1);
     let mut taken = vec![false; w * h];
     let mut out = Vec::new();
     for y in 0..h {
@@ -203,6 +249,13 @@ fn rects(w: usize, h: usize, set: impl Fn(usize, usize) -> bool) -> Vec<[f32; 4]
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// View pixels looked up in the texture, and layers searched for faces.
+        pub static READS: Cell<usize> = const { Cell::new(0) };
+        pub static SWEEPS: Cell<usize> = const { Cell::new(0) };
+    }
 
     /// A texture with three rects side by side: top `w`x`d`, south `w`x`h`, east `d`x`h`, all opaque unless `hole` says.
     fn texture(
@@ -224,7 +277,9 @@ mod tests {
                 }
             }
         }
-        let r = |(x0, rw, rh): (usize, usize, usize)| [x0 as u16, 0, rw as u16, rh as u16];
+        let r = |(x0, rw, rh): (usize, usize, usize)| {
+            ([x0 as u16, 0, rw as u16, rh as u16], Detail::HALF)
+        };
         (
             px,
             stride,
@@ -242,17 +297,33 @@ mod tests {
     #[test]
     fn a_full_block_is_five_faces() {
         let (px, stride, v) = texture(6, 4, 3, |_, _, _| false);
-        let q = carve(&px, stride, &v, 1);
+        let q = carve(&px, stride, &v);
         assert_eq!(q.len(), 5, "top and four sides; the bottom is never seen");
         let top = q.iter().find(|q| q.normal == [0.0, 1.0, 0.0]).unwrap();
         assert_eq!(top.corners[2], [6.0, 3.0, 4.0]);
     }
 
     #[test]
+    fn a_bigger_solid_reads_each_view_once_and_searches_no_more_layers() {
+        for n in [4, 32] {
+            let (px, stride, v) = texture(n, n, n, |_, _, _| false);
+            READS.set(0);
+            SWEEPS.set(0);
+            carve(&px, stride, &v);
+            assert_eq!(
+                READS.get(),
+                4 * n * n,
+                "the top twice, as its own footprint"
+            );
+            assert_eq!(SWEEPS.get(), 6, "the top in both colors and four sides");
+        }
+    }
+
+    #[test]
     fn a_notch_in_the_south_view_lowers_the_roof_there() {
         // The south view's top row is clear over its left half: a hood lower than the cabin.
         let (px, stride, v) = texture(4, 2, 3, |k, x, y| k == 1 && y == 0 && x < 2);
-        let q = carve(&px, stride, &v, 1);
+        let q = carve(&px, stride, &v);
         let tops: Vec<f32> = q
             .iter()
             .filter(|q| q.normal == [0.0, 1.0, 0.0])
@@ -265,7 +336,7 @@ mod tests {
     fn the_east_view_is_read_with_south_on_its_left() {
         // Clear the east view's left column: the southern row of the solid disappears.
         let (px, stride, v) = texture(2, 3, 2, |k, x, _| k == 2 && x == 0);
-        let q = carve(&px, stride, &v, 1);
+        let q = carve(&px, stride, &v);
         let south = q
             .iter()
             .filter(|q| q.normal == [0.0, 0.0, 1.0])
@@ -294,7 +365,7 @@ mod tests {
         // The top view is fully opaque, but the footprint (the east view's rect reused) clears column 0.
         let (px, stride, mut v) = texture(3, 3, 3, |k, x, _| k == 2 && x == 0);
         v.footprint = Some(v.east);
-        let q = carve(&px, stride, &v, 1);
+        let q = carve(&px, stride, &v);
         let west = q
             .iter()
             .filter(|q| q.normal == [0.0, 1.0, 0.0])
@@ -304,7 +375,7 @@ mod tests {
         let top = q.iter().find(|q| q.normal == [0.0, 1.0, 0.0]).unwrap();
         assert_eq!(
             top.uv[0],
-            v.top[0] as f32 + 1.0,
+            v.top.0[0] as f32 + 1.0,
             "colors still come from the sprite"
         );
     }
@@ -314,15 +385,15 @@ mod tests {
         // The sprite (top) is clear in column 0; the footprint (east rect, all opaque) still makes it solid.
         let (px, stride, mut v) = texture(3, 3, 3, |k, x, _| k == 0 && x == 0);
         v.footprint = Some(v.east);
-        let q = carve(&px, stride, &v, 1);
+        let q = carve(&px, stride, &v);
         let tops: Vec<&Quad> = q.iter().filter(|q| q.normal == [0.0, 1.0, 0.0]).collect();
         let edge = tops.iter().find(|q| q.corners[0][0] == 0.0).unwrap();
         assert_eq!(
-            edge.uv[0], v.east[0] as f32,
+            edge.uv[0], v.east.0[0] as f32,
             "the clear column is colored from the footprint"
         );
         assert!(
-            tops.iter().any(|q| q.uv[0] == v.top[0] as f32 + 1.0),
+            tops.iter().any(|q| q.uv[0] == v.top.0[0] as f32 + 1.0),
             "the rest from the sprite"
         );
     }
@@ -332,14 +403,14 @@ mod tests {
         // The footprint (the south rect) keeps the solid whole; the sprite (top), clear in column 0, is the north view.
         let (px, stride, mut v) = texture(3, 3, 3, |k, x, _| k == 0 && x == 0);
         (v.footprint, v.north) = (Some(v.south), Some(v.top));
-        let q = carve(&px, stride, &v, 1);
+        let q = carve(&px, stride, &v);
         let uvs = |normal: [f32; 3]| {
             q.iter()
                 .filter(|q| q.normal == normal)
                 .map(|q| [q.uv[0], q.uv[2]])
                 .collect::<Vec<_>>()
         };
-        let (t, s) = (v.top[0] as f32, v.south[0] as f32);
+        let (t, s) = (v.top.0[0] as f32, v.south.0[0] as f32);
         assert!(
             uvs([0.0, 0.0, -1.0]).contains(&[t + 3.0, t + 1.0]),
             "x 0 and 1 from north columns 2 and 1"
@@ -357,41 +428,105 @@ mod tests {
         let mut no_north = v;
         no_north.north = None;
         assert_eq!(
-            carve(&px, stride, &no_north, 1).len() + 1,
+            carve(&px, stride, &no_north).len() + 1,
             q.len(),
             "the north faces split where their colors come from"
         );
     }
 
-    #[test]
-    fn a_detail_2_copy_carves_the_same_solid_with_its_faces_at_full_detail() {
-        let (px, stride, v) = texture(4, 3, 3, |k, x, y| k == 1 && y == 0 && x < 2);
+    /// The picture and its views twice as fine, at `detail`.
+    fn doubled(px: &[u8], stride: usize, v: &Views, detail: Detail) -> (Vec<u8>, Views) {
         let rows = px.len() / 4 / stride;
-        let fine: Vec<u8> = (0..rows * 2)
+        let fine = (0..rows * 2)
             .flat_map(|y| (0..stride * 2).map(move |x| (y / 2 * stride + x / 2) * 4))
             .flat_map(|i| px[i..i + 4].to_vec())
             .collect();
-        let up = |r: [u16; 4]| r.map(|n| n * 2);
-        let v2 = Views {
+        let up = |(r, _): View| (r.map(|n| n * 2), detail);
+        let views = Views {
             top: up(v.top),
-            footprint: None,
+            footprint: v.footprint.map(up),
             south: up(v.south),
             east: up(v.east),
-            north: None,
-            west: None,
+            north: v.north.map(up),
+            west: v.west.map(up),
         };
-        let (plain, detailed) = (carve(&px, stride, &v, 1), carve(&fine, stride * 2, &v2, 2));
-        assert_eq!(plain.len(), detailed.len());
-        for (a, b) in plain.iter().zip(&detailed) {
-            assert_eq!((a.corners, a.uv.map(|u| u * 2.0)), (b.corners, b.uv));
+        (fine, views)
+    }
+
+    #[test]
+    fn a_finer_copy_carves_the_same_solid_with_its_faces_at_full_detail() {
+        let (px, stride, v) = texture(4, 3, 3, |k, x, y| k == 1 && y == 0 && x < 2);
+        for detail in [Detail::of(2, 1).unwrap(), Detail::PLAIN] {
+            let (fine, v2) = doubled(&px, stride, &v, detail);
+            let (plain, detailed) = (carve(&px, stride, &v), carve(&fine, stride * 2, &v2));
+            assert_eq!(plain.len(), detailed.len());
+            for (a, b) in plain.iter().zip(&detailed) {
+                assert_eq!((a.corners, a.uv.map(|u| u * 2.0)), (b.corners, b.uv));
+            }
         }
+    }
+
+    #[test]
+    fn a_pixel_of_the_finer_grid_cuts_half_a_game_pixel_and_a_block_of_extra_detail_none() {
+        let (px, stride, v) = texture(4, 3, 3, |_, _, _| false);
+        let lowest = |detail| {
+            let (mut fine, v2) = doubled(&px, stride, &v, detail);
+            let [x, y, ..] = v2.south.0.map(usize::from);
+            fine[(y * stride * 2 + x) * 4 + 3] = 0;
+            carve(&fine, stride * 2, &v2)
+                .iter()
+                .filter(|q| q.normal == [0.0, 1.0, 0.0])
+                .map(|q| (q.corners[0][1], q.corners[1][0] - q.corners[0][0]))
+                .fold((9.0, 0.0), |a, b| if b.0 < a.0 { b } else { a })
+        };
+        assert_eq!(lowest(Detail::PLAIN), (2.5, 0.5));
+        assert_eq!(lowest(Detail::of(2, 1).unwrap()), (3.0, 4.0));
+    }
+
+    #[test]
+    fn views_of_both_grids_carve_one_solid_the_size_each_says() {
+        let (px, stride, v) = texture(4, 3, 3, |k, x, y| k == 1 && y == 0 && x < 2);
+        let (fine, up) = doubled(&px, stride, &v, Detail::PLAIN);
+        let plain = carve(&fine, stride * 2, &up);
+        // The same picture's older rects, read from the finer texture's own corner.
+        let mut both = fine.clone();
+        for y in 0..3 {
+            for x in 0..4 {
+                let from = (y * stride + usize::from(v.south.0[0]) + x) * 4;
+                let to = (y * stride * 2 + x) * 4;
+                both[to..to + 4].copy_from_slice(&px[from..from + 4]);
+            }
+        }
+        let mixed = Views {
+            top: up.footprint.unwrap_or(up.east),
+            footprint: Some(up.east),
+            south: ([0, 0, 4, 3], Detail::HALF),
+            ..up
+        };
+        let bounds = |q: &[Quad]| {
+            let at = q.iter().flat_map(|q| q.corners);
+            at.fold([0.0f32; 3], |m, c| std::array::from_fn(|i| m[i].max(c[i])))
+        };
+        let same_south = Views {
+            top: up.east,
+            footprint: Some(up.east),
+            ..up
+        };
+        assert_eq!(bounds(&plain), [4.0, 3.0, 3.0]);
+        let (a, b) = (
+            carve(&fine, stride * 2, &same_south),
+            carve(&both, stride * 2, &mixed),
+        );
+        assert_eq!(bounds(&a), bounds(&b));
+        assert_eq!(a.len(), b.len());
+        assert!(a.iter().zip(&b).all(|(a, b)| a.corners == b.corners));
     }
 
     #[test]
     fn an_overhang_closes_its_underside() {
         // A south view whose bottom row is clear only at x 0: that column overhangs from one up.
         let (px, stride, v) = texture(3, 3, 3, |k, x, y| k == 1 && x == 0 && y == 2);
-        let q = carve(&px, stride, &v, 1);
+        let q = carve(&px, stride, &v);
         let under: Vec<&Quad> = q.iter().filter(|q| q.normal == [0.0, -1.0, 0.0]).collect();
         assert_eq!(
             under.len(),

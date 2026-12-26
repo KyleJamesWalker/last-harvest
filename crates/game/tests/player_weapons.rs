@@ -6,7 +6,7 @@ use last_harvest_game::{Tier, player_looks, player_powerups};
 
 fn card(name: &str, text: &str) -> Card {
     Card {
-        detail: 1,
+        detail: last_harvest_game::detail::Detail::HALF,
         worn: String::new(),
         name: name.into(),
         text: text.into(),

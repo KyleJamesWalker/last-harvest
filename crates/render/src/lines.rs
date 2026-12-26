@@ -177,9 +177,9 @@ mod tests {
         let px = texture([0, 0], &["##"]);
         let mut lines = Lines::default();
         let rect = |i: u16| [0, 0, 400, 300 + i];
-        let fit = (0..20).take_while(|&i| lines.place(&px, rect(i), 1.0).is_some());
+        let fit = (0..40).take_while(|&i| lines.place(&px, rect(i), 1.0).is_some());
         let fit = fit.count() as u16;
-        assert_eq!(fit, 6);
+        assert_eq!(u32::from(fit), ATLAS_W / 403 * (ATLAS_H / 310));
         assert!(lines.place(&px, rect(fit), 1.0).is_none());
         lines.clear();
         assert!(lines.place(&px, rect(fit), 1.0).is_some());

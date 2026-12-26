@@ -161,7 +161,7 @@ impl Editor {
             "name {}\nunsaved {}\ndetail {}\nshowing {}\nsurfaces {}\nbusy {}\nstatus {}\ntext {}\n",
             self.sprite.name,
             self.unsaved(),
-            self.sprite.detail,
+            self.sprite.detail.name(),
             surface_name(self.showing()),
             list.collect::<Vec<_>>().join(" "),
             self.remote_busy().unwrap_or("no"),

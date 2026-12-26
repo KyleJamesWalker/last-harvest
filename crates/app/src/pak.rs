@@ -1150,7 +1150,7 @@ mod tests {
     #[test]
     fn a_loose_card_stands_in_for_a_packs_of_the_same_name() {
         let card = |name: &str, text: &str| Card {
-            detail: 1,
+            detail: last_harvest_game::detail::Detail::HALF,
             worn: String::new(),
             name: name.into(),
             text: text.into(),

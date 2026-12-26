@@ -3,14 +3,21 @@
 
 use crate::art::{self, ATLAS_W, Art, Over, Stand};
 use crate::data::SpriteFiles;
+use crate::detail::Detail;
 use crate::style::Style;
 
-/// The biggest frame a change can draw, in texture pixels.
-pub const MAX_FRAME: u32 = 256;
+/// The biggest frame a change can draw, in texture pixels; `Detail::frame_most` says what each detail allows.
+pub const MAX_FRAME: u32 = crate::detail::FRAME_MOST;
+
+/// The detail of a change that doesn't say: the older grid, at what the game drew the sprite at on it.
+pub fn untagged(name: &str) -> Detail {
+    let texels = if name == "ZOMBIE_HEART" { 2 } else { 1 };
+    Detail { texels, grid: 1 }
+}
 
 /// What the changes add to the texture: a line for each change left out, the rects drawn with their details, and
 /// the changes by place.
-pub(super) type Packed = (Vec<String>, Vec<[u16; 4]>, Vec<u8>, Vec<Over>);
+pub(super) type Packed = (Vec<String>, Vec<[u16; 4]>, Vec<Detail>, Vec<Over>);
 
 /// Draws each change's frames, and their copies for the 3D view, into the free rows from `cursor` on, numbered from
 /// `first`. A later change to the same sprite replaces an earlier one.
@@ -56,12 +63,12 @@ struct Drawn {
     cursor: [u16; 3],
     first: usize,
     rects: Vec<[u16; 4]>,
-    details: Vec<u8>,
+    details: Vec<Detail>,
     pixels: Vec<Vec<u8>>,
 }
 
 impl Drawn {
-    fn add(&mut self, [w, h]: [u32; 2], pixels: Vec<u8>, detail: u8) -> Result<Art, String> {
+    fn add(&mut self, [w, h]: [u32; 2], pixels: Vec<u8>, detail: Detail) -> Result<Art, String> {
         let [x, y] = super::enemies::place(&mut self.cursor, [w as u16, h as u16])
             .ok_or("no room left in the sprite texture")?;
         let art = Art((self.first + self.rects.len()) as u16);
@@ -130,6 +137,16 @@ fn hard(px: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// A Top strip redrawn from detail `from` to `to`, so it has a column for each of a frame's.
+fn fitted(([w, h], px): &([u32; 2], Vec<u8>), from: Detail, to: Detail) -> ([u32; 2], Vec<u8>) {
+    let (from, to) = (u32::from(from.texels), u32::from(to.texels));
+    let wide = w * to / from;
+    let at = |x: u32, y: u32| ((y * w + (x * from + from.min(to) / 2) / to) * 4) as usize;
+    let cells = (0..*h).flat_map(|y| (0..wide).map(move |x| (x, y)));
+    let px = cells.flat_map(|(x, y)| px[at(x, y)..][..4].iter().copied());
+    ([wide, *h], px.collect())
+}
+
 /// One change's pictures drawn into `drawn`, and the places it changes.
 fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize, Over)>, String> {
     let (_, arts) = art::ALL
@@ -153,6 +170,11 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
             read.map_err(|e| format!("{key}.txt: {e}"))?;
         }
     }
+    let own = s.detail.as_deref().map(Detail::parse).transpose();
+    let own = own
+        .map_err(|e| format!("detail.txt: {e}"))?
+        .unwrap_or_else(|| untagged(&s.name));
+    let most = own.frame_most();
     let n = s.frames.len();
     if n > 0 && !arts.len().is_multiple_of(n) {
         return Err(format!(
@@ -161,23 +183,21 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
         ));
     }
     for (k, ([w, h], px)) in s.frames.iter().enumerate() {
-        if !(1..=MAX_FRAME).contains(w)
-            || !(1..=MAX_FRAME).contains(h)
-            || px.len() != (w * h * 4) as usize
-        {
-            return Err(format!("{k}.png is 1 to {MAX_FRAME} pixels a side"));
+        if !(1..=most).contains(w) || !(1..=most).contains(h) || px.len() != (w * h * 4) as usize {
+            return Err(format!("{k}.png is 1 to {most} pixels a side"));
         }
     }
     let views = matches!(
         arts[0].stand(),
         Some(Stand::Carve { .. } | Stand::Turned { .. })
     );
-    if views
-        && stand.is_none()
-        && s.frames
-            .iter()
-            .any(|(size, _)| *size != packed(atlas, arts[0]).0)
-    {
+    // Compared as the game draws them, since the change may be on another grid.
+    let same_size = |size: [u32; 2], detail: Detail| {
+        let theirs = packed(atlas, arts[0]).0;
+        let k = u32::from(art::DETAIL[arts[0].0 as usize].texels);
+        size.map(|v| v * k) == theirs.map(|v| v * u32::from(detail.texels))
+    };
+    if views && stand.is_none() && s.frames.iter().any(|(size, _)| !same_size(*size, own)) {
         return Err(
             "the game's carves or turns by views its own size: keep its size, or give a stand.txt"
                 .into(),
@@ -188,7 +208,11 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
         if changes.iter().any(|(i, _)| *i == a.0 as usize) {
             continue;
         }
-        let detail = a.detail();
+        let detail = if n > 0 {
+            own
+        } else {
+            art::DETAIL[a.0 as usize]
+        };
         let mut o = Over {
             stand,
             style,
@@ -199,6 +223,7 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
                 let px = hard(px);
                 drawn.add(*size, px.clone(), detail)?;
                 o.rect = drawn.rects.last().copied();
+                o.detail = Some(detail);
                 (*size, px)
             }
             None => packed(atlas, a),
@@ -223,11 +248,15 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
                 drawn.add(size, copy, detail)?
             });
         }
-        if let Some((at, px)) = &s.top {
-            if at[0] != size[0] || px.len() != (at[0] * at[1] * 4) as usize {
+        if let Some(top) = &s.top {
+            if top.1.len() != (top.0[0] * top.0[1] * 4) as usize {
+                return Err("top.png doesn't read".into());
+            }
+            if top.0[0] * u32::from(detail.texels) != size[0] * u32::from(own.texels) {
                 return Err("a top strip is as wide as its frame".into());
             }
-            o.top = Some(drawn.add(*at, hard(px), detail)?);
+            let (at, px) = fitted(top, own, detail);
+            o.top = Some(drawn.add(at, hard(&px), detail)?);
         }
         changes.push((a.0 as usize, o));
     }

@@ -9,7 +9,7 @@ use last_harvest_game::{
 
 fn card(name: &str, text: &str, shade: u8) -> Card {
     Card {
-        detail: 1,
+        detail: last_harvest_game::detail::Detail::HALF,
         worn: String::new(),
         name: name.into(),
         text: text.into(),

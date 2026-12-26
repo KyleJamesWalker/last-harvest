@@ -12,16 +12,23 @@ mod paint;
 #[allow(dead_code)]
 #[path = "src/alpha.rs"]
 mod alpha;
+#[path = "src/blocks.rs"]
+mod blocks;
+#[allow(dead_code)]
+#[path = "src/detail.rs"]
+mod detail;
 #[path = "src/stand.rs"]
 mod stand;
 #[allow(dead_code)]
 #[path = "src/style.rs"]
 mod style;
 
-const ATLAS_W: u32 = 512;
+use detail::Detail;
+
+const ATLAS_W: u32 = 1024;
 const PAD: u32 = 1;
 /// Free rows kept below the packed sprites for enemy cards, which the game draws in at startup.
-const CARD_ROWS: u32 = 768;
+const CARD_ROWS: u32 = 1360;
 
 #[derive(Clone)]
 struct Image {
@@ -157,8 +164,8 @@ fn shape(kind: &str, color: &str, [w, h]: [u32; 2], k: u32) -> Option<Image> {
     Some(img)
 }
 
-/// The frames of one placeholder, as art.txt describes them.
-fn placeholder(dir: &Path, palette: &str, frame: &str, line: usize) -> Vec<Image> {
+/// The frames of one placeholder, as art.txt describes them, and their detail.
+fn placeholder(dir: &Path, palette: &str, frame: &str, line: usize) -> Vec<(Image, Detail)> {
     let words: Vec<&str> = frame.split_whitespace().collect();
     let num = |s: &str| {
         s.parse::<u32>()
@@ -202,7 +209,7 @@ fn placeholder(dir: &Path, palette: &str, frame: &str, line: usize) -> Vec<Image
                 .map(|f| {
                     let mut out = Image::new(w, img.h);
                     out.blit(&img, [f * w, 0], [w, img.h], [0, 0]);
-                    out
+                    (out, Detail::HALF)
                 })
                 .collect()
         }
@@ -211,17 +218,20 @@ fn placeholder(dir: &Path, palette: &str, frame: &str, line: usize) -> Vec<Image
             if kind == "solid" {
                 img.rgba.fill(255);
             }
-            vec![img]
+            vec![(img, Detail::HALF)]
         }
         [kind, color, w, h, ..] if words.len() <= 5 => {
             assert!(
                 palette.lines().any(|l| l == color),
                 "art.txt:{line}: palette.txt has no {color:?}"
             );
+            let detail = Detail::PLAIN;
+            let size = [num(w), num(h)].map(|v| v * u32::from(detail.texels));
             (0..count(words.get(4)))
                 .map(|k| {
-                    shape(kind, color, [num(w), num(h)], k)
-                        .unwrap_or_else(|| panic!("art.txt:{line}: no shape called {kind:?}"))
+                    let img = shape(kind, color, size, k)
+                        .unwrap_or_else(|| panic!("art.txt:{line}: no shape called {kind:?}"));
+                    (img, detail)
                 })
                 .collect()
         }
@@ -271,24 +281,24 @@ fn stand_code(how: &str, line: usize) -> String {
 /// Rust for a stand, packing a carved sprite's south and east views, and its footprint, roof and north and west views if
 /// it has them, from its folder.
 /// Without them, as in a clone that lacks the saved sprites, a carved sprite falls back to a slab.
-/// A turned sprite's east view is its folder's, else `side`.
+/// A turned sprite's east view is its folder's, else `side`. The folder's views are at `detail`.
 fn stand_for(
     how: &str,
     dir: &Path,
-    intern: &mut impl FnMut(Image) -> usize,
+    intern: &mut impl FnMut(Image, Detail) -> usize,
     line: usize,
-    side: Option<&Image>,
-    coat: &dyn Fn(Image) -> Image,
+    side: Option<&(Image, Detail)>,
+    (coat, detail): (&dyn Fn(Image) -> Image, Detail),
 ) -> String {
     if let Some(depth) = stand::turned(how) {
         let east = decode(&dir.join("east.png"))
             .ok()
-            .or_else(|| side.cloned())
-            .map(coat);
+            .map(|east| (east, detail))
+            .or_else(|| side.cloned());
         return match east {
-            Some(east) => format!(
+            Some((east, detail)) => format!(
                 "Stand::Turned {{ east: Art({}), depth: {depth:?} }}",
-                intern(east)
+                intern(coat(east), detail)
             ),
             None => {
                 println!(
@@ -311,12 +321,12 @@ fn stand_for(
                 decode(&dir.join(file))
                     .ok()
                     .map_or("None".to_string(), |s| {
-                        format!("Some(Art({}))", intern(coat(s)))
+                        format!("Some(Art({}))", intern(coat(s), detail))
                     })
             };
             let [footprint, roof, north, west] =
                 ["footprint.png", "roof.png", "north.png", "west.png"].map(&mut optional);
-            let (south, east) = (intern(coat(south)), intern(coat(east)));
+            let (south, east) = (intern(coat(south), detail), intern(coat(east), detail));
             format!(
                 "Stand::Carve {{ footprint: {footprint}, roof: {roof}, south: Art({south}), east: Art({east}), north: {north}, west: {west} }}"
             )
@@ -364,6 +374,82 @@ fn paint_of(dir: &Path) -> paint::Paint {
     )
 }
 
+/// Whether maps lay a sprite as a prop: a fence piece, or one `props.txt` lists.
+fn is_prop(name: &str, props: &str) -> bool {
+    name.starts_with("RAIL_")
+        || name.starts_with("PICKET_")
+        || props
+            .lines()
+            .any(|l| l.trim().strip_prefix('[') == Some(&format!("{name}]")))
+}
+
+/// What a prop's frame blocks with no walk-through rows, a line of its size in tiles and each tile's box, as
+/// `Map::prop_as` lays it.
+fn blocked(how: &str, img: &Image, detail: Detail, dir: &Path) -> String {
+    fn outlined<T>(img: &Image, d: Detail, f: impl FnOnce(&blocks::Outline) -> T) -> T {
+        let n = u32::from(d.block());
+        let solid = |x: usize, y: usize| {
+            let (x, y) = (x as u32 * n, y as u32 * n);
+            (y..(y + n).min(img.h)).any(|y| {
+                (x..(x + n).min(img.w)).any(|x| img.rgba[((y * img.w + x) * 4 + 3) as usize] > 0)
+            })
+        };
+        f(&blocks::Outline {
+            solid: &solid,
+            size: [img.w.div_ceil(n) as usize, img.h.div_ceil(n) as usize],
+            grid: d.grid,
+        })
+    }
+    let [w, h] = [img.w, img.h].map(|v| v as f32 / f32::from(detail.texels));
+    let (tw, th) = (blocks::tiles(w), blocks::tiles(h));
+    let [x0, y0, x1, y1] = outlined(img, detail, |o| o.bounds());
+    let carved = how == "carve"
+        && ["south.png", "east.png"]
+            .iter()
+            .all(|f| decode(&dir.join(f)).is_ok());
+    let above = ["carve", "slab", "turned"].contains(&how.split(' ').next().unwrap());
+    let footprint = carved
+        .then(|| decode(&dir.join("footprint.png")).ok())
+        .flatten();
+    let mut area = [x0, y0.min(y1 - 1.0), x1, y1];
+    if !above {
+        let size = || {
+            how.split(' ')
+                .nth(1)
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
+        let grid = f32::from(detail.grid);
+        let depth = match how.split(' ').next().unwrap() {
+            "prop" => size(),
+            "fold" => {
+                let least = 1.0 / grid;
+                (size().clamp(least, (h - least).max(least)) * grid).floor() / grid
+            }
+            "" if tw * th >= 4 => (y1 - area[1]).max(8.0),
+            _ if tw * th >= 4 => (th as f32 * blocks::TILE).max(8.0),
+            _ => 3.0,
+        };
+        area = [x0, (h - depth.max(1.0)).max(y0), x1, h];
+    }
+    let from = |v: f32| (v / blocks::TILE) as usize;
+    let mut line = format!("{tw}x{th}");
+    for y in from(area[1])..blocks::tiles(area[3]) {
+        for x in from(area[0])..blocks::tiles(area[2]) {
+            let at = [x, y].map(|v| v as f32 * blocks::TILE);
+            let b = if above {
+                outlined(footprint.as_ref().unwrap_or(img), detail, |o| o.fill(at))
+            } else {
+                Some(blocks::clip(area, x, y, detail.grid)).filter(|b| b[2] > b[0] && b[3] > b[1])
+            };
+            if let Some(b) = b {
+                write!(line, " {x},{y}:{b:?}").unwrap();
+            }
+        }
+    }
+    line
+}
+
 /// What the generated code lists for each sprite.
 #[derive(Default)]
 struct Listed {
@@ -377,8 +463,6 @@ struct Listed {
     solids: Vec<(usize, usize)>,
     /// Each frame with where it wears a ready grenade, from its folder's `grenade.txt`, as one frame's spec.
     worn: Vec<(usize, String)>,
-    /// Each frame drawn finer than one texture pixel a game pixel, with how many make one: its folder's `detail.txt`.
-    detail: Vec<(usize, u8)>,
     /// Each see-through frame with its alpha as a byte, from its folder's `alpha.txt`.
     alpha: Vec<(usize, u8)>,
     /// Each frame's style in the 3D view, from its folder's `depth.txt` and `outline.txt`.
@@ -389,12 +473,12 @@ struct Listed {
 /// copies for the 3D view. Its folder is named for it. `side` stands in for a turned sprite's missing east view.
 fn list(
     out: &mut Listed,
-    drawn: &[Image],
+    drawn: &[(Image, Detail)],
     how: &str,
     dir: &Path,
     line: usize,
-    side: Option<&Image>,
-    intern: &mut impl FnMut(Image) -> usize,
+    side: Option<&(Image, Detail)>,
+    intern: &mut impl FnMut(Image, Detail) -> usize,
 ) {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap();
     let paint = paint_of(dir);
@@ -406,44 +490,31 @@ fn list(
         }
     };
     let coats = paint.copies();
-    let detail = std::fs::read_to_string(dir.join("detail.txt"))
-        .ok()
-        .map(|text| {
-            text.trim()
-                .parse::<u8>()
-                .ok()
-                .filter(|d| [1, 2, 4].contains(d))
-                .unwrap_or_else(|| panic!("{}: detail is 1, 2 or 4", dir.display()))
-        });
-    // A carved or turned sprite's views and its copies for the 3D view are drawn at its frames' detail.
-    let mut at_detail = Vec::new();
+    let detail = detail_of(dir);
     if !how.is_empty() {
-        let mut view = |img: Image| {
-            let id = intern(img);
-            at_detail.push(id);
-            id
-        };
         out.stands.push((
             name.to_string(),
             (0..coats)
-                .map(|k| stand_for(how, dir, &mut view, line, side, &coat(k)))
+                .map(|k| stand_for(how, dir, intern, line, side, (&coat(k), detail)))
                 .collect(),
         ));
     }
     if let Ok(top) = decode(&dir.join("top.png")) {
         out.tops.push((
             name.to_string(),
-            (0..coats).map(|k| intern(coat(k)(top.clone()))).collect(),
+            (0..coats)
+                .map(|k| intern(coat(k)(top.clone()), detail))
+                .collect(),
         ));
     }
     let ids: Vec<usize> = (0..coats)
         .flat_map(|k| drawn.iter().map(move |f| (k, f)))
-        .map(|(k, f)| intern(coat(k)(f.clone())))
+        .map(|(k, (f, d))| intern(coat(k)(f.clone()), *d))
         .collect();
     let clear = clear_colors(dir);
     if !clear.is_empty() {
         for (i, &id) in ids.iter().enumerate() {
-            let mut copy = drawn[i % drawn.len()].clone();
+            let (mut copy, detail) = drawn[i % drawn.len()].clone();
             for px in copy
                 .rgba
                 .as_chunks_mut::<4>()
@@ -453,14 +524,9 @@ fn list(
             {
                 px.fill(0);
             }
-            let solid = intern(coat(i / drawn.len())(copy));
+            let solid = intern(coat(i / drawn.len())(copy), detail);
             out.solids.push((id, solid));
-            at_detail.push(solid);
         }
-    }
-    if let Some(d) = detail {
-        out.detail
-            .extend(ids.iter().chain(&at_detail).map(|&id| (id, d)));
     }
     if let Ok(text) = std::fs::read_to_string(dir.join("grenade.txt")) {
         let specs: Vec<&str> = text.trim().split(';').map(str::trim).collect();
@@ -493,15 +559,23 @@ fn list(
     out.entries.push((name.to_string(), ids));
 }
 
-/// The frames saved for a sprite as `0.png`, `1.png` and so on, or none.
-fn saved(dir: &Path) -> Vec<Image> {
+/// A sprite folder's detail, `Detail::PLAIN` when it doesn't say.
+fn detail_of(dir: &Path) -> Detail {
+    std::fs::read_to_string(dir.join(detail::FILE)).map_or(Detail::PLAIN, |text| {
+        Detail::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+    })
+}
+
+/// The frames saved for a sprite as `0.png`, `1.png` and so on, with its detail, or none.
+fn saved(dir: &Path) -> Vec<(Image, Detail)> {
     let mut frames = Vec::new();
     loop {
         let path = dir.join(format!("{}.png", frames.len()));
         if !path.exists() {
             return frames;
         }
-        frames.push(decode(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
+        let img = decode(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        frames.push((img, detail_of(dir)));
     }
 }
 
@@ -532,15 +606,21 @@ fn main() {
 
     let mut listed = Listed::default();
     let mut images: Vec<Image> = Vec::new();
-    let mut seen: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut intern = |img: Image| {
+    let mut details: Vec<Detail> = Vec::new();
+    let mut seen: HashMap<(Vec<u8>, Detail), usize> = HashMap::new();
+    let mut intern = |img: Image, detail: Detail| {
         let mut key = img.rgba.clone();
         key.extend(img.w.to_le_bytes());
-        *seen.entry(key).or_insert_with(|| {
+        *seen.entry((key, detail)).or_insert_with(|| {
             images.push(img);
+            details.push(detail);
             images.len() - 1
         })
     };
+    let props_file = manifest.join("props.txt");
+    println!("cargo:rerun-if-changed={}", props_file.display());
+    let props = std::fs::read_to_string(&props_file).unwrap();
+    let mut stands_in_way: Vec<String> = Vec::new();
     let text = std::fs::read_to_string(&catalog).unwrap();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.split('#').next().unwrap().trim();
@@ -552,9 +632,9 @@ fn main() {
             .unwrap_or_else(|_| how.to_string());
         let drawn = saved(&sprites.join(name));
         let mut side = None;
-        let frames: Vec<Image> = if drawn.is_empty() {
+        let frames: Vec<(Image, Detail)> = if drawn.is_empty() {
             let of = |spec: &str| placeholder(&manifest, &palette, spec.trim(), i + 1);
-            let frames: Vec<Image> = rest.split(';').flat_map(of).collect();
+            let frames: Vec<(Image, Detail)> = rest.split(';').flat_map(of).collect();
             if stand::turned(how.trim()).is_some() {
                 let words: Vec<&str> = rest.split_whitespace().collect();
                 side = match words[..] {
@@ -566,6 +646,16 @@ fn main() {
         } else {
             drawn
         };
+        if is_prop(name, &props) {
+            let dir = sprites.join(name);
+            for _ in 0..paint_of(&dir).copies() {
+                stands_in_way.extend(
+                    frames
+                        .iter()
+                        .map(|(img, d)| format!("{name} {}\n", blocked(how.trim(), img, *d, &dir))),
+                );
+            }
+        }
         list(
             &mut listed,
             &frames,
@@ -602,22 +692,36 @@ fn main() {
         }
     }
 
-    // Shelf packing, tallest first.
-    let mut order: Vec<usize> = (0..images.len()).collect();
+    // Shelf packing, tallest first, beside the editor's scratch space until the shelves are below it.
+    let scratch = listed.entries.iter().find(|(name, _)| name == "SCRATCH");
+    let scratch = scratch.map(|(_, ids)| ids[0]);
+    let mut order: Vec<usize> = (0..images.len()).filter(|i| Some(*i) != scratch).collect();
     order.sort_by_key(|&i| std::cmp::Reverse((images[i].h, images[i].w)));
     let mut rects = vec![[0u32; 4]; images.len()];
+    let (mut beside, mut below) = (ATLAS_W, 0);
+    if let Some(i) = scratch {
+        let img = &images[i];
+        beside = ATLAS_W - PAD - img.w;
+        below = PAD + img.h + PAD;
+        rects[i] = [beside, PAD, img.w, img.h];
+    }
     let (mut x, mut y, mut shelf) = (PAD, PAD, 0);
     for &i in &order {
         let img = &images[i];
+        let right = |y: u32| if y < below { beside } else { ATLAS_W };
         assert!(img.w + 2 * PAD <= ATLAS_W, "sprite wider than the atlas");
-        if x + img.w + PAD > ATLAS_W {
+        if x + img.w + PAD > right(y) {
             (x, y, shelf) = (PAD, y + shelf + PAD, 0);
+        }
+        if x + img.w + PAD > right(y) {
+            y = below;
         }
         rects[i] = [x, y, img.w, img.h];
         x += img.w + PAD;
         shelf = shelf.max(img.h);
     }
-    let atlas_h = (y + shelf + PAD + CARD_ROWS).next_power_of_two();
+    let packed = below.max(y + shelf + PAD);
+    let atlas_h = (packed + CARD_ROWS).next_power_of_two();
     let mut atlas = Image::new(ATLAS_W, atlas_h);
     for (img, r) in images.iter().zip(&rects) {
         atlas.blit(img, [0, 0], [img.w, img.h], [r[0], r[1]]);
@@ -638,6 +742,9 @@ fn main() {
             .chain(atlas.rgba.iter().copied()),
     );
     writeln!(src, "/// Fingerprint of the packed texture and its rects; a data pack's atlas must carry the same one.\npub const ART_HASH: u64 = {hash:#018x};").unwrap();
+    stands_in_way.sort();
+    let hash = fnv1a(stands_in_way.concat().bytes());
+    writeln!(src, "/// Fingerprint of the tiles and boxes the game's own props block.\npub(crate) const BLOCKS_HASH: u64 = {hash:#018x};").unwrap();
     writeln!(
         src,
         "pub(crate) const RECTS: [[u16; 4]; {}] = [",
@@ -730,14 +837,15 @@ fn main() {
         worn_of.join(", ")
     )
     .unwrap();
-    let mut detail_of = vec![1u8; images.len()];
-    for &(id, d) in &listed.detail {
-        detail_of[id] = d;
-    }
+    let details: Vec<String> = details
+        .iter()
+        .map(|d| format!("Detail {{ texels: {}, grid: {} }}", d.texels, d.grid))
+        .collect();
     writeln!(
         src,
-        "pub(crate) static DETAIL: [u8; {}] = {detail_of:?};",
-        detail_of.len()
+        "pub(crate) static DETAIL: [Detail; {}] = [{}];",
+        details.len(),
+        details.join(", ")
     )
     .unwrap();
     let mut alpha_of = vec![255u8; images.len()];

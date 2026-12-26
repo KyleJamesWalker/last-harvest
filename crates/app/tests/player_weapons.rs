@@ -3,6 +3,7 @@
 mod common;
 
 use last_harvest::pak;
+use last_harvest_game::detail::Detail;
 use last_harvest_game::{Tier, data, player_looks, player_powerups};
 use last_harvest_pack::{self as pack, card};
 
@@ -17,7 +18,7 @@ fn a_packs_player_only_weapon_is_offered_only_with_its_player() {
         card::Kind::Player,
         "[kd]\nname Kuldeep\nstart normal urumi pistol\n",
         "",
-        1,
+        Detail::HALF,
         48,
         80,
         5,

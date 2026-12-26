@@ -489,7 +489,7 @@ mod tests {
         let s = store("save");
         let web = Path::new("/nonexistent");
         let mut sprite = Sprite {
-            detail: 1,
+            detail: last_harvest_game::detail::Detail::HALF,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),
@@ -602,7 +602,7 @@ mod tests {
         let s = store("card");
         let web = Path::new("/nonexistent");
         let mut part = Sprite {
-            detail: 1,
+            detail: last_harvest_game::detail::Detail::HALF,
             alpha: Vec::new(),
             style: Default::default(),
             worn: Vec::new(),

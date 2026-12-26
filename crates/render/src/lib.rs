@@ -453,6 +453,18 @@ unsafe fn link(
     }
 }
 
+/// Whether the art texture fits a device that draws textures up to `most` pixels a side.
+fn check_size(most: i32) -> Result<(), String> {
+    let need = [ART_W, art::ATLAS_H];
+    if need.iter().all(|&side| side as i32 <= most) {
+        return Ok(());
+    }
+    Err(format!(
+        "the game's sprites are a {}x{} texture, but this device's graphics take at most {most}x{most}",
+        need[0], need[1]
+    ))
+}
+
 impl Renderer {
     pub fn new(gl: &glow::Context, profile: Profile) -> Result<Self, String> {
         // World positions are in tiles, which mediump can't place finely across a big map.
@@ -464,6 +476,7 @@ impl Renderer {
             ],
         };
         unsafe {
+            check_size(gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE))?;
             let program = link(gl, [vert, frag], VERT, FRAG)?;
             let card = |defines: &str| {
                 link(
@@ -706,7 +719,7 @@ impl Renderer {
                         if flip { u0 } else { u1 },
                         (ay + ah - UV_INSET) / sh,
                     ];
-                    let k = scale / art.detail() as f32;
+                    let k = scale / art.texels() as f32;
                     let (hw, hh) = (aw * k / 2.0, ah * k / 2.0);
                     let (cx, cy, s, c) = (x + hw, y + hh, angle.sin(), angle.cos());
                     let corner = |dx: f32, dy: f32| [cx + dx * c - dy * s, cy + dx * s + dy * c];
@@ -1040,6 +1053,13 @@ fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
 mod tests {
     use super::*;
     use last_harvest_game::scene3d::Vec3;
+
+    #[test]
+    fn a_device_too_small_for_the_art_says_so() {
+        assert_eq!(check_size(ART_W.max(art::ATLAS_H) as i32), Ok(()));
+        let e = check_size(1024).unwrap_err();
+        assert!(e.contains("at most 1024x1024"), "{e}");
+    }
 
     #[test]
     fn a_clipped_quad_is_cut_to_the_rectangle_with_its_texture_and_shape() {

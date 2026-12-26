@@ -38,8 +38,8 @@ use crate::style::Style;
 /// What a prop's sprite name starts with, so it never clashes with the game's own.
 pub const PREFIX: &str = "PROP_";
 pub const MAX_FRAMES: u32 = 16;
-/// The biggest frame a prop can have in its sheet's pixels, as big as the game's biggest building at detail 1.
-pub const MAX_FRAME: u32 = 256;
+/// The biggest frame a prop can have in its sheet's pixels; `Detail::frame_most` says what each detail allows.
+pub const MAX_FRAME: u32 = crate::detail::FRAME_MOST;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropFields {
@@ -531,7 +531,7 @@ pub fn load_for_checks(props: &[Card]) -> Vec<String> {
 type Packed = (
     Vec<String>,
     Vec<[u16; 4]>,
-    Vec<u8>,
+    Vec<crate::detail::Detail>,
     Vec<(PropFields, Vec<Coat>)>,
     Vec<(Art, Art)>,
     Vec<(Art, Art)>,
@@ -557,18 +557,16 @@ pub(super) fn pack(
         };
         let [fw, fh] = card.frame;
         let (sw, vh) = (fields.sheet_w(fw, fh), fields.views);
-        if !(1..=MAX_FRAME).contains(&fw)
-            || !(1..=MAX_FRAME).contains(&fh)
+        let most = card.detail.frame_most();
+        if !(1..=most).contains(&fw)
+            || !(1..=most).contains(&fh)
+            || vh.max(fields.top) > most
             || card.sheet.len() != (sw * (fh + vh + fields.top) * 4) as usize
         {
             notes.push(format!(
-                "{}: frames are 1 to {MAX_FRAME} pixels, {} across",
+                "{}: frames are 1 to {most} pixels, {} across",
                 card.name, fields.frames
             ));
-            continue;
-        }
-        if !crate::art::DETAILS.contains(&card.detail) {
-            notes.push(format!("{}: a prop's detail is 1, 2 or 4", card.name));
             continue;
         }
         if kept
@@ -673,7 +671,7 @@ mod tests {
             ("frames 99", "2: frames is 1 to 16"),
             ("fps 1000", "2: fps is a number from 0 to 60"),
             ("open 65", "2: open is 0 to 64"),
-            ("views 257", "2: views is 0 to 256"),
+            ("views 513", "2: views is 0 to 512"),
         ] {
             assert!(
                 prop_fields(&format!("[p]\n{bad}"))
@@ -682,10 +680,10 @@ mod tests {
                 "{bad}"
             );
         }
-        let edge = prop_fields("[p]\nframes 16\nfps 60\nopen 64\nviews 256").unwrap();
+        let edge = prop_fields("[p]\nframes 16\nfps 60\nopen 64\nviews 512").unwrap();
         assert_eq!(
             (edge.frames, edge.fps, edge.open, edge.views),
-            (16, 60.0, 64, 256)
+            (16, 60.0, 64, 512)
         );
     }
 
@@ -703,7 +701,7 @@ mod tests {
             "a # starts a comment"
         );
         let card = Card {
-            detail: 1,
+            detail: crate::detail::Detail::HALF,
             worn: String::new(),
             name: "ash.prop.png".into(),
             text: prop_text(&fields),
@@ -736,7 +734,7 @@ mod tests {
         assert_eq!(prop_fields(&prop_text(&fields)).unwrap(), fields);
         let sheet = [0x10, 0x20, 0x30, 255].repeat((fields.sheet_w(2, 2) * 4) as usize);
         let card = Card {
-            detail: 1,
+            detail: crate::detail::Detail::HALF,
             worn: String::new(),
             name: "car.prop.png".into(),
             text: prop_text(&fields),
@@ -778,7 +776,7 @@ mod tests {
         let text = "[car]\nframes 2\nstand prop 3\ntop 3\ndepth_color tops\nclear FFFFFF\npaint 102030\ncoat 405060\ncoat 708090";
         let paint = [0x10, 0x20, 0x30, 255];
         let mut card = Card {
-            detail: 2,
+            detail: crate::detail::Detail::PLAIN,
             worn: String::new(),
             name: "car.prop.png".into(),
             text: text.into(),
@@ -823,7 +821,7 @@ mod tests {
             );
             let sheet = vec![255; (fields.sheet_w(4, 3) * 5 * 4) as usize];
             let card = Card {
-                detail: 1,
+                detail: crate::detail::Detail::HALF,
                 worn: String::new(),
                 name: "stack.prop.png".into(),
                 text: prop_text(&fields),
@@ -862,7 +860,7 @@ mod tests {
         let fields = prop_fields("[post]\nstand turned\nviews 5").unwrap();
         let sw = fields.sheet_w(fw, fh);
         let card = Card {
-            detail: 1,
+            detail: crate::detail::Detail::HALF,
             worn: String::new(),
             name: "post.prop.png".into(),
             text: prop_text(&fields),
@@ -1062,7 +1060,7 @@ mod tests {
     fn props_draw_into_free_rows_and_refuse_bad_sheets() {
         let mut atlas = vec![0u8; (crate::art::ATLAS_W * crate::art::ATLAS_H * 4) as usize];
         let card = |name: &str, text: &str, frame: [u32; 2], n: u32| Card {
-            detail: 1,
+            detail: crate::detail::Detail::HALF,
             worn: String::new(),
             name: name.into(),
             text: text.into(),
