@@ -1190,7 +1190,7 @@ impl Editor {
         self.tops_at = pairs;
     }
 
-    /// The Top strip the game gives a card's `row`: its own, or for an attack row without one its walking row's.
+    /// The Top strip the game gives a card's `row`: its own, or for an attack or shooting row without one its walking row's.
     fn card_strip(&self, row: usize) -> Option<&Frame> {
         let open = sprite::card_part(&self.sprite.name).is_some_and(|(_, r)| r == row);
         let own = if open {
@@ -4072,6 +4072,14 @@ impl Editor {
                 && sprite::card_part(&self.sprite.name).is_some_and(|(_, row)| row < 3))
     }
 
+    /// Whether the open sprite plays in the walk's time: a player's walking part, or a player card's shooting one.
+    fn player_steps(&self) -> bool {
+        self.player_facing()
+            || (self.is_player_card()
+                && sprite::card_part(&self.sprite.name)
+                    .is_some_and(|(_, row)| row >= sprite::CARD_ATTACK))
+    }
+
     /// Whether the open sprite takes a detail: any sprite, its frames on show.
     fn takes_detail(&self) -> bool {
         !self.none_open()
@@ -4445,12 +4453,12 @@ impl Editor {
 
     /// The first frame Play shows: a player walks through its steps, past the frame it stands in.
     fn first_played(&self) -> usize {
-        (self.player_facing() && self.sprite.frames.len() > 1) as usize
+        (self.player_steps() && self.sprite.frames.len() > 1) as usize
     }
 
     /// Plays a player's walk as fast as the game does.
     fn pace_walk(&mut self) {
-        if self.player_facing() {
+        if self.player_steps() {
             self.fps = last_harvest_game::step_fps(self.sprite.frames.len());
         }
     }
@@ -5313,11 +5321,12 @@ impl Editor {
                 Align::Right,
             );
         }
-        if let Some((_, row)) =
-            sprite::card_part(&self.sprite.name).filter(|_| self.view.is_none() && !self.stats)
+        if let Some(((_, row), kind)) = sprite::card_part(&self.sprite.name)
+            .zip(sprite::card_kind(&self.sprite.name))
+            .filter(|_| self.view.is_none() && !self.stats)
         {
             c.label(
-                sprite::card_frame_name(row, self.frame),
+                sprite::card_frame_name(kind, row, self.frame),
                 CANVAS.x + 8.0,
                 CANVAS.y + 6.0,
                 16.0,
@@ -5894,10 +5903,10 @@ fn list_label(name: &str) -> String {
             s => s.to_string(),
         };
     }
-    let Some((id, row)) = sprite::card_part(name) else {
+    let Some(((id, row), kind)) = sprite::card_part(name).zip(sprite::card_kind(name)) else {
         return name.to_string();
     };
-    let (id, part) = (id.to_ascii_uppercase(), sprite::CARD_PARTS[row]);
+    let (id, part) = (id.to_ascii_uppercase(), sprite::card_parts(kind)[row]);
     if id.len() + 1 + part.len() <= ROOM {
         return format!("{id}_{part}");
     }
@@ -6771,7 +6780,7 @@ mod tests {
     }
 
     #[test]
-    fn a_player_card_keeps_three_frames_and_sets_its_starting_weapons() {
+    fn a_player_card_sets_its_starting_weapons() {
         let dir = tmp().join("player");
         let _ = std::fs::remove_dir_all(&dir);
         let store = || FsStore {
@@ -6785,12 +6794,6 @@ mod tests {
         e.key(Key::Enter);
         assert_eq!(e.sprite.name, "PLAYER_CARD_JO_FRONT");
         assert_eq!(sprite::section(&e.sprite.name), sprite::PLAYER_SECTION);
-        e.act(Action::AddFrame, false);
-        assert_eq!(
-            e.sprite.frames.len(),
-            3,
-            "the game walks the player with three frames"
-        );
         e.act(Action::Stats, false);
         buttons_fit(&e);
         assert!(e.mix.is_none(), "no spawn mix for a player");
@@ -6856,6 +6859,64 @@ mod tests {
         );
         let e = Editor::new(Box::new(store()), "");
         assert!(e.names.iter().any(|(n, _)| n == "PLAYER_CARD_JO_HURT"));
+    }
+
+    #[test]
+    fn a_player_cards_walk_grows_and_its_shooting_frames_follow_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(format!("player-walk-{modding}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            let store = FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            };
+            let mut e = Editor::new(Box::new(store), "");
+            e.modding = modding;
+            let saved = || {
+                let bytes = std::fs::read(dir.join("players/jo.player.png")).unwrap();
+                last_harvest_pack::card::read_as(sprite::CardKind::Player, "jo", &bytes).unwrap()
+            };
+            let sheet = || last_harvest_game::player_sheet(&saved().text);
+            e.act(Action::Ask(Ask::New), false);
+            type_in(&mut e, "player card jo");
+            e.key(Key::Enter);
+            assert_eq!(sheet(), Ok((3, false)));
+            assert!(!saved().text.contains("walk"), "three frames need no line");
+            for _ in 0..20 {
+                e.act(Action::AddFrame, false);
+            }
+            assert_eq!(e.sprite.frames.len(), last_harvest_game::MAX_PLAYER_WALK);
+            for _ in 9..last_harvest_game::MAX_PLAYER_WALK {
+                e.act(Action::DeleteFrame, false);
+            }
+            assert_eq!(e.fps, last_harvest_game::step_fps(9));
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((9, false)));
+
+            e.switch_to("PLAYER_CARD_JO_SHOOTSIDE".into());
+            assert_eq!(e.sprite.frames.len(), 9, "as many as the walk");
+            assert_eq!(e.fps, last_harvest_game::step_fps(9));
+            buttons_fit(&e);
+            e.draw(&mut Canvas::default());
+            e.sprite.frames[4].px[0] = [90, 60, 40, 255];
+            e.dirty = true;
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((9, true)), "{:?}", e.status);
+
+            e.switch_to("PLAYER_CARD_JO_BACK".into());
+            assert_eq!(e.sprite.frames.len(), 9);
+            e.act(Action::DeleteFrame, false);
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((8, true)));
+            e.switch_to("PLAYER_CARD_JO_SHOOTSIDE".into());
+            assert_eq!(e.sprite.frames.len(), 8, "the shooting frames follow");
+            let blank = Frame::blank(e.sprite.frames[0].w, e.sprite.frames[0].h);
+            e.sprite.frames.fill(blank);
+            e.dirty = true;
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((8, false)), "all clear, there are none");
+        }
     }
 
     #[test]

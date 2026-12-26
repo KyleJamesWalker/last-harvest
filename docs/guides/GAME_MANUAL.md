@@ -526,7 +526,7 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 ### Make a card
 
 - Press **New** and type the card's id: letters, digits and `_`.
-- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them. Draw the three `ATK` parts to give an enemy an attack, or leave them clear for a plain bite.
+- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them. Draw the three `ATK` parts to give an enemy an attack, or leave them clear for a plain bite. A player's walk takes 1 to 16 frames, the first standing still. Draw its three `SHOOT` parts, a frame for each walking frame, to show the gun up while it fires, or leave them clear to keep the walk.
 - Press **T** for the Stats page, and set the name and numbers.
 - Press **Save**, then **Export**.
 - Copy the PNG into the game's `data/enemies` or `data/players` folder and start the game. Settings > Enemies or Play's page shows it.

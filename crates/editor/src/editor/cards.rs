@@ -772,11 +772,11 @@ impl Editor {
 
     /// How many frames the open sprite may have, when the game holds it to a number or a range.
     pub(super) fn frame_limits(&self) -> Option<(usize, usize)> {
-        let player = sprite::card_kind(&self.sprite.name) == Some(sprite::CardKind::Player);
         match sprite::card_part(&self.sprite.name) {
-            Some((_, row)) if !(3..sprite::CARD_ATTACK).contains(&row) && !player => {
-                Some((1, last_harvest_game::MAX_WALK))
-            }
+            Some((_, row)) if !(3..sprite::CARD_ATTACK).contains(&row) => Some((
+                1,
+                sprite::card_walk_most(sprite::card_kind(&self.sprite.name)?),
+            )),
             Some(_) => Some((sprite::CARD_PART_FRAMES, sprite::CARD_PART_FRAMES)),
             None => last_harvest_game::frame_limits(&self.sprite.name),
         }
