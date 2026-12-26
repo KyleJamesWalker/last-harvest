@@ -337,6 +337,10 @@ enum Action {
     StartDefault(usize),
     /// Steps the farm a player card plays on through the game's and each farm kept here.
     PlayerFarm(i32),
+    /// Steps what opens a player card through its conditions, `start` being open from the first night.
+    PlayerUnlock(i32),
+    /// Steps the number of a player card's `unlock`.
+    PlayerUnlockBy(i32),
     /// Steps the farm the map page paints and lays out with through the game's and each farm kept here.
     MapFarm(i32),
     MapTool(MapTool),
@@ -508,9 +512,11 @@ const START_ROWS: usize = 4;
 const START_ROW: f32 = 24.0;
 const START_WIDE: f32 = 520.0;
 /// A player card's health, speed and magnet, under its starting weapons.
-const BASE_Y: f32 = START_TOP + 3.0 * START_BLOCK + 4.0;
+const BASE_Y: f32 = START_TOP + 3.0 * START_BLOCK - 2.0;
 /// Where a player card's farm sits on its stats page.
-const FARM_Y: f32 = BASE_Y + 30.0;
+const FARM_Y: f32 = BASE_Y + 27.0;
+/// Where what opens a player card sits, under its farm.
+const UNLOCK_Y: f32 = FARM_Y + 27.0;
 
 /// The farm `d` steps on from `now` through the game's, None, and then `ids`; one no longer kept steps from the
 /// game's.
@@ -1862,6 +1868,14 @@ impl Editor {
                 ">",
                 false,
             );
+            for (x, w, action, label) in [
+                (400.0, 32.0, Action::PlayerUnlock(-1), "<"),
+                (436.0, 32.0, Action::PlayerUnlock(1), ">"),
+                (472.0, 32.0, Action::PlayerUnlockBy(-1), "-"),
+                (508.0, 32.0, Action::PlayerUnlockBy(1), "+"),
+            ] {
+                push(CANVAS.x + x, UNLOCK_Y, w, 25.0, action, label, false);
+            }
         } else if self.stats {
             self.line_buttons(&mut push);
             for i in 0..STAT_ROWS.len() {
@@ -3323,6 +3337,8 @@ impl Editor {
                 self.sprite.card = Some(last_harvest_game::set_player_farm(&text, next.as_deref()));
                 self.dirty = true;
             }
+            Action::PlayerUnlock(d) => self.step_unlock(d, 0),
+            Action::PlayerUnlockBy(d) => self.step_unlock(0, d * step),
             Action::MapFarm(_) => {}
             Action::EditName => self.edit_line(Line::Name),
             Action::EditAbout => self.edit_line(Line::About),
@@ -7243,6 +7259,74 @@ mod tests {
         type_in(&mut e, "bat");
         e.key(Key::Enter);
         assert_eq!(e.sprite.name, "CARD_BAT_FRONT");
+    }
+
+    #[test]
+    fn a_player_cards_unlock_steps_through_every_condition_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding { "unlock-mod" } else { "unlock" });
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut e = Editor::new(
+                Box::new(FsStore {
+                    dir: dir.join("sprites"),
+                    catalog: dir.join("art.txt"),
+                    cards: dir.join("enemies"),
+                }),
+                "",
+            );
+            if modding {
+                e.set_modding();
+            }
+            e.act(Action::Ask(Ask::New), false);
+            type_in(
+                &mut e,
+                if modding {
+                    "player jo"
+                } else {
+                    "player card jo"
+                },
+            );
+            e.key(Key::Enter);
+            e.act(Action::Stats, false);
+            buttons_fit(&e);
+            let line = |e: &Editor| {
+                last_harvest_game::player_fields(e.sprite.card.as_deref().unwrap())
+                    .unwrap()
+                    .unlock
+                    .line()
+            };
+            assert_eq!(line(&e), "start", "a new card is open");
+            for a in [
+                Action::PlayerUnlock(-1),
+                Action::PlayerUnlock(1),
+                Action::PlayerUnlockBy(-1),
+                Action::PlayerUnlockBy(1),
+            ] {
+                assert!(e.buttons().iter().any(|b| b.action == a), "{a:?}");
+            }
+            e.act(Action::PlayerUnlockBy(1), false);
+            assert_eq!(line(&e), "start", "open has no number");
+            let mut seen = Vec::new();
+            for _ in last_harvest_game::unlock_conditions() {
+                seen.push(line(&e).split(' ').next().unwrap().to_string());
+                e.draw(&mut Canvas::default());
+                e.act(Action::PlayerUnlock(1), false);
+            }
+            assert_eq!(seen, last_harvest_game::unlock_conditions());
+            assert_eq!(line(&e), "start", "and round again");
+            assert!(!e.sprite.card.as_deref().unwrap().contains("unlock"));
+            while line(&e) != "dawns 1" {
+                e.act(Action::PlayerUnlock(1), false);
+            }
+            e.act(Action::PlayerUnlockBy(1), false);
+            assert_eq!(line(&e), "dawns 2");
+            e.act(Action::PlayerUnlockBy(-1), false);
+            e.act(Action::PlayerUnlockBy(-1), false);
+            assert_eq!(line(&e), "dawns 1", "never below one");
+            e.act(Action::Save, false);
+            assert!(!e.unsaved());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

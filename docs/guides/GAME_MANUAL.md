@@ -557,7 +557,7 @@ Rename and About set the name and the one-sentence about line; **EN** switches t
 
 A chart under the numbers shows how a night's spawns split between the game's kinds and your cards, minute by minute. Its legend flags any kind that never comes.
 
-For a player card, the Stats page sets the name, the about line, and the weapons each difficulty starts with. The weapon toggles include any weapon the mod's `powerups.txt` adds, but not another player's own. Default keeps the game's own. **Plays on the farm** picks the [farm](../../docs/modding.md#a-players-own-farm) that player's runs lay out and paint with, or the game's.
+For a player card, the Stats page sets the name, the about line, and the weapons each difficulty starts with. The weapon toggles include any weapon the mod's `powerups.txt` adds, but not another player's own. Default keeps the game's own. **Plays on the farm** picks the [farm](../../docs/modding.md#a-players-own-farm) that player's runs lay out and paint with, or the game's. **Unlock** sets what opens the player: < and > step through the conditions, and - and + change the number. Open means from the first night.
 
 ### Props and maps
 

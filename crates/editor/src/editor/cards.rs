@@ -457,6 +457,30 @@ impl Editor {
         self.refresh_mix();
     }
 
+    /// Steps what opens a player card through the conditions by `d`, or its number by `by` presses.
+    pub(super) fn step_unlock(&mut self, d: i32, by: i32) {
+        let conditions = last_harvest_game::unlock_conditions();
+        let now = last_harvest_game::player_fields(self.sprite.card.as_deref().unwrap_or(""))
+            .map_or(last_harvest_game::Unlock::Start, |f| f.unlock)
+            .line();
+        let mut words = now.split_whitespace();
+        let key = words.next().unwrap_or("start");
+        let n: Option<u32> = words.next().and_then(|n| n.parse().ok());
+        let at = conditions.iter().position(|c| *c == key).unwrap_or(0) as i32;
+        let next = conditions[(at + d).rem_euclid(conditions.len() as i32) as usize];
+        let each = match next {
+            "kills" => 10,
+            "night" => 30,
+            _ => 1,
+        };
+        let n = match n {
+            Some(n) if next == key => n.saturating_add_signed(by * each).max(1),
+            _ => each as u32,
+        };
+        let line = (next != "start").then(|| format!("{next} {n}"));
+        self.set_card("unlock", line.as_deref());
+    }
+
     /// Reads the other cards on disk, which the spawn mix counts alongside this one.
     pub(super) fn load_other_cards(&mut self) {
         let mine = sprite::card_id(&self.sprite.name);
@@ -834,6 +858,14 @@ impl Editor {
             DIM,
             Align::Left,
         );
+        c.label(
+            format!("Up to {} weapons", last_harvest_game::weapon_slots()),
+            CANVAS.x + CANVAS.w - 90.0,
+            CANVAS.y + 10.0,
+            13.0,
+            DIM,
+            Align::Right,
+        );
         self.draw_lines(c);
         for (d, difficulty) in last_harvest_game::Tier::ALL.into_iter().enumerate() {
             let top = START_TOP + d as f32 * START_BLOCK;
@@ -886,11 +918,26 @@ impl Editor {
             farm.1,
             Align::Right,
         );
-        let note = format!(
-            "Toggle up to {} weapons a run starts with; Default keeps the game's own",
-            last_harvest_game::weapon_slots()
+        c.label(
+            "Unlock, over every difficulty",
+            x,
+            UNLOCK_Y + 4.0,
+            16.0,
+            DIM,
+            Align::Left,
         );
-        c.label(note, x, CANVAS.y + CANVAS.h - 22.0, 13.0, DIM, Align::Left);
+        let (opens, ink) = match fields.unlock {
+            last_harvest_game::Unlock::Start => ("open".to_string(), DIM),
+            u => (u.line(), TEXT),
+        };
+        c.label(
+            opens,
+            CANVAS.x + 380.0,
+            UNLOCK_Y + 4.0,
+            16.0,
+            ink,
+            Align::Right,
+        );
     }
 
     /// A card's stats page: its name, about, numbers, death sound and flags, as the game will read them.
