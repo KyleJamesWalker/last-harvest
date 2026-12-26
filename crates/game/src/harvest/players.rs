@@ -753,7 +753,7 @@ mod tests {
         let (side, shot) = (4usize, [40u8, 50, 60, 255]);
         let sheet = |rows: usize, clear: &[(usize, usize)]| {
             let mut px = vec![255u8; N * side * rows * side * 4];
-            for (i, p) in px.chunks_exact_mut(4).enumerate() {
+            for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let (col, row) = (i % (N * side) / side, i / (N * side) / side);
                 if row < 3 {
                     p.copy_from_slice(&[(row * N + col) as u8 + 1, 0, 0, 255]);
