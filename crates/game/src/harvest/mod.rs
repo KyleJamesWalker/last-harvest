@@ -7745,7 +7745,7 @@ mod tests {
                 .map(|p| [p.x + TILE / 2.0, p.base - TILE / 2.0])
                 .expect("seed 6 has one")
         };
-        let (bush, house) = (bottom(art::BUSH), bottom(art::HOUSE));
+        let (bush, house) = (bottom(art::BUSH[0]), bottom(art::HOUSE));
         assert!(h.map.solid_at(bush[0], bush[1]));
         let mut stops = |at: [f32; 2]| {
             h.bullets = vec![Bullet {

@@ -2509,7 +2509,7 @@ mod tests {
         );
         let _lock = art::test_lock();
         let live = art::set_live(vec![art::HAY.rect()], art::pixels().to_vec())[0];
-        art::set_live_solids(vec![(live, art::BUSH)]);
+        art::set_live_solids(vec![(live, art::BUSH[0])]);
         let cleared = cards(live);
         assert_eq!(
             on_ground(&cleared),
@@ -2518,7 +2518,7 @@ mod tests {
         );
         assert_eq!(
             cleared.len() - 1,
-            cards(art::BUSH).len(),
+            cards(art::BUSH[0]).len(),
             "the raised part is the 3D copy's"
         );
         art::set_live_solids(Vec::new());

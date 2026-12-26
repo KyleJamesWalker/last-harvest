@@ -7974,7 +7974,7 @@ mod tests {
         let game = last_harvest_game::default_prop_depth(
             16.0,
             16.0,
-            Some(last_harvest_game::art::BUSH),
+            Some(last_harvest_game::art::BUSH[0]),
             0,
         );
         assert_eq!(

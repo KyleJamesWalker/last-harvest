@@ -65,7 +65,7 @@ WRECK_V         block 787074 17 33 ; block 752F33 17 33 ; block 3F5250 17 33  @s
 
 # Scatter
 BUSHES          disc 435341 48 48  @slab 10
-BUSH            disc 63704A 16 16  @slab 8
+BUSH            disc 63704A 16 16 x3  @slab 8
 DEAD_TREE       cross 745C4E 16 16 x3  @prop 3
 STUMP           disc 836A56 16 16  @prop 7
 LOG             post 665048 16 16 x3  @prop 12
