@@ -113,6 +113,8 @@ R, or History, lists the commits that touched the open sprite in the assets repo
 
 The editor lists the cards, props and maps in `assets/private/`.
 
+It also lists the ones in `assets/private/steam/`, which holds what only the store builds carry, in the same folders: `enemies/`, `players/`, `props/` and `maps/`. Each saves back where it came from. A new one starts among the game's own; move its file to `steam/` to keep it out of the free game. No free build or device sync reads that folder.
+
 - **Enemy cards** list as nine sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`, then `_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` attacking. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on, with `_SHOOTFRONT`, `_SHOOTSIDE` and `_SHOOTBACK` in place of the attack parts.
     - Each part saves into its row of the card's PNG. Resizing one part resizes the whole card.
     - A walking part takes 1 to 8 frames, and the other walking parts follow its count. On a player card it takes 1 to 16, and the shooting parts follow it too.

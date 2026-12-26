@@ -6674,6 +6674,46 @@ mod tests {
     }
 
     #[test]
+    fn what_the_steam_folder_holds_lists_with_the_rest_and_saves_back_there() {
+        let dir = tmp().join("steam-folder");
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = || FsStore {
+            dir: dir.join("sprites"),
+            catalog: dir.join("art.txt"),
+            cards: dir.join("enemies"),
+        };
+        for (typed, folder, file, part) in [
+            ("card paid", "enemies", "paid.enemy.png", "CARD_PAID_FRONT"),
+            (
+                "player card paid",
+                "players",
+                "paid.player.png",
+                "PLAYER_CARD_PAID_FRONT",
+            ),
+            ("prop paid", "props", "paid.prop.png", "PROP_PAID"),
+        ] {
+            let mut e = Editor::new(Box::new(store()), "");
+            e.act(Action::Ask(Ask::New), false);
+            type_in(&mut e, typed);
+            e.key(Key::Enter);
+            e.act(Action::Save, false);
+            let (own, paid) = (dir.join(folder).join(file), dir.join("steam").join(folder));
+            std::fs::create_dir_all(&paid).unwrap();
+            let paid = paid.join(file);
+            std::fs::rename(&own, &paid).unwrap();
+            let was = std::fs::read(&paid).unwrap();
+
+            let mut e = Editor::new(Box::new(store()), part);
+            assert!(e.names.iter().any(|(n, _)| n == part), "{part} lists");
+            click_pixel(&mut e, 1, 1);
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "{part}");
+            assert!(!own.exists(), "{part} stays out of the free game's folder");
+            assert_ne!(std::fs::read(&paid).unwrap(), was, "{part} saved");
+        }
+    }
+
+    #[test]
     fn a_card_walks_its_parts_in_step_and_holds_its_stills_to_three() {
         let dir = tmp().join("walk");
         let _ = std::fs::remove_dir_all(&dir);

@@ -1389,14 +1389,42 @@ mod fs {
             }
         }
 
+        /// `path`, a file in a folder beside the cards, or the store build's own under `steam` when that has it.
+        fn owned(&self, path: PathBuf) -> PathBuf {
+            let steam = self.steam(&path);
+            steam.filter(|p| p.is_file()).unwrap_or(path)
+        }
+
+        /// Where `path` would be under the `steam` folder beside the cards, which no free build packs.
+        fn steam(&self, path: &std::path::Path) -> Option<PathBuf> {
+            let beside = path.strip_prefix(self.cards.parent()?).ok()?;
+            Some(self.cards.with_file_name("steam").join(beside))
+        }
+
+        /// The names of the files in `folder` and in its twin under `steam`.
+        fn files(&self, folder: PathBuf) -> impl Iterator<Item = String> {
+            [self.steam(&folder), Some(folder)]
+                .into_iter()
+                .flatten()
+                .filter_map(|dir| std::fs::read_dir(dir).ok())
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+        }
+
         fn card_path(&self, name: &str) -> Option<PathBuf> {
             let (kind, id) = (sprite::card_kind(name)?, sprite::card_id(name)?);
-            Some(self.folder(kind).join(format!("{id}{}", kind.extension())))
+            Some(self.owned(self.folder(kind).join(format!("{id}{}", kind.extension()))))
         }
 
         /// Maps keep to a `maps` folder beside the cards.
         fn maps(&self) -> PathBuf {
             self.cards.with_file_name("maps")
+        }
+
+        fn map_path(&self, id: &str) -> PathBuf {
+            let file = format!("{id}{}", last_harvest_game::MAP_EXTENSION);
+            self.owned(self.maps().join(file))
         }
 
         /// A farm's data file, in a `farms` folder beside the cards.
@@ -1411,9 +1439,11 @@ mod fs {
 
         /// Props keep to a `props` folder beside the cards.
         fn prop_path(&self, id: &str) -> PathBuf {
-            self.cards
-                .with_file_name("props")
-                .join(format!("{id}{}", last_harvest_pack::prop::EXTENSION))
+            self.owned(
+                self.cards
+                    .with_file_name("props")
+                    .join(format!("{id}{}", last_harvest_pack::prop::EXTENSION)),
+            )
         }
 
         /// The PNG a card's part or a prop lives in, which git keeps whole.
@@ -1424,38 +1454,28 @@ mod fs {
         }
 
         fn prop_ids(&self) -> Vec<String> {
-            let found = std::fs::read_dir(self.cards.with_file_name("props"))
-                .into_iter()
-                .flatten()
-                .flatten();
-            let ids = found.filter_map(|e| {
-                e.file_name()
-                    .into_string()
-                    .ok()?
-                    .strip_suffix(last_harvest_pack::prop::EXTENSION)
-                    .map(str::to_string)
-            });
+            let ids = self
+                .files(self.cards.with_file_name("props"))
+                .filter_map(|f| {
+                    f.strip_suffix(last_harvest_pack::prop::EXTENSION)
+                        .map(str::to_string)
+                });
             let mut ids: Vec<String> = ids
                 .filter(|id| last_harvest_game::valid_map_id(id))
                 .collect();
             ids.sort();
+            ids.dedup();
             ids
         }
 
         fn ids(&self, kind: CardKind) -> Vec<String> {
-            let found = std::fs::read_dir(self.folder(kind))
-                .into_iter()
-                .flatten()
-                .flatten();
-            found
-                .filter_map(|e| {
-                    e.file_name()
-                        .into_string()
-                        .ok()?
-                        .strip_suffix(kind.extension())
-                        .map(str::to_string)
-                })
-                .collect()
+            let mut ids: Vec<String> = self
+                .files(self.folder(kind))
+                .filter_map(|f| f.strip_suffix(kind.extension()).map(str::to_string))
+                .collect();
+            ids.sort();
+            ids.dedup();
+            ids
         }
 
         /// Sound files keep to a `sounds` folder beside the sprites, and takes and recipes to `sounds-src`.
@@ -1756,34 +1776,22 @@ mod fs {
         }
 
         fn map_ids(&self) -> Vec<String> {
-            let found = std::fs::read_dir(self.maps())
-                .into_iter()
-                .flatten()
-                .flatten();
-            let ids = found.filter_map(|e| {
-                e.file_name()
-                    .into_string()
-                    .ok()?
-                    .strip_suffix(last_harvest_game::MAP_EXTENSION)
+            let ids = self.files(self.maps()).filter_map(|f| {
+                f.strip_suffix(last_harvest_game::MAP_EXTENSION)
                     .map(str::to_string)
             });
             let mut ids: Vec<String> = ids
                 .filter(|id| last_harvest_game::valid_map_id(id))
                 .collect();
             ids.sort();
+            ids.dedup();
             ids
         }
 
         fn read_map(&self, id: &str) -> Option<String> {
             let ok = last_harvest_game::valid_map_id(id);
-            ok.then(|| {
-                std::fs::read_to_string(
-                    self.maps()
-                        .join(format!("{id}{}", last_harvest_game::MAP_EXTENSION)),
-                )
-                .ok()
-            })
-            .flatten()
+            ok.then(|| std::fs::read_to_string(self.map_path(id)).ok())
+                .flatten()
         }
 
         fn save_map(&self, id: &str, text: &str) -> Result<(), String> {
@@ -1791,12 +1799,7 @@ mod fs {
                 return Err(format!("{id} can't name a map"));
             }
             std::fs::create_dir_all(self.maps()).map_err(|e| e.to_string())?;
-            std::fs::write(
-                self.maps()
-                    .join(format!("{id}{}", last_harvest_game::MAP_EXTENSION)),
-                text,
-            )
-            .map_err(|e| e.to_string())
+            std::fs::write(self.map_path(id), text).map_err(|e| e.to_string())
         }
 
         fn read_table(&self, file: &str) -> Option<String> {
@@ -1867,9 +1870,7 @@ mod fs {
             if !last_harvest_game::valid_map_id(id) {
                 return Err(format!("{id} can't name a map"));
             }
-            let path = self
-                .maps()
-                .join(format!("{id}{}", last_harvest_game::MAP_EXTENSION));
+            let path = self.map_path(id);
             std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
         }
     }
