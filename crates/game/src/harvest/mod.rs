@@ -7,7 +7,7 @@ mod card;
 mod carve;
 mod draw;
 mod effects;
-pub use effects::{SPRITES as SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
+pub use effects::{DEFAULT_FPS, SPRITES as SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
 mod enemies;
 mod highlights;
 mod juice;
@@ -718,6 +718,9 @@ struct Tell {
     led: Option<PlayerId>,
 }
 
+/// Frames a second of a crow's peck.
+pub const PECK_FPS: f32 = 5.0;
+
 /// A crow pecking at the fields until something startles it.
 #[derive(Clone)]
 struct Bird {
@@ -736,7 +739,7 @@ impl Bird {
             effects::effects().crow.looping(self.anim)
         } else {
             // Mostly standing, with a peck now and then.
-            let k = (self.anim * 5.0) as usize % 14;
+            let k = (self.anim * PECK_FPS) as usize % 14;
             art::CROW_PECK[k.saturating_sub(9).min(art::CROW_PECK.len() - 1)]
         }
     }
@@ -1057,7 +1060,7 @@ impl Barrel {
 impl Zombie {
     /// How many walk frames it has stepped through; each facing's cycle wraps at its own length.
     fn step(&self) -> usize {
-        (self.anim * crate::tuning::tuning().walk_fps * self.kind.stats().speed / 20.0) as usize
+        (self.anim * zombie_step_fps(self.kind.stats().speed)) as usize
     }
 
     /// The leader it answers to, unless it is a follower near enough to `prey` to hunt for itself.
@@ -1099,6 +1102,11 @@ const ATTACK_SLACK: f32 = 3.0;
 /// The longest an attack follows through after the bite, in seconds, and the most of the player's safe time it takes.
 const ATTACK_FOLLOW: f32 = 0.3;
 const ATTACK_FOLLOW_SHARE: f32 = 0.6;
+
+/// Frames a second an attack of `n` frames swings at after the bite, at its slowest; closeness, not time, raises it.
+pub fn attack_fps(n: usize) -> f32 {
+    n.saturating_sub((n / 2).max(1)).max(1) as f32 / ATTACK_FOLLOW
+}
 
 /// Which of `n` attack frames shows at `k`: raising from 0 to 1, then swinging from 1 to 2.
 fn attack_frame(n: usize, k: f32) -> usize {
@@ -1159,10 +1167,20 @@ fn blinking(h: &Harvest, p: PlayerId) -> bool {
     pl.recoil <= 0.0 && pl.hurt > 0.0 && ((pl.hurt * 20.0) as u32).is_multiple_of(2)
 }
 
+/// tuning.txt's `walk_fps`.
+pub fn walk_fps() -> f32 {
+    crate::tuning::tuning().walk_fps
+}
+
+/// Frames a second for the walk of a zombie with this `speed`.
+pub fn zombie_step_fps(speed: f32) -> f32 {
+    walk_fps() * speed / 20.0
+}
+
 /// Frames a second for a player's walk of `frames`, the first standing: all its steps take as long as two do at
 /// `walk_fps`, so a cycle covers the same ground however many it has.
 pub fn step_fps(frames: usize) -> f32 {
-    crate::tuning::tuning().walk_fps * frames.saturating_sub(1).max(1) as f32 / 2.0
+    walk_fps() * frames.saturating_sub(1).max(1) as f32 / 2.0
 }
 
 /// The frame of a player's walk of `frames` that shows `t` seconds into it.

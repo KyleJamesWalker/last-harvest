@@ -91,6 +91,7 @@ pub use harvest::{
     unlock_conditions, valid_sound_group, weapon_aims, weapon_behaviours, weapon_lands,
     weapon_levels, weapon_patterns, weapon_sound_names, weapon_stats, weapon_targets,
 };
+pub use harvest::{DEFAULT_FPS as EFFECT_FPS, PECK_FPS, attack_fps, walk_fps, zombie_step_fps};
 pub use harvest::{
     NamedProp, PROP_MAX_FRAME, PROP_MAX_FRAMES, PROP_PREFIX, PropByViews, PropFields,
     load_props_for_checks, named_props, prop_fields, prop_text, set_props, turned_depth,

@@ -455,6 +455,7 @@ impl Editor {
         self.sprite.card = Some(last_harvest_game::set_card_field(text, key, value));
         self.dirty = true;
         self.refresh_mix();
+        self.repace();
     }
 
     /// Steps what opens a player card through the conditions by `d`, or its number by `by` presses.

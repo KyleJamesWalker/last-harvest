@@ -733,8 +733,7 @@ impl Harvest {
                 p.lying.push(i);
             }
             if next < walk {
-                let rate =
-                    (crate::tuning::tuning().walk_fps * z.kind.stats().speed / 20.0).max(1e-3);
+                let rate = super::zombie_step_fps(z.kind.stats().speed).max(1e-3);
                 z.anim = (next as f32 + 0.5) / rate;
             }
         }
