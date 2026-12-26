@@ -13,6 +13,8 @@ use crate::{Canvas, Color};
 /// The sprite on show, centered at `pos` with its feet on the ground.
 #[derive(Clone)]
 pub(super) struct Shown {
+    /// Seconds since dusk that the scene is lit as, or as long as it has run.
+    pub night: Option<f32>,
     pub frames: Vec<Art>,
     pub stand: Stand,
     pub fps: f32,
@@ -92,6 +94,7 @@ impl Showcase {
         harvest.birds.clear();
         let pos = [harvest.map.spawn[0], harvest.map.spawn[1] - 3.0 * TILE];
         harvest.shown = Some(Shown {
+            night: None,
             frames: Vec::new(),
             stand: Stand::Figure { lift: 0.0 },
             fps: 6.0,
@@ -211,6 +214,13 @@ impl Showcase {
     pub fn wear_grenade(&mut self, on: bool) {
         if let Some(s) = &mut self.harvest.shown {
             s.worn = on;
+        }
+    }
+
+    /// Lights the scene as it is `minutes` after dusk, whatever its own clock says.
+    pub fn at_night(&mut self, minutes: f32) {
+        if let Some(s) = &mut self.harvest.shown {
+            s.night = Some(minutes * 60.0);
         }
     }
 
@@ -503,6 +513,24 @@ mod tests {
             gibs: 9,
             blood: None,
         }
+    }
+
+    #[test]
+    fn the_scene_is_lit_by_the_time_set_and_holds_there_while_it_runs() {
+        let mut s = Showcase::new(7);
+        let fog = |s: &Showcase| view3d::sky(&s.harvest).fog;
+        let dusk = fog(&s);
+        s.at_night(super::super::night_minutes());
+        let dawn = fog(&s);
+        assert!(dawn[0] > dusk[0], "warmer by dawn");
+        s.at_night(0.0);
+        s.harvest.t = super::super::dawn();
+        assert_eq!(fog(&s), dusk, "its own clock doesn't move it");
+        s.at_night(super::super::night_minutes() - 1.5);
+        let late = fog(&s);
+        assert!(dusk[0] < late[0] && late[0] < dawn[0], "between the two");
+        s.show_map(None).unwrap();
+        assert_eq!(fog(&s), late, "and a new farm keeps it");
     }
 
     #[test]
