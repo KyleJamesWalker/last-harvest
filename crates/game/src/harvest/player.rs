@@ -29,6 +29,8 @@ pub(super) struct Player {
     pub hurt: f32,
     /// Seconds left of the pose a hit throws them into, which only drawing reads.
     pub recoil: f32,
+    /// Seconds left of holding a gun up after a shot, which only drawing reads.
+    pub aiming: f32,
     pub facing: (Facing, bool),
     pub aim: [f32; 2],
     pub walk: f32,
@@ -89,6 +91,7 @@ impl Player {
             hp: kit.max_hp(),
             hurt: 0.0,
             recoil: 0.0,
+            aiming: 0.0,
             facing: (Facing::Front, false),
             aim: [0.0, 1.0],
             walk: 0.0,

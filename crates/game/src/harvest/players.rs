@@ -422,6 +422,7 @@ pub(super) fn pack(
             hurt: [art(12), art(13), art(14)],
             dead: (rows == 6).then(|| [art(15), art(16), art(17)]),
             blink: Default::default(),
+            aim: Default::default(),
             attack: Default::default(),
             style: style.whole(),
         };

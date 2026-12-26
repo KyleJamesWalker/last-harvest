@@ -362,6 +362,7 @@ impl Showcase {
                     hurt: figure.hurt,
                     dead: figure.dead,
                     blink: Default::default(),
+                    aim: Default::default(),
                     attack: Default::default(),
                     style: Default::default(),
                 };

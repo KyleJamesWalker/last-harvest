@@ -326,6 +326,11 @@ impl Art {
         }
     }
 
+    /// Whether a pack draws this packed sprite's frame itself.
+    pub(crate) fn is_redrawn(self) -> bool {
+        over(self.0 as usize).is_some_and(|o| o.rect.is_some())
+    }
+
     /// Its Top strip: as wide as it is, its rows color the depth over each column from front to back.
     pub fn top(self) -> Option<Art> {
         let i = self.0 as usize;
