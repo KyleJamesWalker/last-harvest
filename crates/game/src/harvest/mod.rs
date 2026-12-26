@@ -61,8 +61,8 @@ use crate::rng::Rng;
 use crate::{Buttons, Color, Difficulty, Input, SCREEN_H, SCREEN_W, Sfx, Tier};
 use enemies::Enemy;
 pub use enemies::{
-    ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_WALK, card_frame_most, card_takes,
-    flash_pixel, frame_limits, hurt_pixel, kind_ids,
+    ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_PLAYER_WALK, MAX_WALK,
+    card_frame_most, card_takes, flash_pixel, frame_limits, hurt_pixel, kind_ids,
 };
 pub use enemies::{
     CardFields, FLAGS as CARD_FLAGS, NUMBERS as CARD_NUMBERS, SpawnMix, card_fields,
@@ -84,7 +84,8 @@ use player::{ME, Player, PlayerId};
 pub use players::{
     BASE_KEYS as PLAYER_BASE_KEYS, ID_MAX as PLAYER_ID_MAX, PlayerFields, PlayerLook,
     default_start, looks as player_looks, own_looks as own_player_looks, player_fields,
-    player_powerups, set_player_farm, set_player_start, use_player_farm, weapon_slots, weapons,
+    player_powerups, player_sheet, set_player_farm, set_player_start, use_player_farm,
+    weapon_slots, weapons,
 };
 pub use powerups::{
     DEFAULT_ARM, DEFAULT_SOUND_DELAY, Progress, RUN_KIT, Run, Unlock, WeaponLevels, found_from_ids,

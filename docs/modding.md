@@ -50,19 +50,39 @@ Some apps strip a PNG's text chunks when they save it again. Share the file itse
 
 ## Player cards
 
-A player card, `<id>.player.png`, changes the player's look and can change the starting kit. It uses the same five-row sheet, with three walking frames a facing. Its `last-harvest-player` text chunk holds:
+A player card, `<id>.player.png`, changes the player's look and can change the starting kit. Every frame is the same size, up to 64 game pixels a side. The sheet is as wide as its walk, and at least three frames. Shorter rows start at the left, and the rest of them stays clear.
+
+| Row | Frames, from the left |
+|---|---|
+| 1 | Walking, front: as many frames as the `walk` line says, 1 to 16, or 3 without one. The first stands still, and the rest are the steps. |
+| 2 | Walking, side, facing right: as many |
+| 3 | Walking, back: as many |
+| 4 | Three flash frames: front, side, back |
+| 5 | Three hurt frames: front, side, back |
+| 6, optional | Three dead frames: front, side, back |
+| 7, with a `shoot` line | Shooting, front: as many frames as row 1, each the same step with the gun up |
+| 8, with a `shoot` line | Shooting, side: as many |
+| 9, with a `shoot` line | Shooting, back: as many |
+| Under those, with `depth tops` or `tops+sides` | A Top strip for each row, as on [an enemy card](#enemy-cards) |
+
+An uncompressed `last-harvest-rows` text chunk says how many rows there are: `6` with a dead row, or `9` with a `shoot` line, the dead row clear if unused. Without one there are five. The packer writes it, and refuses a sheet that doesn't split into the frames its lines name. For example, `walk 9` and `shoot` with frames of 28x32 pixels make a sheet of 252x288 pixels, and `walk 9` alone one of 252x160.
+
+The shooting frames show while the player's gun is up. Without them the card keeps its walk. A clear shooting frame shows the walking frame of the same step. A clear flash or hurt frame is drawn from the facing's standing frame, as on an enemy card. A walk's cycle takes as long however many steps it has.
+
+The card's `last-harvest-player` text chunk holds:
 
 - `[id]` and a `name` line.
 - An optional `about` line, up to 80 Latin letters, digits and plain punctuation, and `name.es` and `about.es` lines that [translate them](#other-languages).
 - A `start DIFFICULTY WEAPON...` line for each difficulty whose starting weapons it sets, such as `start normal crows knife`. A weapon can be one the pack's own `powerups.txt` adds, or [this player's own](#a-players-own-weapons). A difficulty without a line keeps the game's own.
 - Optional `hp`, `speed` and `magnet` lines for the start of a run. The rest come from `tuning.txt`.
+- An optional `walk N` line for a walk of another length than three frames, and an optional `shoot` line, with nothing after it, for shooting rows.
 - Optional `depth` and `outline` lines. See [Depth and outline](#depth-and-outline). With a painted depth, the sheet carries Top strips as [an enemy card](#enemy-cards)'s does.
 - An optional `farm ID` line: the [farm](#a-players-own-farm) this player's runs lay out and paint with. Without one, or when no pack brings that farm, the player plays on the game's.
 - An optional `unlock CONDITION` line, such as `unlock dawns 1`, that locks the player until it is met. It takes a [powerup's conditions](#powerupstxt), but counts every difficulty's records together. Without one, or with `unlock start`, the player is open from the first night.
 
 Play's page shows a locked player as a silhouette with its name and its condition, and no night starts with it. A save that names one plays as the farmer, and keeps the choice for when it opens. The end screen of the night that opens a player says so.
 
-A line the game doesn't read leaves the whole card out, with a note. So a version of the game from before `unlock` leaves out a card that has one, and still reads every other card.
+A line the game doesn't read leaves the whole card out, with a note. So a version of the game from before `unlock`, `walk` or `shoot` leaves out a card that has one, and still reads every other card.
 
 An optional uncompressed `last-harvest-worn` chunk says where the walking frames wear a ready grenade. Each `front`, `side` or `back` line gives `X Y` per frame, split by `;`, and the last pair carries on. `hide` leaves the grenade off. A facing without a line wears it on the right hip. The game's own player keeps the same in `grenade.txt` beside its frames.
 

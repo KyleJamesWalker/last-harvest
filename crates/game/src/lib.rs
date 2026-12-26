@@ -68,11 +68,12 @@ pub use harvest::powerup_id;
 pub use harvest::replay;
 pub use harvest::showcase::{CropShow, Figure, Showcase};
 pub use harvest::{
-    ABOUT_MAX, CARD_FLAGS, CARD_MAX_FRAME, CARD_NUMBERS, CardFields, MAX_WALK, PLAYER_BASE_KEYS,
-    PLAYER_ID_MAX, PlayerFields, PlayerLook, SpawnMix, card_fields, card_frame_most, card_takes,
-    check_tables, default_start, flash_pixel, frame_limits, hurt_pixel, kill_sound, kill_sounds,
-    kill_weight, night_minutes, player_fields, player_looks, player_powerups, set_card_field,
-    set_player_farm, set_player_start, spawn_mix, step_fps, use_player_farm, weapon_slots, weapons,
+    ABOUT_MAX, CARD_FLAGS, CARD_MAX_FRAME, CARD_NUMBERS, CardFields, MAX_PLAYER_WALK, MAX_WALK,
+    PLAYER_BASE_KEYS, PLAYER_ID_MAX, PlayerFields, PlayerLook, SpawnMix, card_fields,
+    card_frame_most, card_takes, check_tables, default_start, flash_pixel, frame_limits,
+    hurt_pixel, kill_sound, kill_sounds, kill_weight, night_minutes, player_fields, player_looks,
+    player_powerups, player_sheet, set_card_field, set_player_farm, set_player_start, spawn_mix,
+    step_fps, use_player_farm, weapon_slots, weapons,
 };
 pub use harvest::{
     ADDABLE, Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, table_with,

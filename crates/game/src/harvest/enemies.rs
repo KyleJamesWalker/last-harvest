@@ -69,7 +69,7 @@ const MAX_KINDS: usize = 64;
 /// The most frames a walk cycle can have.
 pub const MAX_WALK: usize = 8;
 /// The most frames the player's own walk can have, the standing one included.
-const MAX_PLAYER_WALK: usize = 2 * MAX_WALK;
+pub const MAX_PLAYER_WALK: usize = 2 * MAX_WALK;
 /// What a sprite of each facing's attack frames is called, after its zombie's name.
 pub const ATTACK_PARTS: [&str; 3] = ["ATKFRONT", "ATKSIDE", "ATKBACK"];
 /// The most pixels a side of a card's frame can be.
@@ -813,12 +813,13 @@ const OUTLINE: u32 = 40;
 
 /// Copies the cell at `col` and `row` of a sheet `cols` frames wide into the atlas at `at`, with nearly clear
 /// pixels made clear so they don't show as faint squares. A blank flash or hurt cell is drawn from that facing's
-/// first walking frame instead, a blank dead cell beside drawn ones as the hurt frame, and a blank attack cell as the
-/// first walking frame itself.
+/// first walking frame instead, a blank dead cell beside drawn ones as the hurt frame, and a blank attack or shooting
+/// cell as the walking frame in column `stands_in` itself.
 pub(super) fn draw_cell(
     card: &Card,
     cols: u32,
     (col, row): (u32, u32),
+    stands_in: u32,
     [x, y]: [u16; 2],
     atlas: &mut [u8],
 ) {
@@ -838,7 +839,7 @@ pub(super) fn draw_cell(
                 (true, 4 | 5) => hurt_pixel(pixel(0, col, px, py)),
                 _ => {
                     let p = if blank {
-                        pixel(0, row - 6, px, py)
+                        pixel(stands_in, row - 6, px, py)
                     } else {
                         pixel(col, row, px, py)
                     };
@@ -927,7 +928,7 @@ fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> 
         *cursor = try_cursor;
         let first = art::RECTS.len() + rects.len();
         for (&cell, at) in cells.iter().zip(spots) {
-            draw_cell(card, cols, cell, at, atlas);
+            draw_cell(card, cols, cell, 0, at, atlas);
             rects.push([at[0], at[1], fw as u16, fh as u16]);
             details.push(card.detail);
         }
