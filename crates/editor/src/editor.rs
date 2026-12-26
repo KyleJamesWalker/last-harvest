@@ -8734,8 +8734,8 @@ mod tests {
             };
             assert_eq!(
                 outside(&e).as_deref(),
-                Some("40"),
-                "the pistol keeps its later shots near the view"
+                Some("0"),
+                "the pistol keeps its later shots in view"
             );
             let pick = weapons::pick("outside");
             e.act(Action::WeaponTab(weapons::tab_of(pick)), false);
@@ -9302,7 +9302,7 @@ mod tests {
         e.act(Action::WeaponPick(weapons::pick("effect"), 1), false);
         e.act(Action::WeaponPick(weapons::pick("sound"), -1), false);
         e.act(Action::WeaponMax(1), false);
-        assert!(text(&e).contains("max 9\n") && text(&e).contains("pierce    0 0 0 0 1 1 1 1\noutside   40\ndoes gun\neffect muzzle_pistol\nsound throw\n\n"), "{}", text(&e));
+        assert!(text(&e).contains("max 9\n") && text(&e).contains("pierce    0 0 0 0 1 1 1 1\noutside   0\ndoes gun\neffect muzzle_pistol\nsound throw\n\n"), "{}", text(&e));
         let pattern = |e: &Editor| {
             e.data
                 .as_ref()

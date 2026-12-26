@@ -217,7 +217,7 @@ These tables list what the game ships with. A mod pack can change any of them, a
 
 | Weapon | Zone | Unlocks | Levels | On its card |
 |---|---|---|---|---|
-| Pistol | Ahead, then all round | From the start | 8 | Shoots what's ahead, then fans out to a new zombie with every shot |
+| Pistol | Ahead | From the start | 8 | Shoots what's ahead, then fans out to a new zombie with every shot |
 | Shotgun | Ahead | From the start | 8 | A spread of pellets at close range |
 | Hunting rifle | Ahead | 500 kills over every run | 8 | A slow, heavy round straight down your heading |
 | Varmint rifle | Far | 1500 kills over every run | 8 | Always finds the biggest thing out there |
