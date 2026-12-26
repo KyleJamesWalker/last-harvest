@@ -648,6 +648,7 @@ The editor keeps an offline copy once opened, and loads a new release first when
 
 - Draw with the Apple Pencil or a finger. Pinch to zoom the canvas, and press Fit to reset it.
 - Drag the 2.5D view to turn it, and pinch it to move closer.
+- Drag on the map to move the sprite somewhere else on the farm. **Back to start** returns it.
 - The toolbar under the panes stands in for the keyboard. Its Shift stays on until you tap it again.
 - A Shift pad in a bottom corner lights until your next pencil press uses it.
 - On a phone, the previews sit under the editing pane. Drag two fingers off the canvas to scroll.

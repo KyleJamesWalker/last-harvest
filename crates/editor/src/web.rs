@@ -801,7 +801,10 @@ fn start() -> Result<(), String> {
     if let Some(note) = note {
         studio.editor.say(note);
     }
-    studio.hints = ["drag to turn, pinch to move closer", "pinch to zoom"];
+    studio.hints = [
+        "drag to turn, pinch to move closer",
+        "drag the sprite about, pinch to zoom",
+    ];
     let web = Rc::new(RefCell::new(Web {
         studio,
         gl,
