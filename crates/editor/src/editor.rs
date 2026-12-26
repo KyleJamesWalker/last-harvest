@@ -8616,6 +8616,51 @@ mod tests {
     }
 
     #[test]
+    fn the_weapon_page_sets_a_mine_and_how_long_it_arms_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding { "arm-mod" } else { "arm" });
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            assert!(last_harvest_game::weapon_behaviours().contains(&"mine"));
+            e.switch_to("DATA_POWERUPS_STUMP_CHARGE".into());
+            let line = |e: &Editor| {
+                e.data
+                    .as_ref()
+                    .and_then(|d| {
+                        d.table
+                            .entries(&d.section)
+                            .into_iter()
+                            .find(|l| l.key == "arm")
+                    })
+                    .map(|l| l.value)
+            };
+            let pick = weapons::pick("arm");
+            e.act(Action::WeaponTab(weapons::tab_of(pick)), false);
+            assert!(
+                e.buttons()
+                    .iter()
+                    .any(|b| b.action == Action::WeaponPick(pick, 1)),
+                "its picker shows"
+            );
+            assert_eq!(line(&e), None);
+            e.act(Action::WeaponPick(pick, 1), false);
+            assert_eq!(line(&e).as_deref(), Some("0"), "modding {modding}");
+            e.act(Action::WeaponPick(pick, 1), false);
+            assert_eq!(line(&e).as_deref(), Some("0.3"), "modding {modding}");
+            buttons_fit(&e);
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "the game reads it");
+            e.act(Action::WeaponPick(pick, 0), false);
+            assert_eq!(line(&e), None, "Own leaves it off");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
     fn the_weapon_page_steps_a_bursts_outside_reach_in_both_editors() {
         for modding in [false, true] {
             let dir = tmp().join(if modding { "outside-mod" } else { "outside" });
