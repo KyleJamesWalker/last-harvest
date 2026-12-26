@@ -25,6 +25,10 @@ const START: [f32; 4] = [340.0, 626.0, SCREEN_W - 380.0, 96.0];
 /// How far in from a row's ends a tap steps back or on.
 const ARROW_REACH: f32 = 140.0;
 const OFF: [f32; 4] = [1.0, 1.0, 1.0, 0.15];
+/// Tints a locked card's figure to a silhouette.
+pub(crate) const SHADE: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+/// Behind a silhouette on the top screen's dark sky, where it would not show.
+pub(crate) const MOON: [f32; 4] = [0.6, 0.62, 0.7, 0.35];
 
 fn seat_row(seat: usize, seats: usize) -> [f32; 4] {
     let [x, y, w, h] = CARDS;
@@ -51,25 +55,38 @@ fn walking(look: &crate::PlayerLook, t: f32) -> (crate::art::Art, bool) {
 }
 
 impl Game {
-    /// The card `seat` plays as: player 1's from the save, the others' as picked here, or as a run dresses them.
+    /// What it takes to open the player card `id`, while it is locked.
+    pub(crate) fn card_lock(&self, id: &str) -> Option<String> {
+        let look = crate::player_looks().iter().find(|l| l.id == id)?;
+        (!look.unlock.met(&self.progress_over_all())).then(|| look.unlock.text())
+    }
+
+    /// The card `seat` plays as: player 1's from the save, the others' as picked here, or as a run dresses them. A
+    /// locked one plays as the farmer, and the save keeps it.
     pub(crate) fn seat_card(&self, seat: usize) -> String {
-        if seat == 0 {
-            return self.save.player.as_str().to_string();
+        let picked = match seat {
+            0 => Some(self.save.player),
+            _ => self.seat_looks.get(seat).copied().flatten(),
+        };
+        if let Some(id) = picked {
+            let id = id.as_str();
+            return match self.card_lock(id) {
+                Some(_) => String::new(),
+                None => id.to_string(),
+            };
         }
         let looks = crate::player_looks();
+        let mine = self.seat_card(0);
         let mine = looks
             .iter()
-            .find(|l| l.id == self.save.player.as_str())
+            .find(|l| l.id == mine)
             .or(looks.first())
             .map_or("", |l| l.id.as_str())
             .to_string();
-        if let Some(id) = self.seat_looks.get(seat).copied().flatten() {
-            return id.as_str().to_string();
-        }
-        let others: Vec<&str> = crate::player_looks()
+        let others: Vec<&str> = looks
             .iter()
             .map(|l| l.id.as_str())
-            .filter(|id| *id != mine)
+            .filter(|id| *id != mine && self.card_lock(id).is_none())
             .collect();
         if others.is_empty() {
             mine
@@ -83,6 +100,19 @@ impl Game {
         (0..n).map(|s| self.seat_card(s)).collect()
     }
 
+    /// The card on show in `seat`'s row: the one it plays as, or a locked one it stepped to.
+    pub(crate) fn shown_card(&self, seat: usize) -> String {
+        match self.looked_at.get(seat).copied().flatten() {
+            Some(id) => id.as_str().to_string(),
+            None => self.seat_card(seat),
+        }
+    }
+
+    /// The first seat looking at a locked card, which keeps the night from starting.
+    fn locked_seat(&self) -> Option<usize> {
+        (0..self.players.max(1)).find(|&s| self.looked_at.get(s).is_some_and(Option::is_some))
+    }
+
     fn step_card(&mut self, seat: usize, by: i32) {
         let looks = crate::player_looks();
         if looks.len() < 2 {
@@ -91,13 +121,18 @@ impl Game {
         }
         let at = looks
             .iter()
-            .position(|l| l.id == self.seat_card(seat))
+            .position(|l| l.id == self.shown_card(seat))
             .unwrap_or(0) as i32;
         let next = (at + by).rem_euclid(looks.len() as i32) as usize;
         let id = LookId::new(&looks[next].id);
-        match seat {
-            0 => self.save.player = id,
-            _ => self.seat_looks[seat] = Some(id),
+        let locked = self.card_lock(id.as_str()).is_some();
+        self.looked_at[seat] = locked.then_some(id);
+        // Back on the card a locked choice falls back to, the choice stays.
+        if !locked && self.seat_card(seat) != id.as_str() {
+            match seat {
+                0 => self.save.player = id,
+                _ => self.seat_looks[seat] = Some(id),
+            }
         }
         self.sounds.push(Sfx::Tick(next as u8 * 3));
     }
@@ -114,11 +149,19 @@ impl Game {
     pub(crate) fn open_setup(&mut self) {
         self.page = Page::Setup;
         self.setup_row = START_ROW;
+        self.looked_at = Default::default();
         self.sounds.push(Sfx::Tick(9));
     }
 
-    /// Starts the night, after the how-to page on a save that hasn't seen it.
+    /// Starts the night, after the how-to page on a save that hasn't seen it; not with a locked card on show.
     fn begin_night(&mut self) {
+        if let Some(seat) = self.locked_seat() {
+            if seat == 0 {
+                self.setup_row = PLAYER_ROW;
+            }
+            self.sounds.push(Sfx::Miss);
+            return;
+        }
         if self.how_to_due {
             self.page = Page::HowTo;
             self.how_to_then_play = true;
@@ -326,6 +369,7 @@ impl Game {
         );
         let [x, y, w, h] = START;
         let on = self.setup_row == START_ROW;
+        let ready = self.locked_seat().is_none();
         let pulse = 0.55 + 0.45 * fm::sin(self.clock * 3.0).abs();
         c.rect(
             x,
@@ -343,7 +387,9 @@ impl Game {
             x + w / 2.0,
             y + h / 2.0 - 26.0,
             52.0,
-            if on {
+            if !ready {
+                OFF
+            } else if on {
                 [HOT[0], HOT[1], HOT[2], pulse]
             } else {
                 WHITE
@@ -361,10 +407,11 @@ impl Game {
     /// Seat `seat`'s row: its card walking, its name and about line, and the arrows that change it.
     fn draw_seat(&self, c: &mut Canvas, seat: usize, seats: usize) {
         let looks = crate::player_looks();
-        let id = self.seat_card(seat);
+        let id = self.shown_card(seat);
         let Some(p) = looks.iter().find(|l| l.id == id).or(looks.first()) else {
             return;
         };
+        let lock = self.card_lock(&p.id);
         let [x, y, w, h] = seat_row(seat, seats);
         let on = seat == 0 && self.setup_row == PLAYER_ROW;
         c.rect(
@@ -424,7 +471,7 @@ impl Game {
             y + h - 8.0 - frame.h() * scale,
             scale,
             flip,
-            WHITE,
+            if lock.is_some() { SHADE } else { WHITE },
         );
         let text_x = left + box_w + 30.0;
         let room = x + w - ARROW_REACH + 40.0 - text_x;
@@ -440,6 +487,20 @@ impl Game {
                 name_color,
                 Align::Left,
             );
+            if let Some(how) = lock {
+                wrap_label(
+                    c,
+                    &trf("player.locked", &[&how]),
+                    text_x,
+                    y + 86.0,
+                    32.0,
+                    room,
+                    4,
+                    HOT,
+                    Align::Left,
+                );
+                return;
+            }
             wrap_label(
                 c,
                 p.about.show(),
@@ -480,7 +541,21 @@ impl Game {
                 name_color,
                 Align::Left,
             );
-            if h > 120.0 {
+            if let Some(how) = lock.as_ref().filter(|_| h <= 100.0) {
+                fit_label(c, how, text_x, y + 6.0 + name, 24.0, room, HOT, Align::Left);
+            } else if let Some(how) = lock {
+                wrap_label(
+                    c,
+                    &trf("player.locked", &[&how]),
+                    text_x,
+                    y + 8.0 + name,
+                    24.0,
+                    room,
+                    2,
+                    HOT,
+                    Align::Left,
+                );
+            } else if h > 120.0 {
                 wrap_label(
                     c,
                     p.about.show(),
@@ -517,10 +592,11 @@ impl Game {
         c.rect(0.0, 560.0, SCREEN_W, 208.0, [0.1, 0.08, 0.07, 1.0]);
         let col = SCREEN_W / seats as f32;
         for seat in 0..seats {
-            let id = self.seat_card(seat);
+            let id = self.shown_card(seat);
             let Some(p) = looks.iter().find(|l| l.id == id).or(looks.first()) else {
                 continue;
             };
+            let lock = self.card_lock(&p.id);
             let mid = col * (seat as f32 + 0.5);
             c.label(
                 trf("run.mate", &[&(seat + 1)]),
@@ -540,26 +616,34 @@ impl Game {
                 WHITE,
                 Align::Center,
             );
+            let (said, color) = match &lock {
+                Some(how) => (trf("player.locked", &[how]), HOT),
+                None => (p.about.show().to_string(), DIM),
+            };
             wrap_label(
                 c,
-                p.about.show(),
+                &said,
                 mid,
                 156.0,
                 24.0,
                 col - 24.0,
-                3,
-                DIM,
+                if lock.is_some() { 4 } else { 3 },
+                color,
                 Align::Center,
             );
             let (frame, flip) = walking(p, self.clock + seat as f32 * 0.4);
             let scale = (col - 40.0).min(300.0) / frame.h().max(frame.w());
+            if lock.is_some() {
+                let r = frame.h().max(frame.w()) * scale / 2.0;
+                c.circle(mid, 600.0 - r, r, MOON);
+            }
             c.art(
                 frame,
                 mid - frame.w() * scale / 2.0,
                 600.0 - frame.h() * scale,
                 scale,
                 flip,
-                WHITE,
+                if lock.is_some() { SHADE } else { WHITE },
             );
         }
     }

@@ -385,15 +385,15 @@ impl Net {
         hash
     }
 
-    /// The host's content is in use, and this game is now `identity`, or it wouldn't load.
-    pub fn loaded(&mut self, identity: Option<Identity>) {
+    /// The host's content is in use, and this game is now this identity and plays these cards, or it wouldn't load.
+    pub fn loaded(&mut self, now: Option<(Identity, Vec<String>)>) {
         let Side::Client(c) = &mut self.side else {
             return;
         };
         c.waited = 0.0;
-        let events = match identity {
-            Some(identity) => {
-                c.lobby.loaded(identity);
+        let events = match now {
+            Some((identity, cards)) => {
+                c.lobby.loaded(identity, cards);
                 Vec::new()
             }
             None => client_events(c.lobby.not_loaded()),

@@ -9,7 +9,7 @@ use std::f32::consts::TAU;
 use super::effects::{self, Effect};
 use super::local::Cards;
 use super::player::{ME, PlayerId};
-use super::weapons::{BOLT_LIFE, Bolt, Decoy, Dog, Drone, Hazard, Patch, Stake};
+use super::weapons::{BOLT_LIFE, Bolt, Decoy, Dog, Drone, Hazard, Mine, Patch, Stake};
 use super::*;
 use crate::netsync::snapshot::*;
 use crate::netsync::{Event, Mirror, Spawn, Spawned};
@@ -516,6 +516,7 @@ impl Harvest {
             Vec::new(),
             Vec::new(),
         );
+        let mut mines = Vec::new();
         let mut tell_t = Vec::new();
         for t in mirror.things() {
             let pos = unq_pos(t.pos);
@@ -604,6 +605,12 @@ impl Harvest {
                     life: t.data[1] as f32 / 10.0,
                     owner: ME,
                 }),
+                T_MINE if (t.sub as usize) < book().defs.len() => mines.push(Mine::shown(
+                    t.sub as usize,
+                    pos,
+                    age(t.data[0]),
+                    t.data[1] as f32 / 10.0,
+                )),
                 T_TELL if (t.sub as usize) < roster().enemies.len() => {
                     let was = c.tells.iter().find(|(p, _)| *p == pos).map_or(0.0, |w| w.1);
                     tell_t.push((pos, was + dt));
@@ -629,6 +636,7 @@ impl Harvest {
             self.stakes,
         ) = (drops, thrown, patches, decoys, tells, stakes);
         self.barrels = barrels;
+        self.mines = mines;
     }
 
     /// Every dog and drone with the player it runs with, and each heart carried in a dog's mouth.

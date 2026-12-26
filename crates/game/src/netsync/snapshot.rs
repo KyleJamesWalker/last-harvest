@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use super::events::Event;
 use super::wire::{Reader, Writer};
 
-pub const VERSION: u8 = 10;
+pub const VERSION: u8 = 11;
 pub const TICK_HZ: u32 = 60;
 /// Host ticks between snapshots: 20 a second.
 pub const SEND_EVERY: u32 = 3;
@@ -557,6 +557,7 @@ pub const T_BARREL: u8 = 5;
 pub const T_DECOY: u8 = 6;
 pub const T_TELL: u8 = 7;
 pub const T_STAKE: u8 = 8;
+pub const T_MINE: u8 = 9;
 
 /// Something that stays put a while: in the air, on the ground, or about to rise. The meaning of `data` is the
 /// kind's: a throw's landing spot and the low 16 bits of its throw tick; a patch's radius, birth tick and life in
@@ -564,7 +565,7 @@ pub const T_STAKE: u8 = 8;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Thing {
     pub kind: u8,
-    /// Which one of its kind: a drop's, patch's or throw's variety, a tell's zombie kind.
+    /// Which one of its kind: a drop's, patch's or throw's variety, a tell's zombie kind, a mine's weapon.
     pub sub: u8,
     pub pos: [u16; 2],
     pub data: [u16; 3],

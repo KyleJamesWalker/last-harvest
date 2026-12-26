@@ -335,7 +335,7 @@ Settings from the pause menu leave out Enemies, Mod packs, Game folder, Online r
 Play opens a page with a row each for the player, the map and the difficulty, then Start. It remembers your last choices and opens on Start, so A on Play, then A again, plays a night as you last set it up.
 
 - **Up and Down** choose a row; **Left and Right**, or a tap on a row's arrows, change it. A on the player or the map row steps it on.
-- **Player** shows your player card walking, with its name, its about line and the weapons it starts with. On two screens the top screen shows it large. Player cards come from `data/players` and the mod packs.
+- **Player** shows your player card walking, with its name, its about line and the weapons it starts with. On two screens the top screen shows it large. Player cards come from `data/players` and the mod packs. A card can be locked: it then shows as a dark silhouette with what opens it, counted over every difficulty together, and Start waits until you pick another. The end screen says when a night opens one.
 - **Map** picks a hand-made map, or a random farm.
 - **Difficulty** names the difficulty and what it means. See [Difficulties](#difficulties).
 - **Start**, A on it or Start anywhere on the page plays. B or Back goes back to the menu.
@@ -526,7 +526,7 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 ### Make a card
 
 - Press **New** and type the card's id: letters, digits and `_`.
-- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them. Draw the three `ATK` parts to give an enemy an attack, or leave them clear for a plain bite.
+- Draw each part from the list: walking front, side and back, then the flash, hurt and dead frames. An enemy's walk takes 1 to 8 frames. Leave flash and hurt clear for the game to draw them. Draw the three `ATK` parts to give an enemy an attack, or leave them clear for a plain bite. A player's walk takes 1 to 16 frames, the first standing still. Draw its three `SHOOT` parts, a frame for each walking frame, to show the gun up while it fires, or leave them clear to keep the walk.
 - Press **T** for the Stats page, and set the name and numbers.
 - Press **Save**, then **Export**.
 - Copy the PNG into the game's `data/enemies` or `data/players` folder and start the game. Settings > Enemies or Play's page shows it.
@@ -557,7 +557,7 @@ Rename and About set the name and the one-sentence about line; **EN** switches t
 
 A chart under the numbers shows how a night's spawns split between the game's kinds and your cards, minute by minute. Its legend flags any kind that never comes.
 
-For a player card, the Stats page sets the name, the about line, and the weapons each difficulty starts with. The weapon toggles include any weapon the mod's `powerups.txt` adds, but not another player's own. Default keeps the game's own. **Plays on the farm** picks the [farm](../../docs/modding.md#a-players-own-farm) that player's runs lay out and paint with, or the game's.
+For a player card, the Stats page sets the name, the about line, and the weapons each difficulty starts with. The weapon toggles include any weapon the mod's `powerups.txt` adds, but not another player's own. Default keeps the game's own. **Plays on the farm** picks the [farm](../../docs/modding.md#a-players-own-farm) that player's runs lay out and paint with, or the game's. **Unlock** sets what opens the player: < and > step through the conditions, and - and + change the number. Open means from the first night.
 
 ### Props and maps
 
@@ -607,8 +607,8 @@ A weapon in `powerups.txt` opens as a weapon page:
 
 - **Does** picks its behavior.
 - Each stat shows its value at every level. Pick a level, then - and + step that level's value.
-- The pickers sit on seven tabs: **Shots** (effect, bullet, pattern), **Lob** (`lands`, `patch`), **Aim** (`aim`, `homing`, `through`, `teammate`), **Flight** (`explode`, `arc`, targets, `outside`), **Sound** (sound, `sound_every`, `sound_hit`), **After** (`sound_after`, `sound_delay`) and **Player & dog** (player, `kill_resets`, `fetches`, `charge`).
-- < and > step its effect, bullet and sound (the six voices, then each sound group in your game data), how many rounds go by for each sound (`sound_every`), the sound its shots and throws make where they hit or land (`sound_hit`), a sound that follows it and how long it waits (`sound_after`, `sound_delay`), a gun's pattern, `aim` and targets, its `homing`, degrees a second its shots turn, `explode`, the pixels each pops in, `arc`, how high its shots climb before they dive onto their target, and `through`, 1 for shots that pass every zombie but their target, `outside`, how far a burst's later shots reach outside the view, a dog's `kill_resets`, 1 to bite again at once after a kill, its `fetches`, 1 to bring back hearts, and its `charge`, how far it runs into a horde, and jumper cables' `teammate`, 1 to arc to the nearest teammate too. **Own** goes back to the behavior's own.
+- The pickers sit on seven tabs: **Shots** (effect, bullet, pattern), **Ground** (`lands`, `patch`, `arm`), **Aim** (`aim`, `homing`, `through`, `teammate`), **Flight** (`explode`, `arc`, targets, `outside`), **Sound** (sound, `sound_every`, `sound_hit`), **After** (`sound_after`, `sound_delay`) and **Player & dog** (player, `kill_resets`, `fetches`, `charge`).
+- < and > step its effect, bullet and sound (the six voices, then each sound group in your game data), how many rounds go by for each sound (`sound_every`), the sound its shots and throws make where they hit or land (`sound_hit`), a sound that follows it and how long it waits (`sound_after`, `sound_delay`), a gun's pattern, `aim` and targets, its `homing`, degrees a second its shots turn, `explode`, the pixels each pops in, `arc`, how high its shots climb before they dive onto their target, `arm`, how many seconds a mine takes to arm, and `through`, 1 for shots that pass every zombie but their target, `outside`, how far a burst's later shots reach outside the view, a dog's `kill_resets`, 1 to bite again at once after a kill, its `fetches`, 1 to bring back hearts, and its `charge`, how far it runs into a horde, and jumper cables' `teammate`, 1 to arc to the nearest teammate too. **Own** goes back to the behavior's own.
 - **player** makes the weapon one player card's own: < and > step through the player cards, and **Everyone** gives it back to every player. Only that player is offered it, unlocks it or starts with it; see [a player's own weapons](../../docs/modding.md#a-players-own-weapons).
 - A panel plays the effect and bullet. **Style** opens the bullet's shot style, where **Paint** opens a sprite to draw.
 - **Lines** shows the raw lines, and **Weapon** goes back.

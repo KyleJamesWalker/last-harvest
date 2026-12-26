@@ -228,7 +228,7 @@ pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
 pub use last_harvest_pack::{DEPTH_FILE, DETAIL_FILE, OUTLINE_FILE, TOP_FILE};
 
-/// An enemy card lists as nine sprites and a player card as the first six: `CARD_<ID>_FRONT` and so on, or
+/// A card lists as nine sprites, a player's last three shooting where an enemy's attack: `CARD_<ID>_FRONT` and so on, or
 /// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
 pub const CARD_PREFIX: &str = "CARD_";
 pub const PLAYER_CARD_PREFIX: &str = "PLAYER_CARD_";
@@ -236,7 +236,18 @@ pub const PLAYER_SECTION: &str = "Player cards";
 pub const CARD_PARTS: [&str; 9] = [
     "FRONT", "SIDE", "BACK", "FLASH", "HURT", "DEAD", "ATKFRONT", "ATKSIDE", "ATKBACK",
 ];
-/// The first attack row, and how many rows a card without attacks has.
+pub const PLAYER_CARD_PARTS: [&str; 9] = [
+    "FRONT",
+    "SIDE",
+    "BACK",
+    "FLASH",
+    "HURT",
+    "DEAD",
+    "SHOOTFRONT",
+    "SHOOTSIDE",
+    "SHOOTBACK",
+];
+/// The first attack or shooting row, and how many rows a card without them has.
 pub const CARD_ATTACK: usize = 6;
 pub const CARD_PART_FRAMES: usize = 3;
 pub const CARD_SECTION: &str = "Enemy cards";
@@ -254,11 +265,19 @@ fn split_kind(name: &str) -> Option<(CardKind, &str)> {
     rest(CardKind::Player).or_else(|| rest(CardKind::Enemy))
 }
 
-/// The parts a card of `kind` has: a player bites nobody, so has no attack.
+/// The parts a card of `kind` has, a row of its sheet each.
 pub fn card_parts(kind: CardKind) -> &'static [&'static str] {
     match kind {
         CardKind::Enemy => &CARD_PARTS,
-        CardKind::Player => &CARD_PARTS[..CARD_ATTACK],
+        CardKind::Player => &PLAYER_CARD_PARTS,
+    }
+}
+
+/// The most frames a walking, attack or shooting part of a card of `kind` can have.
+pub fn card_walk_most(kind: CardKind) -> usize {
+    match kind {
+        CardKind::Enemy => last_harvest_game::MAX_WALK,
+        CardKind::Player => last_harvest_game::MAX_PLAYER_WALK,
     }
 }
 
@@ -349,11 +368,13 @@ pub fn card_template() -> Vec<Frame> {
     walk.chain((0..9).map(|_| Frame::blank(16, 16))).collect()
 }
 
-/// What frame `i` of a card's part in `row` shows.
-pub fn card_frame_name(row: usize, i: usize) -> String {
+/// What frame `i` of a part in `row` of a card of `kind` shows.
+pub fn card_frame_name(kind: CardKind, row: usize, i: usize) -> String {
     let facing = ["Facing front", "Facing side", "Facing back"];
     if row < 3 {
         format!("Walking, step {}", i + 1)
+    } else if row >= CARD_ATTACK && kind == CardKind::Player {
+        format!("Shooting, step {}", i + 1)
     } else if row >= CARD_ATTACK {
         format!("Attacking, frame {}", i + 1)
     } else {

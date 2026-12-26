@@ -113,10 +113,10 @@ R, or History, lists the commits that touched the open sprite in the assets repo
 
 The editor lists the cards, props and maps in `assets/private/`.
 
-- **Enemy cards** list as nine sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`, then `_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` attacking. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on, without the attack parts.
+- **Enemy cards** list as nine sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`, then `_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` attacking. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on, with `_SHOOTFRONT`, `_SHOOTSIDE` and `_SHOOTBACK` in place of the attack parts.
     - Each part saves into its row of the card's PNG. Resizing one part resizes the whole card.
-    - A walking part takes 1 to 8 frames, and the other walking parts follow its count. Player card parts keep three.
-    - An attack part takes 1 to 8 frames, and the other two follow its count. Drawing in any of them gives the card attacks, and clearing all three takes them away.
+    - A walking part takes 1 to 8 frames, and the other walking parts follow its count. On a player card it takes 1 to 16, and the shooting parts follow it too.
+    - An attack part takes 1 to 8 frames, and the other two follow its count. Drawing in any of them gives the card attacks, and clearing all three takes them away. A player card's shooting parts work the same, always as long as its walk.
     - A new card leaves the flash, hurt and dead parts clear for the game to draw. Generate draws them in, and Clear empties them again.
     - New with a name starting `CARD_` starts a card. Copy on a part copies the whole card under a new id.
     - The Stats page (T) works as in the card editor.

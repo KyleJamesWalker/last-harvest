@@ -30,12 +30,13 @@ const STYLE: Rect = Rect {
     h: 28.0,
 };
 /// The lines the pickers set, in order.
-const PICKS: [&str; 22] = [
+const PICKS: [&str; 23] = [
     "effect",
     "bullet",
     "pattern",
     "lands",
     "patch",
+    "arm",
     "aim",
     "homing",
     "through",
@@ -57,12 +58,12 @@ const PICKS: [&str; 22] = [
 /// The pickers' tabs and the slice of `PICKS` each shows.
 const PICK_TABS: [(&str, std::ops::Range<usize>); 7] = [
     ("Shots", 0..3),
-    ("Lob", 3..5),
-    ("Aim", 5..9),
-    ("Flight", 9..13),
-    ("Sound", 13..16),
-    ("After", 16..18),
-    ("Player & dog", 18..22),
+    ("Ground", 3..6),
+    ("Aim", 6..10),
+    ("Flight", 10..14),
+    ("Sound", 14..17),
+    ("After", 17..19),
+    ("Player & dog", 19..23),
 ];
 /// What `outside` steps through, in pixels; Own leaves a burst its whole range.
 const OUTSIDE: [&str; 9] = ["0", "10", "20", "30", "40", "50", "60", "80", "100"];
@@ -71,6 +72,8 @@ const HOMING: [&str; 7] = ["60", "120", "180", "240", "360", "540", "720"];
 const EXPLODE: [&str; 7] = ["8", "10", "14", "18", "24", "30", "40"];
 /// What a gun's `arc` steps through, in pixels; Own flies level.
 const ARC: [&str; 7] = ["10", "20", "30", "40", "60", "80", "120"];
+/// What a mine's `arm` steps through, in seconds.
+const ARM: [&str; 7] = ["0", "0.3", "0.6", "1", "1.5", "2", "3"];
 /// What `sound_every` steps through, in rounds, and `sound_delay`, in seconds.
 const EVERY: [&str; 5] = ["2", "3", "4", "5", "6"];
 const DELAY: [&str; 9] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.8", "1", "1.2"];
@@ -192,8 +195,8 @@ fn number(v: f32) -> String {
 }
 
 /// What a picker can name: effects.txt's sections, the weapon sounds and the sound groups found, how often and how
-/// late a sound plays, the patterns of a gun's shots, what a lob lands as, where it aims, how fast its shots turn and how big they pop,
-/// which zombies a burst's shots go to, how far its later shots
+/// late a sound plays, the patterns of a gun's shots, what a lob lands as, how long a mine takes to arm, where it
+/// aims, how fast its shots turn and how big they pop, which zombies a burst's shots go to, how far its later shots
 /// reach outside the view, whether a dog's killing bite is ready again at once, whether it fetches hearts, how far it
 /// runs into a horde, whether jumper cables arc to a teammate, or the player card whose own it is.
 fn choices(store: &dyn Store, pick: usize, players: &[String]) -> Vec<String> {
@@ -225,6 +228,7 @@ fn choices(store: &dyn Store, pick: usize, players: &[String]) -> Vec<String> {
         "homing" => return HOMING.map(str::to_string).to_vec(),
         "explode" => return EXPLODE.map(str::to_string).to_vec(),
         "arc" => return ARC.map(str::to_string).to_vec(),
+        "arm" => return ARM.map(str::to_string).to_vec(),
         "targets" => {
             return last_harvest_game::weapon_targets()
                 .map(str::to_string)
@@ -614,7 +618,8 @@ impl Editor {
                 "aim" => "nearest".into(),
                 "homing" => "flies straight".into(),
                 "explode" => "never".into(),
-                "patch" => "tacks".into(),
+                "patch" => "tacks, or a grenade".into(),
+                "arm" => format!("{} seconds", number(last_harvest_game::DEFAULT_ARM)),
                 "arc" => "flies level".into(),
                 "targets" => "same".into(),
                 "outside" => "its whole range".into(),

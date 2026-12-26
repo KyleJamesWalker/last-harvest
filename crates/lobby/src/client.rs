@@ -148,11 +148,12 @@ impl Client {
         }
     }
 
-    /// The content is loaded, and this game is now `identity`: says hello again.
-    pub fn loaded(&mut self, identity: Identity) {
+    /// The content is loaded, and this game is now `identity` and plays `cards`: says hello again.
+    pub fn loaded(&mut self, identity: Identity, cards: Vec<String>) {
         if self.state == ClientState::Loading {
             self.state = ClientState::Joining;
             self.hello.identity = identity;
+            self.hello.cards = cards;
             self.send_host(&Message::Hello(self.hello.clone()));
         }
     }

@@ -337,6 +337,10 @@ enum Action {
     StartDefault(usize),
     /// Steps the farm a player card plays on through the game's and each farm kept here.
     PlayerFarm(i32),
+    /// Steps what opens a player card through its conditions, `start` being open from the first night.
+    PlayerUnlock(i32),
+    /// Steps the number of a player card's `unlock`.
+    PlayerUnlockBy(i32),
     /// Steps the farm the map page paints and lays out with through the game's and each farm kept here.
     MapFarm(i32),
     MapTool(MapTool),
@@ -508,9 +512,11 @@ const START_ROWS: usize = 4;
 const START_ROW: f32 = 24.0;
 const START_WIDE: f32 = 520.0;
 /// A player card's health, speed and magnet, under its starting weapons.
-const BASE_Y: f32 = START_TOP + 3.0 * START_BLOCK + 4.0;
+const BASE_Y: f32 = START_TOP + 3.0 * START_BLOCK - 2.0;
 /// Where a player card's farm sits on its stats page.
-const FARM_Y: f32 = BASE_Y + 30.0;
+const FARM_Y: f32 = BASE_Y + 27.0;
+/// Where what opens a player card sits, under its farm.
+const UNLOCK_Y: f32 = FARM_Y + 27.0;
 
 /// The farm `d` steps on from `now` through the game's, None, and then `ids`; one no longer kept steps from the
 /// game's.
@@ -1184,7 +1190,7 @@ impl Editor {
         self.tops_at = pairs;
     }
 
-    /// The Top strip the game gives a card's `row`: its own, or for an attack row without one its walking row's.
+    /// The Top strip the game gives a card's `row`: its own, or for an attack or shooting row without one its walking row's.
     fn card_strip(&self, row: usize) -> Option<&Frame> {
         let open = sprite::card_part(&self.sprite.name).is_some_and(|(_, r)| r == row);
         let own = if open {
@@ -1862,6 +1868,14 @@ impl Editor {
                 ">",
                 false,
             );
+            for (x, w, action, label) in [
+                (400.0, 32.0, Action::PlayerUnlock(-1), "<"),
+                (436.0, 32.0, Action::PlayerUnlock(1), ">"),
+                (472.0, 32.0, Action::PlayerUnlockBy(-1), "-"),
+                (508.0, 32.0, Action::PlayerUnlockBy(1), "+"),
+            ] {
+                push(CANVAS.x + x, UNLOCK_Y, w, 25.0, action, label, false);
+            }
         } else if self.stats {
             self.line_buttons(&mut push);
             for i in 0..STAT_ROWS.len() {
@@ -3323,6 +3337,8 @@ impl Editor {
                 self.sprite.card = Some(last_harvest_game::set_player_farm(&text, next.as_deref()));
                 self.dirty = true;
             }
+            Action::PlayerUnlock(d) => self.step_unlock(d, 0),
+            Action::PlayerUnlockBy(d) => self.step_unlock(0, d * step),
             Action::MapFarm(_) => {}
             Action::EditName => self.edit_line(Line::Name),
             Action::EditAbout => self.edit_line(Line::About),
@@ -4056,6 +4072,14 @@ impl Editor {
                 && sprite::card_part(&self.sprite.name).is_some_and(|(_, row)| row < 3))
     }
 
+    /// Whether the open sprite plays in the walk's time: a player's walking part, or a player card's shooting one.
+    fn player_steps(&self) -> bool {
+        self.player_facing()
+            || (self.is_player_card()
+                && sprite::card_part(&self.sprite.name)
+                    .is_some_and(|(_, row)| row >= sprite::CARD_ATTACK))
+    }
+
     /// Whether the open sprite takes a detail: any sprite, its frames on show.
     fn takes_detail(&self) -> bool {
         !self.none_open()
@@ -4429,12 +4453,12 @@ impl Editor {
 
     /// The first frame Play shows: a player walks through its steps, past the frame it stands in.
     fn first_played(&self) -> usize {
-        (self.player_facing() && self.sprite.frames.len() > 1) as usize
+        (self.player_steps() && self.sprite.frames.len() > 1) as usize
     }
 
     /// Plays a player's walk as fast as the game does.
     fn pace_walk(&mut self) {
-        if self.player_facing() {
+        if self.player_steps() {
             self.fps = last_harvest_game::step_fps(self.sprite.frames.len());
         }
     }
@@ -5297,11 +5321,12 @@ impl Editor {
                 Align::Right,
             );
         }
-        if let Some((_, row)) =
-            sprite::card_part(&self.sprite.name).filter(|_| self.view.is_none() && !self.stats)
+        if let Some(((_, row), kind)) = sprite::card_part(&self.sprite.name)
+            .zip(sprite::card_kind(&self.sprite.name))
+            .filter(|_| self.view.is_none() && !self.stats)
         {
             c.label(
-                sprite::card_frame_name(row, self.frame),
+                sprite::card_frame_name(kind, row, self.frame),
                 CANVAS.x + 8.0,
                 CANVAS.y + 6.0,
                 16.0,
@@ -5878,10 +5903,10 @@ fn list_label(name: &str) -> String {
             s => s.to_string(),
         };
     }
-    let Some((id, row)) = sprite::card_part(name) else {
+    let Some(((id, row), kind)) = sprite::card_part(name).zip(sprite::card_kind(name)) else {
         return name.to_string();
     };
-    let (id, part) = (id.to_ascii_uppercase(), sprite::CARD_PARTS[row]);
+    let (id, part) = (id.to_ascii_uppercase(), sprite::card_parts(kind)[row]);
     if id.len() + 1 + part.len() <= ROOM {
         return format!("{id}_{part}");
     }
@@ -6755,7 +6780,7 @@ mod tests {
     }
 
     #[test]
-    fn a_player_card_keeps_three_frames_and_sets_its_starting_weapons() {
+    fn a_player_card_sets_its_starting_weapons() {
         let dir = tmp().join("player");
         let _ = std::fs::remove_dir_all(&dir);
         let store = || FsStore {
@@ -6769,12 +6794,6 @@ mod tests {
         e.key(Key::Enter);
         assert_eq!(e.sprite.name, "PLAYER_CARD_JO_FRONT");
         assert_eq!(sprite::section(&e.sprite.name), sprite::PLAYER_SECTION);
-        e.act(Action::AddFrame, false);
-        assert_eq!(
-            e.sprite.frames.len(),
-            3,
-            "the game walks the player with three frames"
-        );
         e.act(Action::Stats, false);
         buttons_fit(&e);
         assert!(e.mix.is_none(), "no spawn mix for a player");
@@ -6840,6 +6859,64 @@ mod tests {
         );
         let e = Editor::new(Box::new(store()), "");
         assert!(e.names.iter().any(|(n, _)| n == "PLAYER_CARD_JO_HURT"));
+    }
+
+    #[test]
+    fn a_player_cards_walk_grows_and_its_shooting_frames_follow_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(format!("player-walk-{modding}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            let store = FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            };
+            let mut e = Editor::new(Box::new(store), "");
+            e.modding = modding;
+            let saved = || {
+                let bytes = std::fs::read(dir.join("players/jo.player.png")).unwrap();
+                last_harvest_pack::card::read_as(sprite::CardKind::Player, "jo", &bytes).unwrap()
+            };
+            let sheet = || last_harvest_game::player_sheet(&saved().text);
+            e.act(Action::Ask(Ask::New), false);
+            type_in(&mut e, "player card jo");
+            e.key(Key::Enter);
+            assert_eq!(sheet(), Ok((3, false)));
+            assert!(!saved().text.contains("walk"), "three frames need no line");
+            for _ in 0..20 {
+                e.act(Action::AddFrame, false);
+            }
+            assert_eq!(e.sprite.frames.len(), last_harvest_game::MAX_PLAYER_WALK);
+            for _ in 9..last_harvest_game::MAX_PLAYER_WALK {
+                e.act(Action::DeleteFrame, false);
+            }
+            assert_eq!(e.fps, last_harvest_game::step_fps(9));
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((9, false)));
+
+            e.switch_to("PLAYER_CARD_JO_SHOOTSIDE".into());
+            assert_eq!(e.sprite.frames.len(), 9, "as many as the walk");
+            assert_eq!(e.fps, last_harvest_game::step_fps(9));
+            buttons_fit(&e);
+            e.draw(&mut Canvas::default());
+            e.sprite.frames[4].px[0] = [90, 60, 40, 255];
+            e.dirty = true;
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((9, true)), "{:?}", e.status);
+
+            e.switch_to("PLAYER_CARD_JO_BACK".into());
+            assert_eq!(e.sprite.frames.len(), 9);
+            e.act(Action::DeleteFrame, false);
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((8, true)));
+            e.switch_to("PLAYER_CARD_JO_SHOOTSIDE".into());
+            assert_eq!(e.sprite.frames.len(), 8, "the shooting frames follow");
+            let blank = Frame::blank(e.sprite.frames[0].w, e.sprite.frames[0].h);
+            e.sprite.frames.fill(blank);
+            e.dirty = true;
+            e.act(Action::Save, false);
+            assert_eq!(sheet(), Ok((8, false)), "all clear, there are none");
+        }
     }
 
     #[test]
@@ -7243,6 +7320,74 @@ mod tests {
         type_in(&mut e, "bat");
         e.key(Key::Enter);
         assert_eq!(e.sprite.name, "CARD_BAT_FRONT");
+    }
+
+    #[test]
+    fn a_player_cards_unlock_steps_through_every_condition_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding { "unlock-mod" } else { "unlock" });
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut e = Editor::new(
+                Box::new(FsStore {
+                    dir: dir.join("sprites"),
+                    catalog: dir.join("art.txt"),
+                    cards: dir.join("enemies"),
+                }),
+                "",
+            );
+            if modding {
+                e.set_modding();
+            }
+            e.act(Action::Ask(Ask::New), false);
+            type_in(
+                &mut e,
+                if modding {
+                    "player jo"
+                } else {
+                    "player card jo"
+                },
+            );
+            e.key(Key::Enter);
+            e.act(Action::Stats, false);
+            buttons_fit(&e);
+            let line = |e: &Editor| {
+                last_harvest_game::player_fields(e.sprite.card.as_deref().unwrap())
+                    .unwrap()
+                    .unlock
+                    .line()
+            };
+            assert_eq!(line(&e), "start", "a new card is open");
+            for a in [
+                Action::PlayerUnlock(-1),
+                Action::PlayerUnlock(1),
+                Action::PlayerUnlockBy(-1),
+                Action::PlayerUnlockBy(1),
+            ] {
+                assert!(e.buttons().iter().any(|b| b.action == a), "{a:?}");
+            }
+            e.act(Action::PlayerUnlockBy(1), false);
+            assert_eq!(line(&e), "start", "open has no number");
+            let mut seen = Vec::new();
+            for _ in last_harvest_game::unlock_conditions() {
+                seen.push(line(&e).split(' ').next().unwrap().to_string());
+                e.draw(&mut Canvas::default());
+                e.act(Action::PlayerUnlock(1), false);
+            }
+            assert_eq!(seen, last_harvest_game::unlock_conditions());
+            assert_eq!(line(&e), "start", "and round again");
+            assert!(!e.sprite.card.as_deref().unwrap().contains("unlock"));
+            while line(&e) != "dawns 1" {
+                e.act(Action::PlayerUnlock(1), false);
+            }
+            e.act(Action::PlayerUnlockBy(1), false);
+            assert_eq!(line(&e), "dawns 2");
+            e.act(Action::PlayerUnlockBy(-1), false);
+            e.act(Action::PlayerUnlockBy(-1), false);
+            assert_eq!(line(&e), "dawns 1", "never below one");
+            e.act(Action::Save, false);
+            assert!(!e.unsaved());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]
@@ -8527,6 +8672,51 @@ mod tests {
             buttons_fit(&e);
             e.act(Action::Save, false);
             assert!(!e.unsaved(), "the game reads it");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_weapon_page_sets_a_mine_and_how_long_it_arms_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding { "arm-mod" } else { "arm" });
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            assert!(last_harvest_game::weapon_behaviours().contains(&"mine"));
+            e.switch_to("DATA_POWERUPS_STUMP_CHARGE".into());
+            let line = |e: &Editor| {
+                e.data
+                    .as_ref()
+                    .and_then(|d| {
+                        d.table
+                            .entries(&d.section)
+                            .into_iter()
+                            .find(|l| l.key == "arm")
+                    })
+                    .map(|l| l.value)
+            };
+            let pick = weapons::pick("arm");
+            e.act(Action::WeaponTab(weapons::tab_of(pick)), false);
+            assert!(
+                e.buttons()
+                    .iter()
+                    .any(|b| b.action == Action::WeaponPick(pick, 1)),
+                "its picker shows"
+            );
+            assert_eq!(line(&e), None);
+            e.act(Action::WeaponPick(pick, 1), false);
+            assert_eq!(line(&e).as_deref(), Some("0"), "modding {modding}");
+            e.act(Action::WeaponPick(pick, 1), false);
+            assert_eq!(line(&e).as_deref(), Some("0.3"), "modding {modding}");
+            buttons_fit(&e);
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "the game reads it");
+            e.act(Action::WeaponPick(pick, 0), false);
+            assert_eq!(line(&e), None, "Own leaves it off");
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

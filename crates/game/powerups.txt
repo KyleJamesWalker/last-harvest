@@ -50,6 +50,13 @@
 #                       lands clear of the thrower's hurt, moved out along the throw when the crowd is closer
 #                       A pool is a ring of fires that burns as one, with a flash and a soft boom; a flare is a lit
 #                       patch that burns, ringed as it lands
+#   patch   NAME        for `does mine` and a lob that `lands tacks`, the effects.txt effect it lies on the ground
+#                       as; the grenade and [tacks] when left out
+#   arm     SECONDS     for `does mine`, which plants one behind the player each cooldown, how long each takes to arm;
+#                       0.6 when left out. At most count of the weapon's own lie at once, the oldest going for a
+#                       new one, and each goes after duration. An armed one blows up as a grenade does, with damage
+#                       over area, when a zombie comes within range, or within its blast when that is smaller, and
+#                       never hurts a player. It plays its effect and sound_hit there
 #   pattern fan | ring | spray | burst     for `does gun`, how count shots spread: evenly across spread, evenly all
 #                       the way round, or at random across spread; fan when left out. A burst, for `does gun` and
 #                       `does pistol`, fires them one after another, gap seconds apart, each aimed as it fires,

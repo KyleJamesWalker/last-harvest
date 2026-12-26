@@ -22,6 +22,11 @@ use crate::art::Stand;
 use crate::art::{self, Art};
 use crate::{Align, Buttons, Canvas, Color, Frame, SCREEN_H, SCREEN_W, pad};
 
+/// Whether a sprite is drawn from above, lying on the ground.
+fn lies_flat(a: art::Art) -> bool {
+    matches!(a.stand(), Some(Stand::Slab { .. } | Stand::Ground))
+}
+
 impl Harvest {
     /// The run's screens; in photo mode, a `clean` frame is the capture, with no guides.
     pub fn draw(&self, f: &mut Frame, clean: bool) {
@@ -667,6 +672,23 @@ impl Harvest {
                 [1.0; 4],
             ));
         }
+        for m in &self.mines {
+            let a = m.art();
+            let foot = if lies_flat(a) {
+                a.h() / 2.0
+            } else {
+                a.h() - 2.0
+            };
+            sprites.push((
+                m.pos[1],
+                a,
+                m.pos[0] - a.w() / 2.0,
+                m.pos[1] - foot,
+                false,
+                1.0,
+                [1.0; 4],
+            ));
+        }
         for d in self.players.iter().flat_map(|p| &p.dogs) {
             let a = d.art();
             sprites.push((
@@ -1099,6 +1121,7 @@ impl Harvest {
                         1 => Some(tr("over.ready_one").to_string()),
                         n => Some(trf("over.ready_many", &[&n])),
                     },
+                    self.opened.clone(),
                     self.credit.clone(),
                 ];
                 for (k, line) in news.into_iter().flatten().enumerate() {

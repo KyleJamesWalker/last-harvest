@@ -507,17 +507,25 @@ pub mod cards {
     use last_harvest_game::worn::{self, Worn};
 
     /// A card's text, its rows of frames by `sprite::card_parts`, and each row's Top strip, where drawn: walking front,
-    /// side and back, then flash, hurt and dead, then an enemy's attacks; blank where the card has no such row.
+    /// side and back, then flash, hurt and dead, then an enemy's attacks or a player's shooting; blank where the card
+    /// has no such row.
     pub(super) type Rows = (String, Vec<Vec<Frame>>, Vec<Option<Frame>>);
 
     pub(super) fn rows(kind: CardKind, bytes: &[u8]) -> Option<Rows> {
         let c = card::read_as(kind, "card", bytes).ok()?;
         let [w, h] = c.frame.map(|v| v as usize);
-        let fields = (kind == CardKind::Enemy)
-            .then(|| last_harvest_game::card_fields(&c.text).ok())
-            .flatten();
-        let cols = fields.as_ref().map_or(CARD_PART_FRAMES, |f| f.cols());
-        let (walk, attack) = fields.map_or((CARD_PART_FRAMES, 0), |f| (f.walk, f.attack));
+        let cols = card::shape(kind, &c.text).ok()?.cols as usize;
+        let (walk, attack) = match kind {
+            CardKind::Enemy => {
+                let f = last_harvest_game::card_fields(&c.text).ok()?;
+                (f.walk, f.attack)
+            }
+            // The shooting rows are as long as the walk, drawn or not.
+            CardKind::Player => {
+                let f = last_harvest_game::player_fields(&c.text).ok()?;
+                (f.walk, f.walk)
+            }
+        };
         let tall = strip_rows(&c.text, c.detail);
         let have = c.sheet.len() / (w * cols * (h + tall) * 4);
         let cut = |x0: usize, y0: usize, h: usize| {
@@ -605,8 +613,9 @@ pub mod cards {
     /// The card with one part's frames and the card's text written in; a card that doesn't exist yet starts from
     /// the template. A part at a new detail redraws the rest of the card at it, a part of a new size resizes the rest
     /// to match, and a walking or attack part with a new number of frames gives the other two of its kind as many,
-    /// repeating their last frame or dropping the extra. A card whose attack parts are all blank has none, and one
-    /// whose depth isn't painted drops its Top strips.
+    /// repeating their last frame or dropping the extra; a player's walking and shooting parts all have as many. A
+    /// card whose attack or shooting parts are all blank has none, and one whose depth isn't painted drops its Top
+    /// strips.
     pub fn with_part(existing: Option<&[u8]>, part: &Sprite) -> Result<Vec<u8>, String> {
         let (id, row) = sprite::card_part(&part.name).ok_or("not a card's part")?;
         let kind = sprite::card_kind(&part.name).ok_or("not a card's part")?;
@@ -623,16 +632,20 @@ pub mod cards {
         }
         let first = part.frames.first().ok_or("a card's part has frames")?;
         let (w, h) = (first.w, first.h);
-        let walking = !(3..CARD_ATTACK).contains(&row) && kind == CardKind::Enemy;
+        let walking = !(3..CARD_ATTACK).contains(&row);
+        let most_walk = sprite::card_walk_most(kind);
         let fits = if walking {
-            (1..=last_harvest_game::MAX_WALK).contains(&part.frames.len())
+            (1..=most_walk).contains(&part.frames.len())
         } else {
             part.frames.len() == CARD_PART_FRAMES
         };
         if !fits || part.frames.iter().any(|f| (f.w, f.h) != (w, h)) {
             return Err(format!(
-                "an enemy's walking and attack parts have 1 to {} frames and every other part {CARD_PART_FRAMES}, all one size",
-                last_harvest_game::MAX_WALK
+                "{} parts have 1 to {most_walk} frames and every other part {CARD_PART_FRAMES}, all one size",
+                match kind {
+                    CardKind::Enemy => "an enemy's walking and attack",
+                    CardKind::Player => "a player's walking and shooting",
+                }
             ));
         }
         if !last_harvest_game::card_takes(part.detail) {
@@ -691,8 +704,10 @@ pub mod cards {
         }
         strips[row] = part.top.clone();
         if !(3..CARD_ATTACK).contains(&row) {
-            let first = if row < 3 { 0 } else { CARD_ATTACK };
-            for r in &mut rows[first..first + 3] {
+            let mine = |r: usize| {
+                !(3..CARD_ATTACK).contains(&r) && (kind == CardKind::Player || (r < 3) == (row < 3))
+            };
+            for (_, r) in rows.iter_mut().enumerate().filter(|(r, _)| mine(*r)) {
                 let last = r.last().cloned().unwrap_or_else(|| Frame::blank(w, h));
                 r.resize(part.frames.len(), last);
             }
@@ -704,21 +719,18 @@ pub mod cards {
             Some(r) if r.iter().any(drawn) => r[0].len(),
             _ => 0,
         };
+        let count = |on: bool, n: usize| on.then(|| n.to_string());
+        let text =
+            last_harvest_game::set_card_field(text, "walk", count(walk != 3, walk).as_deref());
         let text = match kind {
-            CardKind::Enemy => {
-                let count = |on: bool, n: usize| on.then(|| n.to_string());
-                let text = last_harvest_game::set_card_field(
-                    text,
-                    "walk",
-                    count(walk != 3, walk).as_deref(),
-                );
-                last_harvest_game::set_card_field(
-                    &text,
-                    "attack",
-                    count(attack > 0, attack).as_deref(),
-                )
+            CardKind::Enemy => last_harvest_game::set_card_field(
+                &text,
+                "attack",
+                count(attack > 0, attack).as_deref(),
+            ),
+            CardKind::Player => {
+                last_harvest_game::set_card_field(&text, "shoot", (attack > 0).then_some(""))
             }
-            CardKind::Player => text.to_string(),
         };
         let cols = walk.max(attack).max(3);
         let height = match drawn(&rows[5]) {
@@ -1283,7 +1295,7 @@ mod tests {
         )
         .unwrap();
         assert!(!read(&cleared).0.contains("attack"));
-        assert_eq!(card_names_of(CardKind::Player, "jo").unwrap().len(), 6);
+        assert_eq!(card_names_of(CardKind::Player, "jo").unwrap().len(), 9);
         assert!(crate::sprite::card_part("PLAYER_CARD_JO_ATKSIDE").is_none());
     }
 

@@ -704,6 +704,18 @@ impl Extract {
                 ],
             });
         }
+        for m in &h.mines {
+            things.push(Thing {
+                kind: T_MINE,
+                sub: m.def.min(255) as u8,
+                pos: q_pos(m.pos),
+                data: [
+                    born(m.age),
+                    (m.life * 10.0).clamp(0.0, u16::MAX as f32) as u16,
+                    0,
+                ],
+            });
+        }
         for t in &h.tells {
             things.push(Thing {
                 kind: T_TELL,
@@ -1810,6 +1822,45 @@ mod tests {
         assert!(len(sub(client.stakes[0].pos, h.stakes[0].pos)) < 0.1);
         client.client_spawned(&bolts);
         assert!(!client.bolts.is_empty(), "and its arc");
+    }
+
+    #[test]
+    fn a_client_draws_the_hosts_mines_where_they_lie() {
+        let def = book().index("stump_charge").unwrap();
+        let mut h = Harvest::calm(3).with_players(2);
+        let at = [h.players[0].pos[0] - 20.0, h.players[0].pos[1]];
+        h.mines
+            .push(super::super::weapons::Mine::shown(def, at, 0.0, 30.0));
+        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let (mut extract, mut host, mut link, mut mirror) = (
+            Extract::default(),
+            HostLink::default(),
+            ClientLink::default(),
+            Mirror::default(),
+        );
+        mirror.play_locally(1);
+        let mut sounds = Vec::new();
+        let mut send = |h: &Harvest, client: &mut Harvest, ks: std::ops::RangeInclusive<u32>| {
+            for k in ks {
+                let world = extract.world(h, 2000 + k * SEND_EVERY, &[0, 0]);
+                for p in host.snapshot(world) {
+                    if let Some(part) = link.receive(&p) {
+                        mirror.apply(&part);
+                    }
+                }
+                let (s, e) = link.ack();
+                host.ack(s, e);
+                mirror.advance(SEND_EVERY as f32 / TICK_HZ as f32);
+                client.client_frame(&mirror, SEND_EVERY as f32 / TICK_HZ as f32, &mut sounds);
+            }
+        };
+        send(&h, &mut client, 1..=4);
+        assert_eq!(client.mines.len(), 1, "the client draws the mine");
+        assert_eq!(client.mines[0].def, def, "as its own weapon's");
+        assert!(len(sub(client.mines[0].pos, at)) < 0.1);
+        h.mines.clear();
+        send(&h, &mut client, 5..=12);
+        assert!(client.mines.is_empty(), "and it goes when the host's does");
     }
 
     #[test]

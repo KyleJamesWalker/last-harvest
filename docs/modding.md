@@ -50,14 +50,39 @@ Some apps strip a PNG's text chunks when they save it again. Share the file itse
 
 ## Player cards
 
-A player card, `<id>.player.png`, changes the player's look and can change the starting kit. It uses the same five-row sheet, with three walking frames a facing. Its `last-harvest-player` text chunk holds:
+A player card, `<id>.player.png`, changes the player's look and can change the starting kit. Every frame is the same size, up to 64 game pixels a side. The sheet is as wide as its walk, and at least three frames. Shorter rows start at the left, and the rest of them stays clear.
+
+| Row | Frames, from the left |
+|---|---|
+| 1 | Walking, front: as many frames as the `walk` line says, 1 to 16, or 3 without one. The first stands still, and the rest are the steps. |
+| 2 | Walking, side, facing right: as many |
+| 3 | Walking, back: as many |
+| 4 | Three flash frames: front, side, back |
+| 5 | Three hurt frames: front, side, back |
+| 6, optional | Three dead frames: front, side, back |
+| 7, with a `shoot` line | Shooting, front: as many frames as row 1, each the same step with the gun up |
+| 8, with a `shoot` line | Shooting, side: as many |
+| 9, with a `shoot` line | Shooting, back: as many |
+| Under those, with `depth tops` or `tops+sides` | A Top strip for each row, as on [an enemy card](#enemy-cards) |
+
+An uncompressed `last-harvest-rows` text chunk says how many rows there are: `6` with a dead row, or `9` with a `shoot` line, the dead row clear if unused. Without one there are five. The packer writes it, and refuses a sheet that doesn't split into the frames its lines name. For example, `walk 9` and `shoot` with frames of 28x32 pixels make a sheet of 252x288 pixels, and `walk 9` alone one of 252x160.
+
+The shooting frames show while the player's gun is up. Without them the card keeps its walk. A clear shooting frame shows the walking frame of the same step. A clear flash or hurt frame is drawn from the facing's standing frame, as on an enemy card. A walk's cycle takes as long however many steps it has.
+
+The card's `last-harvest-player` text chunk holds:
 
 - `[id]` and a `name` line.
 - An optional `about` line, up to 80 Latin letters, digits and plain punctuation, and `name.es` and `about.es` lines that [translate them](#other-languages).
 - A `start DIFFICULTY WEAPON...` line for each difficulty whose starting weapons it sets, such as `start normal crows knife`. A weapon can be one the pack's own `powerups.txt` adds, or [this player's own](#a-players-own-weapons). A difficulty without a line keeps the game's own.
 - Optional `hp`, `speed` and `magnet` lines for the start of a run. The rest come from `tuning.txt`.
+- An optional `walk N` line for a walk of another length than three frames, and an optional `shoot` line, with nothing after it, for shooting rows.
 - Optional `depth` and `outline` lines. See [Depth and outline](#depth-and-outline). With a painted depth, the sheet carries Top strips as [an enemy card](#enemy-cards)'s does.
 - An optional `farm ID` line: the [farm](#a-players-own-farm) this player's runs lay out and paint with. Without one, or when no pack brings that farm, the player plays on the game's.
+- An optional `unlock CONDITION` line, such as `unlock dawns 1`, that locks the player until it is met. It takes a [powerup's conditions](#powerupstxt), but counts every difficulty's records together. Without one, or with `unlock start`, the player is open from the first night.
+
+Play's page shows a locked player as a silhouette with its name and its condition, and no night starts with it. A save that names one plays as the farmer, and keeps the choice for when it opens. The end screen of the night that opens a player says so.
+
+A line the game doesn't read leaves the whole card out, with a note. So a version of the game from before `unlock`, `walk` or `shoot` leaves out a card that has one, and still reads every other card.
 
 An optional uncompressed `last-harvest-worn` chunk says where the walking frames wear a ready grenade. Each `front`, `side` or `back` line gives `X Y` per frame, split by `;`, and the last pair carries on. `hide` leaves the grenade off. A facing without a line wears it on the right hip. The game's own player keeps the same in `grenade.txt` beside its frames.
 
@@ -533,6 +558,7 @@ A new weapon needs no code. Copy a weapon's section under a new id and change it
 - `does maul` smashes the ground ahead when a zombie is within `range`: `count` cracks, `range` long and `area` wide, fan out across `spread` degrees. Each zombie on one takes `damage` and is knocked aside by `knockback`. Past its top, each crack ends in a ring (`maul_shatter` in `tuning.txt`).
 - `does drone` flies `count` drones at `speed` to zombies within `range` of the player. Each hovers off its target and fires a burst for `duration` seconds, a round every `gap` seconds across `spread` degrees, then rests for `cooldown`. Its rounds fly over cover.
 - `does jumper_cables` drives a stake in behind the player every `cooldown`; each stands for `duration` seconds, and a player has at most `count` standing, the oldest pulled first. Current arcs from the player to each of their stakes within `range`, and every zombie on an arc, `area` wide, takes `damage` a second. With `teammate 1`, an arc also runs to the nearest living teammate within `range`; arcs never hurt players. Left out or 0, it reaches only stakes. The jumper cables have it on.
+- `does mine` plants a charge behind the player every `cooldown`. Each lies for `duration` seconds, and a player has at most `count` of one weapon's down, the oldest taken up for a new one. After `arm SECONDS`, 0.6 when left out and at most 10, it blows up when a zombie comes within `range`, or within its blast when that is smaller. The blast deals `damage` to every zombie within `area`, sets off barrels, and grows with Bigger blast and area passives. It never hurts a player itself, though a barrel it sets off can. `patch NAME` is the `effects.txt` effect it lies as, the grenade when left out; `effect` and `sound_hit` play where it blows up.
 - `does dog` runs `count` dogs at `speed` to the zombie nearest the player within `range`, each biting for `damage` every `cooldown`. With `kill_resets 1`, a bite that kills is ready again at once, so a dog runs straight on through weak zombies; left out or 0, every bite waits its `cooldown`. With `fetches 1`, a dog with nothing to bite picks up a heart lying past its player's magnet, within `range` (or `charge`, if farther), and carries it back; the heart counts for that dog's player. With `charge N`, a dog with nothing to bite or fetch runs into a horde up to N pixels from its player: a zombie with `[weapons]` `dog_horde` others within `dog_horde_spread` pixels. Dogs take no damage, so a charge costs only the time away. The farm dog has all three on, with `charge 160`.
 - `does sprayer` wets everything in a cone `range` long and `spread` degrees wide along the player's heading, for `damage` and `knockback`, once anything is in it. With `soak`, that wets it in fuel.
 - `does lob` throws `count` at a crowd within `range`. `lands` sets what happens there, with its `damage`, `area`, `duration` and `slow`: `blast` (the default), `fire`, `pool` (a ring of fires that burns as one pool, with a flash and a soft boom), `flare` (a lit patch that burns, ringed as it lands) or `tacks`. The Molotov lands as a pool and the Flare gun as a flare. `does molotov` is also a lob, with `lands pool` and `bullet molotov` unless the section says otherwise, and `does flare` one with `lands flare` and `bullet flare`; a `[molotov]` or `[flare]` section with no `does` is the same. A blast lands far enough out that its thrower stands clear of its hurt, `tuning.txt`'s `[blast] near` of its radius plus `[blast] clear` pixels.

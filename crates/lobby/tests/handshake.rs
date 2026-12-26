@@ -531,9 +531,15 @@ fn a_client_that_lacks_only_the_content_agrees_fetches_it_and_is_seated() {
         assert_eq!(got, Some((layer(len).bytes.to_vec(), FULL)));
         assert_eq!(*room.client(2).state(), ClientState::Loading);
 
-        room.client_mut(2).loaded(whole());
+        room.client_mut(2).loaded(whole(), vec!["farmer".into()]);
         room.pump();
         let state = room.client(2).state().clone();
+        let seat = |m: &Member| m.seats[0].card.clone();
+        assert_eq!(
+            room.host.members().iter().map(seat).next_back().as_deref(),
+            Some("farmer"),
+            "its cards are the ones it can play with the content"
+        );
         if running {
             assert_eq!(state, ClientState::Running);
             assert!(matches!(

@@ -82,6 +82,8 @@ The flow:
 5. A client that connects during a run gets `Welcome` and `Start`, and the other clients get `Joined`: everyone spawns its players. A device that leaves or disconnects empties its seats (`Left`).
 6. `Host::close` sends `Closed`, and every client ends. A client whose transport loses the host ends too.
 
+Each device's own records decide which [locked player cards](modding.md#player-cards) its players can pick, whatever the host has opened. A device sends only cards open to it, the farmer in place of a locked one; the host has no copy of a guest's records, so it takes them as sent.
+
 ### Content a host shares
 
 A host may play with content its guests lack: a pack laid straight over `game_data.pak`, under everyone's own mod packs. A build carries it with `LAST_HARVEST_STORE_CONTENT`, and `LAST_HARVEST_CONTENT` tries a pack in any native build ([environment variables](development.md#environment-variables)). A guest plays with it while in the room, and only then.
@@ -89,6 +91,7 @@ A host may play with content its guests lack: a pack laid straight over `game_da
 1. `Hello` carries the fingerprint of the data with and without the content. When only the content differs, the host answers with `Offer`; any other difference is refused as before.
 2. The guest's player agrees, on a page that names the size. The client asks for chunks 16 at a time, checks the SHA-256, and says hello again with the host's fingerprint. A night under way goes on meanwhile, and the guest drops in once it has loaded.
 3. The guest lays the content in memory over its own base pack and swaps data, sprites and sounds at the same moment. Leaving the room, by any way, swaps back. The game's own set is never changed, so its fingerprint is the same as before.
+4. Once the content is in, the guest sends its cards again with its hello: a card can be [locked](modding.md#player-cards) in one set of data and open in the other.
 
 The host sends at most 8 MB/s over every guest together, or 512 KB/s while a night is on, to at most 8 guests at once, and no guest more than twice the content's size.
 

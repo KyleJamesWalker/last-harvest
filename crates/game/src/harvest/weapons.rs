@@ -7,8 +7,8 @@ use super::juice::{self, Tone};
 use super::player::PlayerId;
 use super::powerups::{Aim, Does, Kind, Lands, Pattern, Stat, Targets, book};
 use super::{
-    Barrel, Bullet, Drop, DropKind, FLASH_TIME, Fetch, Fx, Grenade, Harvest, ME, TILE, Thrown,
-    Zombie, len, norm, strike, sub,
+    Barrel, Bullet, Drop, DropKind, FLASH_TIME, Fetch, Flow, Fx, Grenade, Harvest, ME, Rumble,
+    TILE, Thrown, Zombie, len, norm, strike, sub,
 };
 use crate::art::Art;
 use crate::{Sfx, Tier};
@@ -36,6 +36,7 @@ const ARC_FLIGHT: f32 = 1.15;
 const MIN_FLIGHT: f32 = 0.35;
 /// How far behind the player a stake goes in, in pixels.
 const STAKE_BACK: f32 = 24.0;
+const MINE_BACK: f32 = 14.0;
 /// A player's gun height less how far a drone's gun hangs below its feet, in pixels; rounds leave from it.
 const DRONE_GUN: f32 = 5.0;
 
@@ -407,14 +408,17 @@ pub(super) struct Patch {
     owner: PlayerId,
 }
 
+/// What weapon `by` leaves on the ground lies as: its own `patch`, else `own`.
+fn lies_as(by: Option<usize>, own: super::effects::Effect) -> super::effects::Effect {
+    by.and_then(|d| book().defs[d].patch.as_deref())
+        .and_then(|n| super::effects::effects().named(n))
+        .unwrap_or(own)
+}
+
 impl Patch {
     /// What its tacks lie as: the weapon's own `patch`, else the game's tacks.
     pub fn look(&self) -> super::effects::Effect {
-        let fx = super::effects::effects();
-        self.by
-            .and_then(|d| book().defs[d].patch.as_deref())
-            .and_then(|n| fx.named(n))
-            .unwrap_or(fx.tacks)
+        lies_as(self.by, super::effects::effects().tacks)
     }
 
     /// The weapon whose `patch` it lies as, if any, for a client to draw it the same.
@@ -708,6 +712,42 @@ pub(super) struct Stake {
     pub owner: PlayerId,
 }
 
+/// A planted charge, which a zombie sets off once it has armed.
+#[derive(Clone)]
+pub(super) struct Mine {
+    pub pos: [f32; 2],
+    pub age: f32,
+    pub life: f32,
+    /// How near a zombie sets it off.
+    trigger: f32,
+    /// Its blast's numbers before the passives.
+    blast: f32,
+    damage: f32,
+    pub def: usize,
+    owner: PlayerId,
+}
+
+impl Mine {
+    /// A mine as a client draws it, doing nothing.
+    pub fn shown(def: usize, pos: [f32; 2], age: f32, life: f32) -> Self {
+        Self {
+            pos,
+            age,
+            life,
+            trigger: 0.0,
+            blast: 0.0,
+            damage: 0.0,
+            def,
+            owner: ME,
+        }
+    }
+
+    /// Its weapon's own `patch`, else the game's grenade.
+    pub fn art(&self) -> Art {
+        lies_as(Some(self.def), super::effects::effects().grenade).looping(self.age)
+    }
+}
+
 fn in_cone(d: [f32; 2], dir: [f32; 2], half: f32) -> bool {
     let l = len(d);
     l > 1e-3 && (d[0] * dir[0] + d[1] * dir[1]) / l >= fm::cos(half)
@@ -944,6 +984,7 @@ impl Harvest {
             Does::Lob => self.lob(a, sounds),
             Does::Maul => self.maul(a, sounds),
             Does::JumperCables => self.stake(a, sounds),
+            Does::Mine => self.plant(a, sounds),
             Does::Crows | Does::Dog | Does::Drone => false,
         }
     }
@@ -2522,15 +2563,66 @@ impl Harvest {
         true
     }
 
-    /// Drives a stake in behind the player, pulling the oldest of theirs past the most they may have.
-    fn stake(&mut self, a: Armed, sounds: &mut Vec<Sfx>) -> bool {
-        let (me, pos, aim) = (self.actor, self.actor().pos, self.actor().aim);
+    /// Open ground `back` behind the acting player, or nearer when that is blocked.
+    fn ground_behind(&self, back: f32) -> [f32; 2] {
+        let (pos, aim) = (self.actor().pos, self.actor().aim);
         let half = crate::tuning::tuning().zombie_half();
-        let at = [STAKE_BACK, STAKE_BACK / 2.0]
+        [back, back / 2.0]
             .iter()
             .map(|&b| [pos[0] - aim[0] * b, pos[1] - aim[1] * b])
             .find(|p| !self.map.hits(p[0], p[1], half))
-            .unwrap_or(pos);
+            .unwrap_or(pos)
+    }
+
+    /// Plants a mine behind the player, taking up the oldest of that weapon's past the most it may have.
+    fn plant(&mut self, a: Armed, sounds: &mut Vec<Sfx>) -> bool {
+        let me = self.actor;
+        let at = self.ground_behind(MINE_BACK);
+        let most = self.stat(a, Stat::Count).max(1.0) as usize;
+        let mine = |m: &Mine| (m.owner, m.def) == (me, a.def);
+        while self.mines.iter().filter(|m| mine(m)).count() >= most {
+            let Some(i) = self.mines.iter().position(mine) else {
+                break;
+            };
+            self.mines.remove(i);
+        }
+        let def = &book().defs[a.def];
+        self.mines.push(Mine {
+            pos: at,
+            age: 0.0,
+            life: self.stat(a, Stat::Duration),
+            trigger: self.stat(a, Stat::Range),
+            blast: def.at(Stat::Area, a.level),
+            damage: def.at(Stat::Damage, a.level),
+            def: a.def,
+            owner: me,
+        });
+        self.puff(at);
+        self.attack_feel(a, at, 4.0);
+        self.weapon_sound(a, Sfx::Throw, sounds);
+        true
+    }
+
+    /// The dirt thrown up where something is planted, or goes.
+    fn puff(&mut self, at: [f32; 2]) {
+        self.juice.burst(
+            at,
+            0.0,
+            6,
+            [0.0; 2],
+            0.0,
+            [15.0, 40.0],
+            juice::dirt(),
+            1.2,
+            0.4,
+            0.0,
+        );
+    }
+
+    /// Drives a stake in behind the player, pulling the oldest of theirs past the most they may have.
+    fn stake(&mut self, a: Armed, sounds: &mut Vec<Sfx>) -> bool {
+        let me = self.actor;
+        let at = self.ground_behind(STAKE_BACK);
         let most = self.stat(a, Stat::Count).max(1.0) as usize;
         while self.stakes.iter().filter(|s| s.owner == me).count() >= most {
             let Some(i) = self.stakes.iter().position(|s| s.owner == me) else {
@@ -2544,18 +2636,7 @@ impl Harvest {
             life: self.stat(a, Stat::Duration),
             owner: me,
         });
-        self.juice.burst(
-            at,
-            0.0,
-            6,
-            [0.0; 2],
-            0.0,
-            [15.0, 40.0],
-            juice::dirt(),
-            1.2,
-            0.4,
-            0.0,
-        );
+        self.puff(at);
         self.attack_feel(a, at, 6.0);
         self.weapon_sound(a, Sfx::Zap, sounds);
         true
@@ -2740,9 +2821,8 @@ impl Harvest {
                 life,
                 slow,
             } => {
-                let d = &book().defs[def];
                 let before = sounds.len();
-                match d.lands {
+                match book().defs[def].lands {
                     // A blast adds the area and damage passives itself, so it takes the numbers from before them.
                     Lands::Blast => self.explode(
                         g.to,
@@ -2758,22 +2838,27 @@ impl Harvest {
                     }
                     Lands::Tacks => self.lay(Hazard::Tacks, g.to, radius, damage, life, slow),
                 }
-                if let Some(s) = hit_sound(def) {
-                    let rest: Vec<Sfx> = sounds
-                        .drain(before..)
-                        .filter(|s| !matches!(s, Sfx::Boom { .. }))
-                        .collect();
-                    sounds.extend(rest);
-                    sounds.push(s);
-                }
-                if let Some(e) = d
-                    .effect
-                    .as_deref()
-                    .and_then(|n| super::effects::effects().named(n))
-                {
-                    self.fx.push(Fx::play(e, g.to, 0.0));
-                }
+                self.own_blast(def, g.to, before, sounds);
             }
+        }
+    }
+
+    /// Plays weapon `def`'s own `sound_hit` at `at`, in place of the booms heard since `before`, and its `effect`.
+    fn own_blast(&mut self, def: usize, at: [f32; 2], before: usize, sounds: &mut Vec<Sfx>) {
+        if let Some(s) = hit_sound(def) {
+            let rest: Vec<Sfx> = sounds
+                .drain(before..)
+                .filter(|s| !matches!(s, Sfx::Boom { .. }))
+                .collect();
+            sounds.extend(rest);
+            sounds.push(s);
+        }
+        if let Some(e) = book().defs[def]
+            .effect
+            .as_deref()
+            .and_then(|n| super::effects::effects().named(n))
+        {
+            self.fx.push(Fx::play(e, at, 0.0));
         }
     }
 
@@ -2982,6 +3067,43 @@ impl Harvest {
                 sounds,
             );
             self.actor = ME;
+        }
+    }
+
+    /// Mines age, and go when their time is up; an armed one blows up when a zombie comes within its trigger, or
+    /// within its blast when that is smaller.
+    pub(super) fn mines(&mut self, dt: f32, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
+        for m in &mut self.mines {
+            m.age += dt;
+        }
+        let set_off = |h: &Self, m: &Mine| {
+            let mods = h.players[m.owner].kit.mods;
+            let near = m.trigger.min(m.blast * mods.blast * mods.area);
+            m.age >= book().defs[m.def].arm
+                && h.zombies
+                    .iter()
+                    .any(|z| z.hp > 0.0 && z.rise >= 1.0 && len(sub(z.pos, m.pos)) < near)
+        };
+        while let Some(i) = self.mines.iter().position(|m| set_off(self, m)) {
+            let m = self.mines.remove(i);
+            self.juice.tally.credit(m.owner, Some(m.def));
+            self.actor = m.owner;
+            let before = sounds.len();
+            self.explode_near(m.pos, m.blast, m.damage, false, sounds);
+            self.own_blast(m.def, m.pos, before, sounds);
+            self.actor = ME;
+            self.juice.tally.by = None;
+            flow.buzz(m.owner, Rumble::Blast);
+        }
+        let gone: Vec<[f32; 2]> = self
+            .mines
+            .iter()
+            .filter(|m| m.age >= m.life)
+            .map(|m| m.pos)
+            .collect();
+        self.mines.retain(|m| m.age < m.life);
+        for at in gone {
+            self.puff(at);
         }
     }
 
@@ -4334,6 +4456,89 @@ mod tests {
         let life = h.decoys[0].life;
         h.decoys(life, &mut Vec::new());
         assert!(h.decoys.is_empty());
+    }
+
+    /// A farm with a mine of `blast` pixels and 50 damage planted behind the player and a zombie `off` from it.
+    fn mined(blast: f32, trigger: f32, off: f32) -> Harvest {
+        let mut h = with("stump_charge", [-40.0, 0.0]);
+        let a = h.me().kit.weapons[0];
+        assert!(h.plant(a, &mut Vec::new()));
+        assert!((len(sub(h.mines[0].pos, h.me().pos)) - MINE_BACK).abs() < 0.1);
+        let m = &mut h.mines[0];
+        (m.life, m.trigger, m.blast, m.damage) = (5.0, trigger, blast, 50.0);
+        h.zombies[0].pos = [m.pos[0] - off, m.pos[1]];
+        h
+    }
+
+    fn mine_after(h: &mut Harvest, secs: f32) -> Vec<Sfx> {
+        let mut sounds = Vec::new();
+        for _ in 0..(secs * 60.0).round() as usize {
+            h.mines(1.0 / 60.0, &mut sounds, &mut super::super::Flow::default());
+        }
+        sounds
+    }
+
+    #[test]
+    fn a_mine_arms_then_blows_up_under_a_zombie_in_its_trigger_and_never_hurts_its_player() {
+        let mut h = mined(30.0, 12.0, 6.0);
+        let (hp, me) = (h.zombies[0].hp, h.me().hp);
+        h.players[ME].pos = h.mines[0].pos;
+        assert!(mine_after(&mut h, 0.5).is_empty() && h.mines.len() == 1);
+        assert_eq!(h.zombies[0].hp, hp, "it is still arming");
+        assert!(!mine_after(&mut h, 0.2).is_empty(), "it booms");
+        assert!(h.mines.is_empty() && h.zombies[0].hp < hp);
+        assert_eq!(h.me().hp, me, "the player stood on it");
+        let def = book().index("stump_charge").unwrap();
+        assert!(
+            h.juice.tally.rows(ME).iter().any(|r| r.by == Some(def)),
+            "its weapon gets the damage"
+        );
+    }
+
+    #[test]
+    fn only_a_living_risen_zombie_within_reach_sets_a_mine_off() {
+        let mut h = mined(30.0, 12.0, 14.0);
+        mine_after(&mut h, 1.0);
+        assert_eq!(h.mines.len(), 1, "past the trigger");
+        h.zombies[0].pos = h.mines[0].pos;
+        h.zombies[0].rise = 0.5;
+        mine_after(&mut h, 0.5);
+        assert_eq!(h.mines.len(), 1, "still climbing out");
+        (h.zombies[0].rise, h.zombies[0].hp) = (1.0, 0.0);
+        mine_after(&mut h, 0.5);
+        assert_eq!(h.mines.len(), 1, "dead");
+        h.zombies[0].hp = 100.0;
+        h.zombies[0].leader = true;
+        mine_after(&mut h, 0.1);
+        assert!(h.mines.is_empty(), "a player leading the dead sets it off");
+
+        let mut h = mined(10.0, 40.0, 20.0);
+        mine_after(&mut h, 1.0);
+        assert_eq!(h.mines.len(), 1, "its blast would not reach");
+        h.me_mut().kit.mods.blast = 3.0;
+        let hp = h.zombies[0].hp;
+        mine_after(&mut h, 0.1);
+        assert!(
+            h.mines.is_empty() && h.zombies[0].hp < hp - 50.0,
+            "Bigger blast reaches further and hurts more"
+        );
+    }
+
+    #[test]
+    fn mines_keep_to_their_count_oldest_first_and_go_quietly_when_their_time_is_up() {
+        let mut h = mined(30.0, 12.0, 100.0);
+        let a = h.me().kit.weapons[0];
+        let first = h.mines[0].pos;
+        h.players[ME].pos[0] += 4.0;
+        assert!(h.plant(a, &mut Vec::new()));
+        assert_eq!(h.mines.len(), 1, "level 1 stands one");
+        assert!(h.mines[0].pos != first, "the older one went");
+        h.mines[0].life = 1.0;
+        let hp = h.zombies[0].hp;
+        h.zombies[0].pos = [h.mines[0].pos[0] - 100.0, h.mines[0].pos[1]];
+        assert!(mine_after(&mut h, 1.1).is_empty(), "no boom");
+        assert!(h.mines.is_empty());
+        assert_eq!(h.zombies[0].hp, hp);
     }
 
     #[test]
