@@ -1211,10 +1211,11 @@ pub struct Sky {
 
 pub fn sky(h: &Harvest) -> Sky {
     let won = matches!(h.phase, Phase::Over { won: true, .. });
+    let lit = h.shown.as_ref().and_then(|s| s.night).unwrap_or(h.t);
     let k = match h.photo.as_ref().and_then(|p| p.night()) {
         Some(k) => k,
         None if won => 1.0,
-        None => ((h.t - (super::dawn() - 180.0)) / 180.0).clamp(0.0, 1.0),
+        None => ((lit - (super::dawn() - 180.0)) / 180.0).clamp(0.0, 1.0),
     };
     let k = k * k * (3.0 - 2.0 * k);
     let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);

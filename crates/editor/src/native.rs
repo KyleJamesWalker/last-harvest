@@ -149,9 +149,14 @@ impl App {
                         .into_iter()
                         .flat_map(|(_, q)| q.split('&'))
                         .find_map(|p| p.strip_prefix(k)?.strip_prefix('=')?.parse::<f32>().ok())
-                        .unwrap_or(0.0)
                 };
-                self.studio.turn_view(arg("yaw"), arg("closer"));
+                self.studio
+                    .turn_view(arg("yaw").unwrap_or(0.0), arg("closer").unwrap_or(0.0));
+                self.studio
+                    .step(["right", "down"].map(|k| arg(k).unwrap_or(0.0)));
+                if let Some(minutes) = arg("night") {
+                    self.studio.set_night(minutes);
+                }
                 let _ = call
                     .reply
                     .send((200, "text/plain; charset=utf-8", b"turned".to_vec()));

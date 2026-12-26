@@ -539,6 +539,7 @@ Other tools:
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
 - **Depth**, in the 2.5D view, colors the depth of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, tops or tops+sides. The last two open the **Top** strip to paint: as wide as a frame, with a row for each pixel of depth, the front first.
 - **Outline**, beside it, draws a dark line around the same: none, thin or full.
+- **Night**, the slider under those, lights both previews as that long after dusk. The light turns in the last three minutes before dawn.
 - **Grenade** (W), on a player card's walking parts, places where you wear a ready grenade. **Hide** leaves it off that facing.
 
 The palette starts as the game's own colors. **Palette file** loads a `.hex` palette, such as one downloaded from [Lospec](https://lospec.com/palette-list).
@@ -649,6 +650,7 @@ The editor keeps an offline copy once opened, and loads a new release first when
 
 - Draw with the Apple Pencil or a finger. Pinch to zoom the canvas, and press Fit to reset it.
 - Drag the 2.5D view to turn it, and pinch it to move closer.
+- Drag on the map to move the sprite somewhere else on the farm. **Back to start** returns it.
 - The toolbar under the panes stands in for the keyboard. Its Shift stays on until you tap it again.
 - A Shift pad in a bottom corner lights until your next pencil press uses it.
 - On a phone, the previews sit under the editing pane. Drag two fingers off the canvas to scroll.

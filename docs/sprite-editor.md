@@ -54,7 +54,7 @@ The game's art is private. Commit sprites in the `assets/private` submodule and 
 | Save | Cmd+S |
 | Screenshot the window | F12, into `target/` |
 
-In the previews, drag the 2.5D view to walk around and scroll to move closer. Scroll the map preview to zoom.
+In the previews, drag the 2.5D view to walk around and scroll to move closer. Drag on the map preview to move the sprite, and hold it at the edge to scroll; the 2.5D view follows, and Back to start returns it. Scroll it to zoom. The Night slider in the 2.5D view lights both previews as the game does that long after dusk; the light only changes in the last three minutes before dawn.
 
 ## Stands
 
@@ -180,6 +180,7 @@ The build embeds the private art. The server answers only loopback, private-LAN 
 | Zoom and pan the canvas | Pinch with two fingers. Fit resets it. |
 | Turn the 2.5D view, move closer | Drag it, pinch it |
 | Zoom the map | Pinch it |
+| Move the sprite | Drag it over the map |
 | Scroll the sprite list | Drag it. Tap a name to open it. |
 | Keyboard shortcuts | The toolbar under the panes. Its Shift stays on until tapped again. |
 | Shift for the next pencil press | Tap a Shift pad in a bottom corner. It lights until the pencil uses it. A second tap turns it off. |
@@ -203,7 +204,7 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. |
 | `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |
 | `POST /click?x=&y=`, `POST /drag?x=&y=&x1=&y1=` | Click or drag on canvas pixels with the tool in hand. On an open map, x and y are tiles and the map tool in hand paints, places or erases; press `MapTool(...)` and `Ground(<code>)` to pick them. |
-| `POST /view?yaw=&closer=`, `GET /shot.png` | Turn the 2.5D view; a screenshot of the window |
+| `POST /view?yaw=&closer=&night=&right=&down=`, `GET /shot.png` | Turn the 2.5D view, light it as `night` minutes after dusk, and move the sprite over the map by game pixels; a screenshot of the window |
 
 The sound pages add calls under `/sound/`. Edits through them are undo steps, and none saves a sound. Recording, keeping takes and importing keep takes, as their buttons do. `tools/sound-mcp` wraps these calls as MCP tools; see its [README](../tools/sound-mcp/README.md).
 
