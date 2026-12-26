@@ -62,17 +62,38 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
     let t = |(r, d): View, c: f32| r[1] as f32 + c * d.texels as f32 / grid as f32;
     // `up` counts from the ground; the views' rows count down from the top.
     let footprint = v.footprint.unwrap_or(v.top);
-    let solid = |x: usize, z: usize, up: usize| {
-        alpha(footprint, x, z)
-            && alpha(v.south, x, h - 1 - up)
-            && alpha(v.east, d - 1 - z, h - 1 - up)
+    let mask = |view: View, across: usize, down: usize| -> Vec<bool> {
+        (0..across * down)
+            .map(|i| alpha(view, i % across, i / across))
+            .collect()
+    };
+    let (sprite, floor) = (mask(v.top, w, d), mask(footprint, w, d));
+    let (front, side) = (mask(v.south, w, h), mask(v.east, d, h));
+    let back = v.north.map(|n| mask(n, w, h));
+    let far_side = v.west.map(|n| mask(n, d, h));
+    let on_floor = |x: usize, z: usize| floor[z * w + x];
+    let in_front = |x: usize, up: usize| front[(h - 1 - up) * w + x];
+    let in_side = |z: usize, up: usize| side[(h - 1 - up) * d + d - 1 - z];
+    let solid = |x: usize, z: usize, up: usize| on_floor(x, z) && in_front(x, up) && in_side(z, up);
+    // Whether the solid's layer `b` hides all of layer `a`, which then has no faces that way: most of a building's do.
+    let hides_up = |a: usize, b: usize| {
+        (0..w).all(|x| !in_front(x, a) || in_front(x, b))
+            && (0..d).all(|z| !in_side(z, a) || in_side(z, b))
+    };
+    let hides_z = |a: usize, b: usize| {
+        (0..w).all(|x| !on_floor(x, a) || on_floor(x, b))
+            && (0..h).all(|up| !in_side(a, up) || in_side(b, up))
+    };
+    let hides_x = |a: usize, b: usize| {
+        (0..d).all(|z| !on_floor(a, z) || on_floor(b, z))
+            && (0..h).all(|up| !in_front(a, up) || in_front(b, up))
     };
     let mut out = Vec::new();
     let (wf, hf, df) = (w as f32, h as f32, d as f32);
 
     // Tops take the sprite's colors, or the footprint's where the footprint reaches past the sprite.
-    let painted = |x: usize, z: usize| alpha(v.top, x, z);
-    for up in 0..h {
+    let painted = |x: usize, z: usize| sprite[z * w + x];
+    for up in (0..h).filter(|&up| up + 1 == h || !hides_up(up, up + 1)) {
         let open_above = |x: usize, z: usize| up + 1 == h || !solid(x, z, up + 1);
         for (from_sprite, seen) in [(true, v.top), (false, footprint)] {
             for [x0, z0, x1, z1] in rects(w, d, |x, z| {
@@ -88,7 +109,7 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
         }
     }
     // Undersides, as of a roof overhanging its walls, take the colors the tops do.
-    for up in 1..h {
+    for up in (1..h).filter(|&up| !hides_up(up, up - 1)) {
         let open_below = |x: usize, z: usize| !solid(x, z, up - 1);
         for (from_sprite, seen) in [(true, v.top), (false, footprint)] {
             for [x0, z0, x1, z1] in rects(w, d, |x, z| {
@@ -104,13 +125,16 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
         }
     }
     for z in 0..d {
-        for (dz, face) in [(1i32, 1.0f32), (-1, -1.0)] {
-            let open = |x: usize, up: usize| {
-                let n = z as i32 + dz;
-                n < 0 || n >= d as i32 || !solid(x, n as usize, up)
-            };
+        for (dz, face) in [(1, 1.0f32), (-1, -1.0)] {
+            let next = z.wrapping_add_signed(dz);
+            if next < d && hides_z(z, next) {
+                continue;
+            }
+            let open = |x: usize, up: usize| next >= d || !solid(x, next, up);
             let north = v.north.filter(|_| face < 0.0);
-            let from_north = |x: usize, r: usize| north.is_some_and(|n| alpha(n, w - 1 - x, r));
+            let from_north = |x: usize, r: usize| {
+                north.is_some() && back.as_ref().is_some_and(|b| b[r * w + w - 1 - x])
+            };
             for own in [false, true]
                 .into_iter()
                 .filter(|&own| !own || north.is_some())
@@ -144,14 +168,17 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
         }
     }
     for x in 0..w {
-        for (dx, face) in [(1i32, 1.0f32), (-1, -1.0)] {
-            let open = |z: usize, up: usize| {
-                let n = x as i32 + dx;
-                n < 0 || n >= w as i32 || !solid(n as usize, z, up)
-            };
+        for (dx, face) in [(1, 1.0f32), (-1, -1.0)] {
+            let next = x.wrapping_add_signed(dx);
+            if next < w && hides_x(x, next) {
+                continue;
+            }
+            let open = |z: usize, up: usize| next >= w || !solid(next, z, up);
             let west = v.west.filter(|_| face < 0.0);
             // Seen from the east, south is on the left: column c is z = d - 1 - c. Seen from the west, column c is z.
-            let from_west = |c: usize, r: usize| west.is_some_and(|wv| alpha(wv, d - 1 - c, r));
+            let from_west = |c: usize, r: usize| {
+                west.is_some() && far_side.as_ref().is_some_and(|f| f[r * d + d - 1 - c])
+            };
             for own in [false, true]
                 .into_iter()
                 .filter(|&own| !own || west.is_some())
