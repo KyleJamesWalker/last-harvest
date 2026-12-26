@@ -80,13 +80,13 @@ BARRIER         block E69A62 16 16  @prop 2
 CORPSE          disc 5E1526 15 13 ; disc 5E1526 12 14 ; disc 5E1526 15 13 ; disc 5E1526 12 14  @ground
 
 # Characters, one frame row per facing; HURT and FLASH are front, side, back
-PLAYER_FRONT    front 5A78A0 14 16 x5
-PLAYER_SIDE     side 5A78A0 14 16 x5
-PLAYER_BACK     back 5A78A0 14 16 x5  @figure
+PLAYER_FRONT    front 5A78A0 14 16 x9
+PLAYER_SIDE     side 5A78A0 14 16 x9
+PLAYER_BACK     back 5A78A0 14 16 x9  @figure
 PLAYER_HURT     front DB4A3C 14 16 ; side DB4A3C 14 16 ; back DB4A3C 14 16
-PLAYER_FLASH    front FBF6E6 14 16 x5 ; side FBF6E6 14 16 x5 ; back FBF6E6 14 16 x5
+PLAYER_FLASH    front FBF6E6 14 16 x9 ; side FBF6E6 14 16 x9 ; back FBF6E6 14 16 x9
 # The player's walk with both hands on a gun, one for each walking frame: all of front's, then side's, then back's
-PLAYER_SHOOT    front 5A78A0 14 16 x5 ; side 5A78A0 14 16 x5 ; back 5A78A0 14 16 x5
+PLAYER_SHOOT    front 5A78A0 14 16 x9 ; side 5A78A0 14 16 x9 ; back 5A78A0 14 16 x9
 SKINNY_FRONT    front 94A985 14 16 x8
 SKINNY_SIDE     side 94A985 16 16 x8
 SKINNY_BACK     back 94A985 14 16 x8
