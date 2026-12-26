@@ -312,6 +312,23 @@ impl Canvas {
         self.label_exact(text, x, y - (shown - size) / 2.0, shown, color, align);
     }
 
+    /// A `label` that shrinks to two thirds of `size` where its true width passes `room`, then is cut short.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn label_fit(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        room: f32,
+        color: Color,
+        align: Align,
+    ) {
+        let least = crate::comfort::readable(size * 2.0 / 3.0);
+        let (text, shown) = crate::fit::line(text, crate::comfort::text(size), room, least);
+        self.label_exact(text, x, y - (shown - size) / 2.0, shown, color, align);
+    }
+
     /// TrueType text at exactly `size`, whatever the player's text size.
     pub(crate) fn label_exact(
         &mut self,

@@ -2556,7 +2556,7 @@ pub(crate) fn fitted(text: &str, size: f32, room: f32, least: f32) -> (String, f
     let n = text.chars().count();
     let fits = size.min(room / (n.max(1) as f32 * EM)).max(least);
     let max = (room / (fits * EM) + 1e-3) as usize;
-    let text = if n <= max {
+    let shown = if n <= max {
         text.to_string()
     } else {
         text.chars()
@@ -2566,7 +2566,11 @@ pub(crate) fn fitted(text: &str, size: f32, room: f32, least: f32) -> (String, f
             .to_string()
             + "..."
     };
-    (text, fits)
+    if crate::fit::text_width(&shown, fits) > room {
+        // Wide letters take more than the estimate.
+        return crate::fit::line(text, fits, room, least);
+    }
+    (shown, fits)
 }
 
 pub(crate) fn back_button(c: &mut Canvas) {

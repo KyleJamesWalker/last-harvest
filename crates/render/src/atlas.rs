@@ -166,6 +166,19 @@ mod tests {
     }
 
     #[test]
+    fn the_game_measures_text_as_it_draws() {
+        let atlas = Atlas::build().unwrap();
+        for (c, g) in &atlas.glyphs {
+            let measured = last_harvest_game::text_width(&c.to_string(), GLYPH_PX);
+            assert!((measured - g.advance).abs() < 0.01, "{c:?}");
+        }
+        let space = last_harvest_game::text_width(" ", GLYPH_PX);
+        for unknown in ["\u{a0}", "\u{4e00}"] {
+            assert_eq!(last_harvest_game::text_width(unknown, GLYPH_PX), space);
+        }
+    }
+
+    #[test]
     fn builds_and_lays_out_text() {
         let atlas = Atlas::build().unwrap();
         assert!(atlas.glyphs.contains_key(&'A'));

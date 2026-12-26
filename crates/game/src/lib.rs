@@ -12,6 +12,7 @@ mod daily;
 pub mod data;
 mod difficulty;
 mod draw;
+mod fit;
 pub mod fmath;
 mod font;
 mod gallery;
@@ -57,6 +58,7 @@ pub use credits::credit_crates;
 pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Frame, Shape};
+pub use fit::text_width;
 pub use font::drawable;
 pub use harvest::SPRITE_MAX_FRAME;
 pub use harvest::achievements;
@@ -1886,11 +1888,12 @@ impl Game {
             );
         }
         if let Some((name, how)) = harvest::next_unlock(&self.progress()) {
-            f.top.label(
-                trf("title.next", &[&name, &how]),
+            f.top.label_fit(
+                &trf("title.next", &[&name, &how]),
                 SCREEN_W / 2.0,
                 566.0,
                 24.0,
+                SCREEN_W - 48.0,
                 DIM,
                 Align::Center,
             );
@@ -3997,7 +4000,7 @@ mod tests {
                     align,
                     ..
                 } if !text.trim().is_empty() => {
-                    let w = text.chars().count() as f32 * menu::EM * size;
+                    let w = text_width(text, *size);
                     let left = match align {
                         Align::Left => *x,
                         Align::Center => x - w / 2.0,
@@ -4043,7 +4046,7 @@ mod tests {
                 else {
                     continue;
                 };
-                let w = text.chars().count() as f32 * menu::EM * size;
+                let w = text_width(text, *size);
                 let left = match align {
                     Align::Left => *x,
                     Align::Center => x - w / 2.0,
