@@ -629,6 +629,8 @@ The Sounds heading records and edits the pack's sounds. Open **Record and import
 
 Open a take and press Make a sound, then name it after the cue it replaces, such as `groan-5` or `kill-ghoul`. Add edits from the list on the right: trim, fades, level, low and high cut, denoise, pitch, speed, echo and more. Space plays the result, and Audition plays it the way the game would, over the ambience. Save keeps it, and Export all puts it in the pack. The browser asks before it lets the page use the microphone.
 
+With game data loaded, the list also holds the game's own sounds. They play, but only your own recordings and files can be edited.
+
 ### The weapon range
 
 The range tests one weapon at its level against a ring of eight zombies that rise again as they die. The ring never bites, and no level-ups come. The top screen shows the damage per second over the last five seconds.

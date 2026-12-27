@@ -28,6 +28,9 @@ enum Wave {
     Out,
 }
 
+/// What the page says of a sound that `Store::plays_only` keeps from being edited.
+const OWN_SOUND: &str = "The game's own sound: make one of this name from a take to replace it";
+
 const TAKE_WAVE: Rect = Rect {
     x: CANVAS.x,
     y: CANVAS.y + 24.0,
@@ -763,7 +766,7 @@ impl Editor {
             return self
                 .say("A sound's name is lowercase letters, digits, - and _, such as groan-5");
         }
-        if self.sound_taken().contains(&name) {
+        if self.sound_taken().contains(&name) && !self.store.plays_only(&name) {
             return self.say(format!(
                 "{name} already exists: open it, or pick another name"
             ));
@@ -814,6 +817,9 @@ impl Editor {
         let Page::Sound(name) = s.page.clone() else {
             return;
         };
+        if self.store.plays_only(&name) {
+            return self.say(OWN_SOUND);
+        }
         let Some(file) = s.file.clone() else {
             return self.say("This sound has no file to start from");
         };
@@ -869,6 +875,9 @@ impl Editor {
             }
             Page::Sound(name) => {
                 let Some(r) = &s.recipe else {
+                    if self.store.plays_only(&name) {
+                        return OWN_SOUND.into();
+                    }
                     return "Start a recipe with Edit as a take first".into();
                 };
                 let text = r.to_text();
@@ -1064,7 +1073,7 @@ impl Editor {
                     push(614.0 + i as f32 * 102.0, 8.0, 94.0, 34.0, a, label, on);
                 }
             }
-            Page::Sound(_) => {
+            Page::Sound(name) => {
                 for (i, a) in [Action::Delete, Action::Revert, Action::Save]
                     .into_iter()
                     .enumerate()
@@ -1078,7 +1087,9 @@ impl Editor {
                     push(614.0 + i as f32 * 102.0, 8.0, 94.0, 34.0, a, label, on);
                 }
                 if s.recipe.is_none() {
-                    wide(push, 7.0, Action::SoundAsTake, "Edit as a take", false);
+                    if !self.store.plays_only(name) {
+                        wide(push, 7.0, Action::SoundAsTake, "Edit as a take", false);
+                    }
                 } else {
                     let (x, y) = side(0, 1.0);
                     push(x, y, 112.0, 26.0, Action::SoundPlayTake, "Play take", false);
@@ -1893,11 +1904,12 @@ impl Editor {
                     );
                 }
             }
-            Page::Sound(_) => {
+            Page::Sound(name) => {
                 head(
                     c,
                     match &s.recipe {
                         Some(r) => format!("take {}", r.take),
+                        None if self.store.plays_only(name) => OWN_SOUND.into(),
                         None => "no recipe: the file as the game has it".into(),
                     },
                     CANVAS.y + 4.0,
@@ -2737,6 +2749,97 @@ mod tests {
             "the first free variation"
         );
         assert_eq!(recipe(&e).ops.len(), 5);
+    }
+
+    /// A mod editor's store: `caw` is the game's own sound until the player keeps one of that name.
+    struct Modding(FsStore);
+
+    impl Store for Modding {
+        fn names(&self) -> Vec<(String, bool)> {
+            self.0.names()
+        }
+        fn read(&self, name: &str, file: &str) -> Option<Vec<u8>> {
+            self.0.read(name, file)
+        }
+        fn save(&self, sprite: &Sprite) -> Result<(), String> {
+            self.0.save(sprite)
+        }
+        fn stand(&self, name: &str) -> Option<String> {
+            self.0.stand(name)
+        }
+        fn save_stand(&self, name: &str, how: &str) -> Result<(), String> {
+            self.0.save_stand(name, how)
+        }
+        fn history(&self, name: &str) -> Option<(Vec<crate::history::Commit>, bool)> {
+            self.0.history(name)
+        }
+        fn version(&self, id: &str, name: &str, file: &str) -> Option<Vec<u8>> {
+            self.0.version(id, name, file)
+        }
+        fn sound_files(&self) -> Vec<String> {
+            self.0.sound_files()
+        }
+        fn read_sound(&self, file: &str) -> Option<Vec<u8>> {
+            self.0.read_sound(file)
+        }
+        fn plays_only(&self, name: &str) -> bool {
+            name == "caw" && self.0.recipe(name).is_none()
+        }
+        fn save_sound(&self, name: &str, recipe: &str, pcm: &Pcm) -> Result<String, String> {
+            self.0.save_sound(name, recipe, pcm)
+        }
+        fn recipe_names(&self) -> Vec<String> {
+            self.0.recipe_names()
+        }
+        fn recipe(&self, name: &str) -> Option<String> {
+            self.0.recipe(name)
+        }
+        fn take_ids(&self) -> Vec<String> {
+            self.0.take_ids()
+        }
+        fn read_take(&self, id: &str) -> Option<Vec<u8>> {
+            self.0.read_take(id)
+        }
+        fn take_meta(&self, id: &str) -> Option<String> {
+            self.0.take_meta(id)
+        }
+        fn save_take(&self, id: &str, flac: Option<&[u8]>, meta: &str) -> Result<(), String> {
+            self.0.save_take(id, flac, meta)
+        }
+    }
+
+    #[test]
+    fn a_mod_plays_the_games_own_sound_and_replaces_it_but_never_edits_it() {
+        let d = dir("own");
+        std::fs::create_dir_all(d.join("sounds")).unwrap();
+        let wav = snd::wav(&Pcm::mono(44_100, bursts(44_100, 1)));
+        std::fs::write(d.join("sounds/caw.wav"), &wav).unwrap();
+        let store = Modding(FsStore {
+            dir: d.join("sprites"),
+            catalog: d.join("art.txt"),
+            cards: d.join("enemies"),
+        });
+        let mut e = Editor::new(Box::new(store), "SOUND_CAW");
+        let offers = |e: &Editor| e.buttons().iter().any(|b| b.action == Action::SoundAsTake);
+        assert!(!offers(&e));
+        e.act(Action::SoundPlay, false);
+        assert!(matches!(e.take_playback(), Some(Playback::Play(_))));
+        e.act(Action::SoundAsTake, false);
+        e.key(Key::Save);
+        assert!(e.store.take_ids().is_empty() && e.store.recipe("caw").is_none());
+        assert_eq!(e.status.as_ref().unwrap().0, OWN_SOUND);
+
+        e.import_sound("mine.wav", &wav);
+        e.act(Action::SoundMake, false);
+        e.commit_sound_line(Line::SoundName, "caw");
+        assert_eq!(recipe(&e).take, "mine-001");
+        e.key(Key::Save);
+        assert!(!e.unsaved(), "{:?}", e.status);
+        assert!(e.store.recipe("caw").is_some(), "the player's own is kept");
+
+        std::fs::write(d.join("sounds/hoot.wav"), &wav).unwrap();
+        e.switch_to("SOUND_HOOT".into());
+        assert!(offers(&e), "a sound of the player's own can be edited");
     }
 
     #[test]

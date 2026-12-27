@@ -400,6 +400,16 @@ impl Store for LocalStore {
         })
     }
 
+    fn plays_only(&self, name: &str) -> bool {
+        let stem = |f: &str| f.rsplit_once('.').map_or(f, |(s, _)| s) == name;
+        let kept = KIT.with(|k| {
+            let k = k.borrow();
+            k.contains_key(&format!("recipe/{name}"))
+                || k.keys().any(|k| k.strip_prefix("sound/").is_some_and(stem))
+        });
+        !kept && PAK_SOUNDS.with(|s| s.borrow().iter().any(|(f, _)| stem(f)))
+    }
+
     /// Keeps the sound as a WAV at once, and asks the page for the Ogg, which `kit_ogg` swaps in.
     fn save_sound(&self, name: &str, recipe: &str, pcm: &Pcm) -> Result<String, String> {
         if !last_harvest_sound::valid_id(name) {
