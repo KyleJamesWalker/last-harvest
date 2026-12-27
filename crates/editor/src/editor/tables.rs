@@ -66,8 +66,8 @@ fn is_color(d: &DataEdit, key: &str) -> bool {
 }
 
 /// The words a line's value steps through, for a line that is one of a few: a powerup's `zone`, the condition
-/// its `unlock` starts with, or the player card whose own it is, or how a zombie goes down.
-fn choices(d: &DataEdit, key: &str, players: &[String]) -> Option<Vec<String>> {
+/// its `unlock` starts with, the player card whose own it is, how a zombie goes down, or a farm's sky.
+fn choices(d: &DataEdit, key: &str, players: &[String], skies: &[String]) -> Option<Vec<String>> {
     let words = |w: &[&str]| Some(w.iter().map(|w| w.to_string()).collect());
     match (d.file.as_str(), key) {
         ("powerups.txt", "zone") if d.section != table::TOP => {
@@ -82,6 +82,7 @@ fn choices(d: &DataEdit, key: &str, players: &[String]) -> Option<Vec<String>> {
         ("effects.txt", _) if d.section == "deaths" => {
             words(&last_harvest_game::Death::ALL.map(last_harvest_game::Death::name))
         }
+        (file, "sky") if d.section == "farm" && kind(file) == "farm.txt" => Some(skies.to_vec()),
         ("tuning.txt", "kit") if is_difficulty(d) => words(&["easy", "normal", "hard"]),
         _ => None,
     }
@@ -246,10 +247,15 @@ impl Editor {
         let Some(text) = self.store.read_table("ground.txt") else {
             return;
         };
-        if !saved && last_harvest_game::built_in_table("ground.txt") == Some(text.as_str()) {
+        let more = self.store.store_table("ground.txt");
+        if !saved
+            && more.is_none()
+            && last_harvest_game::built_in_table("ground.txt") == Some(text.as_str())
+        {
             return;
         }
-        if let Err(e) = last_harvest_game::set_map_ground(&text) {
+        let all = format!("{text}\n{}", more.unwrap_or_default());
+        if let Err(e) = last_harvest_game::set_map_ground(&all) {
             self.say(format!("ground.txt: {e}"));
         }
     }
@@ -298,6 +304,7 @@ impl Editor {
                     north: None,
                     west: None,
                     top: None,
+                    backs: Vec::new(),
                     card: None,
                     clear_in_3d: Vec::new(),
                     paint: Default::default(),
@@ -570,7 +577,7 @@ impl Editor {
             }
         }
         let entries = d.table.entries(&d.section);
-        let players = self.player_ids();
+        let (players, skies) = (self.player_ids(), self.sky_names());
         for (row, e) in entries.iter().enumerate().skip(d.first).take(ROWS) {
             let y = ROW_TOP + (row - d.first) as f32 * ROW_H;
             if is_sprite(d, &e.key) {
@@ -601,7 +608,7 @@ impl Editor {
                     ">",
                     false,
                 );
-            } else if is_color(d, &e.key) || choices(d, &e.key, &players).is_some() {
+            } else if is_color(d, &e.key) || choices(d, &e.key, &players, &skies).is_some() {
                 let step = if is_color(d, &e.key) {
                     Action::DataColor
                 } else {
@@ -684,7 +691,7 @@ impl Editor {
         if self.weapon_act(a, shift) {
             return true;
         }
-        let players = self.player_ids();
+        let (players, skies) = (self.player_ids(), self.sky_names());
         let Some(d) = &mut self.data else {
             return false;
         };
@@ -713,7 +720,7 @@ impl Editor {
                 let Some(e) = d.table.entries(&d.section).into_iter().nth(row) else {
                     return true;
                 };
-                let Some(words) = choices(d, &e.key, &players) else {
+                let Some(words) = choices(d, &e.key, &players, &skies) else {
                     return true;
                 };
                 let v = step_choice(&e.key, &e.value, &words, by);
@@ -947,14 +954,7 @@ impl Editor {
         for b in self.buttons() {
             let r = b.rect;
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
-            c.label(
-                b.label,
-                r.x + r.w / 2.0,
-                r.y + (r.h - 18.0) / 2.0,
-                18.0,
-                if b.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
-                Align::Center,
-            );
+            b.write_label(c, 18.0);
         }
         let help = "Edit: type a value, Enter keeps it   -/+: step a number, Shift by ten   Up/Down: page   Cmd+S: save";
         c.label(

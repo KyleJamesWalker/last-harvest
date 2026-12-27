@@ -540,6 +540,7 @@ Other tools:
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
 - **Depth**, in the 2.5D view, colors the depth of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, tops or tops+sides. The last two open the **Top** strip to paint: as wide as a frame, with a row for each pixel of depth, the front first.
 - **Outline**, beside it, draws a dark line around the same: none, thin or full.
+- **Back**, beside the frames of a prop that stands as a Prop, draws what that frame shows from behind, so a sign's words don't read backward. It starts as the front, mirrored.
 - **Night**, the slider under those, lights both previews as that long after dusk. The light turns in the last three minutes before dawn.
 - **Grenade** (W), on a player card's walking parts, places where you wear a ready grenade. **Hide** leaves it off that facing.
 

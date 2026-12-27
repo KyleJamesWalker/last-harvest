@@ -723,14 +723,7 @@ impl Editor {
         for b in self.buttons() {
             let r = b.rect;
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
-            c.label(
-                b.label,
-                r.x + r.w / 2.0,
-                r.y + (r.h - 16.0) / 2.0,
-                16.0,
-                if b.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
-                Align::Center,
-            );
+            b.write_label(c, 16.0);
         }
         c.label(
             "Levels: pick one; -/+ step its value, Shift by ten   Lines: every line",

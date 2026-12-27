@@ -149,6 +149,10 @@ The line runs around the face nearest the camera and outside the frame, so a fig
 - A corpse lies flat, so it draws the line but has no depth.
 - A game from before these settings leaves out a card, prop or sprite folder that has one.
 
+### Backs
+
+From behind, a sprite that stands as a prop or a fold shows its front mirrored, so any words on it read backward. A back is a picture of one frame as seen from behind that shows there instead. It changes colors only: the outline stays the front's, and a clear pixel keeps the front's color. On a fold, only the rows below the roof show. A game from before backs leaves out a prop or sprite folder that has one.
+
 ## Props
 
 A prop, `<id>.prop.png`, is a sprite for maps. Its frames sit side by side in one row, each up to 256 game pixels a side. A map places it as `PROP_<ID>`, in upper case. A weapon's `icon`, an effect's `art`, a shot style's sprites and the random farm's scatter can also name it. The game draws props into the sprite texture after the cards.
@@ -171,6 +175,7 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `broken yes` | Its last frame shows once it breaks, and the rest animate | It vanishes |
 | `alpha N ...` | How opaque each frame draws. See [Alpha](#alpha). | Opaque |
 | `top N` | How many rows its [Top strip](#depth-and-outline) has, up to 512. The strip sits under the frames and any views, at the left. | None |
+| `back yes` | The sheet ends in a row of [backs](#backs), one under each frame and the same size. Leave a frame without one clear. | `no` |
 | `depth_color edge`, `black`, `tops` or `tops+sides` | What colors the depth of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
 | `outline none`, `thin` or `full` | A line around a standing prop or figure in 3D | `none` |
 
@@ -185,16 +190,19 @@ name Old Farm
 size 40 30          # 16x12 to 160x120 tiles
 spawn 12 17         # the player's tile
 home 9 16           # the tile the player runs back to at dawn
+sky SKY_CLEAR       # optional: the sky around the horizon, or none for bare fog; the farm's without one
 scatter             # optional: trees, bushes and wrecks over the open ground, new each run
 ground              # `size` rows of one code per tile
 ..........vvv...........,,,......ccccc..
 props
 HOUSE 6 9 open 1    # a sprite and its top-left tile, then optional `open`, `frame` and `fps`
+CAR_H 20 9          # without `frame`, a sprite with coats wears the one its tile picks
 SIGN 14 3 hp 60     # optional `hp` (0 to 1000, 0 for never breaks) and `cover yes` or `no`
 fence rail 25 4 10 8 gate 4 cover yes
 ```
 
 - **Ground:** one [`ground.txt`](#groundtxt) code per tile. The game's own codes are `.` dirt, `,` dirt with tufts, `g` grass, `s` soil, `p` sprouts and `c` corn. Roads are `v` (north-south) and `h` (east-west), and `=` is a path. Roads and paths join their neighbors, and corn grows a top and bottom at a field's edges.
+- **Sky:** `SKY_HARVEST`, `SKY_CLEAR`, `SKY_COLD`, `SKY_STORM` or a prop of your own. A sky's four frames go once around the horizon, starting east and turning south, and stand on it; the fog shows through their clear pixels, which is how the tree line is cut out. Eight frames make a stormy sky: the second four are the first four lit by lightning, which the game flashes one at a time, unless the player turned flashes off. The editor offers props whose id starts with `sky`: **New sky** on the map page starts one, four clear frames of 252 by 96 at detail `0.5`. The 2.5D view stands it around the horizon and turns to the frame on show. With a sky open, **Import** takes a PNG of the whole horizon, east at its left edge, and cuts it into the four frames; with one of frames 5 to 8 on show it fills the lit four. Over the last three minutes of the night a fog bank climbs over any sky and `SKY_SUN` rises in the east; `sky none` has neither.
 - **Props:** a sprite name from [`props.txt`](#propstxt), or `PROP_<ID>`, and its top-left tile.
 - **Fences:** `rail` or `picket` around a rectangle, with an optional two-tile gate that many tiles from its left.
 - **Soul harvest:** a `TRUCK` brings its driver, the Collector, who leans on its back. Only a map with a truck has a soul harvest.
@@ -237,6 +245,7 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 | `clear.txt` | The colors the 3D view leaves out, as [No 3D](sprite-editor.md#no-3d) sets them: one hex color a line, such as `#5A6E3C`. An empty file leaves out none. |
 | `depth.txt` | What colors its [depth](#depth-and-outline): `edge`, `black`, `tops` or `tops+sides` |
 | `top.png` | Its Top strip, as wide as a frame. Without frames of its own, as wide as the game's at this detail. |
+| `back0.png`, `back1.png` and so on | What each frame shows [from behind](#backs), the size of its frame. Without frames of its own, the size of the game's at this detail. |
 | `outline.txt` | Its [outline](#depth-and-outline): `none`, `thin` or `full` |
 
 - New frames keep the game's other colors out of 3D unless `clear.txt` says otherwise.
@@ -246,7 +255,7 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 - The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
 - A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
 
-The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames and the Top strip once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
+The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames, the Top strip and the backs once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
 
 ## Sounds
 
@@ -408,6 +417,7 @@ Each `[c]` section is one single-character ground code. The editors' paint butto
 | `name Text` | The paint button's label |
 | `art NAME` | The tile. A tile with several frames picks one by the cell's position. |
 | `joins across`, `joins down` | A run of cells takes the first, middle and last frames |
+| `slow N` | Optional. Players and zombies on foot lose this share of their speed on it, 0 to 0.9, such as 0.4 for mud. A tunneling zombie keeps its speed. Default: 0. |
 | `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, or a field the farm grows on |
 | `crop TOP MIDDLE BOTTOM` | A crop on the cell, with TOP at a run's north end. Each is a sprite from the game's art or a `PROP_<ID>`. |
 | `crop_3d TOP MIDDLE BOTTOM` | Optional. The pieces that stand in 3D instead of `crop`'s, for a piece drawn from above. The map always draws `crop`. Needs a `crop` line. |
@@ -438,7 +448,7 @@ To add a crop such as wheat in the card editor:
 4. Open any of the three pieces. A line over the canvas names its place, such as "Crop: north end of a Wheat run (ground w)", and says when it stands only on the map or only in 3D. The previews stand the crop in a small field, with the open piece as drawn: the map with `crop`, the 2.5D view with `crop_3d`, swaying.
 5. Paint Wheat on a map and Export it. The pack carries the map, the three props and the mod's `ground.txt`.
 
-The game's own `ground.txt` names only sprites in `art.txt`. A crop of props that a mod leaves out is left off its ground, and the title screen says so.
+The game's own `ground.txt` names only sprites in `art.txt`. A mod's tile or crop can be its own `PROP_<ID>`: 16 game pixels a side for a tile, standing as `ground`. One that a mod leaves out is left off, the tile showing dirt, and the title screen says so.
 
 ### farm.txt
 
@@ -446,7 +456,7 @@ The game's own `ground.txt` names only sprites in `art.txt`. A crop of props tha
 
 Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with several frames puts down one at random. Any line but `[farm]`'s five counts can be left out, which keeps the game's own value; the game's `farm.txt` states each.
 
-- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, and `corpse` a corpse's sprite.
+- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, `corpse` a corpse's sprite, and `sky` the [sky](#maps) of every map that names none.
 - `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence (TOP and BOTTOM have 3 frames, the left end, the middle and the right end, or more threes that the cells pick between; SIDE has 2), and `scarecrow NAME N` stands in one plain field in N.
 - `[road]` sets the road's `ground` code, `signs N NAME ...` on its shoulders, its `barrier`, and `wrecks LEAST MOST NAME` on it.
 - `[gas_station]` sets its `station`, `pump`, `car`, `truck NAME [FPS]` and the truck's `driver NAME [FPS]`, each playing its frames at FPS a second, and `parked N`, the most tiles from the forecourt the truck and car park.

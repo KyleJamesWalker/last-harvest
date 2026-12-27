@@ -24,6 +24,8 @@ struct Live {
     style: Vec<Style>,
     /// Each live frame's Top strip, by place, as `Art::top` says.
     tops: Vec<Option<Art>>,
+    /// Each live frame's back, by place, as `Art::back` says.
+    backs: Vec<Option<Art>>,
 }
 
 static LIVE: RwLock<Live> = RwLock::new(Live {
@@ -35,6 +37,7 @@ static LIVE: RwLock<Live> = RwLock::new(Live {
     alpha: Vec::new(),
     style: Vec::new(),
     tops: Vec::new(),
+    backs: Vec::new(),
 });
 
 /// Counts `set_live` calls, so work done from the live sprites can be kept until they change.
@@ -63,13 +66,26 @@ static ADDED_TOPS: PerSet<Vec<Option<Art>>> = PerSet::new();
 
 /// Sets the added frames' Top strips, given as each frame with its own.
 pub(crate) fn set_added_tops(pairs: &[(Art, Art)]) {
-    let mut tops = Vec::new();
-    for &(a, strip) in pairs {
+    ADDED_TOPS.set(by_place(pairs));
+}
+
+/// Each added frame's back, by place, as `Art::back` says.
+static ADDED_BACKS: PerSet<Vec<Option<Art>>> = PerSet::new();
+
+/// Sets the added frames' backs, given as each frame with its own.
+pub(crate) fn set_added_backs(pairs: &[(Art, Art)]) {
+    ADDED_BACKS.set(by_place(pairs));
+}
+
+/// Added sprites' pictures by the place of the sprite each goes with.
+fn by_place(pairs: &[(Art, Art)]) -> Vec<Option<Art>> {
+    let mut all = Vec::new();
+    for &(a, picture) in pairs {
         let i = a.0 as usize - RECTS.len();
-        tops.resize(tops.len().max(i + 1), None);
-        tops[i] = Some(strip);
+        all.resize(all.len().max(i + 1), None);
+        all[i] = Some(picture);
     }
-    ADDED_TOPS.set(tops);
+    all
 }
 
 /// Where added sprites wear a ready grenade, as `Art::worn` says.
@@ -93,6 +109,7 @@ pub(crate) struct Over {
     pub solid: Option<Art>,
     pub style: Style,
     pub top: Option<Art>,
+    pub back: Option<Art>,
 }
 
 static OVER: PerSet<Vec<Over>> = PerSet::new();
@@ -132,6 +149,17 @@ pub(crate) fn free_top() -> u16 {
     RECTS.iter().map(|r| r[1] + r[3]).max().unwrap_or(0)
 }
 
+/// How many coats a packed sprite comes in, each with a run of its frames; 1 without any.
+pub(crate) fn coats(name: &str) -> usize {
+    COATS.iter().find(|c| c.0 == name).map_or(1, |c| c.1)
+}
+
+/// The first texture row below every sprite, packed and added.
+pub fn unused_top() -> u16 {
+    let added = added().iter().map(|r| r[1] + r[3]).max();
+    free_top().max(added.unwrap_or(0))
+}
+
 /// Replaces the live sprites with `rects` into `pixels`, a full texture the size of the packed one, and returns them.
 pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
     assert_eq!(
@@ -151,6 +179,7 @@ pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
         alpha: Vec::new(),
         style: Vec::new(),
         tops: Vec::new(),
+        backs: Vec::new(),
     };
     LIVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     arts
@@ -184,6 +213,11 @@ pub fn set_live_style(style: Vec<Style>) {
 /// Sets the live frames' Top strips, by place; those left out have none.
 pub fn set_live_tops(tops: Vec<Option<Art>>) {
     LIVE.write().unwrap().tops = tops;
+}
+
+/// Sets the live frames' backs, by place; those left out have none.
+pub fn set_live_backs(backs: Vec<Option<Art>>) {
+    LIVE.write().unwrap().backs = backs;
 }
 
 /// Runs `f` on the texture a sprite's pixels live in.
@@ -344,6 +378,21 @@ impl Art {
             return LIVE.read().unwrap().tops.get(i - count()).copied()?;
         }
         ADDED_TOPS.get()?.get(i - RECTS.len()).copied()?
+    }
+
+    /// What it shows from behind standing upright, drawn as seen from there; None shows the frame mirrored.
+    pub fn back(self) -> Option<Art> {
+        let i = self.0 as usize;
+        if let Some(o) = over(i).filter(|o| o.rect.is_some() || o.back.is_some()) {
+            return o.back;
+        }
+        if let Some(&back) = BACKS.get(i) {
+            return back;
+        }
+        if self.is_live() {
+            return LIVE.read().unwrap().backs.get(i - count()).copied()?;
+        }
+        ADDED_BACKS.get()?.get(i - RECTS.len()).copied()?
     }
 
     /// What the 3D view stands up for this sprite: a copy without the colors the editor clears in 3D, else itself.

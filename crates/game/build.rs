@@ -12,6 +12,8 @@ mod paint;
 #[allow(dead_code)]
 #[path = "src/alpha.rs"]
 mod alpha;
+#[path = "src/back.rs"]
+mod back;
 #[path = "src/blocks.rs"]
 mod blocks;
 #[allow(dead_code)]
@@ -457,10 +459,14 @@ struct Listed {
     entries: Vec<(String, Vec<usize>)>,
     /// How a sprite stands in each coat, when the catalog or the editor says.
     stands: Vec<(String, Vec<String>)>,
+    /// The sprites with more than one coat, and how many.
+    coats: Vec<(String, usize)>,
     /// A figure's top strip from the editor, in each coat.
     tops: Vec<(String, Vec<usize>)>,
     /// Each frame with its copy for the 3D view, where the editor clears colors in 3D.
     solids: Vec<(usize, usize)>,
+    /// Each frame with what it shows from behind, where its folder has a `back<n>.png` for it.
+    backs: Vec<(usize, usize)>,
     /// Each frame with where it wears a ready grenade, from its folder's `grenade.txt`, as one frame's spec.
     worn: Vec<(usize, String)>,
     /// Each see-through frame with its alpha as a byte, from its folder's `alpha.txt`.
@@ -490,6 +496,9 @@ fn list(
         }
     };
     let coats = paint.copies();
+    if coats > 1 {
+        out.coats.push((name.to_string(), coats));
+    }
     let detail = detail_of(dir);
     if !how.is_empty() {
         out.stands.push((
@@ -512,7 +521,8 @@ fn list(
         .map(|(k, (f, d))| intern(coat(k)(f.clone()), *d))
         .collect();
     let clear = clear_colors(dir);
-    if !clear.is_empty() {
+    let backs = backs(dir, drawn);
+    if !clear.is_empty() || backs.iter().any(Option::is_some) {
         for (i, &id) in ids.iter().enumerate() {
             let (mut copy, detail) = drawn[i % drawn.len()].clone();
             for px in copy
@@ -524,8 +534,18 @@ fn list(
             {
                 px.fill(0);
             }
-            let solid = intern(coat(i / drawn.len())(copy), detail);
-            out.solids.push((id, solid));
+            if let Some(back) = &backs[i % drawn.len()] {
+                let seen = Image {
+                    rgba: back::seen(&copy.rgba, &back.rgba, copy.w as usize),
+                    ..copy
+                };
+                let seen = intern(coat(i / drawn.len())(seen), detail);
+                out.backs.push((id, seen));
+            }
+            if !clear.is_empty() {
+                let solid = intern(coat(i / drawn.len())(copy), detail);
+                out.solids.push((id, solid));
+            }
         }
     }
     if let Ok(text) = std::fs::read_to_string(dir.join("grenade.txt")) {
@@ -577,6 +597,24 @@ fn saved(dir: &Path) -> Vec<(Image, Detail)> {
         let img = decode(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         frames.push((img, detail_of(dir)));
     }
+}
+
+/// Each drawn frame's `back<n>.png`, if its folder has one.
+fn backs(dir: &Path, drawn: &[(Image, Detail)]) -> Vec<Option<Image>> {
+    let back = |(i, (frame, _)): (usize, &(Image, Detail))| {
+        let path = dir.join(format!("back{i}.png"));
+        if !path.exists() {
+            return None;
+        }
+        let img = decode(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert!(
+            (img.w, img.h) == (frame.w, frame.h),
+            "{}: a back is the size of its frame",
+            path.display()
+        );
+        Some(img)
+    };
+    drawn.iter().enumerate().map(back).collect()
 }
 
 fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
@@ -815,17 +853,25 @@ fn main() {
         top_of.join(", ")
     )
     .unwrap();
-    let mut solid_of = vec!["None".to_string(); images.len()];
-    for &(id, solid) in &listed.solids {
-        solid_of[id] = format!("Some(Art({solid}))");
-    }
     writeln!(
         src,
-        "pub(crate) static SOLIDS: [Option<Art>; {}] = [{}];",
-        solid_of.len(),
-        solid_of.join(", ")
+        "pub(crate) static COATS: &[(&str, usize)] = &{:?};",
+        listed.coats
     )
     .unwrap();
+    for (table, pairs) in [("SOLIDS", &listed.solids), ("BACKS", &listed.backs)] {
+        let mut of = vec!["None".to_string(); images.len()];
+        for &(id, art) in pairs {
+            of[id] = format!("Some(Art({art}))");
+        }
+        writeln!(
+            src,
+            "pub(crate) static {table}: [Option<Art>; {}] = [{}];",
+            of.len(),
+            of.join(", ")
+        )
+        .unwrap();
+    }
     let mut worn_of = vec!["None".to_string(); images.len()];
     for (id, spec) in &listed.worn {
         worn_of[*id] = format!("Some({spec:?})");

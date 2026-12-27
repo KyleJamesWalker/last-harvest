@@ -33,6 +33,14 @@ CORN_TOP        wedge E2BC5A 16 16 x6  @prop 2
 CORN            post B5863D 16 16 x6  @prop 2
 CORN_BOTTOM     post 7A5530 16 9 x6  @prop 2
 
+# Skies: four frames once around the horizon, then the same four lit by lightning
+SKY_HARVEST     tile 231C2B 126 48 x4
+SKY_CLEAR       tile 1F2A45 126 48 x4
+SKY_COLD        tile 1F2A45 126 48 x4
+SKY_STORM       tile 231C2B 126 48 x4 ; tile 39343F 126 48 x4
+# The sun that comes up in the east at dawn
+SKY_SUN         disc E2BC5A 64 64
+
 # Fences: top row left, middle, right; side posts left, right; bottom row left, middle, right
 RAIL_TOP        block 836A56 16 16 x3  @prop 4
 RAIL_SIDE       left 836A56 16 16 ; right 836A56 16 16  @turned
@@ -47,39 +55,39 @@ HOUSE           block 4F6E93 96 66  @prop 48
 BARN_RED        block A3483A 80 89
 BARN_GREEN      block 557A46 80 89
 GAS_STATION     block B4C4CB 93 55  @fold 27
-MAILBOX         block 5A78A0 13 16  @prop 4
-GAS_PUMP        block DB4A3C 18 30  @prop 12
+GAS_PUMP        block A3483A 18 30 ; block 64806F 18 30 ; block 5A78A0 18 30  @prop 12
 WINDMILL        post 76869A 16 48  @prop 5
 WINDMILL_FAN    cross B4C4CB 16 16 x3
+MAILBOX         block 5A78A0 13 16  @prop 4
+SIGN            wedge F8E7A0 12 16 x3  @prop 2
+SIGN_LOW        wedge B5863D 12 16 x3  @prop 2
+BARREL          disc A3202F 12 16  @prop 8
+BARREL_FLASH    disc FBF6E6 12 16  @prop 8
+TANK            disc 76869A 12 16  @prop 8
+BARRIER         block E69A62 16 16  @prop 2
+TOMBSTONE       block 787074 14 11  @prop 2
 SCARECROW       cross D98A3C 16 28  @prop 3
 HAY_STACK       disc D8B04A 32 27  @slab 10
 HAY             disc E2BC5A 16 16  @prop 12
-TRACTOR         block CC6E45 31 27  @prop 19
+TRACTOR         block A3483A 31 27 ; block 64806F 31 27 ; block 5A78A0 31 27 ; block B5863D 31 27  @prop 19
 TRUCK           block 33486C 31 21  @prop 15
 TRUCK_DRIVER    post C08062 11 23 x3
-CAR_H           block 83A3B9 33 18  @slab 12
-CAR_V           block 83A3B9 18 33  @slab 12
+CAR_H           block 4A5468 33 18 ; block 3F5250 33 18 ; block 39343F 33 18 ; block 752F33 33 18  @slab 12
+CAR_V           block 836A56 18 33 ; block 752F33 18 33 ; block 2C3A35 18 33 ; block 2E5470 18 33  @slab 12
 WRECK_H         block 787074 33 18 ; block 752F33 33 18 ; block 3F5250 33 18  @slab 10
 WRECK_H2        block 544F58 33 18 ; block 4B1F2B 33 18 ; block 2C3A35 33 18  @slab 10
 WRECK_V         block 787074 17 33 ; block 752F33 17 33 ; block 3F5250 17 33  @slab 10
 
-# Scatter
+# Trees and scatter
+TALL_TREE       wedge 3A5232 16 32  @prop 8
+DEAD_TREE       cross 745C4E 16 16 x3  @prop 3
 BUSHES          disc 435341 48 48  @slab 10
 BUSH            disc 63704A 16 16 x3  @slab 8
-DEAD_TREE       cross 745C4E 16 16 x3  @prop 3
 STUMP           disc 836A56 16 16  @prop 7
 LOG             post 665048 16 16 x3  @prop 12
-TALL_TREE       wedge 3A5232 16 32  @prop 8
-BARREL          disc A3202F 12 16  @prop 8
-BARREL_FLASH    disc FBF6E6 12 16  @prop 8
-TANK            disc 76869A 12 16  @prop 8
-TOMBSTONE       block 787074 14 11  @prop 2
-SIGN            wedge F8E7A0 12 16 x3  @prop 2
-SIGN_LOW        wedge B5863D 12 16 x3  @prop 2
-BARRIER         block E69A62 16 16  @prop 2
 CORPSE          disc 5E1526 15 13 ; disc 5E1526 12 14 ; disc 5E1526 15 13 ; disc 5E1526 12 14  @ground
 
-# Characters, one frame row per facing; HURT and FLASH are front, side, back
+# Players, one frame row per facing; HURT and FLASH are front, side, back
 PLAYER_FRONT    front 5A78A0 14 16 x9
 PLAYER_SIDE     side 5A78A0 14 16 x9
 PLAYER_BACK     back 5A78A0 14 16 x9  @figure
@@ -87,88 +95,87 @@ PLAYER_HURT     front DB4A3C 14 16 ; side DB4A3C 14 16 ; back DB4A3C 14 16
 PLAYER_FLASH    front FBF6E6 14 16 x9 ; side FBF6E6 14 16 x9 ; back FBF6E6 14 16 x9
 # The player's walk with both hands on a gun, one for each walking frame: all of front's, then side's, then back's
 PLAYER_SHOOT    front 5A78A0 14 16 x9 ; side 5A78A0 14 16 x9 ; back 5A78A0 14 16 x9
+
+# Zombies, one frame row per facing; HURT and FLASH are front, side, back
 SKINNY_FRONT    front 94A985 14 16 x8
 SKINNY_SIDE     side 94A985 16 16 x8
 SKINNY_BACK     back 94A985 14 16 x8
+SKINNY_HURT     front DB4A3C 16 16 ; side DB4A3C 16 16 ; back DB4A3C 16 16
 SKINNY_FLASH    front FBF6E6 16 16 ; side FBF6E6 16 16 ; back FBF6E6 16 16
+SKINNY_DEAD     disc 94A985 16 16 x3
 BIG_FRONT       front 8C9152 22 20 x8
 BIG_SIDE        side 8C9152 22 20 x8
 BIG_BACK        back 8C9152 22 20 x8
+BIG_HURT        front DB4A3C 25 20 ; side DB4A3C 25 20 ; back DB4A3C 25 20
 BIG_FLASH       front FBF6E6 25 20 ; side FBF6E6 25 20 ; back FBF6E6 25 20
+BIG_DEAD        disc 8C9152 25 20 x3
 KID_FRONT       front C6CFA1 12 10 x4
 KID_SIDE        side C6CFA1 12 10 x4
 KID_BACK        back C6CFA1 12 10 x4
+KID_HURT        front DB4A3C 12 10 ; side DB4A3C 12 10 ; back DB4A3C 12 10
 KID_FLASH       front FBF6E6 12 10 ; side FBF6E6 12 10 ; back FBF6E6 12 10
-
-# Effects and pickups
-BLOOD_SPLAT     cross A3202F 16 16 x5
-BLOOD_STAIN     disc 5E1526 16 16 x5
-MONEY           block 7AA062 10 7 ; block 7AA062 11 8 ; block 7AA062 12 11 ; block 7AA062 12 7
-HEALTH          cross DB4A3C 10 10  @prop 4
-MEDICINE        post EBE0C6 6 9
-AMMO            block B5863D 8 8  @prop 2
-BULLET          block E2BC5A 10 3  @slab 2 float 4
-MUZZLE          disc F8E7A0 6 6  @slab 2 float 4
-SHOTGUN_BLAST   wedge F8E7A0 10 12 ; wedge E69A62 8 8 ; wedge D98A3C 10 6  @slab 2 float 5
-SLASH           wedge B4C4CB 16 16 x4  @slab 6 float 3
-EXPLOSION       disc D98A3C 16 16 x5  @slab 10
-SMOKE           disc A1968F 16 16 x6  @slab 8 float 2
-KNIFE           block B4C4CB 12 4  @prop 2
-PISTOL          block 4A5468 8 5  @prop 1
-SHOTGUN         block 665048 16 5  @prop 2
-GRENADE         disc 3A5232 7 9  @prop 2
-GRENADE_WORN    png placeholder/grenade_worn.png
-MOUND           png placeholder/mound.png x3
-DIRT_PUFF       png placeholder/dirt_puff.png x3
-GROUND_CRACK    png placeholder/ground_crack.png x3  @slab 1
-CHEST           png placeholder/chest.png  @prop 8
-QUICK_MARK      png placeholder/quick_mark.png x2  @ground
-WHITE           solid 4 4
-# The sprite editor draws the sprite it is working on here.
-SCRATCH         blank 512 512
+KID_DEAD        disc C6CFA1 12 10 x3
 
 # Wildlife
 CROW_FLY        wedge 1F2A45 16 16 x3
 CROW_PECK       disc 1F2A45 16 16 x4
 
-# Hit frames, front, side, back
-SKINNY_HURT     front DB4A3C 16 16 ; side DB4A3C 16 16 ; back DB4A3C 16 16
-BIG_HURT        front DB4A3C 25 20 ; side DB4A3C 25 20 ; back DB4A3C 25 20
-KID_HURT        front DB4A3C 12 10 ; side DB4A3C 12 10 ; back DB4A3C 12 10
-
-# Weapons: swings and thrusts are drawn pointing up, their top leading
+# Weapons and shots: swings and thrusts are drawn pointing up, their top leading; tracers and muzzle flares point right
+KNIFE           block B4C4CB 12 4  @prop 2
+PISTOL          block 4A5468 8 5  @prop 1
+SHOTGUN         block 665048 16 5  @prop 2
+GRENADE         disc 3A5232 7 9  @prop 2
+GRENADE_WORN    png placeholder/grenade_worn.png
+MOLOTOV         png placeholder/molotov.png  @prop 2
+FLARE           png placeholder/flare.png
 SCYTHE_SWING    png placeholder/scythe.png  @slab 2 float 5
 PITCHFORK_THRUST png placeholder/pitchfork.png  @slab 2 float 5
 MAUL_SMASH      png placeholder/maul.png  @slab 2 float 5
+SHOVEL_SWAT     wedge 76869A 48 40 x4  @slab 2 float 5
 DOG             png placeholder/dog.png x3  @prop 4
 DOG_ATTACK      png placeholder/dog_attack.png  @prop 4
 DRONE           png placeholder/drone.png x3  @figure float 16
 STAKE           post A3202F 6 14  @prop 1
 TACKS           png placeholder/tacks.png  @slab 1
-FIRE            png placeholder/fire.png x3  @figure
-POP             disc CC6E45 16 16 x3  @figure
-MOLOTOV         png placeholder/molotov.png  @prop 2
-FLARE           png placeholder/flare.png
+NAIL            block C9BCA6 8 3
+BOTTLE_ROCKET   block CC6E45 16 16 x4  @prop 2
+STUMP_CHARGE    block A3202F 6 5
 WIRE_COIL       disc 787074 7 7  @prop 2
-
-# On-screen touch controls: the stick's and turn strip's ring, knob and track, a button plate up and pressed, and
-# their icons
-TOUCH_RING             png placeholder/touch_ring.png
-TOUCH_KNOB             png placeholder/touch_knob.png
-TOUCH_TRACK            png placeholder/touch_track.png
-TOUCH_PAD              png placeholder/touch_pad.png
-TOUCH_PAD_DOWN         png placeholder/touch_pad_down.png
-TOUCH_AROUND           png placeholder/touch_around.png
-TOUCH_PAUSE            png placeholder/touch_pause.png
-TOUCH_MAP              png placeholder/touch_map.png
-
-# Gunshots: tracers and the muzzle flare point right; sparks and smoke play over their life
+WIRE_PATCH      cross 787074 12 8  @slab 1
+BULLET          block E2BC5A 10 3  @slab 2 float 4
+MUZZLE          disc F8E7A0 6 6  @slab 2 float 4
+VARMINT_MUZZLE  disc E8D27A 6 6 x2  @slab 1 float 4
+SHOTGUN_BLAST   wedge F8E7A0 10 12 ; wedge E69A62 8 8 ; wedge D98A3C 10 6  @slab 2 float 5
 SHOT_TRACER     png placeholder/shot_tracer.png
 SHOT_PELLET     png placeholder/shot_pellet.png
 SHOT_ROUND      png placeholder/shot_round.png
 SHOT_SPARK      png placeholder/shot_spark.png x3
 SHOT_SMOKE      png placeholder/shot_smoke.png x3
 SHOT_FLARE      png placeholder/shot_flare.png x2
+
+# Effects
+BLOOD_SPLAT     cross A3202F 16 16 x5
+BLOOD_STAIN     disc 5E1526 16 16 x5
+SLASH           wedge B4C4CB 16 16 x4  @slab 6 float 3
+EXPLOSION       disc D98A3C 16 16 x5  @slab 10
+SMOKE           disc A1968F 16 16 x6  @slab 8 float 2
+FIRE            png placeholder/fire.png x3  @figure
+POP             disc CC6E45 16 16 x3  @figure
+MOUND           png placeholder/mound.png x3
+DIRT_PUFF       png placeholder/dirt_puff.png x3
+GROUND_CRACK    png placeholder/ground_crack.png x3  @slab 1
+QUICK_MARK      png placeholder/quick_mark.png x2  @ground
+WHITE           solid 4 4
+# The sprite editor draws the sprite it is working on here.
+SCRATCH         blank 512 512
+
+# Pickups
+MONEY           block 7AA062 10 7 ; block 7AA062 11 8 ; block 7AA062 12 11 ; block 7AA062 12 7
+HEALTH          cross DB4A3C 10 10  @prop 4
+MEDICINE        post EBE0C6 6 9
+AMMO            block B5863D 8 8  @prop 2
+CHEST           png placeholder/chest.png  @prop 8
+ZOMBIE_HEART    disc DB4A3C 6 7 x6
 
 # Icons
 ICON_PISTOL            png placeholder/icon_pistol.png
@@ -219,16 +226,12 @@ ICON_NAIL_GUN          png placeholder/icon_pistol.png
 ICON_GRAIN_SHOVEL      png placeholder/icon_scythe.png
 ICON_JUMPER_CABLES     png placeholder/icon_zapper.png
 
-# Pickups
-ZOMBIE_HEART    disc DB4A3C 6 7 x6
-
-# Bodies and later weapons
-BIG_DEAD        disc 8C9152 25 20 x3
-BOTTLE_ROCKET   block CC6E45 16 16 x4  @prop 2
-KID_DEAD        disc C6CFA1 12 10 x3
-NAIL            block C9BCA6 8 3
-SHOVEL_SWAT     wedge 76869A 48 40 x4  @slab 2 float 5
-SKINNY_DEAD     disc 94A985 16 16 x3
-STUMP_CHARGE    block A3202F 6 5
-VARMINT_MUZZLE  disc E8D27A 6 6 x2  @slab 1 float 4
-WIRE_PATCH      cross 787074 12 8  @slab 1
+# Touch controls: the stick's and turn strip's ring, knob and track, a button plate up and pressed, and their icons
+TOUCH_RING             png placeholder/touch_ring.png
+TOUCH_KNOB             png placeholder/touch_knob.png
+TOUCH_TRACK            png placeholder/touch_track.png
+TOUCH_PAD              png placeholder/touch_pad.png
+TOUCH_PAD_DOWN         png placeholder/touch_pad_down.png
+TOUCH_AROUND           png placeholder/touch_around.png
+TOUCH_PAUSE            png placeholder/touch_pause.png
+TOUCH_MAP              png placeholder/touch_map.png

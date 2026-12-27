@@ -147,6 +147,12 @@ impl Web {
             self.renderer.set_art(&self.gl, pixels);
         }
         let px = |v: f32| (v * self.dpr).round() as i32;
+        let blank = last_harvest_game::Canvas {
+            clear: [0.1, 0.1, 0.12, 1.0],
+            ..Default::default()
+        };
+        let whole = [0, 0, px(self.page.view[0]), px(self.page.view[1])];
+        self.renderer.draw(&self.gl, &blank, whole);
         let [sx, sy] = self.scroll;
         for (canvas, [x, y, w, h]) in self
             .studio
@@ -989,6 +995,10 @@ fn start() -> Result<(), String> {
                     Vec::new(),
                     vec![(name.clone(), bytes)],
                 );
+            } else if w.studio.editor.is_sky()
+                && sprite_editor::store::cards::identify(&name, &bytes).is_err()
+            {
+                w.studio.editor.import_sky(&name, &bytes);
             } else {
                 w.studio.editor.import_card(&name, &bytes);
             }

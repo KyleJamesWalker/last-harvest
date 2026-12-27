@@ -417,6 +417,7 @@ impl Editor {
             north: None,
             west: None,
             top: None,
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -707,6 +708,7 @@ impl Editor {
                             .unwrap_or_default()
                     };
                     parts.push(Sprite {
+                        backs: Vec::new(),
                         detail: self.sprite.detail,
                         alpha: Vec::new(),
                         style: Default::default(),
@@ -750,6 +752,7 @@ impl Editor {
                         north: None,
                         west: None,
                         top: None,
+                        backs: Vec::new(),
                         card: Some(text.clone()),
                         clear_in_3d: Vec::new(),
                         paint: Default::default(),

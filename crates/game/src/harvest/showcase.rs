@@ -27,6 +27,10 @@ pub(super) struct Shown {
     pub crowd: Vec<(Vec<Art>, [f32; 2])>,
     /// Whether it wears a ready grenade, as a player's walking frames do.
     pub worn: bool,
+    /// A sky to stand around the horizon in place of the map's.
+    pub sky: Option<Vec<Art>>,
+    /// A picture to come up at dawn in place of the game's sun.
+    pub sun: Option<Art>,
 }
 
 impl Shown {
@@ -109,6 +113,8 @@ impl Showcase {
             player: true,
             crowd: Vec::new(),
             worn: false,
+            sky: None,
+            sun: None,
         });
         Self {
             seed,
@@ -221,6 +227,13 @@ impl Showcase {
     pub fn wear_grenade(&mut self, on: bool) {
         if let Some(s) = &mut self.harvest.shown {
             s.worn = on;
+        }
+    }
+
+    /// Stands `sky` around the horizon in place of the map's, and brings `sun` up at dawn in place of the game's.
+    pub fn show_sky(&mut self, sky: Option<Vec<Art>>, sun: Option<Art>) {
+        if let Some(s) = &mut self.harvest.shown {
+            (s.sky, s.sun) = (sky, sun);
         }
     }
 

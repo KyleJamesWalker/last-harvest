@@ -4,6 +4,7 @@
 
 pub mod alpha;
 pub mod art;
+pub mod back;
 mod blocks;
 mod board;
 mod comfort;
@@ -39,6 +40,7 @@ mod pad_menu_tests;
 pub mod paint;
 pub mod photo;
 mod rng;
+mod room;
 mod save;
 pub mod scene3d;
 mod sets;
@@ -64,6 +66,7 @@ pub use draw::{Align, Canvas, Color, Face, Frame, SIGN_SCALE, Shape};
 pub use fit::text_width;
 pub use font::drawable;
 pub use harvest::achievements;
+pub use harvest::map_sky;
 pub use harvest::online;
 pub use harvest::powerup_id;
 pub use harvest::replay;

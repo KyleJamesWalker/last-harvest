@@ -56,6 +56,9 @@ pub struct SpriteFiles {
     pub outline: Option<String>,
     /// `top.png`: its Top strip, as `Art::top` says.
     pub top: Option<([u32; 2], Vec<u8>)>,
+    /// `back0.png`, `back1.png` and so on: what each frame shows from behind, as `crate::back` says. Without frames of
+    /// its own, each goes with the game's.
+    pub backs: Vec<Option<([u32; 2], Vec<u8>)>>,
     /// `detail.txt`: how finely its pictures are drawn, as `Detail::parse` reads it; the older grid's when left out.
     pub detail: Option<String>,
 }
@@ -301,6 +304,11 @@ fn print_on(data: &Data, blocks: u64) -> u64 {
             .chain(s.outline.as_deref().map(str::as_bytes))
             .chain(s.depth.as_deref().map(str::as_bytes))
             .chain(s.detail.as_deref().map(str::as_bytes))
+            .chain(
+                s.backs
+                    .iter()
+                    .map(|b| b.as_ref().map_or(&[][..], |(_, px)| px)),
+            )
     });
     let blocked = blocks.to_le_bytes();
     let art = (blocks != BLOCKED_AT_FIRST).then_some(&blocked[..]);
@@ -699,6 +707,19 @@ mod tests {
             })
         };
         assert_ne!(sprite(None), sprite(Some("1")));
+        let backs = |backs| {
+            print_of(&Data {
+                sprites: vec![SpriteFiles {
+                    name: "CAR_H".into(),
+                    backs,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        };
+        let back = Some(([1, 1], vec![9; 4]));
+        assert_eq!(backs(Vec::new()), sprite(None), "none adds nothing");
+        assert_ne!(backs(vec![back.clone()]), backs(vec![None, back]));
     }
 
     #[test]

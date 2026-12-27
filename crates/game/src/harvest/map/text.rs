@@ -6,6 +6,7 @@
 //! size 40 30
 //! spawn 20 15
 //! home 22 13
+//! sky SKY_CLEAR
 //! scatter
 //! ground
 //! ..........vvv..........   (one row per line, `size` wide, one code per cell)
@@ -220,6 +221,14 @@ impl PropLine {
         }
     }
 
+    /// How many coats its sprite comes in; 1 without any, and for a fence.
+    pub fn coat_count(&self) -> usize {
+        match self {
+            PropLine::Sprite { name, .. } => coat_count(name),
+            PropLine::Fence { .. } => 1,
+        }
+    }
+
     /// The tiles it covers, as x, y, width and height.
     pub fn rect(&self) -> [usize; 4] {
         match self {
@@ -304,6 +313,8 @@ pub struct MapSource {
     pub size: [usize; 2],
     pub spawn: [usize; 2],
     pub home: [usize; 2],
+    /// The sprite around the horizon, or `none`; the farm's without one.
+    pub sky: Option<String>,
     pub scatter: bool,
     /// One ground code per tile, row by row.
     pub ground: Vec<u8>,
@@ -320,6 +331,14 @@ enum Section {
 }
 
 /// A sprite's frames by name: the game's own, else a prop's.
+/// How many coats a sprite a map can place comes in. One placed without a frame wears the coat its tile picks.
+fn coat_count(name: &str) -> usize {
+    super::super::props::prop(name).map_or_else(|| art::coats(name), |p| p.coats())
+}
+
+/// Where in a tile's scramble its coat comes from.
+const COAT_BITS: u32 = 4;
+
 fn sprite(name: &str) -> Option<&'static [Art]> {
     art::ALL
         .iter()
@@ -337,6 +356,7 @@ impl MapSource {
             size,
             spawn: [w / 2, h / 2],
             home: [w / 2, h / 2 - 1],
+            sky: None,
             scatter: false,
             ground: vec![super::ground::ground()[0].code; w * h],
             props: Vec::new(),
@@ -347,6 +367,7 @@ impl MapSource {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut size = None;
         let (mut name, mut spawn, mut home, mut scatter) = (String::new(), None, None, false);
+        let mut sky = None;
         let mut rows: Vec<(usize, &str)> = Vec::new();
         let mut props = Vec::new();
         let mut section = Section::Header;
@@ -375,6 +396,13 @@ impl MapSource {
                     .map_err(|e| format!("{n}: {e}"))?
                 }
                 ("scatter", _) if words.len() == 1 => scatter = true,
+                ("sky", _) => {
+                    let [_, name] = words[..] else {
+                        return Err(format!("{n}: sky is one sprite, or none"));
+                    };
+                    super::sky::frames(name).map_err(|e| format!("{n}: {e}"))?;
+                    sky = Some(name.to_string());
+                }
                 (key @ ("size" | "spawn" | "home"), _) => {
                     let pair = numbers(&words[1..])
                         .filter(|v| v.len() == 2)
@@ -422,6 +450,7 @@ impl MapSource {
             size: [w, h],
             spawn,
             home,
+            sky,
             scatter,
             ground,
             props,
@@ -444,6 +473,9 @@ impl MapSource {
             self.home[0],
             self.home[1]
         );
+        if let Some(sky) = &self.sky {
+            s += &format!("sky {sky}\n");
+        }
         if self.scatter {
             s += "scatter\n";
         }
@@ -571,6 +603,7 @@ impl MapSource {
             size,
             spawn: at(map.spawn),
             home: at(map.home),
+            sky: None,
             scatter: false,
             ground: (0..w * h).map(code).collect(),
             props,
@@ -684,6 +717,11 @@ impl Map {
             ]
         };
         (map.spawn, map.home) = (centre(src.spawn), centre(src.home));
+        // A pack can take a sky away after the map was read.
+        map.sky = src
+            .sky
+            .as_ref()
+            .and_then(|s| super::sky::frames(s).ok().flatten());
         if src.scatter {
             for [x, y] in [src.spawn, src.home] {
                 map.claim(x.saturating_sub(1), y.saturating_sub(1), 3, 3, Cell::Taken);
@@ -736,6 +774,7 @@ impl Map {
             ground: vec![art::DIRT[0]; w * h],
             overlay: vec![None; w * h],
             standing: vec![None; w * h],
+            slow: vec![0.0; w * h],
             solid: vec![false; w * h],
             shape: vec![[super::WHOLE, super::NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -749,6 +788,7 @@ impl Map {
             spawn: [0.0; 2],
             home: [0.0; 2],
             driver: None,
+            sky: None,
         }
     }
 
@@ -775,6 +815,7 @@ impl Map {
                     g
                 };
                 self.ground[i] = laid.tile(x, y, before, after);
+                self.slow[i] = g.slow;
                 if g.cell != Cell::Open {
                     self.cells[i] = g.cell;
                 }
@@ -832,7 +873,11 @@ impl Map {
                 let frames = sprite(name).ok_or_else(|| format!("no sprite called {name}"))?;
                 let frames = match frame {
                     Some(k) => &frames[(*k).min(frames.len() - 1)..][..1],
-                    None => super::super::props::prop(name).map_or(frames, |p| p.coat(0)),
+                    None => {
+                        let n = coat_count(name);
+                        let per = frames.len() / n;
+                        &frames[super::ground::pick([x, y], COAT_BITS, n) * per..][..per]
+                    }
                 };
                 let fps = if *fps == 0.0 && frame.is_none() {
                     super::super::props::prop(name).map_or(0.0, |p| p.fps)
@@ -1522,6 +1567,32 @@ mod tests {
                 .unwrap()
                 .contains("no sprite called PROP_NOT_LOADED")
         );
+    }
+
+    #[test]
+    fn a_prop_without_a_frame_wears_the_coat_its_tile_picks() {
+        let _props = test_props();
+        let fields = super::super::super::props::prop_fields(
+            "[coat_test]\npaint 102030\ncoat 405060\ncoat 708090\ncoat A0B0C0",
+        )
+        .unwrap();
+        let coats = art::LOG.iter().map(|&a| (vec![a], None)).collect();
+        super::super::super::props::set_props(vec![(fields, coats)]);
+        let line = |more: &str| -> String {
+            let at = |k: usize| format!("PROP_COAT_TEST {} {}{more}", 2 + 2 * k, 3);
+            (0..6).map(at).collect::<Vec<_>>().join("\n")
+        };
+        let worn = |more: &str| -> Vec<Vec<Art>> {
+            let map = read(&farm(&line(more))).unwrap();
+            let props = map.props.iter().filter(|p| art::LOG.contains(&p.frames[0]));
+            props.map(|p| p.frames.to_vec()).collect()
+        };
+        let free = worn("");
+        assert_eq!(free.len(), 6);
+        assert!(free.iter().all(|f| f.len() == 1), "one coat, not a cycle");
+        assert!(free.iter().any(|f| f != &free[0]), "{free:?}");
+        assert_eq!(free, worn(""), "the same each night");
+        assert!(worn(" frame 1").iter().all(|f| f[0] == art::LOG[1]));
     }
 
     #[test]

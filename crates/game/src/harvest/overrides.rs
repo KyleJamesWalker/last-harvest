@@ -4,6 +4,7 @@
 use crate::art::{self, ATLAS_W, Art, Over, Stand};
 use crate::data::SpriteFiles;
 use crate::detail::Detail;
+use crate::room::Room;
 use crate::style::Style;
 
 /// The biggest frame a change can draw, in texture pixels; `Detail::frame_most` says what each detail allows.
@@ -24,14 +25,14 @@ pub(super) type Packed = (Vec<String>, Vec<[u16; 4]>, Vec<Detail>, Vec<Over>);
 pub(super) fn pack(
     sprites: &[SpriteFiles],
     atlas: &mut [u8],
-    cursor: &mut [u16; 3],
+    cursor: &mut Room,
     first: usize,
 ) -> Packed {
     let mut over = vec![Over::default(); art::RECTS.len()];
     let (mut notes, mut rects, mut details) = (Vec::new(), Vec::new(), Vec::new());
     for s in sprites {
         let mut drawn = Drawn {
-            cursor: *cursor,
+            cursor: cursor.clone(),
             first: first + rects.len(),
             rects: Vec::new(),
             details: Vec::new(),
@@ -60,7 +61,7 @@ pub(super) fn pack(
 
 /// Pictures a change draws, not yet in the texture.
 struct Drawn {
-    cursor: [u16; 3],
+    cursor: Room,
     first: usize,
     rects: Vec<[u16; 4]>,
     details: Vec<Detail>,
@@ -69,7 +70,9 @@ struct Drawn {
 
 impl Drawn {
     fn add(&mut self, [w, h]: [u32; 2], pixels: Vec<u8>, detail: Detail) -> Result<Art, String> {
-        let [x, y] = super::enemies::place(&mut self.cursor, [w as u16, h as u16])
+        let [x, y] = self
+            .cursor
+            .place([w as u16, h as u16])
             .ok_or("no room left in the sprite texture")?;
         let art = Art((self.first + self.rects.len()) as u16);
         self.rects.push([x, y, w as u16, h as u16]);
@@ -147,6 +150,16 @@ fn fitted(([w, h], px): &([u32; 2], Vec<u8>), from: Detail, to: Detail) -> ([u32
     ([wide, *h], px.collect())
 }
 
+/// A picture `[w, h]` pixels in size drawn at the size `to`, each pixel from the one it falls on.
+fn resized(px: &[u8], [w, h]: [u32; 2], to: [u32; 2]) -> Vec<u8> {
+    let from = |v: u32, was: u32, now: u32| (2 * v + 1) * was / (2 * now);
+    let cells = (0..to[1]).flat_map(|y| (0..to[0]).map(move |x| (x, y)));
+    let at = |(x, y)| ((from(y, h, to[1]) * w + from(x, w, to[0])) * 4) as usize;
+    cells
+        .flat_map(|c| px[at(c)..][..4].iter().copied())
+        .collect()
+}
+
 /// One change's pictures drawn into `drawn`, and the places it changes.
 fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize, Over)>, String> {
     let (_, arts) = art::ALL
@@ -186,6 +199,11 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
         if !(1..=most).contains(w) || !(1..=most).contains(h) || px.len() != (w * h * 4) as usize {
             return Err(format!("{k}.png is 1 to {most} pixels a side"));
         }
+    }
+    // The frames its backs go with: its own, or the game's when it has none.
+    let count = if n > 0 { n } else { arts.len() };
+    if s.backs.len() > count {
+        return Err(format!("back{}.png has no frame", s.backs.len() - 1));
     }
     let views = matches!(
         arts[0].stand(),
@@ -228,24 +246,42 @@ fn change(s: &SpriteFiles, atlas: &[u8], drawn: &mut Drawn) -> Result<Vec<(usize
             }
             None => packed(atlas, a),
         };
+        let back = match s.backs.get(k % count) {
+            Some(Some((at, px))) => {
+                let times = |size: [u32; 2], d: Detail| size.map(|v| v * u32::from(d.texels));
+                if px.len() != (at[0] * at[1] * 4) as usize
+                    || times(*at, detail) != times(size, own)
+                {
+                    return Err(format!("back{}.png is the size of its frame", k % count));
+                }
+                Some(resized(px, *at, size))
+            }
+            // A new outline cuts the game's own back anew.
+            _ if n == 0 && clear.is_some() => art::BACKS[a.0 as usize].map(|b| packed(atlas, b).1),
+            _ => None,
+        };
+        let colors = clear.clone().unwrap_or_else(|| cleared(atlas, a));
+        let upright: Vec<u8> = frame
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| {
+                if colors.contains(&[p[0], p[1], p[2]]) {
+                    [0; 4]
+                } else {
+                    *p
+                }
+            })
+            .collect();
+        if let Some(back) = back {
+            let seen = crate::back::seen(&upright, &back, size[0] as usize);
+            o.back = Some(drawn.add(size, seen, detail)?);
+        }
         if n > 0 || clear.is_some() {
-            let colors = clear.clone().unwrap_or_else(|| cleared(atlas, a));
             o.solid = Some(if colors.is_empty() {
                 a
             } else {
-                let copy = frame
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .flat_map(|p| {
-                        if colors.contains(&[p[0], p[1], p[2]]) {
-                            [0; 4]
-                        } else {
-                            [p[0], p[1], p[2], p[3]]
-                        }
-                    })
-                    .collect();
-                drawn.add(size, copy, detail)?
+                drawn.add(size, upright, detail)?
             });
         }
         if let Some(top) = &s.top {

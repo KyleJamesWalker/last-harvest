@@ -550,6 +550,8 @@ struct Pose {
     reach: Reach,
     top: Option<Art>,
     style: Style,
+    /// How far the picture its back shows is in the texture from the one its front does; None mirrors the front's.
+    behind: Option<[f32; 2]>,
 }
 
 impl Pose {
@@ -564,8 +566,16 @@ impl Pose {
             reach: Reach::Deep,
             top: None,
             style: Style::default(),
+            behind: None,
         }
     }
+}
+
+/// How far a sprite's back is from what it stands up in the texture, for `Pose::behind`.
+fn behind(a: Art) -> Option<[f32; 2]> {
+    let ([x, y, ..], [bx, by, ..]) = (a.solid().rect(), a.back()?.rect());
+    let by_side = |to: u16, from: u16, size: u32| (f32::from(to) - f32::from(from)) / size as f32;
+    Some([by_side(bx, x, ATLAS_W), by_side(by, y, ATLAS_H)])
 }
 
 /// Places a sprite standing on the ground; without its sides when `solid` is false.
@@ -604,6 +614,7 @@ fn place(
         back,
         depth,
         tint,
+        behind,
         ..
     } = pose;
     let (rn, un) = (right.normalize_or_zero(), up.normalize_or_zero());
@@ -614,13 +625,18 @@ fn place(
         };
         let n = f.normal;
         let normal = rn * if flip { -n[0] } else { n[0] } + un * n[1] + back * n[2];
-        let corners = f.corners.map(place);
+        let mut corners = f.corners.map(place);
         if normal.dot(eye - corners[0]) > 0.0 {
-            let (tint, uv) = if f.dark {
+            let (tint, mut uv) = if f.dark {
                 (LINE_COLOR, white())
             } else {
                 (tint, f.uv)
             };
+            if let Some([u, v]) = behind.filter(|_| n[2] > 0.0 && !f.dark) {
+                uv = [uv[0] + u, uv[1] + v, uv[2] + u, uv[3] + v];
+                // Turned about in place of its texture: a line's picture is looked up left to right.
+                corners = [corners[1], corners[0], corners[3], corners[2]];
+            }
             out.push(Card {
                 tint,
                 line: f.line,
@@ -643,6 +659,7 @@ fn fixed(out: &mut Vec<Card>, eye: Vec3, a: Art, how: Stand, left: f32, base: f3
                 tint,
                 style: a.style(),
                 top: a.top(),
+                behind: behind(a),
                 ..Pose::upright(
                     Vec3::new(left * PX, 0.0, base * PX),
                     Vec3::X,
@@ -820,6 +837,7 @@ fn folded(out: &mut Vec<Card>, eye: Vec3, a: Art, rows: f32, left: f32, base: f3
         false,
         Pose {
             tint,
+            behind: behind(a).filter(|_| a.solid() == a),
             ..Pose::upright(front, Vec3::X, -Vec3::Z, roof * PX)
         },
     );
@@ -833,6 +851,7 @@ fn folded(out: &mut Vec<Card>, eye: Vec3, a: Art, rows: f32, left: f32, base: f3
         reach: Reach::Deep,
         top: None,
         style: Style::default(),
+        behind: None,
     };
     place(
         out,
@@ -874,6 +893,7 @@ fn lying(
         reach: Reach::Deep,
         top: None,
         style: Style::default(),
+        behind: None,
     };
     stand(out, eye, a.solid(), false, pose, true);
 }
@@ -1208,6 +1228,15 @@ fn veiled(out: &mut Vec<Card>, alpha: f32, draw: impl FnOnce(&mut Vec<Card>)) {
     }
 }
 
+/// `veiled` or `faded`, as `veil` says.
+fn veiled_if(out: &mut Vec<Card>, alpha: f32, veil: bool, draw: impl FnOnce(&mut Vec<Card>)) {
+    if veil {
+        veiled(out, alpha, draw);
+    } else {
+        faded(out, alpha, draw);
+    }
+}
+
 fn world(p: [f32; 2]) -> Vec3 {
     Vec3::new(p[0] * PX, 0.0, p[1] * PX)
 }
@@ -1232,6 +1261,8 @@ pub struct Sky {
     pub lantern: [f32; 3],
     /// Laid over the bottom screen's map.
     pub wash: [f32; 4],
+    /// How much of the night is left in it, 1 until dawn nears and 0 once it breaks.
+    pub night: f32,
 }
 
 pub fn sky(h: &Harvest) -> Sky {
@@ -1255,8 +1286,242 @@ pub fn sky(h: &Harvest) -> Sky {
             0.2 + 0.1 * k,
             0.22 * night + 0.1 * k,
         ],
+        night,
     }
 }
+
+/// How far off the sky stands, past everything the fog hides and short of the camera's far plane.
+const SKY_AWAY: f32 = VIEW_RADIUS + 5.0;
+/// Flat cards each of a sky's frames bends around in.
+const SKY_BENDS: usize = 8;
+/// The glow a sky keeps at dawn, a trace of its clouds in the fog.
+const SKY_DAY: f32 = 0.12;
+/// Bands the dawn's fog bank thins out in, and flat cards around it.
+const BANK_BANDS: usize = 10;
+const BANK_BENDS: usize = 16;
+/// How wide the rising sun's picture is and how high its middle stands once up, in radians.
+const SUN_WIDE: f32 = 0.8;
+const SUN_BENDS: usize = 4;
+const SUN_ROWS: usize = 16;
+const SUN_UP: f32 = 0.2;
+/// Seconds between one chance of lightning and the next, and how long a strike lasts.
+const STRIKE_EVERY: f32 = 9.0;
+const STRIKE_LASTS: f32 = 0.42;
+
+/// Lightning lighting up part of a stormy sky.
+struct Strike {
+    /// The frame it lights.
+    at: usize,
+    seed: usize,
+    bolt: bool,
+}
+
+/// The lightning at `clock`: two flashes, the second with a bolt every other time.
+fn strike(clock: f32) -> Option<Strike> {
+    let turn = (clock / STRIKE_EVERY).floor();
+    let seed = super::map::sky::roll(turn as usize);
+    let start = (seed % 100) as f32 / 100.0 * (STRIKE_EVERY - STRIKE_LASTS);
+    let t = clock - turn * STRIKE_EVERY - start;
+    let lit = (0.0..0.08).contains(&t) || (0.2..STRIKE_LASTS).contains(&t);
+    (lit && !(seed / 100).is_multiple_of(4)).then_some(Strike {
+        at: seed / 400 % super::map::sky::AROUND,
+        seed,
+        bolt: t > 0.1 && (seed / 1600).is_multiple_of(2),
+    })
+}
+
+/// Stands `frames` around `eye`, their foot at its height, where the fogged ground ends.
+fn horizon(
+    out: &mut Vec<Card>,
+    eye: Vec3,
+    forward: Vec3,
+    frames: &[Art],
+    strike: Option<&Strike>,
+    glow: f32,
+) {
+    use std::f32::consts::TAU;
+    let around = super::map::sky::AROUND;
+    let Some(first) = frames.first().filter(|_| frames.len() >= around) else {
+        return;
+    };
+    let turn = TAU / around as f32;
+    let texel = SKY_AWAY * turn / f32::from(first.rect()[2]);
+    let at = |yaw: f32, y: f32| eye + Vec3::new(yaw.cos() * SKY_AWAY, y, yaw.sin() * SKY_AWAY);
+    for (i, &frame) in frames[..around].iter().enumerate() {
+        let art = strike
+            .filter(|s| s.at == i)
+            .and_then(|_| frames.get(around + i))
+            .copied()
+            .unwrap_or(frame);
+        let [x, y, w, h] = art.rect().map(f32::from);
+        let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
+        let [u0, v0, u1, v1] = [x / aw, y / ah, (x + w) / aw, (y + h) / ah];
+        let top = h * texel;
+        // Its top row runs on up, for a camera that looks higher.
+        let row = v0 + 0.5 / ah;
+        for k in 0..SKY_BENDS {
+            let share = |k: usize| k as f32 / SKY_BENDS as f32;
+            let (a, b) = (share(k), share(k + 1));
+            let (left, right) = ((i as f32 + a) * turn, (i as f32 + b) * turn);
+            let middle = at((left + right) / 2.0, 0.0) - eye;
+            if middle.dot(forward) < 0.0 {
+                continue;
+            }
+            let (from, to) = (u0 + (u1 - u0) * a, u0 + (u1 - u0) * b);
+            for (low, high, uv) in [
+                (0.0, top, [from, v0, to, v1]),
+                (top, top * 4.0, [from, row, to, row]),
+            ] {
+                out.push(Card {
+                    glow,
+                    ..Card::new(
+                        [
+                            at(left, high),
+                            at(right, high),
+                            at(right, low),
+                            at(left, low),
+                        ],
+                        uv,
+                        -middle.normalize(),
+                    )
+                });
+            }
+        }
+    }
+    let Some(s) = strike.filter(|s| s.bolt && frames.len() > around) else {
+        return;
+    };
+    let width = turn / f32::from(first.rect()[2]);
+    let tall = f32::from(first.rect()[3]) as usize;
+    let mut yaw = (s.at as f32 + 0.5) * turn;
+    let mut seed = s.seed;
+    // Down in short straight runs, each a pixel or two aside from the last.
+    let mut row = tall * 7 / 8;
+    while row > tall / 8 {
+        seed = super::map::sky::roll(seed);
+        let run = (2 + seed % 4).min(row);
+        let (high, low) = (row as f32 * texel, (row - run) as f32 * texel);
+        out.push(Card {
+            tint: BOLT,
+            glow,
+            ..Card::new(
+                [
+                    at(yaw, high),
+                    at(yaw + width, high),
+                    at(yaw + width, low),
+                    at(yaw, low),
+                ]
+                .map(|q| eye + (q - eye) * 0.995),
+                white(),
+                -forward,
+            )
+        });
+        yaw += [-1.0, 1.0, 1.0, -1.0, 0.0][seed / 7 % 5] * width;
+        row -= run;
+    }
+}
+
+/// Dawn, `k` from 0 to 1 of the way: a sun coming up in the east, behind a fog bank that climbs off the ground, over the
+/// tree line and up the sky.
+fn sunrise(out: &mut Vec<Card>, eye: Vec3, forward: Vec3, k: f32, sun: Art) {
+    use std::f32::consts::TAU;
+    if k <= 0.0 {
+        return;
+    }
+    let ease = |from: f32, to: f32| {
+        let t = ((k - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let at = |away: f32, yaw: f32, up: f32| {
+        eye + Vec3::new(yaw.cos(), up.tan(), yaw.sin()) * (SKY_AWAY * away)
+    };
+    let up = SUN_UP * (1.6 * ease(0.3, 1.0) - 0.6);
+    let shine = ease(0.3, 0.8);
+    if shine > 0.0 && forward.x > -0.5 {
+        let [x, y, w, h] = sun.rect().map(f32::from);
+        let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
+        // The horizon cuts its foot off.
+        let shown = (0.5 + up / SUN_WIDE).min(1.0);
+        let (top, foot) = (up + SUN_WIDE / 2.0, up + SUN_WIDE * (0.5 - shown));
+        // In rows, so each sorts in front of the fog bank behind it.
+        for (k, row) in (0..SUN_BENDS).flat_map(|k| (0..SUN_ROWS).map(move |r| (k, r))) {
+            let share = |k: usize| k as f32 / SUN_BENDS as f32;
+            let (a, b) = (share(k), share(k + 1));
+            let (c, d) = (
+                row as f32 / SUN_ROWS as f32,
+                (row + 1) as f32 / SUN_ROWS as f32,
+            );
+            let (left, right) = ((a - 0.5) * SUN_WIDE, (b - 0.5) * SUN_WIDE);
+            let (high, low) = (top + (foot - top) * c, top + (foot - top) * d);
+            out.push(Card {
+                glow: crate::scene3d::NO_FOG,
+                alpha: 0.75 * shine * ((high + low) / 2.0 / 0.22).clamp(0.02, 1.0),
+                ..Card::new(
+                    [
+                        at(0.89, left, high),
+                        at(0.89, right, high),
+                        at(0.89, right, low),
+                        at(0.89, left, low),
+                    ],
+                    [
+                        (x + w * a) / aw,
+                        (y + h * shown * c) / ah,
+                        (x + w * b) / aw,
+                        (y + h * shown * d) / ah,
+                    ],
+                    -Vec3::X,
+                )
+            });
+        }
+    }
+    // Solid up to `foot`, thinning to nothing at `head`.
+    let foot = 0.16 * ease(0.0, 0.35) + 0.12 * ease(0.5, 1.0);
+    let head = foot + 0.1 + 0.5 * ease(0.1, 0.9);
+    let thick = ease(0.0, 0.3);
+    let bend = TAU / BANK_BENDS as f32;
+    for i in 0..BANK_BENDS {
+        let (left, right) = (i as f32 * bend, (i + 1) as f32 * bend);
+        let middle = Vec3::new((left + bend / 2.0).cos(), 0.0, (left + bend / 2.0).sin());
+        if middle.dot(forward) < -0.1 {
+            continue;
+        }
+        for band in 0..=BANK_BANDS {
+            let share = |b: usize| b as f32 / BANK_BANDS as f32;
+            let (low, high, solid) = if band == 0 {
+                (0.0, foot, 1.0)
+            } else {
+                let span = |b: usize| foot + (head - foot) * share(b);
+                let thin = 1.0 - share(band) + 0.5 / BANK_BANDS as f32;
+                (span(band - 1), span(band), thin * thin * (3.0 - 2.0 * thin))
+            };
+            out.push(Card {
+                alpha: (solid * thick).min(0.99),
+                ..Card::new(
+                    [
+                        at(0.95, left, high),
+                        at(0.95, right, high),
+                        at(0.95, right, low),
+                        at(0.95, left, low),
+                    ],
+                    white(),
+                    -middle,
+                )
+            });
+        }
+    }
+}
+
+/// How solid a tall thing `away` from the player is: it comes out of the fog against the sky, not all at once.
+fn out_of_fog(away: f32, height: f32) -> f32 {
+    if height < 1.5 {
+        1.0
+    } else {
+        ((VIEW_RADIUS - away) / 2.5).clamp(0.05, 1.0)
+    }
+}
+
+/// `palette.txt`'s EBE0C6.
+const BOLT: [f32; 3] = [235.0 / 255.0, 224.0 / 255.0, 198.0 / 255.0];
 
 /// A ring of glowing specks on the ground.
 fn patch_ring(
@@ -1422,6 +1687,26 @@ pub fn scene(h: &Harvest) -> CardScene {
         d.length() < VIEW_RADIUS && d.dot(forward) > -4.0
     };
     let mut cards = crate::scene3d::spare_cards();
+    let sky = sky(h);
+    let shown = h.shown.as_ref();
+    let skyline = shown
+        .and_then(|s| s.sky.as_deref())
+        .unwrap_or_else(|| h.map.skyline());
+    let strike = (comfort.flashes && skyline.len() > super::map::sky::AROUND)
+        .then(|| strike(h.juice.clock))
+        .flatten();
+    horizon(
+        &mut cards,
+        eye,
+        forward,
+        skyline,
+        strike.as_ref(),
+        SKY_DAY + (crate::scene3d::NO_FOG - SKY_DAY) * sky.night,
+    );
+    if !skyline.is_empty() {
+        let sun = shown.and_then(|s| s.sun).unwrap_or(art::SKY_SUN);
+        sunrise(&mut cards, eye, forward, 1.0 - sky.night, sun);
+    }
 
     let (cx, cz) = (p.x as i32, p.z as i32);
     let r = VIEW_RADIUS as i32;
@@ -1516,7 +1801,8 @@ pub fn scene(h: &Harvest) -> CardScene {
                 1.0
             }; 3];
             // A prop drawn above its base line, as the windmill's fan is, stands that far up.
-            faded(&mut cards, a.alpha(), |cards| match how {
+            let far = out_of_fog((middle - p).length(), a.h() * PX);
+            veiled_if(&mut cards, a.alpha() * far, far < 1.0, |cards| match how {
                 // A fence side that runs on into its corner reaches that corner's board.
                 Stand::Turned { east, depth } if prop.reach > 0.0 => {
                     turned(cards, eye, a, east, depth, prop.x, prop.y, tint, prop.reach)
@@ -1530,6 +1816,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                         false,
                         Pose {
                             tint,
+                            behind: behind(a),
                             ..Pose::upright(origin, Vec3::X, -Vec3::Z, depth * PX)
                         },
                         true,
@@ -1618,6 +1905,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                         reach: Reach::Thin,
                         top: b.top,
                         style: b.style,
+                        behind: None,
                     },
                     b.depth > 0.0,
                 )
@@ -1828,6 +2116,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             reach: Reach::Thin,
             top: None,
             style: Style::default(),
+            behind: None,
         };
         faded(&mut cards, s.alpha() * s.art.alpha(), |cards| {
             stand(cards, eye, s.art, false, pose, false)
@@ -2016,6 +2305,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                 reach: Reach::Thin,
                 top: None,
                 style,
+                behind: None,
             };
             let k = 1.0 / art.texels() as f32;
             faded(&mut cards, art.alpha(), |cards| {
@@ -2269,7 +2559,6 @@ pub fn scene(h: &Harvest) -> CardScene {
         } else {
             9.0 * h.eye().kit.mods.view + 6.0 * h.eye().beam
         } * (1.0 - 0.04 * (h.t * 13.0).sin().abs() * comfort.flashes as u8 as f32 - gutter);
-    let sky = sky(h);
     let hurt = if comfort.flashes {
         h.juice.hurt / 0.35
     } else {
@@ -2289,7 +2578,10 @@ pub fn scene(h: &Harvest) -> CardScene {
         light_color,
         light_range: lantern,
         flashes,
-        ambient: sky.ambient,
+        ambient: match strike {
+            Some(_) => [0, 1, 2].map(|i| sky.ambient[i] + [0.08, 0.1, 0.14][i]),
+            None => sky.ambient,
+        },
         // Color drains away as the player nears death, and is gone once they fall.
         saturation: if dying {
             0.15 + 0.45 * turned
@@ -2306,6 +2598,85 @@ pub fn scene(h: &Harvest) -> CardScene {
 mod tests {
     use super::*;
     use crate::detail::Detail;
+
+    #[test]
+    fn lightning_comes_now_and_then_and_flashes_twice_at_most_a_second() {
+        let lit: Vec<bool> = (0..36_000)
+            .map(|i| strike(i as f32 / 60.0).is_some())
+            .collect();
+        let starts: Vec<usize> = (1..lit.len()).filter(|&i| lit[i] && !lit[i - 1]).collect();
+        assert!(
+            (60..=134).contains(&starts.len()),
+            "{} in ten minutes",
+            starts.len()
+        );
+        assert!(starts.windows(3).all(|w| w[2] - w[0] > 60));
+        let bolts = (0..36_000).filter_map(|i| strike(i as f32 / 60.0));
+        let at: std::collections::HashSet<usize> = bolts.filter(|s| s.bolt).map(|s| s.at).collect();
+        assert_eq!(at.len(), 4, "every way around");
+    }
+
+    #[test]
+    fn a_tall_thing_comes_out_of_the_fog_bit_by_bit() {
+        assert_eq!(out_of_fog(VIEW_RADIUS, 1.0), 1.0, "a low one stays in it");
+        assert_eq!(out_of_fog(VIEW_RADIUS - 3.0, 5.0), 1.0);
+        let steps: Vec<f32> = (0..=10)
+            .map(|k| out_of_fog(VIEW_RADIUS - k as f32 * 0.25, 5.0))
+            .collect();
+        assert!(steps[0] < 0.1 && steps.is_sorted() && steps[10] == 1.0);
+    }
+
+    #[test]
+    fn dawn_brings_a_fog_bank_all_round_and_a_sun_in_the_east() {
+        let cards = |forward: Vec3, k: f32| {
+            let mut out = Vec::new();
+            sunrise(&mut out, Vec3::ZERO, forward, k, art::SKY_SUN);
+            out
+        };
+        let sun = |cards: &[Card]| cards.iter().filter(|c| c.glow > 0.0).count();
+        assert!(cards(Vec3::X, 0.0).is_empty(), "none by night");
+        let [east, west] = [Vec3::X, -Vec3::X].map(|f| cards(f, 1.0));
+        assert!(sun(&east) > 0 && sun(&west) == 0);
+        assert!(
+            west.len() > BANK_BANDS && east.len() < 220,
+            "{}",
+            east.len()
+        );
+        let early = cards(Vec3::X, 0.1);
+        assert_eq!(sun(&early), 0, "the fog comes first");
+        assert!(
+            east.iter()
+                .all(|c| c.alpha < 1.0 && c.corners.iter().all(|q| q.y > -0.01))
+        );
+    }
+
+    #[test]
+    fn a_sky_stands_past_everything_and_only_ahead() {
+        let eye = Vec3::new(3.0, 1.0, 4.0);
+        let cards = |strike: Option<&Strike>| {
+            let mut out = Vec::new();
+            horizon(&mut out, eye, Vec3::X, &art::SKY_STORM, strike, 1.0);
+            out
+        };
+        let calm = cards(None);
+        assert!(calm.len() <= 40, "{}", calm.len());
+        for c in &calm {
+            for q in c.corners {
+                assert!(
+                    (Vec3::new(q.x - eye.x, 0.0, q.z - eye.z).length() - SKY_AWAY).abs() < 0.01
+                );
+            }
+        }
+        let s = Strike {
+            at: 0,
+            seed: 5,
+            bolt: true,
+        };
+        assert!(cards(Some(&s)).len() > calm.len(), "a bolt comes down");
+        let mut none = Vec::new();
+        horizon(&mut none, eye, Vec3::X, &[], None, 1.0);
+        assert!(none.is_empty(), "bare fog");
+    }
 
     #[test]
     fn a_sprites_clear_ends_are_the_rows_its_picture_leaves_empty() {
@@ -2530,13 +2901,75 @@ mod tests {
     }
 
     #[test]
+    fn each_frames_back_shows_its_own_picture_from_behind_and_not_mirrored() {
+        let _held = art::test_lock();
+        const FRONT: [u8; 4] = [10, 200, 10, 255];
+        let rects: Vec<[u16; 4]> = (0..5).map(|k| [k * 5, art::free_top() + 1, 4, 3]).collect();
+        let mut px = art::pixels().to_vec();
+        let mut paint = |k: usize, x: u16, y: u16, c: [u8; 4]| {
+            let i =
+                ((rects[k][1] + y) as usize * ATLAS_W as usize + (rects[k][0] + x) as usize) * 4;
+            px[i..i + 4].copy_from_slice(&c);
+        };
+        // Two frames, a back for each with its left column marked, and a frame without one.
+        for (k, left) in [FRONT, FRONT, [200, 0, 0, 255], [0, 0, 200, 255], FRONT]
+            .into_iter()
+            .enumerate()
+        {
+            for (x, y) in (0..3).flat_map(|y| (0..4).map(move |x| (x, y))) {
+                paint(k, x, y, if x == 0 { left } else { [90, 90, 90, 255] });
+            }
+        }
+        let shows = |px: &[u8], c: &Card, x: f32| {
+            let [a, b, ..] = c.corners.map(|v| v.x / PX);
+            let k = (x - a) / (b - a);
+            let u = ((c.uv[0] + (c.uv[2] - c.uv[0]) * k) * ATLAS_W as f32) as usize;
+            let v = ((c.uv[1] + c.uv[3]) / 2.0 * ATLAS_H as f32) as usize;
+            px[(v * ATLAS_W as usize + u) * 4..][..3].to_vec()
+        };
+        let live = art::set_live(rects.clone(), px.clone());
+        art::set_live_detail(vec![Detail::HALF; 5]);
+        art::set_live_backs(vec![Some(live[2]), Some(live[3])]);
+        for outline in [Outline::None, Outline::Full] {
+            art::set_live_style(vec![
+                Style {
+                    outline: Some(outline),
+                    ..Style::default()
+                };
+                5
+            ]);
+            for how in [Stand::Prop { depth: 2.0 }, Stand::Fold { rows: 1.0 }] {
+                let face = |a: Art, z: f32| {
+                    let mut out = Vec::new();
+                    let eye = Vec3::new(2.0 * PX, PX, z);
+                    fixed(&mut out, eye, a, how, 0.0, 0.0, [1.0; 3]);
+                    out.into_iter()
+                        .find(|c| c.normal.z.abs() > 0.5 && c.normal.y.abs() < 0.1)
+                        .unwrap()
+                };
+                // From the north the west is on the right, so a back's left column is over the east edge.
+                let behind = |a, x| shows(&px, &face(a, -9.0), x);
+                assert_eq!(behind(live[0], 3.5), [200, 0, 0], "{how:?}");
+                assert_eq!(behind(live[0], 0.5), [90, 90, 90]);
+                assert_eq!(behind(live[1], 3.5), [0, 0, 200], "each its own");
+                assert_eq!(behind(live[4], 0.5), FRONT[..3], "none, so its front's");
+                assert_eq!(shows(&px, &face(live[0], 9.0), 0.5), FRONT[..3]);
+                assert!(
+                    face(live[0], -9.0).uv[0] < face(live[0], -9.0).uv[2],
+                    "a line's picture is looked up left to right"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_quads_counted_are_all_a_stand_draws_from_any_side() {
         let a = art::HAY_STACK;
         let carve = Stand::Carve {
             footprint: None,
             roof: None,
-            south: art::CAR_H,
-            east: art::CAR_V,
+            south: art::CAR_H[0],
+            east: art::CAR_V[0],
             north: None,
             west: None,
         };
@@ -2622,7 +3055,7 @@ mod tests {
 
     #[test]
     fn a_carving_takes_its_top_from_its_roof_when_it_has_one() {
-        let (a, roof) = (art::CAR_H, art::WRECK_H[0]);
+        let (a, roof) = (art::CAR_H[0], art::WRECK_H[0]);
         let from_roof = |r: Option<Art>| {
             let mut out = Vec::new();
             fixed(
@@ -2632,8 +3065,8 @@ mod tests {
                 Stand::Carve {
                     footprint: None,
                     roof: r,
-                    south: art::CAR_H,
-                    east: art::CAR_V,
+                    south: art::CAR_H[0],
+                    east: art::CAR_V[0],
                     north: None,
                     west: None,
                 },
@@ -3270,6 +3703,7 @@ mod tests {
     fn a_rising_zombie_stays_solid_while_the_eruption_around_it_fades() {
         use crate::harvest::{Fx, Kind, Zombie, effects::effects};
         let mut h = Harvest::calm(7);
+        h.map.props.clear();
         h.me_mut().view_yaw = 0.0;
         let at = [h.me().pos[0] + 3.0 * TILE, h.me().pos[1]];
         let kind = Kind::named("skinny");

@@ -20,6 +20,8 @@ pub struct Farm {
     pub patch: u8,
     /// The props ringing the map's edge in turn, each a frame its place picks.
     pub border: Vec<&'static [Art]>,
+    /// The frames that go around the horizon of every map that names no sky; none for bare fog.
+    pub sky: &'static [Art],
     /// The frames a corpse on the ground picks from.
     pub corpse: &'static [Art],
     pub field: Fields,
@@ -133,7 +135,7 @@ pub enum Near {
 }
 
 /// A sprite's frames by name: the catalog's, else a player's prop's.
-fn frames(name: &str) -> Option<&'static [Art]> {
+pub(super) fn frames(name: &str) -> Option<&'static [Art]> {
     art::ALL
         .iter()
         .find(|(n, _)| *n == name)
@@ -202,6 +204,7 @@ impl Default for Farm {
             tufted: b',',
             patch: b'g',
             border: vec![own("DEAD_TREE"), own("BUSH"), own("BUSH")],
+            sky: own("SKY_HARVEST"),
             corpse: own("CORPSE"),
             field: Fields {
                 soil: b's',
@@ -451,6 +454,11 @@ pub fn parse(text: &str) -> Result<Farm, String> {
                 }
             }
             "farm" if key == "corpse" => one(&mut f.corpse)?,
+            "farm" if key == "sky" => {
+                if let Some(set) = super::sky::frames(value).map_err(|e| format!("{n}: {e}"))? {
+                    f.sky = set;
+                }
+            }
             "farm" if matches!(key, "ground" | "tufted" | "patch") => {
                 let [code] = value.as_bytes() else {
                     return Err(format!(
@@ -866,7 +874,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             (f.station.truck, f.station.truck_fps, f.station.driver_fps),
-            (&[art::CAR_V][..], 12.0, today.station.driver_fps),
+            (&art::CAR_V[..], 12.0, today.station.driver_fps),
             "a sprite with no rate keeps today's"
         );
         assert_eq!((f.station.parked, f.windmill.fan_fps), (9, 0.0));

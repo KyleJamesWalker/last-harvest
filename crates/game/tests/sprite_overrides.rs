@@ -39,6 +39,12 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     let grass = frames("GRASS").len();
     let grass_rect = frames("GRASS")[0].rect();
     let leaf = [BODY; 16 * 16].concat();
+    // One pixel of its own on the left, which is the car's right.
+    let mut back = vec![0; 10 * 6 * 4];
+    back[10 * 4..11 * 4].copy_from_slice(&[90, 60, 40, 255]);
+    let (sign, sign_back) = (frames("SIGN")[1], frames("SIGN")[0].back());
+    let sign_size = [sign.rect()[2], sign.rect()[3]].map(u32::from);
+    let sign_pixels = (sign_size[0] * sign_size[1]) as usize;
     let notes = data::install(Data {
         atlas: Some(vec![0; (ATLAS_W * ATLAS_H * 4) as usize].into()),
         sprites: vec![
@@ -50,7 +56,19 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
                 depth: Some("tops+sides".into()),
                 outline: Some("full\n".into()),
                 top: Some(([10, 4], [90, 60, 40, 255].repeat(40))),
+                backs: vec![Some(([10, 6], back))],
                 detail: None,
+            },
+            SpriteFiles {
+                name: "SIGN".into(),
+                backs: vec![None, Some((sign_size, BODY.repeat(sign_pixels)))],
+                detail: Some(sign.detail().name().into()),
+                ..SpriteFiles::default()
+            },
+            SpriteFiles {
+                name: "SIGN_LOW".into(),
+                backs: vec![Some(([3, 3], BODY.repeat(9)))],
+                ..SpriteFiles::default()
             },
             SpriteFiles {
                 name: "HOUSE".into(),
@@ -130,6 +148,17 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     assert!(pixels(solid)[..10].iter().all(|p| p[3] == 0), "without sky");
     assert_eq!(pixels(solid)[15], BODY);
 
+    let behind = pixels(car.back().unwrap());
+    assert!(
+        behind[..10].iter().all(|p| p[3] == 0),
+        "the solid's outline"
+    );
+    assert_eq!(behind[10..12], [[90, 60, 40, 255], BODY]);
+    assert_eq!(hay.back(), None, "a redrawn frame has none of the game's");
+    assert_eq!(frames("SIGN")[0].back(), sign_back, "left as the game's");
+    let behind = frames("SIGN")[1].back().unwrap();
+    assert_eq!(behind.rect()[2..], sign.rect()[2..]);
+
     assert_eq!((car.detail(), car.w()), (Detail::HALF, 10.0));
     assert_eq!(
         (hay.detail(), hay.w(), hay.h()),
@@ -166,8 +195,9 @@ fn a_packs_sprite_frames_stand_and_clear_colors_take_the_place_of_the_games() {
     assert!(said("sprites/PATH: stand.txt is"), "{notes:?}");
     assert!(said("sprites/BUSH: outline.txt: outline is"), "{notes:?}");
     assert!(said("sprites/BARREL: a top strip is"), "{notes:?}");
+    assert!(said("sprites/SIGN_LOW: back0.png is the size"), "{notes:?}");
     assert!(said("sprites/STUMP: detail.txt: a detail is"), "{notes:?}");
-    assert_eq!(notes.len(), 6, "{notes:?}");
+    assert_eq!(notes.len(), 7, "{notes:?}");
     assert_eq!(frames("GRASS")[0].rect(), grass_rect, "left as it was");
     assert!(data::fingerprint().is_some());
 }

@@ -7,6 +7,7 @@ use crate::rng::Rng;
 mod farm;
 mod farms;
 mod ground;
+pub mod sky;
 mod text;
 pub use farm::parse as parse_farm;
 pub use farm::set as set_farm;
@@ -297,6 +298,8 @@ pub struct Map {
     overlay: Vec<Option<Art>>,
     /// The crop standing on each cell in 3D.
     standing: Vec<Option<Stalk>>,
+    /// The share of a walker's speed each cell's ground takes.
+    slow: Vec<f32>,
     /// Cells nobody walks through.
     solid: Vec<bool>,
     /// Within each solid cell, the box its props fill in half pixels, which is all the player bumps into there, and a second box
@@ -322,6 +325,8 @@ pub struct Map {
     pub home: [f32; 2],
     /// The truck driver's feet, where collection day cashes in; none without a truck.
     pub driver: Option<[f32; 2]>,
+    /// The frames around the horizon, empty for bare fog; the farm's when the map names none.
+    pub sky: Option<&'static [Art]>,
 }
 
 /// Buildings and vehicles reach back over their solid rows; small things are slabs.
@@ -394,13 +399,15 @@ impl Map {
     fn bare(rng: &mut Rng, w: usize, h: usize) -> Self {
         let f = farm::farm();
         let (dirt, tufted) = (ground_art(f.ground), ground_art(f.tufted));
-        let mut ground = Vec::with_capacity(w * h);
+        let (mut ground, mut slow) = (Vec::with_capacity(w * h), Vec::with_capacity(w * h));
         for _ in 0..w * h {
-            ground.push(if f.tufts > 0 && rng.below(f.tufts) == 0 {
-                tufted[rng.below(tufted.len())]
+            let (set, code) = if f.tufts > 0 && rng.below(f.tufts) == 0 {
+                (tufted, f.tufted)
             } else {
-                dirt[rng.below(dirt.len())]
-            });
+                (dirt, f.ground)
+            };
+            ground.push(set[rng.below(set.len())]);
+            slow.push(ground::of(code).slow);
         }
         let mut map = Map {
             w,
@@ -408,6 +415,7 @@ impl Map {
             ground,
             overlay: vec![None; w * h],
             standing: vec![None; w * h],
+            slow,
             solid: vec![false; w * h],
             shape: vec![[WHOLE, NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -421,9 +429,15 @@ impl Map {
             spawn: [0.0; 2],
             home: [0.0; 2],
             driver: None,
+            sky: None,
         };
         map.border();
         map
+    }
+
+    /// The frames around the horizon, empty for bare fog.
+    pub fn skyline(&self) -> &'static [Art] {
+        self.sky.unwrap_or_else(|| farm::farm().sky)
     }
 
     /// An open field `w` by `h` tiles, with the player starting in its middle.
@@ -517,6 +531,23 @@ impl Map {
         }
         let (tx, ty) = ((x / TILE) as usize, (y / TILE) as usize);
         tx >= self.w || ty >= self.h || self.solid[self.i(tx, ty)]
+    }
+
+    /// How much of its speed a walker at a world point keeps.
+    pub fn pace_at(&self, [x, y]: [f32; 2]) -> f32 {
+        if x < 0.0 || y < 0.0 {
+            return 1.0;
+        }
+        let (tx, ty) = ((x / TILE) as usize, (y / TILE) as usize);
+        if tx >= self.w || ty >= self.h {
+            return 1.0;
+        }
+        1.0 - self.slow[self.i(tx, ty)]
+    }
+
+    #[cfg(test)]
+    pub fn slow_everywhere(&mut self, k: f32) {
+        self.slow.fill(k);
     }
 
     /// Whether a shot at a world point stops there: on cover, or off the map.
@@ -943,6 +974,7 @@ impl Map {
             let (up, down) = (y > 0 && sown(x, y - 1), sown(x, y + 1));
             let i = self.i(x, y);
             self.ground[i] = g.tile(x, y, up, down);
+            self.slow[i] = g.slow;
             self.overlay[i] = Some(crop_piece(crop, [x, y], up, down));
             self.standing[i] = g.stalk(x, y, up, down);
         }
@@ -1119,6 +1151,7 @@ impl Map {
             for k in 0..3 {
                 let i = self.i(x + k, y);
                 self.ground[i] = g.tile(x + k, y, k > 0, k < 2);
+                self.slow[i] = g.slow;
                 self.cells[i] = Cell::Road;
             }
         }
@@ -1220,10 +1253,10 @@ impl Map {
     }
 
     fn autotile_paths(&mut self) {
-        let path_art = ground::ground()
+        let (path_art, slow) = ground::ground()
             .iter()
             .find(|g| g.cell == Cell::Path)
-            .map_or(&art::PATH[..], |g| g.art);
+            .map_or((&art::PATH[..], 0.0), |g| (g.art, g.slow));
         for y in 1..self.h - 1 {
             for x in 1..self.w - 1 {
                 if self.cells[self.i(x, y)] != Cell::Path {
@@ -1238,6 +1271,7 @@ impl Map {
                     + W * joins(x - 1, y) as u8;
                 let i = self.i(x, y);
                 self.ground[i] = path_art[mask as usize];
+                self.slow[i] = slow;
             }
         }
     }
@@ -1283,6 +1317,7 @@ impl Map {
                 .find(|g| grows && g.code == code)
                 .and_then(|g| Some((g, g.crop?)));
             let own = art_of(code);
+            let slow = ground::of(code).slow;
             for yy in y..y + fh {
                 for xx in x..x + fw {
                     let i = self.i(xx, yy);
@@ -1292,6 +1327,7 @@ impl Map {
                     } else {
                         under
                     };
+                    self.slow[i] = slow;
                     let Some((g, pieces)) = crop else {
                         continue;
                     };
@@ -1450,6 +1486,7 @@ impl Map {
                     let i = self.i(x as usize, y as usize);
                     if (x - cx).pow(2) + (y - cy).pow(2) <= r * r && self.cells[i] == Cell::Open {
                         self.ground[i] = patch[rng.below(patch.len())];
+                        self.slow[i] = ground::of(f.patch).slow;
                     }
                 }
             }
@@ -1606,10 +1643,10 @@ mod tests {
         assert_eq!(
             hashes,
             [
-                0x90217124d095a0c4,
-                0x0193c6a1e11d1534,
-                0x573977d1cf9ecf0b,
-                0xde5fdb116f9ae1d5
+                0x9eb893200b7518cd,
+                0xfb35b1b1ce8ed41d,
+                0xcf9f078f9412a7cd,
+                0x1c8c06b9d4dee514
             ],
             "{hashes:#x?}"
         );

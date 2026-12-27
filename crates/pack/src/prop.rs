@@ -1,5 +1,5 @@
 //! Props: a PNG of a sprite's frames side by side, with its text in a compressed `iTXt` chunk, as
-//! `last_harvest_game::prop_fields` reads it. A carved or turned prop also holds its views, and one with a `top` line its Top strip, laid out as the
+//! `last_harvest_game::prop_fields` reads it. A carved or turned prop also holds its views, and one with a `top` line its Top strip and one with a `back` line its backs, laid out as the
 //! game's `PropFields::frame_in` says. Its `last-harvest-detail` and `last-harvest-grid` chunks say how finely the whole
 //! sheet is drawn, as on a card.
 
@@ -13,7 +13,7 @@ pub const EXTENSION: &str = ".prop.png";
 /// Reads a prop; `name` is for messages.
 pub fn read(name: &str, bytes: &[u8]) -> Result<Card, String> {
     let fail = |e: &dyn std::fmt::Display| format!("{name}: {e}");
-    let max = [(PROP_MAX_FRAMES + 2) * PROP_MAX_FRAME, 3 * PROP_MAX_FRAME];
+    let max = [(PROP_MAX_FRAMES + 2) * PROP_MAX_FRAME, 4 * PROP_MAX_FRAME];
     let d = crate::card::decode(KEYWORD, "a prop", name, bytes, max)?;
     let detail = d.detail.map_err(|e| fail(&e))?;
     let most = detail.frame_most();
@@ -33,8 +33,9 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Card, String> {
         } else {
             String::new()
         };
+        let backs = if fields.back { " over their backs" } else { "" };
         return Err(fail(&format!(
-            "{}x{} doesn't split into {} frames of at most {most}{views}{strip}",
+            "{}x{} doesn't split into {} frames of at most {most}{views}{strip}{backs}",
             d.w, d.h, fields.frames
         )));
     };
