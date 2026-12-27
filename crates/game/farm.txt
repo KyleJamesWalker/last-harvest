@@ -14,6 +14,7 @@ tufted ,        # the code a tufted cell gets
 patch g         # the code a grass patch paints
 border DEAD_TREE BUSH BUSH   # the sprites ringing the map's edge in turn, each a frame its place picks
 corpse CORPSE   # the sprite a corpse is
+sky SKY_HARVEST # the sprite around the horizon of a map that names none, or none for bare fog
 
 # Each field is one kind, picked by weight: a plain code lays its own ground, a crops code (a cell field with a
 # crop line) grows its crop in rows on the soil.

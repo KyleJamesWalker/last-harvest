@@ -6,6 +6,7 @@
 //! size 40 30
 //! spawn 20 15
 //! home 22 13
+//! sky SKY_CLEAR
 //! scatter
 //! ground
 //! ..........vvv..........   (one row per line, `size` wide, one code per cell)
@@ -312,6 +313,8 @@ pub struct MapSource {
     pub size: [usize; 2],
     pub spawn: [usize; 2],
     pub home: [usize; 2],
+    /// The sprite around the horizon, or `none`; the farm's without one.
+    pub sky: Option<String>,
     pub scatter: bool,
     /// One ground code per tile, row by row.
     pub ground: Vec<u8>,
@@ -353,6 +356,7 @@ impl MapSource {
             size,
             spawn: [w / 2, h / 2],
             home: [w / 2, h / 2 - 1],
+            sky: None,
             scatter: false,
             ground: vec![super::ground::ground()[0].code; w * h],
             props: Vec::new(),
@@ -363,6 +367,7 @@ impl MapSource {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut size = None;
         let (mut name, mut spawn, mut home, mut scatter) = (String::new(), None, None, false);
+        let mut sky = None;
         let mut rows: Vec<(usize, &str)> = Vec::new();
         let mut props = Vec::new();
         let mut section = Section::Header;
@@ -391,6 +396,13 @@ impl MapSource {
                     .map_err(|e| format!("{n}: {e}"))?
                 }
                 ("scatter", _) if words.len() == 1 => scatter = true,
+                ("sky", _) => {
+                    let [_, name] = words[..] else {
+                        return Err(format!("{n}: sky is one sprite, or none"));
+                    };
+                    super::sky::frames(name).map_err(|e| format!("{n}: {e}"))?;
+                    sky = Some(name.to_string());
+                }
                 (key @ ("size" | "spawn" | "home"), _) => {
                     let pair = numbers(&words[1..])
                         .filter(|v| v.len() == 2)
@@ -438,6 +450,7 @@ impl MapSource {
             size: [w, h],
             spawn,
             home,
+            sky,
             scatter,
             ground,
             props,
@@ -460,6 +473,9 @@ impl MapSource {
             self.home[0],
             self.home[1]
         );
+        if let Some(sky) = &self.sky {
+            s += &format!("sky {sky}\n");
+        }
         if self.scatter {
             s += "scatter\n";
         }
@@ -587,6 +603,7 @@ impl MapSource {
             size,
             spawn: at(map.spawn),
             home: at(map.home),
+            sky: None,
             scatter: false,
             ground: (0..w * h).map(code).collect(),
             props,
@@ -700,6 +717,11 @@ impl Map {
             ]
         };
         (map.spawn, map.home) = (centre(src.spawn), centre(src.home));
+        // A pack can take a sky away after the map was read.
+        map.sky = src
+            .sky
+            .as_ref()
+            .and_then(|s| super::sky::frames(s).ok().flatten());
         if src.scatter {
             for [x, y] in [src.spawn, src.home] {
                 map.claim(x.saturating_sub(1), y.saturating_sub(1), 3, 3, Cell::Taken);
@@ -766,6 +788,7 @@ impl Map {
             spawn: [0.0; 2],
             home: [0.0; 2],
             driver: None,
+            sky: None,
         }
     }
 

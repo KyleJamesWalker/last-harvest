@@ -7,6 +7,7 @@ use crate::rng::Rng;
 mod farm;
 mod farms;
 mod ground;
+pub mod sky;
 mod text;
 pub use farm::parse as parse_farm;
 pub use farm::set as set_farm;
@@ -324,6 +325,8 @@ pub struct Map {
     pub home: [f32; 2],
     /// The truck driver's feet, where collection day cashes in; none without a truck.
     pub driver: Option<[f32; 2]>,
+    /// The frames around the horizon, empty for bare fog; the farm's when the map names none.
+    pub sky: Option<&'static [Art]>,
 }
 
 /// Buildings and vehicles reach back over their solid rows; small things are slabs.
@@ -426,9 +429,15 @@ impl Map {
             spawn: [0.0; 2],
             home: [0.0; 2],
             driver: None,
+            sky: None,
         };
         map.border();
         map
+    }
+
+    /// The frames around the horizon, empty for bare fog.
+    pub fn skyline(&self) -> &'static [Art] {
+        self.sky.unwrap_or_else(|| farm::farm().sky)
     }
 
     /// An open field `w` by `h` tiles, with the player starting in its middle.

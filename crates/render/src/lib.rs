@@ -155,11 +155,11 @@ void main() {
 #ifdef FLASH
     light += v_flash;
 #endif
-    vec3 lit = mix(base * light, base, glow);
+    vec3 lit = mix(base * light, base, min(glow, 1.0));
     if (u_saturation < 0.99) {
         lit = mix(vec3(dot(lit, vec3(0.3, 0.59, 0.11))), lit, u_saturation);
     }
-    float fog = smoothstep(u_fog_range.x, u_fog_range.y, length(v_world - u_eye)) * (1.0 - 0.7 * glow);
+    float fog = smoothstep(u_fog_range.x, u_fog_range.y, length(v_world - u_eye)) * max(1.0 - 0.7 * glow, 0.0);
 #ifdef ALPHA
     o_color = vec4(mix(lit, u_fog, fog), v_alpha);
 #else

@@ -33,6 +33,14 @@ CORN_TOP        wedge E2BC5A 16 16 x6  @prop 2
 CORN            post B5863D 16 16 x6  @prop 2
 CORN_BOTTOM     post 7A5530 16 9 x6  @prop 2
 
+# Skies: four frames once around the horizon, then the same four lit by lightning
+SKY_HARVEST     tile 231C2B 126 48 x4
+SKY_CLEAR       tile 1F2A45 126 48 x4
+SKY_COLD        tile 1F2A45 126 48 x4
+SKY_STORM       tile 231C2B 126 48 x4 ; tile 39343F 126 48 x4
+# The sun that comes up in the east at dawn
+SKY_SUN         disc E2BC5A 64 64
+
 # Fences: top row left, middle, right; side posts left, right; bottom row left, middle, right
 RAIL_TOP        block 836A56 16 16 x3  @prop 4
 RAIL_SIDE       left 836A56 16 16 ; right 836A56 16 16  @turned

@@ -74,6 +74,7 @@ pub use enemies::{SHOT_EVERY, SHOT_SPEED, SPIT};
 pub(crate) use enemies::{install_cards, off_from_ids, off_ids, roster};
 use juice::{Corpse, Juice, Particle, Tone};
 pub use map::check_map_on_any_farm;
+pub use map::sky as map_sky;
 pub use map::{
     FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MAX_HP as PROP_MAX_HP,
     MapSource, PropKind, PropLine, Sway as CropSway, Tough as PropTough, check_map,

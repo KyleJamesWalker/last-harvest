@@ -66,6 +66,7 @@ pub use draw::{Align, Canvas, Color, Face, Frame, SIGN_SCALE, Shape};
 pub use fit::text_width;
 pub use font::drawable;
 pub use harvest::achievements;
+pub use harvest::map_sky;
 pub use harvest::online;
 pub use harvest::powerup_id;
 pub use harvest::replay;

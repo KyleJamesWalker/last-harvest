@@ -57,6 +57,9 @@ pub struct Flash {
     pub range: f32,
 }
 
+/// The glow fog doesn't touch.
+pub const NO_FOG: f32 = 1.0 / 0.7;
+
 /// One quad. Corners run top-left, top-right, bottom-right, bottom-left, matching `uv` (u0, v0, u1, v1).
 #[derive(Clone, Copy, Debug)]
 pub struct Card {
@@ -65,7 +68,8 @@ pub struct Card {
     pub normal: Vec3,
     /// Multiplies the texture color.
     pub tint: [f32; 3],
-    /// 0 is lit and fogged like everything else; 1 shines at full color through the dark.
+    /// 0 is lit and fogged like everything else; 1 shines at full color through the dark, and
+    /// `NO_FOG` through any distance too.
     pub glow: f32,
     /// Below 1, it blends over what is behind it, drawn after every opaque card.
     pub alpha: f32,

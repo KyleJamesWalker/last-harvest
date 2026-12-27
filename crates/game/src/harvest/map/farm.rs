@@ -20,6 +20,8 @@ pub struct Farm {
     pub patch: u8,
     /// The props ringing the map's edge in turn, each a frame its place picks.
     pub border: Vec<&'static [Art]>,
+    /// The frames that go around the horizon of every map that names no sky; none for bare fog.
+    pub sky: &'static [Art],
     /// The frames a corpse on the ground picks from.
     pub corpse: &'static [Art],
     pub field: Fields,
@@ -202,6 +204,7 @@ impl Default for Farm {
             tufted: b',',
             patch: b'g',
             border: vec![own("DEAD_TREE"), own("BUSH"), own("BUSH")],
+            sky: own("SKY_HARVEST"),
             corpse: own("CORPSE"),
             field: Fields {
                 soil: b's',
@@ -451,6 +454,11 @@ pub fn parse(text: &str) -> Result<Farm, String> {
                 }
             }
             "farm" if key == "corpse" => one(&mut f.corpse)?,
+            "farm" if key == "sky" => {
+                if let Some(set) = super::sky::frames(value).map_err(|e| format!("{n}: {e}"))? {
+                    f.sky = set;
+                }
+            }
             "farm" if matches!(key, "ground" | "tufted" | "patch") => {
                 let [code] = value.as_bytes() else {
                     return Err(format!(

@@ -190,6 +190,7 @@ name Old Farm
 size 40 30          # 16x12 to 160x120 tiles
 spawn 12 17         # the player's tile
 home 9 16           # the tile the player runs back to at dawn
+sky SKY_CLEAR       # optional: the sky around the horizon, or none for bare fog; the farm's without one
 scatter             # optional: trees, bushes and wrecks over the open ground, new each run
 ground              # `size` rows of one code per tile
 ..........vvv...........,,,......ccccc..
@@ -201,6 +202,7 @@ fence rail 25 4 10 8 gate 4 cover yes
 ```
 
 - **Ground:** one [`ground.txt`](#groundtxt) code per tile. The game's own codes are `.` dirt, `,` dirt with tufts, `g` grass, `s` soil, `p` sprouts and `c` corn. Roads are `v` (north-south) and `h` (east-west), and `=` is a path. Roads and paths join their neighbors, and corn grows a top and bottom at a field's edges.
+- **Sky:** `SKY_HARVEST`, `SKY_CLEAR`, `SKY_COLD`, `SKY_STORM` or a prop of your own. A sky's four frames go once around the horizon, starting east and turning south, and stand on it; the fog shows through their clear pixels, which is how the tree line is cut out. Eight frames make a stormy sky: the second four are the first four lit by lightning, which the game flashes one at a time, unless the player turned flashes off. The editor offers props whose id starts with `sky`: **New sky** on the map page starts one, four clear frames of 252 by 96 at detail `0.5`. The 2.5D view stands it around the horizon and turns to the frame on show. With a sky open, **Import** takes a PNG of the whole horizon, east at its left edge, and cuts it into the four frames; with one of frames 5 to 8 on show it fills the lit four. Over the last three minutes of the night a fog bank climbs over any sky and `SKY_SUN` rises in the east; `sky none` has neither.
 - **Props:** a sprite name from [`props.txt`](#propstxt), or `PROP_<ID>`, and its top-left tile.
 - **Fences:** `rail` or `picket` around a rectangle, with an optional two-tile gate that many tiles from its left.
 - **Soul harvest:** a `TRUCK` brings its driver, the Collector, who leans on its back. Only a map with a truck has a soul harvest.
@@ -454,7 +456,7 @@ The game's own `ground.txt` names only sprites in `art.txt`. A mod's tile or cro
 
 Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with several frames puts down one at random. Any line but `[farm]`'s five counts can be left out, which keeps the game's own value; the game's `farm.txt` states each.
 
-- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, and `corpse` a corpse's sprite.
+- `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, `corpse` a corpse's sprite, and `sky` the [sky](#maps) of every map that names none.
 - `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence (TOP and BOTTOM have 3 frames, the left end, the middle and the right end, or more threes that the cells pick between; SIDE has 2), and `scarecrow NAME N` stands in one plain field in N.
 - `[road]` sets the road's `ground` code, `signs N NAME ...` on its shoulders, its `barrier`, and `wrecks LEAST MOST NAME` on it.
 - `[gas_station]` sets its `station`, `pump`, `car`, `truck NAME [FPS]` and the truck's `driver NAME [FPS]`, each playing its frames at FPS a second, and `parked N`, the most tiles from the forecourt the truck and car park.
