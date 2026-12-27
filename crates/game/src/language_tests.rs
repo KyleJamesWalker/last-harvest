@@ -66,11 +66,13 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
     shot(&mut game, "mods as they are");
     game.set_items_offered(true);
     game.set_items_changed(true);
+    game.set_edits_packs(true);
     game.set_restarts(true);
     game.mod_row = 3;
     shot(&mut game, "mods from a store");
     game.set_items_offered(false);
     game.set_items_changed(false);
+    game.set_edits_packs(false);
     game.mod_row = 0;
     game.page = Page::Settings;
     for row in 0..game.settings_list().len() {

@@ -103,7 +103,11 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
     #[cfg(not(target_arch = "wasm32"))]
     if frame.is_multiple_of(ITEMS_EVERY) {
         game.set_items_offered(platform.offers_items());
-        game.set_items_changed(crate::pak::items_changed(&platform.items()));
+        game.set_items_changed(
+            crate::pak::items_changed(&platform.items()) || crate::pak::mods_changed(),
+        );
+        #[cfg(not(target_os = "android"))]
+        game.set_edits_packs(crate::editor::found());
     }
     game.set_opens_links(crate::links::can_open());
     game.set_metrics_offered(platform.collects());
@@ -154,6 +158,10 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
             Ask::DailyScore(day, score) => platform.submit_daily(&day.key(), score.packed()),
             Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
             Ask::BrowseItems => platform.browse_items(),
+            Ask::EditPacks => {
+                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                crate::editor::open();
+            }
             Ask::StorePage(app) => crate::links::open_steam_page(app),
         }
     }

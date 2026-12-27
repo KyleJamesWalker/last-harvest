@@ -344,6 +344,7 @@ pub struct Game {
     /// The platform has somewhere to send play stats, so the game asks the player whether to share them.
     metrics_offered: bool,
     items_offered: bool,
+    edits_packs: bool,
     items_changed: bool,
     restarts: bool,
     /// The account to copy progress to and the separate save it would come from, until the player answers.
@@ -464,6 +465,7 @@ impl Game {
             publish: Default::default(),
             publishes: false,
             items_offered: false,
+            edits_packs: false,
             items_changed: false,
             restarts: false,
             separate: None,
@@ -487,7 +489,12 @@ impl Game {
         self.items_offered = on;
     }
 
-    /// The packs the player gets from the store aren't the ones this start loaded.
+    /// The mod editor came with this build, so the Mod packs page opens it.
+    pub fn set_edits_packs(&mut self, on: bool) {
+        self.edits_packs = on;
+    }
+
+    /// The packs in the mods folder or from the store aren't the ones this start loaded.
     pub fn set_items_changed(&mut self, on: bool) {
         self.items_changed = on;
     }
@@ -4643,6 +4650,21 @@ mod tests {
         assert!(!game.restart_asked());
         press(&mut game, Buttons::A);
         assert!(game.restart_asked());
+        game.draw();
+    }
+
+    #[test]
+    fn the_mod_editor_opens_from_mod_packs_where_the_game_came_with_it() {
+        let mut game = Game::new(1);
+        let shows = |g: &Game| g.settings_list().contains(&menu::Setting::Mods);
+        assert!(!shows(&game));
+        game.set_edits_packs(true);
+        assert!(shows(&game), "to make a first pack");
+        game.page = Page::Mods;
+        press(&mut game, Buttons::RIGHT);
+        assert!(game.take_asks().is_empty(), "only a press opens it");
+        press(&mut game, Buttons::A);
+        assert_eq!(game.take_asks(), [Ask::EditPacks]);
         game.draw();
     }
 

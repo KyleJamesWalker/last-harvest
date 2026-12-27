@@ -218,6 +218,8 @@ restart.en Restart the game to apply the changes
 restart.es Reinicia el juego para aplicar los cambios
 more.en Get more packs
 more.es Conseguir más mods
+edit.en Make a pack
+edit.es Crear un mod
 publish.en Publish a pack
 publish.es Publicar un mod
 restart_now.en Restart now

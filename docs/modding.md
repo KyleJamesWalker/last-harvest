@@ -243,6 +243,8 @@ A store build can also load the packs a player subscribed to. Each is a folder l
 - The game leaves out one with an atlas, a link, more than 4,096 files or folders more than four deep. Hidden files are passed over.
 - A new, updated or removed one applies at the next start, and Settings > Mod packs says so.
 
+Settings > Mod packs > Make a pack opens the mod editor where a `mod-editor` program sits beside the game. It reads the game's data, exports to `data/mods` and keeps its work in `editor/` in the same folder as `data/`.
+
 On a computer, a store build can publish a pack of yours from `data/mods` too: Settings > Mod packs > Publish a pack.
 
 - It sends only the files the game reads, laid out as above, with a picture made from up to four of the pack's own cards and props.

@@ -396,9 +396,63 @@ pub(crate) fn read_mods(problems: &mut Vec<String>) -> Vec<(String, Pak)> {
 /// What the store has for this player, as the data was loaded.
 static ITEMS: Mutex<Vec<Item>> = Mutex::new(Vec::new());
 
+/// The mods folder's packs, as the data was loaded.
+#[cfg(not(target_arch = "wasm32"))]
+static MODS: Mutex<Option<Seen>> = Mutex::new(None);
+
+/// Each pack's file name, length and time.
+#[cfg(not(target_arch = "wasm32"))]
+type Seen = Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)>;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn packs_in(dir: Option<PathBuf>) -> Seen {
+    let files = dir.and_then(|d| std::fs::read_dir(d).ok());
+    let mut seen: Seen = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "pak"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((e.file_name(), m.len(), m.modified().ok()))
+        })
+        .collect();
+    seen.sort();
+    seen
+}
+
+/// Whether the mods folder's packs aren't the ones this start found, such as after the mod editor's Export all.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn mods_changed() -> bool {
+    let held = MODS.lock().ok().and_then(|held| held.clone());
+    held.is_some_and(|held| held != packs_in(mods_folder()))
+}
+
+/// The game's own data as a file for the mod editor. A store build writes out the pack it carries, without the
+/// store's own content.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn for_editor(home: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
+    #[cfg(feature = "store")]
+    if std::env::var_os("LAST_HARVEST_PAK").is_none() {
+        let path = home.join("editor-data.pak");
+        if std::fs::read(&path).is_ok_and(|b| b == STORE_PAK) {
+            return Ok(Some(path));
+        }
+        let part = path.with_extension("part");
+        std::fs::write(&part, STORE_PAK)?;
+        std::fs::rename(&part, &path)?;
+        return Ok(Some(path));
+    }
+    let _ = home;
+    Ok(find())
+}
+
 /// Gives the store's items to lay under the mods folder's packs; call it before loading.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn set_items(items: Vec<Item>) {
+    if let Ok(mut held) = MODS.lock() {
+        *held = Some(packs_in(mods_folder()));
+    }
     if let Ok(mut held) = ITEMS.lock() {
         *held = items;
     }
