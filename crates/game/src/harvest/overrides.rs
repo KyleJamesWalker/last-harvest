@@ -4,6 +4,7 @@
 use crate::art::{self, ATLAS_W, Art, Over, Stand};
 use crate::data::SpriteFiles;
 use crate::detail::Detail;
+use crate::room::Room;
 use crate::style::Style;
 
 /// The biggest frame a change can draw, in texture pixels; `Detail::frame_most` says what each detail allows.
@@ -24,14 +25,14 @@ pub(super) type Packed = (Vec<String>, Vec<[u16; 4]>, Vec<Detail>, Vec<Over>);
 pub(super) fn pack(
     sprites: &[SpriteFiles],
     atlas: &mut [u8],
-    cursor: &mut [u16; 3],
+    cursor: &mut Room,
     first: usize,
 ) -> Packed {
     let mut over = vec![Over::default(); art::RECTS.len()];
     let (mut notes, mut rects, mut details) = (Vec::new(), Vec::new(), Vec::new());
     for s in sprites {
         let mut drawn = Drawn {
-            cursor: *cursor,
+            cursor: cursor.clone(),
             first: first + rects.len(),
             rects: Vec::new(),
             details: Vec::new(),
@@ -60,7 +61,7 @@ pub(super) fn pack(
 
 /// Pictures a change draws, not yet in the texture.
 struct Drawn {
-    cursor: [u16; 3],
+    cursor: Room,
     first: usize,
     rects: Vec<[u16; 4]>,
     details: Vec<Detail>,
@@ -69,7 +70,9 @@ struct Drawn {
 
 impl Drawn {
     fn add(&mut self, [w, h]: [u32; 2], pixels: Vec<u8>, detail: Detail) -> Result<Art, String> {
-        let [x, y] = super::enemies::place(&mut self.cursor, [w as u16, h as u16])
+        let [x, y] = self
+            .cursor
+            .place([w as u16, h as u16])
             .ok_or("no room left in the sprite texture")?;
         let art = Art((self.first + self.rects.len()) as u16);
         self.rects.push([x, y, w as u16, h as u16]);

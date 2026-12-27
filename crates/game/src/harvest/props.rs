@@ -32,6 +32,7 @@ use super::map::MAX_HP;
 use crate::art::{ATLAS_W, Art, Stand};
 use crate::data::Card;
 use crate::paint::{Paint, hex};
+use crate::room::Room;
 use crate::sets::PerSet;
 use crate::style::Style;
 
@@ -517,7 +518,7 @@ pub fn load_for_checks(props: &[Card]) -> Vec<String> {
     let (notes, rects, detail, named, _, tops) = pack(
         props,
         &mut atlas,
-        &mut super::enemies::start(),
+        &mut Room::below(&crate::art::RECTS),
         crate::art::RECTS.len(),
     );
     crate::art::set_added(rects, detail);
@@ -538,12 +539,7 @@ type Packed = (
 );
 
 /// Draws each prop's frames into the texture's free rows from `cursor` on, numbered from `first`.
-pub(super) fn pack(
-    cards: &[Card],
-    atlas: &mut [u8],
-    cursor: &mut [u16; 3],
-    first: usize,
-) -> Packed {
+pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: usize) -> Packed {
     let (mut notes, mut rects, mut details, mut kept, mut solids) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut tops = Vec::new();
@@ -605,10 +601,10 @@ pub(super) fn pack(
         let pictures: Vec<[u32; 4]> = (0..fields.paint.copies())
             .flat_map(|_| pictures.iter().copied())
             .collect();
-        let mut try_cursor = *cursor;
+        let mut try_cursor = cursor.clone();
         let Some(spots) = pictures
             .iter()
-            .map(|p| super::enemies::place(&mut try_cursor, [p[2] as u16, p[3] as u16]))
+            .map(|p| try_cursor.place([p[2] as u16, p[3] as u16]))
             .collect::<Option<Vec<_>>>()
         else {
             notes.push(format!("{}: no room left in the sprite texture", card.name));
@@ -709,8 +705,8 @@ mod tests {
             sheet: vec![255; 2 * 2 * 2 * 4],
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-        let (notes, rects, _, kept, solids, _) =
-            pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
+        let (notes, rects, _, kept, solids, ..) =
+            pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(
             (kept[0].1[0].0.len(), solids.len()),
@@ -743,7 +739,7 @@ mod tests {
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
         let (notes, rects, _, kept, ..) =
-            pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
+            pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
         assert!(notes.is_empty(), "{notes:?}");
         let color = |a: Art| {
             let i = ((rects[a.0 as usize][1] as u32 * ATLAS_W + rects[a.0 as usize][0] as u32) * 4)
@@ -784,7 +780,7 @@ mod tests {
             sheet: paint.repeat(4 * (2 + 3)),
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-        let mut cursor = super::super::enemies::start();
+        let mut cursor = Room::below(&crate::art::RECTS);
         let (notes, rects, _, kept, _, tops) =
             pack(std::slice::from_ref(&card), &mut atlas, &mut cursor, 0);
         assert!(notes.is_empty(), "{notes:?}");
@@ -830,7 +826,7 @@ mod tests {
             };
             let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
             let (notes, rects, _, kept, ..) =
-                pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
+                pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
             assert!(notes.is_empty(), "{notes:?}");
             let views = fields.cells() as u16;
             assert_eq!(
@@ -869,7 +865,7 @@ mod tests {
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
         let (notes, rects, _, kept, ..) =
-            pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
+            pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(
             rects.iter().map(|r| [r[2], r[3]]).collect::<Vec<_>>(),
@@ -1072,8 +1068,12 @@ mod tests {
             card("b.prop.png", "[a]", [8, 8], 1),
             card("c.prop.png", "[c]\nframes 3", [8, 8], 2),
         ];
-        let (notes, rects, _, kept, ..) =
-            pack(&cards, &mut atlas, &mut super::super::enemies::start(), 100);
+        let (notes, rects, _, kept, ..) = pack(
+            &cards,
+            &mut atlas,
+            &mut Room::below(&crate::art::RECTS),
+            100,
+        );
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].1, [(vec![Art(100), Art(101)], None)]);
         assert_eq!(rects.len(), 2);

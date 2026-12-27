@@ -39,6 +39,7 @@ mod pad_menu_tests;
 pub mod paint;
 pub mod photo;
 mod rng;
+mod room;
 mod save;
 pub mod scene3d;
 mod sets;

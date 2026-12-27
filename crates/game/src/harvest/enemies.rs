@@ -1,9 +1,10 @@
 //! The kinds of zombie, read from `enemies.txt` and from enemy cards.
 
 use super::Look;
-use crate::art::{self, ATLAS_H, ATLAS_W, Art};
+use crate::art::{self, ATLAS_W, Art};
 use crate::data::Card;
 use crate::detail::Detail;
+use crate::room::Room;
 use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
 use crate::style::{Depth, FIGURE_DEPTH, Style};
@@ -91,7 +92,7 @@ pub fn card_frame_most(detail: Detail) -> u32 {
 pub fn card_takes(detail: Detail) -> bool {
     detail.is_old() || detail.texels <= 4
 }
-const PAD: u16 = 1;
+
 /// The farthest a ranged kind spits from, in pixels, and the longest a burrower stays up, in seconds.
 pub const RANGED_MAX: f32 = 160.0;
 pub const BURROW_MAX: f32 = 60.0;
@@ -679,21 +680,6 @@ pub fn set_card_field(text: &str, key: &str, value: Option<&str>) -> String {
     out.join("\n") + "\n"
 }
 
-/// Where a card's frames go in the texture: shelves below the packed sprites, carrying on from `cursor`.
-pub(super) fn place(cursor: &mut [u16; 3], [w, h]: [u16; 2]) -> Option<[u16; 2]> {
-    let [x, y, shelf] = cursor;
-    if *x + w + PAD > ATLAS_W as u16 {
-        (*x, *y, *shelf) = (PAD, *y + *shelf + PAD, 0);
-    }
-    if *y + h > ATLAS_H as u16 {
-        return None;
-    }
-    let at = [*x, *y];
-    *x += w + PAD;
-    *shelf = (*shelf).max(h);
-    Some(at)
-}
-
 /// Draws each enemy and player card's frames into the free rows of `atlas` and keeps its kind for the roster and
 /// its look for the player; `base` is the enemy file the enemy cards join, `effects` the effects.txt their shots are
 /// in, and `built_in` names the ones that come with the game. Returns a line for each card left out.
@@ -705,7 +691,7 @@ pub(crate) fn install_cards(
     (base, effects, built_in): (&str, &str, &[String]),
     atlas: &mut [u8],
 ) -> Vec<String> {
-    let mut cursor = start();
+    let mut cursor = Room::below(&art::RECTS);
     let (mut notes, mut rects, mut details, mut kept, mut tops) =
         pack(cards, base, effects, atlas, &mut cursor);
     let packed = super::players::pack(players, atlas, &mut cursor, art::RECTS.len() + rects.len());
@@ -738,11 +724,6 @@ pub(crate) fn install_cards(
     notes
 }
 
-/// Where the first card's frames go: the start of the free rows below the packed sprites.
-pub(super) fn start() -> [u16; 3] {
-    [PAD, art::free_top() + PAD, 0]
-}
-
 /// How many rows a card's sheet has, five, six with a dead row or nine with attack rows, if its frames are a size the
 /// game draws.
 pub(super) fn rows(card: &Card, cols: u32) -> Option<u32> {
@@ -770,7 +751,7 @@ fn strip_rows(card: &Card) -> u32 {
 pub(super) fn draw_strips(
     card: &Card,
     (cols, rows): (u32, u32),
-    cursor: &mut [u16; 3],
+    cursor: &mut Room,
     atlas: &mut [u8],
     rects: &mut Vec<[u16; 4]>,
 ) -> Option<Vec<Option<usize>>> {
@@ -785,7 +766,7 @@ pub(super) fn draw_strips(
             at.push(if row >= 6 { at[row as usize - 6] } else { None });
             continue;
         }
-        let [x, y] = place(cursor, [fw as u16, tall as u16])?;
+        let [x, y] = cursor.place([fw as u16, tall as u16])?;
         for py in 0..tall {
             for px in 0..fw {
                 let p = pixel(px, py);
@@ -899,13 +880,7 @@ type Kinds = (
 );
 
 /// The cards' kinds with their sprites drawn into `atlas` from `cursor` on.
-fn pack(
-    cards: &[Card],
-    base: &str,
-    effects: &str,
-    atlas: &mut [u8],
-    cursor: &mut [u16; 3],
-) -> Kinds {
+fn pack(cards: &[Card], base: &str, effects: &str, atlas: &mut [u8], cursor: &mut Room) -> Kinds {
     let mut ids: Vec<String> = entries(base)
         .map(|es| es.into_iter().map(|e| e.enemy.id).collect())
         .unwrap_or_default();
@@ -957,10 +932,10 @@ fn pack(
             ));
             continue;
         }
-        let mut try_cursor = *cursor;
+        let mut try_cursor = cursor.clone();
         let spots: Option<Vec<[u16; 2]>> = cells
             .iter()
-            .map(|_| place(&mut try_cursor, [fw as u16, fh as u16]))
+            .map(|_| try_cursor.place([fw as u16, fh as u16]))
             .collect();
         let mut strips = Vec::new();
         let size = (cols, rows);
@@ -1188,8 +1163,14 @@ mod tests {
             c.sheet.extend(vec![0; 9 * 3 * d * line]);
             let base = include_str!("../../enemies.txt");
             let packed = |c: &Card| {
-                let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-                let all = pack(std::slice::from_ref(c), base, "", &mut atlas, &mut start());
+                let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
+                let all = pack(
+                    std::slice::from_ref(c),
+                    base,
+                    "",
+                    &mut atlas,
+                    &mut Room::below(&art::RECTS),
+                );
                 (all, atlas)
             };
             let ((notes, _, _, _, tops), _) = packed(&c);
@@ -1224,13 +1205,13 @@ mod tests {
     #[test]
     fn a_card_adds_a_kind_before_the_last_and_draws_its_frames() {
         let base = include_str!("../../enemies.txt");
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
         let (notes, rects, _, kept, _) = pack(
             &[card("[ghoul]\nname Ghoul\nhp 40\nleader", [12, 20])],
             base,
             "",
             &mut atlas,
-            &mut start(),
+            &mut Room::below(&art::RECTS),
         );
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(
@@ -1239,10 +1220,11 @@ mod tests {
             "three walking frames a facing, then a flash and a hurt frame each"
         );
         assert!(
-            rects
-                .iter()
-                .all(|r| r[1] > art::free_top() && r[2..] == [12, 20]),
-            "below the packed sprites"
+            rects.iter().all(|&[x, y, w, h]| [w, h] == [12, 20]
+                && art::RECTS.iter().all(|&[rx, ry, rw, rh]| {
+                    x >= rx + rw || rx >= x + w || y >= ry + rh || ry >= y + h
+                })),
+            "clear of the packed sprites"
         );
         let [x, y, ..] = rects[0].map(u32::from);
         assert_eq!(
@@ -1265,13 +1247,13 @@ mod tests {
     #[test]
     fn blank_flash_and_hurt_cells_are_drawn_from_the_first_walking_frame() {
         let base = include_str!("../../enemies.txt");
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         let row_bytes = 4 * 3 * 4 * 4;
         c.sheet[3 * row_bytes..].fill(0);
         c.sheet[..4].copy_from_slice(&[0, 0, 0, 255]);
         c.sheet[4..8].copy_from_slice(&[255, 255, 255, 255]);
-        let (_, rects, _, _, _) = pack(&[c], base, "", &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, "", &mut atlas, &mut Room::below(&art::RECTS));
         let px = |r: [u16; 4], dx: u32| {
             let i = (((r[1] as u32) * ATLAS_W + r[0] as u32 + dx) * 4) as usize;
             <[u8; 4]>::try_from(&atlas[i..i + 4]).unwrap()
@@ -1292,10 +1274,11 @@ mod tests {
     #[test]
     fn a_sixth_row_gives_dead_frames_only_when_drawn() {
         let base = include_str!("../../enemies.txt");
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(255, 3 * 4 * 4 * 4));
-        let (notes, rects, _, kept, _) = pack(&[c], base, "", &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) =
+            pack(&[c], base, "", &mut atlas, &mut Room::below(&art::RECTS));
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 18);
         assert_eq!(
@@ -1304,7 +1287,8 @@ mod tests {
         );
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(0, 3 * 4 * 4 * 4));
-        let (_, rects, _, kept, _) = pack(&[c], base, "", &mut atlas, &mut start());
+        let (_, rects, _, kept, _) =
+            pack(&[c], base, "", &mut atlas, &mut Room::below(&art::RECTS));
         assert_eq!(
             (rects.len(), kept[0].enemy.look.dead),
             (15, None),
@@ -1315,11 +1299,11 @@ mod tests {
     #[test]
     fn a_drawn_hurt_cell_is_kept() {
         let base = include_str!("../../enemies.txt");
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
         let c = card("[ghoul]\nname Ghoul", [4, 4]);
         let first = (4 * 4 * 3 * 4 * 4) as usize;
         let want: [u8; 4] = c.sheet[first..first + 4].try_into().unwrap();
-        let (_, rects, _, _, _) = pack(&[c], base, "", &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, "", &mut atlas, &mut Room::below(&art::RECTS));
         let i = (((rects[12][1] as u32) * ATLAS_W + rects[12][0] as u32) * 4) as usize;
         assert_eq!(atlas[i..i + 4], want);
     }
@@ -1327,7 +1311,7 @@ mod tests {
     #[test]
     fn a_card_walks_as_many_frames_as_it_says() {
         let base = include_str!("../../enemies.txt");
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
         let [w, h] = [8u32, 8];
         let sheet = vec![255u8; (w * 5 * h * 5 * 4) as usize];
         let card = Card {
@@ -1338,7 +1322,8 @@ mod tests {
             frame: [w, h],
             sheet,
         };
-        let (notes, rects, _, kept, _) = pack(&[card], base, "", &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) =
+            pack(&[card], base, "", &mut atlas, &mut Room::below(&art::RECTS));
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 5 * 3 + 6);
         let look = &kept[0].enemy.look;
@@ -1372,8 +1357,9 @@ mod tests {
             sheet: sheet[..row * rows].to_vec(),
         };
         let packed = |c: Card| {
-            let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-            let (notes, rects, _, kept, _) = pack(&[c], base, "", &mut atlas, &mut start());
+            let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
+            let (notes, rects, _, kept, _) =
+                pack(&[c], base, "", &mut atlas, &mut Room::below(&art::RECTS));
             (notes, rects, kept, atlas)
         };
         let (notes, rects, kept, atlas) = packed(card("[x]\nattack 5", 9));
@@ -1413,13 +1399,13 @@ mod tests {
     #[test]
     fn a_card_with_a_known_id_replaces_that_kind() {
         let base = include_str!("../../enemies.txt");
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
         let (_, _, _, kept, _) = pack(
             &[card("[kid]\nname Imp\nspeed 50", [16, 16])],
             base,
             "",
             &mut atlas,
-            &mut start(),
+            &mut Room::below(&art::RECTS),
         );
         let r = parse(base).unwrap().with(&kept);
         assert_eq!(r.enemies.len(), 3);
@@ -1432,7 +1418,7 @@ mod tests {
     #[test]
     fn bad_cards_are_left_out_with_a_reason() {
         let base = include_str!("../../enemies.txt");
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; (ATLAS_W * art::ATLAS_H * 4) as usize];
         let mut short = card("[a]", [16, 16]);
         short.sheet.truncate(100);
         let cards = [
@@ -1442,7 +1428,8 @@ mod tests {
             short,
             card("[a]", [64, 64]),
         ];
-        let (notes, rects, _, kept, _) = pack(&cards, base, "", &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) =
+            pack(&cards, base, "", &mut atlas, &mut Room::below(&art::RECTS));
         assert_eq!(kept.len(), 1, "{notes:?}");
         assert_eq!(
             rects.len(),
@@ -1461,7 +1448,7 @@ mod tests {
         let many: Vec<Card> = (0..120)
             .map(|i| card(&format!("[c{i}]"), [64, 64]))
             .collect();
-        let (notes, ..) = pack(&many, base, "", &mut atlas, &mut start());
+        let (notes, ..) = pack(&many, base, "", &mut atlas, &mut Room::below(&art::RECTS));
         assert!(
             notes.last().unwrap().contains("no room"),
             "a full texture turns cards away"

@@ -1,11 +1,12 @@
 //! How the player looks: the game's own farmer, or a player card's figure.
 
 use super::Look;
-use super::enemies::{MAX_PLAYER_WALK, draw_cell, draw_strips, place};
+use super::enemies::{MAX_PLAYER_WALK, draw_cell, draw_strips};
 use super::powerups::{Kind, Unlock, book};
 use crate::Tier;
 use crate::art::Art;
 use crate::data::Card;
+use crate::room::Room;
 use crate::sets::PerSet;
 use crate::strings::{Words, language_line};
 use crate::style::Style;
@@ -387,12 +388,7 @@ pub(super) struct Packed {
 }
 
 /// The player cards' looks with their frames drawn into `atlas` from `cursor` on, numbered from `first`.
-pub(super) fn pack(
-    cards: &[Card],
-    atlas: &mut [u8],
-    cursor: &mut [u16; 3],
-    first: usize,
-) -> Packed {
+pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: usize) -> Packed {
     let Packed {
         mut notes,
         mut rects,
@@ -446,10 +442,10 @@ pub(super) fn pack(
                 (0..across).map(move |col| (col, row))
             })
             .collect();
-        let mut try_cursor = *cursor;
+        let mut try_cursor = cursor.clone();
         let spots = cells
             .iter()
-            .map(|_| place(&mut try_cursor, [fw as u16, fh as u16]))
+            .map(|_| try_cursor.place([fw as u16, fh as u16]))
             .collect::<Option<Vec<_>>>();
         let mut strips = Vec::new();
         let size = (cols, rows);
@@ -692,7 +688,7 @@ mod tests {
             frame: [8, 8],
             sheet: vec![255; 3 * 8 * 5 * 8 * 4],
         };
-        let mut cursor = super::super::enemies::start();
+        let mut cursor = Room::below(&crate::art::RECTS);
         let jo = Card {
             worn: "side 1 2 ; 3 4\nback hide\n".into(),
             ..card("[jo]\nname Jo\nabout Calm.")
@@ -776,7 +772,7 @@ mod tests {
         };
         let packed = |card: Card| {
             let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-            let p = pack(&[card], &mut atlas, &mut super::super::enemies::start(), 0);
+            let p = pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
             (p, atlas)
         };
 

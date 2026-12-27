@@ -132,6 +132,12 @@ pub(crate) fn free_top() -> u16 {
     RECTS.iter().map(|r| r[1] + r[3]).max().unwrap_or(0)
 }
 
+/// The first texture row below every sprite, packed and added.
+pub fn unused_top() -> u16 {
+    let added = added().iter().map(|r| r[1] + r[3]).max();
+    free_top().max(added.unwrap_or(0))
+}
+
 /// Replaces the live sprites with `rects` into `pixels`, a full texture the size of the packed one, and returns them.
 pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
     assert_eq!(
