@@ -218,6 +218,14 @@ jobs:
             cp "target/${{ matrix.target }}/release/last-harvest$([ "$RUNNER_OS" != Windows ] || echo .exe)" "built/$channel/"
           done
 
+      - name: The mod editor compiles and keeps work here
+        if: inputs.tag == ''
+        run: |
+          mod=(--locked --target ${{ matrix.target }} -p sprite-editor --no-default-features --features modding)
+          cargo check "${mod[@]}" --bin sprite-editor
+          # The Arm build is made on an x86 machine, which can't run its tests.
+          [ "${{ matrix.name }}" = windows-arm64 ] || cargo test "${mod[@]}" --lib --bin sprite-editor -- modstore desk
+
       - name: Package
         run: |
           exe=last-harvest
