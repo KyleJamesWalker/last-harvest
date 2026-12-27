@@ -377,6 +377,16 @@ impl Editor {
         }
     }
 
+    pub fn pack_name(&self) -> String {
+        self.store.pack_name()
+    }
+
+    pub fn keep_pack_name(&mut self, name: &str) {
+        if let Err(e) = self.store.keep_pack_name(name) {
+            self.say(format!("Couldn't keep the pack's name: {e}"));
+        }
+    }
+
     /// Opens New pack's dialog, which asks before everything this browser keeps goes.
     pub fn new_pack(&mut self) {
         self.clearing = true;

@@ -13,6 +13,8 @@ use std::rc::Rc;
 use last_harvest_game::SCREEN_W;
 use last_harvest_render::{Profile, Renderer};
 use sprite_editor::editor::{Key, Playback};
+#[cfg(feature = "modding")]
+use sprite_editor::modpack;
 use sprite_editor::store::Store;
 use sprite_editor::studio::{Page, Pane, Studio};
 use wasm_bindgen::JsCast;
@@ -204,43 +206,13 @@ impl Web {
 
     #[cfg(feature = "modding")]
     fn export_all(&mut self) {
-        let extra = self.studio.editor.all_maps_and_props();
-        let cards = self.studio.editor.all_cards();
-        let sounds = self.studio.editor.all_sounds();
-        if !cards.is_empty() || !extra.is_empty() || !sounds.is_empty() {
-            let name = modding::pack_name();
-            let (id, file) = last_harvest_pack::browser::pack_file(&name);
-            match modding::mod_pack(&id, &name, &cards, &sounds, &extra) {
-                Ok(bytes) => {
-                    modding::call(
-                        "save",
-                        &[
-                            file.clone().into(),
-                            js_sys::Uint8Array::from(&bytes[..]).into(),
-                        ],
-                    );
-                    let with = if sounds.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" and {} sounds", sounds.len())
-                    };
-                    let maps = if extra.is_empty() {
-                        String::new()
-                    } else {
-                        format!(", {} maps, props and data files", extra.len())
-                    };
-                    self.studio.editor.say(format!(
-                        "Exported {} cards{with}{maps} as {file}: put it in the game's data/mods",
-                        cards.len()
-                    ));
-                }
-                Err(e) => self
-                    .studio
-                    .editor
-                    .say(format!("Couldn't pack the cards: {e}")),
-            }
-        } else {
-            self.studio.editor.say("Nothing is saved to export yet");
+        let editor = &mut self.studio.editor;
+        if let Some(pack) = modpack::export_all(editor) {
+            modding::save(&pack.file, &pack.bytes);
+            editor.say(format!(
+                "Exported {} as {}: put it in the game's data/mods",
+                pack.holds, pack.file
+            ));
         }
     }
 
@@ -613,27 +585,8 @@ impl Web {
             }
             #[cfg(feature = "modding")]
             "export" => {
-                let editor = &mut self.studio.editor;
-                let out = if editor.map_source().is_some() {
-                    editor.export_map().and_then(|(name, files)| {
-                        match modding::pack_of(&name, files) {
-                            Ok(bytes) => Some((name, bytes)),
-                            Err(e) => {
-                                editor.say(format!("Couldn't pack the map: {e}"));
-                                None
-                            }
-                        }
-                    })
-                } else if sprite_editor::store::props::id(&editor.sprite.name).is_some() {
-                    editor.export_prop()
-                } else {
-                    editor.export_card()
-                };
-                if let Some((name, bytes)) = out {
-                    modding::call(
-                        "save",
-                        &[name.into(), js_sys::Uint8Array::from(&bytes[..]).into()],
-                    );
+                if let Some((name, bytes)) = modpack::export(&mut self.studio.editor) {
+                    modding::save(&name, &bytes);
                 }
                 return;
             }
@@ -917,10 +870,10 @@ fn start() -> Result<(), String> {
     listen(&input, "input", &web, |w, _: &Event| w.typed());
     #[cfg(feature = "modding")]
     if let Some(field) = pack_name {
-        field.set_value(&modding::pack_name());
+        field.set_value(&web.borrow().studio.editor.pack_name());
         let typed = field.clone();
-        listen(&field, "input", &web, move |_, _: &Event| {
-            modding::keep_pack_name(&typed.value())
+        listen(&field, "input", &web, move |w, _: &Event| {
+            w.studio.editor.keep_pack_name(&typed.value())
         });
     }
     listen(
@@ -956,52 +909,7 @@ fn start() -> Result<(), String> {
             let bytes = js_sys::Reflect::get(&detail, &"bytes".into())
                 .map(|v| js_sys::Uint8Array::new(&v).to_vec())
                 .unwrap_or_default();
-            if name.ends_with(".pak") {
-                match modding::cards_in(&bytes) {
-                    Ok((cards, _, maps, props, sprites))
-                        if cards.is_empty() && maps.is_empty() && props.is_empty() =>
-                    {
-                        if sprites.is_empty() {
-                            w.studio
-                                .editor
-                                .say(format!("{name} holds no cards, maps, props or data"))
-                        } else {
-                            w.studio.editor.import_sprites(&name, sprites)
-                        }
-                    }
-                    Ok((cards, sounds, maps, props, sprites)) => {
-                        if !sprites.is_empty() {
-                            w.studio.editor.import_sprites(&name, sprites);
-                        }
-                        w.studio
-                            .editor
-                            .import_all(&name, cards, sounds, maps, props)
-                    }
-                    Err(e) => w.studio.editor.say(format!("{name}: {e}")),
-                }
-            } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
-                w.studio.editor.import_all(
-                    &name,
-                    Vec::new(),
-                    Vec::new(),
-                    vec![(name.clone(), bytes)],
-                    Vec::new(),
-                );
-            } else if name.ends_with(last_harvest_pack::prop::EXTENSION) {
-                w.studio.editor.import_all(
-                    &name,
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                    vec![(name.clone(), bytes)],
-                );
-            } else if w.studio.editor.is_sky()
-                && sprite_editor::store::cards::identify(&name, &bytes).is_err()
-            {
-                w.studio.editor.import_sky(&name, &bytes);
-            } else {
-                w.studio.editor.import_card(&name, &bytes);
-            }
+            modpack::import(&mut w.studio.editor, &name, &bytes);
         },
     );
     listen(
@@ -1176,197 +1084,31 @@ pub fn main() {
 /// The public mod editor's side of the page: its data, its toolbar group, and the page's helpers in `index.html`.
 #[cfg(feature = "modding")]
 mod modding {
-    use last_harvest_game::art::{self, ATLAS_H, ATLAS_W};
-    use last_harvest_game::data::{self, Data};
-    use last_harvest_pack::{ATLAS, Pak};
+    use sprite_editor::modpack;
+    use sprite_editor::modstore::Files;
     use wasm_bindgen::JsCast;
     use web_sys::{Document, HtmlElement};
 
-    /// Installs the sprite atlas from the player's own game_data.pak, which the page keeps in IndexedDB, else the
-    /// site's, either left on `window.lastHarvestPak`, or a blank one; returns a word for the player when their pack
-    /// couldn't be used, and the pack's sounds.
+    /// Installs the player's own game_data.pak, which the page keeps in IndexedDB, else the site's, either left on
+    /// `window.lastHarvestPak`; returns a word for the player on how that went, and the pack's sounds.
     pub fn install_data() -> Result<(Option<String>, Files), String> {
         let window = web_sys::window().ok_or("no window")?;
-        let pak = js_sys::Reflect::get(&window, &"lastHarvestPak".into())
-            .ok()
-            .filter(|v| !v.is_undefined() && !v.is_null());
-        let shared = js_sys::Reflect::get(&window, &"lastHarvestPakShared".into())
-            .is_ok_and(|v| v.is_truthy());
-        let size = (ATLAS_W * ATLAS_H * 4) as usize;
-        let mut sounds = Files::new();
-        // A stored pack that can't be used must leave the page working, or Game data could never replace it.
-        let (atlas, note) = match pak.map(|v| js_sys::Uint8Array::new(&v).to_vec()) {
-            Some(bytes) => match Pak::read(std::io::Cursor::new(bytes))
-                .map(|mut p| (p.take(ATLAS), p.take_dir(last_harvest_pack::SOUNDS)))
-                .map(|(atlas, found)| {
-                    sounds = found;
-                    atlas
-                }) {
-                Ok(Some(atlas)) if atlas.len() == size => (
-                    Some(atlas),
-                    (!shared).then(|| "Previews use your game data".to_string()),
-                ),
-                Ok(_) => (
-                    None,
-                    Some("Your game data has no sprites this editor can use".to_string()),
-                ),
-                Err(e) => (
-                    None,
-                    Some(format!("Your game data isn't for this editor: {e}")),
-                ),
-            },
-            None => (None, None),
-        };
-        data::install(Data {
-            atlas: Some(atlas.unwrap_or_else(plain_ground).into()),
-            ..Data::default()
-        })?;
-        Ok((note, sounds))
+        let left = |k: &str| js_sys::Reflect::get(&window, &k.into()).ok();
+        let pak = left("lastHarvestPak")
+            .filter(|v| !v.is_undefined() && !v.is_null())
+            .map(|v| js_sys::Uint8Array::new(&v).to_vec());
+        let own = pak.is_some() && !left("lastHarvestPakShared").is_some_and(|v| v.is_truthy());
+        let (note, sounds) = modpack::install_data(pak)?;
+        let used = || own.then(|| "Previews use your game data".to_string());
+        Ok((note.or_else(used), sounds))
     }
 
-    /// An atlas with none of the game's art in it but flat colors where the ground tiles go, so a card in the
-    /// previews walks on a plain floor rather than in the dark, and the white square black 3D sides are drawn with.
-    fn plain_ground() -> Vec<u8> {
-        const FLAT: [(&str, [u8; 3]); 8] = [
-            ("DIRT", [74, 60, 44]),
-            ("DIRT_TUFTS", [74, 60, 44]),
-            ("GRASS", [66, 84, 52]),
-            ("PATH", [110, 96, 70]),
-            ("ROAD_V", [52, 52, 58]),
-            ("ROAD_H", [52, 52, 58]),
-            ("SOIL", [88, 64, 44]),
-            ("WHITE", [255, 255, 255]),
-        ];
-        let mut atlas = vec![0; (ATLAS_W * ATLAS_H * 4) as usize];
-        for (name, frames) in art::ALL {
-            let Some((_, [r, g, b])) = FLAT.iter().find(|(n, _)| n == name) else {
-                continue;
-            };
-            for a in frames.iter() {
-                let [x, y, w, h] = a.rect().map(usize::from);
-                for row in y..y + h {
-                    for px in atlas
-                        [(row * ATLAS_W as usize + x) * 4..(row * ATLAS_W as usize + x + w) * 4]
-                        .as_chunks_mut::<4>()
-                        .0
-                        .iter_mut()
-                    {
-                        px.copy_from_slice(&[*r, *g, *b, 255]);
-                    }
-                }
-            }
-        }
-        atlas
-    }
-
-    /// The pack name typed beside Export all, kept in this browser.
-    pub fn pack_name() -> String {
-        let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
-        storage
-            .and_then(|s| {
-                s.get_item(last_harvest_pack::browser::PACK_NAME_KEY)
-                    .ok()
-                    .flatten()
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn keep_pack_name(name: &str) {
-        if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-            let _ = if name.trim().is_empty() {
-                s.remove_item(last_harvest_pack::browser::PACK_NAME_KEY)
-            } else {
-                s.set_item(last_harvest_pack::browser::PACK_NAME_KEY, name)
-            };
-        }
-    }
-
-    /// The cards in a mod pack, by file name, for Import.
-    type Files = Vec<(String, Vec<u8>)>;
-
-    /// The cards in a mod pack, the sounds beside them, its maps with any data files it changes, and its props, by
-    /// file name, then its changes to the game's own sprites by path, for Import.
-    pub fn cards_in(bytes: &[u8]) -> Result<(Files, Files, Files, Files, Files), String> {
-        let mut pak = Pak::empty();
-        pak.overlay(Pak::read(std::io::Cursor::new(bytes))?)?;
-        let mut cards = pak.take_dir(last_harvest_pack::ENEMY_CARDS);
-        cards.extend(pak.take_dir(last_harvest_pack::PLAYER_CARDS));
-        let mut maps = pak.take_dir(last_harvest_pack::MAPS);
-        maps.extend(
-            last_harvest_game::TABLES
-                .into_iter()
-                .filter_map(|file| Some((file.to_string(), pak.take(file)?))),
+    /// Hands the player a file to save.
+    pub fn save(file: &str, bytes: &[u8]) {
+        call(
+            "save",
+            &[file.into(), js_sys::Uint8Array::from(bytes).into()],
         );
-        maps.extend(
-            pak.take_dir(last_harvest_pack::FARMS)
-                .into_iter()
-                .map(|(name, bytes)| (format!("{}{name}", last_harvest_pack::FARMS), bytes)),
-        );
-        let sprites = pak
-            .paths()
-            .into_iter()
-            .filter(|p| p.starts_with(last_harvest_pack::SPRITES))
-            .map(String::from)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .filter_map(|p| Some((p.clone(), pak.take(&p)?)))
-            .collect();
-        Ok((
-            cards,
-            pak.take_dir(last_harvest_pack::SOUNDS),
-            maps,
-            pak.take_dir(last_harvest_pack::PROPS),
-            sprites,
-        ))
-    }
-
-    /// A mod pack named after `name` holding `files` by their paths in it.
-    pub fn pack_of(name: &str, mut files: Files) -> Result<Vec<u8>, String> {
-        let id = name.strip_suffix(".pak").unwrap_or(name);
-        files.insert(
-            0,
-            (
-                last_harvest_pack::MANIFEST.to_string(),
-                last_harvest_pack::mod_manifest(id).into_bytes(),
-            ),
-        );
-        let mut out = std::io::Cursor::new(Vec::new());
-        last_harvest_pack::write(&mut out, &files).map_err(|e| e.to_string())?;
-        Ok(out.into_inner())
-    }
-
-    /// Every card as one mod pack `id` named `name`, enemy cards under `enemies/`, player cards under `players/` and
-    /// their death sounds and the sounds made on the sound pages under `sounds/`, ready for the game's data/mods.
-    pub fn mod_pack(
-        id: &str,
-        name: &str,
-        cards: &[(String, Vec<u8>)],
-        sounds: &[(String, Vec<u8>)],
-        extra: &[(String, Vec<u8>)],
-    ) -> Result<Vec<u8>, String> {
-        use last_harvest_pack::card::Kind;
-        let name = if name.trim().is_empty() { id } else { name };
-        let mut files = vec![(
-            last_harvest_pack::MANIFEST.to_string(),
-            last_harvest_pack::named_mod_manifest(id, name).into_bytes(),
-        )];
-        for (file, bytes) in cards {
-            let dir = match Kind::of(file) {
-                Some(Kind::Player) => last_harvest_pack::PLAYER_CARDS,
-                _ => last_harvest_pack::ENEMY_CARDS,
-            };
-            files.push((format!("{dir}{file}"), bytes.clone()));
-        }
-        files.extend(sounds.iter().map(|(file, bytes)| {
-            (
-                format!("{}{file}", last_harvest_pack::SOUNDS),
-                bytes.clone(),
-            )
-        }));
-        files.extend(extra.iter().cloned());
-        let mut out = std::io::Cursor::new(Vec::new());
-        last_harvest_pack::write(&mut out, &files).map_err(|e| e.to_string())?;
-        Ok(out.into_inner())
     }
 
     /// Shows the Cards group and hides what only the game's own editor has.

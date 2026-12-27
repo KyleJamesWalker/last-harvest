@@ -4,6 +4,7 @@
 pub mod disk;
 pub mod editor;
 pub mod history;
+pub mod modpack;
 pub mod modstore;
 pub mod sprite;
 pub mod store;

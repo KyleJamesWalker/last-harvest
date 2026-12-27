@@ -87,7 +87,10 @@ fn key_of(name: &str) -> Option<String> {
         rest = &rest[2..];
     }
     let key = String::from_utf8(bytes).ok()?;
-    (key.contains(':') && !key.ends_with(PART) && name_of(&key) == name).then_some(key)
+    let ours = [KIT, SOUND, "last-harvest-"]
+        .iter()
+        .any(|p| key.starts_with(p));
+    (ours && !key.ends_with(PART) && name_of(&key) == name).then_some(key)
 }
 
 impl Disk {

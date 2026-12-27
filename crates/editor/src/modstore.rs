@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-use last_harvest_pack::browser::{MAP_KEY, PROP_KEY, TABLE_KEY, card_key, is_editor_key};
+use last_harvest_pack::browser::{
+    MAP_KEY, PACK_NAME_KEY, PROP_KEY, TABLE_KEY, card_key, is_editor_key,
+};
 use last_harvest_sound::Pcm;
 
 use crate::history::Commit;
@@ -305,6 +307,18 @@ impl<K: Keep> Store for ModStore<K> {
         })
     }
 
+    fn pack_name(&self) -> String {
+        self.keep.get(PACK_NAME_KEY).unwrap_or_default()
+    }
+
+    fn keep_pack_name(&self, name: &str) -> Result<(), String> {
+        if name.trim().is_empty() {
+            self.keep.remove(PACK_NAME_KEY)
+        } else {
+            self.keep.set(PACK_NAME_KEY, name)
+        }
+    }
+
     fn plays_only(&self, name: &str) -> bool {
         let kit = self.kit.borrow();
         let kept = kit.contains_key(&format!("recipe/{name}"))
@@ -568,6 +582,7 @@ mod tests {
         assert_eq!(s.take_ids(), ["a-001"]);
         assert_eq!(s.take_meta("a-001").as_deref(), Some("tags y"));
 
+        s.keep_pack_name("Old Yard").unwrap();
         s.save_map("Yard", "map").unwrap();
         s.save_map("yard", "other").unwrap();
         assert_eq!(s.map_ids(), ["Yard", "yard"]);
@@ -612,6 +627,7 @@ mod tests {
 
         std::fs::write(dir.join("last-harvest-map%3a%59ard.part"), "torn").unwrap();
         let store = crate::disk::open(&dir, games()).unwrap();
+        assert_eq!(store.pack_name(), "Old Yard");
         assert_eq!(store.map_ids(), ["Yard", "yard"]);
         assert_eq!(store.read_map("Yard").as_deref(), Some("map"));
         assert_eq!(store.card_sound("ghoul").unwrap().1, b"moan");

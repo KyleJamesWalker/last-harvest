@@ -67,6 +67,15 @@ pub trait Store {
         None
     }
 
+    /// The name Export all gives the pack, as typed; blank for none.
+    fn pack_name(&self) -> String {
+        String::new()
+    }
+
+    fn keep_pack_name(&self, _name: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Whether the sound `name` is the game's own, which can be heard here but not edited.
     fn plays_only(&self, _name: &str) -> bool {
         false
@@ -1146,7 +1155,7 @@ mod tests {
         let reopened = own::load(&other, name).unwrap();
         assert_eq!(reopened.frames[0].get(0, 0), Some([0x5A, 0x6E, 0x3C, 255]));
 
-        own::delete(&other, name);
+        own::delete(&other, name).unwrap();
         assert!(own::files(&other).is_empty());
     }
 
