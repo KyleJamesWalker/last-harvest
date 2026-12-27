@@ -289,7 +289,9 @@ impl Studio {
     fn pack(&mut self) {
         // The scratch area, then the rows below every sprite for what it can't hold.
         let below = usize::from(art::unused_top()) + 1;
-        let (all_w, all_h) = (ATLAS_W as usize, art::ATLAS_H as usize);
+        // No picture crosses from one sheet to the next.
+        let sheet = art::ATLAS_H as usize;
+        let (all_w, all_h) = (ATLAS_W as usize, below.div_ceil(sheet) * sheet);
         let spaces = [
             art::SCRATCH.rect().map(usize::from),
             [0, below, all_w, all_h - below],

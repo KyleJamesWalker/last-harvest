@@ -517,7 +517,7 @@ pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::art::{ATLAS_H, ATLAS_W};
+    use crate::art::ATLAS_W;
     use crate::style::{Depth, Outline};
 
     #[test]
@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn player_cards_pack_after_the_others_and_skip_repeats() {
-        let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
         let card = |text: &str| Card {
             detail: crate::detail::Detail::HALF,
             worn: String::new(),
@@ -771,7 +771,7 @@ mod tests {
             sheet,
         };
         let packed = |card: Card| {
-            let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+            let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
             let p = pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
             (p, atlas)
         };

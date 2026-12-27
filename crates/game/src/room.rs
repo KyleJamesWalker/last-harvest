@@ -1,18 +1,51 @@
 //! Room for more sprites in the texture: the packed ones' lower edge, and pictures set down in its lowest gaps.
 
-use crate::art::{ATLAS_H, ATLAS_W};
+use crate::art::{ATLAS_H, ATLAS_W, SHEETS};
 
 const PAD: u16 = 1;
 
-/// The first free row under each run of columns, left to right: where it starts and the row.
+/// The room on each sheet, the packed one first.
 #[derive(Clone)]
 pub(crate) struct Room {
-    edge: Vec<[u16; 2]>,
+    sheets: [Sheet; SHEETS],
 }
 
 impl Room {
-    /// The room below `rects`, each x, y, w, h.
+    /// The room below `rects`, each x, y, w, h, on the packed sheet.
     pub fn below(rects: &[[u16; 4]]) -> Self {
+        Self {
+            sheets: std::array::from_fn(|i| Sheet::below(if i == 0 { rects } else { &[] })),
+        }
+    }
+
+    /// Takes a place for a `w` by `h` picture on the first sheet it fits; None when it fits none. It never crosses
+    /// from one to the next.
+    pub fn place(&mut self, size: [u16; 2]) -> Option<[u16; 2]> {
+        self.sheets.iter_mut().enumerate().find_map(|(i, sheet)| {
+            let [x, y] = sheet.place(size)?;
+            Some([x, y + i as u16 * ATLAS_H as u16])
+        })
+    }
+
+    /// How many sheets hold a picture, the packed one always.
+    pub fn used(&self) -> usize {
+        let empty = Sheet::below(&[]);
+        1 + self.sheets[1..]
+            .iter()
+            .filter(|s| s.edge != empty.edge)
+            .count()
+    }
+}
+
+/// The first free row under each run of columns, left to right: where it starts and the row.
+#[derive(Clone)]
+struct Sheet {
+    edge: Vec<[u16; 2]>,
+}
+
+impl Sheet {
+    /// The room below `rects`, each x, y, w, h.
+    fn below(rects: &[[u16; 4]]) -> Self {
         let mut free = [PAD; ATLAS_W as usize];
         for &[x, y, w, h] in rects {
             let end = (x + w + PAD).min(ATLAS_W as u16);
@@ -30,7 +63,7 @@ impl Room {
     }
 
     /// Takes a place for a `w` by `h` picture, the one that leaves its foot highest; None when it doesn't fit.
-    pub fn place(&mut self, [w, h]: [u16; 2]) -> Option<[u16; 2]> {
+    fn place(&mut self, [w, h]: [u16; 2]) -> Option<[u16; 2]> {
         let (wide, tall) = (w.checked_add(PAD)?, h.checked_add(PAD)?);
         let [x, y] = self
             .edge
@@ -87,12 +120,20 @@ mod tests {
                     break;
                 };
                 let new = [x, y, w, h];
-                assert!(u32::from(x + w) < ATLAS_W && u32::from(y + h) <= ATLAS_H);
+                assert!(u32::from(x + w) < ATLAS_W);
+                let (sheet, last) = (u32::from(y) / ATLAS_H, u32::from(y + h - 1) / ATLAS_H);
+                assert!(
+                    sheet == last && last < SHEETS as u32,
+                    "{new:?} is on one sheet"
+                );
                 assert!(rects.iter().all(|&r| apart(new, r)), "{new:?} is clear");
                 area += u32::from(w) * u32::from(h);
                 rects.push(new);
             }
-            assert!(area > ATLAS_W * ATLAS_H * 3 / 4, "seed {seed}: {area}");
+            assert!(
+                area > SHEETS as u32 * ATLAS_W * ATLAS_H * 3 / 4,
+                "seed {seed}: {area}"
+            );
         }
     }
 
@@ -103,5 +144,20 @@ mod tests {
         assert_eq!(room.place([1, ATLAS_H as u16 + 1]), None);
         assert_eq!(room.place([10, 10]), Some([1, 1]));
         assert_eq!(room.place([10, 20]), Some([12, 1]));
+    }
+
+    #[test]
+    fn what_the_packed_sheet_has_no_room_for_goes_on_the_next() {
+        let full = [1, 1, ATLAS_W as u16 - 2, ATLAS_H as u16 - 20];
+        let mut room = Room::below(&[full]);
+        assert_eq!(room.place([10, 10]).map(|p| p[0]), Some(1));
+        assert_eq!(room.used(), 1);
+        assert_eq!(room.place([10, 40]), Some([1, ATLAS_H as u16 + 1]));
+        assert_eq!(room.used(), 2);
+        assert_eq!(
+            room.place([10, 10]).map(|p| p[0]),
+            Some(12),
+            "a small one still fits on the first"
+        );
     }
 }

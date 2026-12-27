@@ -1,15 +1,15 @@
-//! Pictures with their dark line drawn in, worked out once each and kept in the art texture's right half, so an
+//! Pictures with their dark line drawn in, worked out once each and kept in the right half of each of the art texture's sheets, so an
 //! outlined figure draws like any other.
 
 use std::collections::HashMap;
 
-use last_harvest_game::art::{ATLAS_H, ATLAS_W};
+use last_harvest_game::art::{ATLAS_H, ATLAS_W, SHEET};
 use last_harvest_game::scene3d::LINE_COLOR;
 
 /// A picture's part of the art texture, and its line's width in thousandths of a texture pixel.
 type Key = ([u16; 4], u32);
 
-/// A picture to load into the texture's right half.
+/// A picture to load into the right half of a sheet, whose rows follow those of the sheet before.
 pub struct Baked {
     pub at: [usize; 2],
     pub size: [usize; 2],
@@ -40,7 +40,7 @@ impl Lines {
             return at;
         }
         let (size, rgba) = bake(pixels, rect, width);
-        let at = self.room(size);
+        let at = self.room(size, pixels.len() / SHEET);
         self.kept.insert(key, at);
         if let Some([x, y, ..]) = at {
             self.new.push(Baked {
@@ -52,17 +52,20 @@ impl Lines {
         at
     }
 
-    /// Room for a picture of `size`, a clear pixel from every other.
-    fn room(&mut self, [w, h]: [usize; 2]) -> Option<[usize; 4]> {
+    /// Room for a picture of `size` on one of `sheets`, a clear pixel from every other.
+    fn room(&mut self, [w, h]: [usize; 2], sheets: usize) -> Option<[usize; 4]> {
         let (most_x, most_y) = (ATLAS_W as usize, ATLAS_H as usize);
-        if w + 2 > most_x {
+        if w + 2 > most_x || h + 2 > most_y {
             return None;
         }
         let ([mut x, mut y], mut row) = (self.next, self.row);
         if x + w + 2 > most_x {
             (x, y, row) = (0, y + row, 0);
         }
-        if y + h + 2 > most_y {
+        if y % most_y + h + 2 > most_y {
+            (x, y, row) = (0, (y / most_y + 1) * most_y, 0);
+        }
+        if y >= sheets * most_y {
             return None;
         }
         self.next = [x + w + 1, y];
@@ -183,5 +186,19 @@ mod tests {
         assert!(lines.place(&px, rect(fit), 1.0).is_none());
         lines.clear();
         assert!(lines.place(&px, rect(fit), 1.0).is_some());
+    }
+
+    #[test]
+    fn a_second_sheet_holds_as_many_again_and_none_cross_onto_it() {
+        let mut px = texture([0, 0], &["##"]);
+        px.resize(2 * SHEET, 0);
+        let mut lines = Lines::default();
+        let at: Vec<_> = (0..80)
+            .map_while(|i| lines.place(&px, [0, 0, 400, 300 + i], 1.0))
+            .collect();
+        let tall = ATLAS_H as usize;
+        let [first, second] = [0, 1].map(|s| at.iter().filter(|p| p[1] / tall == s).count());
+        assert!(first > 0 && second > 0 && first + second == at.len());
+        assert!(at.iter().all(|&[_, y, _, h]| y / tall == (y + h) / tall));
     }
 }

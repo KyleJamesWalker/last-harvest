@@ -530,7 +530,7 @@ pub(crate) fn named_of(art: Art) -> Option<Named> {
 /// Loads props into a texture of their own, so maps that place them can be checked away from the game, as the
 /// packer does; returns a line for each left out. Once a run: the sprites it adds can't be added again.
 pub fn load_for_checks(props: &[Card]) -> Vec<String> {
-    let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+    let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
     let (notes, rects, detail, named, _, tops, backs) = pack(
         props,
         &mut atlas,
@@ -739,7 +739,7 @@ mod tests {
             frame: [2, 2],
             sheet: vec![255; 2 * 2 * 2 * 4],
         };
-        let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
         let (notes, rects, _, kept, solids, ..) =
             pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
         assert!(notes.is_empty(), "{notes:?}");
@@ -772,7 +772,7 @@ mod tests {
             frame: [2, 2],
             sheet,
         };
-        let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
         let (notes, rects, _, kept, ..) =
             pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
         assert!(notes.is_empty(), "{notes:?}");
@@ -814,7 +814,7 @@ mod tests {
             frame: [2, 2],
             sheet: paint.repeat(4 * (2 + 3)),
         };
-        let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
         let mut cursor = Room::below(&crate::art::RECTS);
         let (notes, rects, _, kept, _, tops, _) =
             pack(std::slice::from_ref(&card), &mut atlas, &mut cursor, 0);
@@ -856,7 +856,7 @@ mod tests {
             frame: [2, 1],
             sheet: rows.concat().concat(),
         };
-        let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
         let mut cursor = Room::below(&crate::art::RECTS);
         let (notes, rects, _, kept, _, tops, backs) = pack(&[card], &mut atlas, &mut cursor, 0);
         assert!(notes.is_empty(), "{notes:?}");
@@ -910,7 +910,7 @@ mod tests {
                 frame: [4, 3],
                 sheet,
             };
-            let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+            let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
             let (notes, rects, _, kept, ..) =
                 pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
             assert!(notes.is_empty(), "{notes:?}");
@@ -949,7 +949,7 @@ mod tests {
             frame: [fw, fh],
             sheet: vec![255; (sw * (fh + vh) * 4) as usize],
         };
-        let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
         let (notes, rects, _, kept, ..) =
             pack(&[card], &mut atlas, &mut Room::below(&crate::art::RECTS), 0);
         assert!(notes.is_empty(), "{notes:?}");
@@ -1141,7 +1141,7 @@ mod tests {
 
     #[test]
     fn props_draw_into_free_rows_and_refuse_bad_sheets() {
-        let mut atlas = vec![0u8; (crate::art::ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
         let card = |name: &str, text: &str, frame: [u32; 2], n: u32| Card {
             detail: crate::detail::Detail::HALF,
             worn: String::new(),
