@@ -145,7 +145,12 @@ impl Setup {
                 build,
                 mortal,
             } => {
-                let mut h = Harvest::sized(self.seed, *size).at(d);
+                let h = if self.map.is_empty() {
+                    Harvest::sized(self.seed, *size)
+                } else {
+                    Harvest::on(self.seed, &self.map)
+                };
+                let mut h = h.at(d);
                 if self.players > 1 {
                     h = h.with_players(self.players).with_views(1);
                     h.bots = (1..h.players.len()).map(|p| (p, self.bot())).collect();

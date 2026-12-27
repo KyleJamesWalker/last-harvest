@@ -25,6 +25,7 @@ hearts and level for each. With no BUILD, measures each weapon alone at each lev
   --seed S            the first seed (1)
   --difficulty D      a difficulty by id: stroll, easy, normal, hard, brutal, dead, or a mod's (normal)
   --size WxH          the generated farm's size in tiles (72x54)
+  --map ID            a hand-made map by its id, a mod's among them, in place of a generated farm
   --walk W            circle; eight, a loop each way; avoid, turning away from the zombies on the map; or corner,
                       standing in the farm's nearest corner (circle)
   --turn K            how hard circle and eight turn, 0 to 1 of the turn buttons' speed (0.25)
@@ -133,6 +134,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--seeds" => a.seeds = num::<u64>(arg, value()?)?.max(1),
             "--seed" => a.seed = num(arg, value()?)?,
             "--difficulty" => a.difficulty = value()?,
+            "--map" => a.plan.map = value()?,
             "--size" => {
                 let v = value()?;
                 let (w, h) = v
@@ -196,6 +198,14 @@ fn run(mut a: Args) -> Result<(), String> {
     a.plan.unlocked = a.plan.pick != Pick::None && !a.locked && a.unlocked.is_none();
     if let Some(n) = a.unlocked {
         a.plan.found = sandbox::unlocks(n).map_err(|e| format!("--unlocked: {e}"))?;
+    }
+    let maps = sandbox::map_ids();
+    if !a.plan.map.is_empty() && !maps.contains(&a.plan.map) {
+        return Err(format!(
+            "--map: no map {}; there are: {}",
+            a.plan.map,
+            maps.join(", ")
+        ));
     }
     if let Some(path) = &a.replay {
         return play_replay(path, a.watch.as_deref());

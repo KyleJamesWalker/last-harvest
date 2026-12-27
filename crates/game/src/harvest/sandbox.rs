@@ -125,6 +125,8 @@ pub struct Plan {
     pub difficulty: Difficulty,
     /// The generated farm's size in tiles.
     pub size: [usize; 2],
+    /// The hand-made map to play on by its id; empty for a generated farm.
+    pub map: String,
     /// Weapons and passives by place in the book and level, one past a weapon's top being its breaker's.
     pub build: Vec<(usize, u32)>,
     pub walk: Walk,
@@ -157,6 +159,7 @@ impl Plan {
             seed: 1,
             difficulty: Difficulty::NORMAL,
             size: super::MAP_SIZE,
+            map: String::new(),
             build,
             walk: Walk::Circle,
             pick: Pick::None,
@@ -188,6 +191,7 @@ impl Plan {
         };
         Setup {
             seed: self.seed,
+            map: self.map.clone(),
             difficulty: self.difficulty,
             progress,
             players: self.players,
@@ -200,6 +204,11 @@ impl Plan {
             ..Setup::night(self.seed)
         }
     }
+}
+
+/// The hand-made maps a plan can name, by id.
+pub fn map_ids() -> Vec<String> {
+    crate::data::maps().iter().map(|m| m.id.clone()).collect()
 }
 
 /// What one weapon in the build did, or grenades and barrels (id `grenades`, level 0).
