@@ -30,9 +30,9 @@ pub fn check_farm_codes(f: &farm::Farm) -> Result<(), String> {
 pub(super) use ground::crop_piece;
 pub use ground::{Stalk, Sway, parse as parse_ground, set as set_ground};
 pub use text::{
-    EXTENSION as MAP_EXTENSION, MAX_SIZE as MAP_MAX, MIN_SIZE as MAP_MIN, MapSource, PropKind,
-    PropLine, Tough, check as check_map, ground_codes, parse_props, props as map_props,
-    valid_id as valid_map_id,
+    BLOCKS_HELP, EXTENSION as MAP_EXTENSION, MAX_SIZE as MAP_MAX, MIN_SIZE as MAP_MIN, MapSource,
+    PropKind, PropLine, Tough, blocks_text, check as check_map, ground_codes, parse_blocks,
+    parse_props, props as map_props, valid_id as valid_map_id,
 };
 
 pub use crate::blocks::TILE;
@@ -68,6 +68,8 @@ pub struct Prop {
     cells: [usize; 4],
     /// The part of it that blocks, in world pixels as x0, y0, x1, y1: its picture below any walk-through rows.
     area: [f32; 4],
+    /// Whether `area` is the box its text says it blocks, whatever its picture.
+    foot: bool,
     /// How far past its picture a fence side runs south to meet its corner's board, in pixels.
     pub reach: f32,
     cover: bool,
@@ -105,6 +107,7 @@ impl Prop {
             broken: None,
             cells: [0; 4],
             area: [0.0; 4],
+            foot: false,
             reach: 0.0,
             cover: false,
             fence: false,
@@ -121,7 +124,7 @@ impl Prop {
         if !self.blocks(x, y) {
             return None;
         }
-        let outline = match self.blocks_as.stand() {
+        let outline = match self.blocks_as.stand().filter(|_| !self.foot) {
             Some(art::Stand::Slab { .. } | art::Stand::Turned { .. }) => self.blocks_as,
             Some(art::Stand::Carve { footprint, .. }) => footprint.unwrap_or(self.blocks_as),
             _ => {
@@ -202,6 +205,18 @@ struct Toughness {
     cover: bool,
     hp: f32,
     broken: Option<&'static [Art]>,
+}
+
+/// The box a sprite says it blocks at its foot, if it says: a player's prop's own, else as `props.txt` lists it.
+fn foot_of(a: Art) -> Option<[f32; 2]> {
+    if let Some(p) = super::props::named_of(a) {
+        return p.blocks;
+    }
+    art::ALL
+        .iter()
+        .find(|(_, f)| f.contains(&a))
+        .and_then(|(n, _)| text::prop_kind(n))
+        .and_then(|k| k.blocks)
 }
 
 /// How a sprite stands in the way when no prop line says otherwise: a player's prop as its text says, a fence
@@ -1116,6 +1131,19 @@ impl Map {
             area[3] = py + frames[0].h();
             area[1] = (area[3] - depth.max(1.0)).max(py + oy0);
         }
+        let foot = foot_of(frames[0]);
+        if let Some([w, d]) = foot {
+            let (middle, high) = (px + frames[0].w() / 2.0, frames[0].h());
+            // Seen from above, its foot is in the middle of the picture; upright, at the bottom.
+            let base = py + if from_above { (high + d) / 2.0 } else { high };
+            let (right, bottom) = (self.w as f32 * TILE, self.h as f32 * TILE);
+            area = [
+                (middle - w / 2.0).clamp(0.0, right),
+                (base - d).clamp(0.0, bottom),
+                (middle + w / 2.0).clamp(0.0, right),
+                base.clamp(0.0, bottom),
+            ];
+        }
         let (left, top) = ((area[0] / TILE) as usize, (area[1] / TILE) as usize);
         let (right, bottom) = (tiles(area[2]).min(self.w), tiles(area[3]).min(self.h));
         let cells = [
@@ -1131,6 +1159,7 @@ impl Map {
             broken: tough.broken,
             cells,
             area,
+            foot: foot.is_some(),
             cover: tough.cover,
             ..Prop::new(frames, fps, px, py, py + frames[0].h(), depth)
         };
@@ -2084,6 +2113,31 @@ mod tests {
             !map.hits(side[2] + 6.0, gap[1], [1.0, 1.0]),
             "the rest of the corner stays open down to its board"
         );
+    }
+
+    #[test]
+    fn a_prop_that_says_what_it_blocks_blocks_that_whatever_its_picture() {
+        let _lock = art::test_lock();
+        // Upright, its foot is at the bottom of its picture; drawn from above, in the middle.
+        for (a, from_above) in [(art::SCARECROW, false), (art::GAS_STATION, true)] {
+            let boxed = |blocks: &str| {
+                let text = format!("[a_test]\nblocks {blocks}");
+                let f = super::super::props::prop_fields(&text).unwrap();
+                super::super::props::set_props(vec![(f, vec![(vec![a], None)])]);
+                let mut map = Map::blank(16, 12);
+                map.prop(Vec::leak(vec![a]), 0.0, 2, 2);
+                super::super::props::set_props(Vec::new());
+                map
+            };
+            assert!(boxed("no").solid.iter().all(|s| !s), "nothing in the way");
+            let map = boxed("6 4");
+            let base = if from_above { a.h() / 2.0 + 2.0 } else { a.h() };
+            let (x, y) = (2.0 * TILE + a.w() / 2.0, 2.0 * TILE + base - 2.0);
+            let hits = |x: f32, y: f32| map.hits(x, y, [1.0, 1.0]);
+            assert!(hits(x, y), "its foot");
+            assert!(!hits(x + 5.0, y) && !hits(x - 5.0, y), "beside it");
+            assert!(!hits(x, y - 4.0) && !hits(x, y + 4.0), "behind and before");
+        }
     }
 
     #[test]

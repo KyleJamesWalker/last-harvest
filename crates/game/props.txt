@@ -1,6 +1,8 @@
 # The game's own props: the sprites a map can place, and how each stands in the way when its line doesn't say.
 # Each [NAME] is a sprite in art.txt, and takes the same lines as a player's prop:
 #   open 1      top rows a figure walks through; 0 when left out
+#   blocks 6 4  it blocks only a box this many pixels wide and deep at its foot, or no for nothing; its picture when
+#               left out
 #   cover no    whether it stops shots; yes when left out
 #   hp 40       hit points before zombies or shots break it, up to 1000; it doesn't break when left out
 # [fence] sets them for every fence piece, and [other] for any other sprite a map places.

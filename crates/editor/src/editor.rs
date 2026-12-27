@@ -23,7 +23,7 @@ mod weapons;
 
 use cards::HeldImport;
 use crops::Crop;
-use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_OPEN_Y, PROP_PALETTE_ROWS};
+use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_PALETTE_ROWS};
 pub use sounds::Playback;
 use sounds::SoundEdit;
 use tables::DataEdit;
@@ -240,6 +240,8 @@ enum Ask {
     FarmGround,
     /// A Lospec palette's name, to draw from its colors.
     Palette,
+    /// What the open prop blocks at its foot.
+    Blocks,
 }
 
 /// A card line's key in language `at` of the game's, such as `name` or `name.es`.
@@ -1811,6 +1813,10 @@ impl Editor {
             *name = text.chars().filter_map(lospec_char).take(64).collect();
             return;
         }
+        if let Some((Ask::Blocks, value)) = &mut self.ask {
+            *value = text.chars().filter_map(blocks_char).take(16).collect();
+            return;
+        }
         if let (Some((Ask::Copy | Ask::Farm | Ask::FarmGround, name)), Some(_)) =
             (&mut self.ask, &self.data)
         {
@@ -3254,6 +3260,11 @@ impl Editor {
                 self.say("Add a frame first: the last one shows once the prop breaks")
             }
             Action::Broken => self.edit_prop(|f| f.broken = !f.broken),
+            Action::Ask(Ask::Blocks) => {
+                let now = self.open_prop_fields().and_then(|f| f.blocks);
+                let now = now.map_or(String::new(), last_harvest_game::prop_blocks_text);
+                self.ask = Some((Ask::Blocks, now));
+            }
             Action::Ask(k) => self.ask = Some((k, String::new())),
             Action::Save if self.browse.is_some() => {
                 self.say("Restore this version or go back first")
@@ -4127,6 +4138,14 @@ impl Editor {
             self.ask = None;
             return self.load_lospec(&name);
         }
+        if let Some((Ask::Blocks, value)) = &self.ask {
+            let blocks = last_harvest_game::parse_prop_blocks(value.trim());
+            if blocks.is_none() && !value.trim().is_empty() {
+                return self.say(last_harvest_game::PROP_BLOCKS_HELP);
+            }
+            self.ask = None;
+            return self.edit_prop(|f| f.blocks = blocks);
+        }
         if let (Some((Ask::Copy, id)), Some(_)) = (&self.ask, &self.data) {
             let id = id.clone();
             return self.copy_section(&id);
@@ -4864,6 +4883,16 @@ impl Editor {
             }
             return;
         }
+        if let Some((Ask::Blocks, value)) = &mut self.ask {
+            match key {
+                Key::Char(c) => value.extend(blocks_char(c).filter(|_| value.len() < 16)),
+                Key::Backspace => _ = value.pop(),
+                Key::Escape => self.ask = None,
+                Key::Enter => self.confirm_ask(),
+                _ => {}
+            }
+            return;
+        }
         let id = self.data.is_some()
             && matches!(
                 &self.ask,
@@ -5474,12 +5503,6 @@ impl Editor {
             );
         }
         if let Some(f) = self.open_prop_fields() {
-            let open = match f.open {
-                0 => "Blocks every row".to_string(),
-                1 => "Top row open".to_string(),
-                n => format!("Top {n} rows open"),
-            };
-            c.label(open, SIDE_X, PROP_OPEN_Y + 6.0, 16.0, TEXT, Align::Left);
             c.label(
                 if f.hp > 0.0 {
                     format!("HP {}", f.hp)
@@ -5742,6 +5765,7 @@ impl Editor {
                     d.as_ref().map_or("", |d| d.section.as_str())
                 ),
                 (Ask::Palette, _, _) => "Draw from a Lospec palette".into(),
+                (Ask::Blocks, _, _) => "What does it block?".into(),
             };
             c.label(what, 512.0, 300.0, 24.0, TEXT, Align::Center);
             let hint = if let Some(d) = self.data.as_ref().filter(|_| *kind == Ask::Copy) {
@@ -5760,6 +5784,9 @@ impl Editor {
                 format!("Its id: lowercase letters, digits and _{have}")
             } else if *kind == Ask::Palette {
                 "Its name from lospec.com/palette-list, such as endesga-32; blank for the game's"
+                    .to_string()
+            } else if *kind == Ask::Blocks {
+                "Width and depth of a box at its foot, such as 6 4; no for nothing; blank for its picture"
                     .to_string()
             } else if self.modding {
                 "Its id: letters, digits and _. PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
@@ -5786,6 +5813,8 @@ impl Editor {
             );
             let (done, keys) = if *kind == Ask::Palette {
                 ("Load", "Enter to load, Esc or a tap outside to cancel")
+            } else if *kind == Ask::Blocks {
+                ("Set", "Enter to set, Esc or a tap outside to cancel")
             } else {
                 ("Create", "Enter to create, Esc or a tap outside to cancel")
             };
@@ -6202,6 +6231,11 @@ fn rgba(c: Rgba) -> Color {
         c[2] as f32 / 255.0,
         if c[3] == 0 { 0.0 } else { 1.0 },
     ]
+}
+
+/// A character a `blocks` value takes: `no`, or numbers.
+fn blocks_char(c: char) -> Option<char> {
+    (c.is_ascii_digit() || " .no".contains(c)).then_some(c)
 }
 
 /// A character typed into a Lospec palette's name, as its address writes it.
@@ -11753,6 +11787,21 @@ mod tests {
         e.act(Action::Hp(1), true);
         e.act(Action::Open(1), false);
         e.act(Action::Open(1), false);
+        for (typed, blocks) in [
+            ("6 4.5", Some([6.0, 4.5])),
+            ("6", Some([6.0, 4.5])),
+            ("no", Some([0.0; 2])),
+            ("", None),
+            ("8 3", Some([8.0, 3.0])),
+        ] {
+            e.act(Action::Ask(Ask::Blocks), false);
+            e.ask = Some((Ask::Blocks, String::new()));
+            type_in(&mut e, typed);
+            e.key(Key::Enter);
+            assert_eq!(e.open_prop_fields().unwrap().blocks, blocks, "{typed}");
+            e.key(Key::Escape);
+        }
+        buttons_fit(&e);
         e.act(Action::Save, false);
         let saved = last_harvest_pack::prop::read(
             "c",
@@ -11761,8 +11810,8 @@ mod tests {
         .unwrap();
         let f = last_harvest_game::prop_fields(&saved.text).unwrap();
         assert_eq!(
-            (f.frames, f.broken, f.cover, f.hp, f.open),
-            (2, true, false, 90.0, 2),
+            (f.frames, f.broken, f.cover, f.hp, f.open, f.blocks),
+            (2, true, false, 90.0, 2, Some([8.0, 3.0])),
             "{}",
             saved.text
         );

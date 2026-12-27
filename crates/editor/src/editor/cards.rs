@@ -728,7 +728,7 @@ impl Editor {
                 }
                 parts
             }
-            Ask::New | Ask::Palette | Ask::Farm | Ask::FarmGround => {
+            Ask::New | Ask::Palette | Ask::Blocks | Ask::Farm | Ask::FarmGround => {
                 let text = format!(
                     "[{id}]\nname        {}\n",
                     id[..1].to_ascii_uppercase() + &id[1..]
