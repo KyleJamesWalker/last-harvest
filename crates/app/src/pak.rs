@@ -379,7 +379,7 @@ pub fn read_mod(pak: Result<Pak, String>) -> Result<Pak, String> {
 }
 
 /// The packs in the mods folder, in name order, by file name; one that doesn't read is left out and noted.
-fn read_mods(problems: &mut Vec<String>) -> Vec<(String, Pak)> {
+pub(crate) fn read_mods(problems: &mut Vec<String>) -> Vec<(String, Pak)> {
     let Some(dir) = mods_folder() else {
         return Vec::new();
     };
@@ -465,7 +465,7 @@ pub(crate) fn pack_id(p: &Pak) -> Option<String> {
 }
 
 /// Each pack's key for the save: its id, else its file name, and its file name where two share an id.
-fn mod_keys(packs: &[(String, Pak)]) -> Vec<String> {
+pub(crate) fn mod_keys(packs: &[(String, Pak)]) -> Vec<String> {
     let own = |key: String| match item_number(&key) {
         Some(_) => last_harvest_game::pack_key(&format!("pak-{key}")),
         None => key,
@@ -796,6 +796,47 @@ fn own_content() -> Option<Content> {
             None
         }
     }
+}
+
+/// The prints of the game's own sounds, cards, props and sprites, which no pack may hand on.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn own_prints() -> Result<std::collections::HashSet<[u8; 32]>, String> {
+    #[cfg(feature = "store")]
+    let built_in = std::env::var_os("LAST_HARVEST_PAK")
+        .is_none()
+        .then(|| Pak::read(std::io::Cursor::new(STORE_PAK)));
+    #[cfg(not(feature = "store"))]
+    let built_in = None;
+    let base = built_in.or_else(|| Some(Pak::open(&find()?)));
+    let base = base
+        .unwrap_or_else(|| Err("no game_data.pak".into()))
+        .map_err(|e| format!("The game's own files can't be read to check it against: {e}"))?;
+    Ok(own_content()
+        .map(|c| c.pak)
+        .into_iter()
+        .chain([base])
+        .flat_map(|p| {
+            let paths = p.paths();
+            let all = paths
+                .iter()
+                .flat_map(|f| prints(f, p.get(f).unwrap_or_default()));
+            all.collect::<Vec<_>>()
+        })
+        .collect())
+}
+
+/// The prints of a file of art or sound, and of the sound inside a card; none for a table or a map, which are text.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn prints(path: &str, bytes: &[u8]) -> Vec<[u8; 32]> {
+    if ![".png", ".ogg", ".wav"].iter().any(|e| path.ends_with(e)) {
+        return Vec::new();
+    }
+    let inner = pack::card::sound(bytes).ok().flatten().map(|(_, s)| s);
+    [Some(bytes), inner]
+        .into_iter()
+        .flatten()
+        .map(hash_of)
+        .collect()
 }
 
 pub fn hash_of(bytes: &[u8]) -> [u8; 32] {

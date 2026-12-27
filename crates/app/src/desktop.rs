@@ -99,6 +99,7 @@ struct App {
     debug: Option<std::sync::mpsc::Receiver<debug::Command>>,
     injector: debug::Injector,
     drops: last_harvest::dropped::Drops,
+    publish: last_harvest::publish::Desk,
     saver: persist::Saver,
     separate: Option<last_harvest::separate::Separate>,
     stats: Stats,
@@ -215,6 +216,7 @@ impl App {
             touches: Vec::new(),
             home_held: 0.0,
             drops: Default::default(),
+            publish: last_harvest::publish::Desk::new(persist::dir()),
             last: Instant::now(),
             woke: Instant::now(),
             debug: debug::listen(),
@@ -455,6 +457,8 @@ impl App {
             }
         }
         self.drops.advance(&mut self.game);
+        self.publish
+            .turn(&mut self.game, self.platform.backend.as_mut());
         last_harvest::platform::serve(&mut self.game, &mut self.platform, dt);
         persist::keep_replays(self.game.take_replays());
         if self.game.take_replays_request() {

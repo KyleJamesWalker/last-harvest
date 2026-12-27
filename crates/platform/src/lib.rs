@@ -5,10 +5,14 @@
 //!
 //! No call blocks. Anything a platform answers later, such as a cloud file, is asked for and then polled.
 
+mod publish;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+
+pub use publish::{Audience, Draft, Ledger, Published, Unpublished};
 
 /// Achievements by the id `achievements.txt` gives them.
 pub trait Achievements {
@@ -156,6 +160,25 @@ pub trait PlayerMade {
     }
     /// Shows the store's page of what players made.
     fn browse_items(&mut self) {}
+    /// Shows the page of the item with this number.
+    fn open_item(&mut self, _number: u64) {}
+    /// Whether this player can publish packs of their own now.
+    fn publishes(&self) -> bool {
+        false
+    }
+    /// Shows what a player agrees to by publishing.
+    fn open_terms(&mut self) {}
+    /// Starts to publish `draft`, which `poll_published` answers; false when it can't now, or one is on its way.
+    fn publish(&mut self, _draft: Draft) -> bool {
+        false
+    }
+    /// How much of it is sent, in percent, once that is known.
+    fn sent(&self) -> Option<u8> {
+        None
+    }
+    fn poll_published(&mut self) -> Option<Result<Published, Unpublished>> {
+        None
+    }
 }
 
 /// Every hook, behind the one handle the app holds.
@@ -196,6 +219,10 @@ pub enum Call {
     SubmitDaily(String, u64),
     FetchDaily(String),
     BrowseItems,
+    OpenItem(u64),
+    OpenTerms,
+    /// The title, if it was given, and the folder sent.
+    Publish(Option<String>, PathBuf),
 }
 
 #[derive(Default)]
@@ -214,6 +241,10 @@ struct Log {
     fetched_boards: VecDeque<Board>,
     account: Option<String>,
     items: Option<Vec<Item>>,
+    publishes: bool,
+    uploaded: Option<u8>,
+    draft: Option<Draft>,
+    published: VecDeque<Result<Published, Unpublished>>,
 }
 
 /// A backend for tests: it keeps every call, and answers from what the test set up. Clones share one log, so a test
@@ -304,6 +335,25 @@ impl Recorder {
     /// The subscriptions it answers with, which also makes it offer the page of them.
     pub fn set_items(&self, items: Vec<Item>) {
         self.log.borrow_mut().items = Some(items);
+    }
+
+    pub fn set_publishes(&self, on: bool) {
+        self.log.borrow_mut().publishes = on;
+    }
+
+    pub fn set_sent(&self, percent: u8) {
+        self.log.borrow_mut().uploaded = Some(percent);
+    }
+
+    /// Ends the draft on its way with `end`, keeping its number in the ledger, and gives the draft back.
+    pub fn finish_draft(&self, end: Result<Published, Unpublished>) -> Option<Draft> {
+        let mut log = self.log.borrow_mut();
+        let mut draft = log.draft.take()?;
+        if let Ok(p) = &end {
+            draft.ledger.keep(p.number).ok()?;
+        }
+        log.published.push_back(end);
+        Some(draft)
     }
 
     fn push(&self, call: Call) {
@@ -420,6 +470,36 @@ impl PlayerMade for Recorder {
 
     fn browse_items(&mut self) {
         self.push(Call::BrowseItems);
+    }
+
+    fn open_item(&mut self, number: u64) {
+        self.push(Call::OpenItem(number));
+    }
+
+    fn publishes(&self) -> bool {
+        self.log.borrow().publishes
+    }
+
+    fn open_terms(&mut self) {
+        self.push(Call::OpenTerms);
+    }
+
+    fn publish(&mut self, draft: Draft) -> bool {
+        self.push(Call::Publish(draft.title.clone(), draft.folder.clone()));
+        let mut log = self.log.borrow_mut();
+        let free = log.publishes && log.draft.is_none();
+        if free {
+            log.draft = Some(draft);
+        }
+        free
+    }
+
+    fn sent(&self) -> Option<u8> {
+        self.log.borrow().uploaded
+    }
+
+    fn poll_published(&mut self) -> Option<Result<Published, Unpublished>> {
+        self.log.borrow_mut().published.pop_front()
     }
 }
 

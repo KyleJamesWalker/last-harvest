@@ -243,6 +243,12 @@ A store build can also load the packs a player subscribed to. Each is a folder l
 - The game leaves out one with an atlas, a link, more than 4,096 files or folders more than four deep. Hidden files are passed over.
 - A new, updated or removed one applies at the next start, and Settings > Mod packs says so.
 
+On a computer, a store build can publish a pack of yours from `data/mods` too: Settings > Mod packs > Publish a pack.
+
+- It sends only the files the game reads, laid out as above, with a picture made from up to four of the pack's own cards and props.
+- It refuses a pack that holds the game's atlas, or an unchanged copy of one of the game's sounds, cards, props or sprites.
+- `published.txt` beside the save keeps which item each pack became, by the pack's `id`, so publishing it again updates that item. Keep the `id` and that file.
+
 To try one without a store, set `LAST_HARVEST_ITEMS` to a folder that holds it in a folder named by a number, such as `items/7/manifest.toml`.
 
 ## The game's own sprites

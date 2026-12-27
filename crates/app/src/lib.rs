@@ -29,6 +29,8 @@ pub mod online;
 pub mod output;
 pub mod pak;
 pub mod platform;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod publish;
 pub mod replays;
 pub mod samples;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]

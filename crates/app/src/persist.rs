@@ -23,7 +23,7 @@ fn player_home() -> PathBuf {
 }
 
 /// The folder replays and screenshots go in: the save's, else the game's own.
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     folder_of(
         std::env::var_os("LAST_HARVEST_SAVE")
             .as_deref()
