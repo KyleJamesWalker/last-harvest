@@ -4,6 +4,7 @@ use crate::fmath as fm;
 use crate::{SCREEN_H, SCREEN_W};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+use super::death::{Cause, Death};
 use super::juice::{CORPSE_FALL, Corpse};
 use super::map::{CellCrop, Stalk, Sway, TILE};
 use super::weapons::{Swing, SwingShow};
@@ -51,6 +52,8 @@ const SEED: u64 = 7;
 
 /// Seconds a killed figure stays gone before it stands again.
 const DEAD_TIME: f32 = 3.0;
+/// How hard a blast throws a figure it kills, as one half its radius away would.
+const BLAST_FLING: f32 = 135.0;
 
 /// The field a crop on show stands in, in tiles: its top, two middles and its bottom down, and wide enough to show
 /// the top's frames side by side.
@@ -73,11 +76,14 @@ pub struct CropShow {
     pub tall: u8,
 }
 
+/// What kills a figure, and how it goes down.
+type Killed = (Cause, Death);
+
 pub struct Showcase {
     seed: u64,
     harvest: Harvest,
-    /// A hit playing on the figure: what it shows, whether it dies, and seconds since.
-    strike: Option<(Figure, bool, f32)>,
+    /// A hit playing on the figure: what it shows, how it dies if it does, and seconds since.
+    strike: Option<(Figure, Option<Killed>, f32)>,
     /// The figure lying dead in its place, as a corpse lies in the game.
     lying: Option<Figure>,
     /// A crop standing in a small field in the sprite's place.
@@ -117,12 +123,12 @@ impl Showcase {
 
     /// Hits the figure as a bullet would: a flash, then its hurt frame.
     pub fn hurt(&mut self, figure: Figure) {
-        self.strike = Some((figure, false, 0.0));
+        self.strike = Some((figure, None, 0.0));
     }
 
-    /// Kills the figure as the game does, then stands it up again.
-    pub fn kill(&mut self, figure: Figure) {
-        self.strike = Some((figure, true, 0.0));
+    /// Kills the figure as the game does when `cause` puts one down that goes as `death`, then stands it up again.
+    pub fn kill(&mut self, figure: Figure, cause: Cause, death: Death) {
+        self.strike = Some((figure, Some((cause, death)), 0.0));
     }
 
     /// Lays the figure down dead in its place, or stands it up again.
@@ -157,7 +163,7 @@ impl Showcase {
         let struck = self
             .strike
             .as_ref()
-            .and_then(|(f, kill, t)| Self::struck(f, *kill, *t))
+            .and_then(|(f, kill, t)| Self::struck(f, kill.is_some(), *t))
             .or(lying);
         let frames = match &mut self.swing {
             Some((_, art, how, _)) => {
@@ -380,7 +386,10 @@ impl Showcase {
             let before = *t;
             *t += dt;
             let pos = self.harvest.shown.as_ref().map(|s| s.pos);
-            if let Some(pos) = pos.filter(|_| *kill && before < FLASH_TIME && *t >= FLASH_TIME) {
+            if let (Some(pos), Some((cause, death))) = (pos, *kill)
+                && before < FLASH_TIME
+                && *t >= FLASH_TIME
+            {
                 let look = Look {
                     walk: figure.stand.map(|a| vec![a]),
                     flash: figure.flash,
@@ -395,14 +404,19 @@ impl Showcase {
                 self.harvest.gore(
                     pos,
                     forward,
-                    0.0,
+                    if cause == Cause::Blast {
+                        BLAST_FLING
+                    } else {
+                        0.0
+                    },
+                    death,
                     [-forward[0], -forward[1]],
                     &look,
                     gibs,
                     blood,
                 );
             }
-            if Self::struck(figure, *kill, *t).is_none() {
+            if Self::struck(figure, kill.is_some(), *t).is_none() {
                 self.strike = None;
             }
         }
@@ -432,6 +446,8 @@ impl Showcase {
                 fall: forward,
                 age: CORPSE_FALL,
                 spin: 0.0,
+                death: Death::Topple,
+                air: 0.0,
             });
         }
         // A step to the side keeps a shown player from standing between the camera and the sprite.
@@ -554,7 +570,7 @@ mod tests {
         let mut s = Showcase::new(7);
         let frames = vec![art::SKINNY_FRONT[0]];
         s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
-        s.kill(figure(true));
+        s.kill(figure(true), Cause::Shot, Death::Topple);
         s.update(0.01, Showcase::yaw(), 48.0);
         s.show(frames.clone(), Stand::Figure { lift: 0.0 }, 6.0);
         assert_eq!(
@@ -581,6 +597,22 @@ mod tests {
             frames,
             "and stands again"
         );
+    }
+
+    #[test]
+    fn a_kill_goes_down_as_told_and_only_a_blast_throws_it() {
+        for cause in Cause::ALL {
+            for death in Death::ALL {
+                let mut s = Showcase::new(7);
+                s.kill(figure(true), cause, death);
+                s.update(FLASH_TIME + 0.01, Showcase::yaw(), 48.0);
+                let c = &s.harvest.juice.corpses[0];
+                assert_eq!(c.death, death);
+                let thrown =
+                    death == Death::Flung || (cause, death) == (Cause::Blast, Death::Topple);
+                assert_eq!(c.z > 0.0, thrown, "{cause:?} {death:?}");
+            }
+        }
     }
 
     #[test]

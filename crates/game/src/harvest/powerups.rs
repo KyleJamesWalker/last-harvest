@@ -1161,7 +1161,7 @@ pub fn parse(text: &str) -> Result<Book, String> {
                     _ => return Err(format!("{n}: zone is ahead, around, behind or far, not {rest:?}")),
                 })
             }
-            "effect" | "bullet" | "patch" if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') => {
+            "effect" | "bullet" | "patch" if super::effects::is_name(rest) => {
                 *match key {
                     "effect" => &mut def.effect,
                     "bullet" => &mut def.bullet,

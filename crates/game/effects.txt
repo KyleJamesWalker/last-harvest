@@ -26,7 +26,8 @@
 # what it leaves out comes from [bullet], which a gun without a `bullet` line fires.
 # A sprite standing as a slab lies flat and turns with the swing; anything else faces the camera.
 # A section with a name of your own is an effect a weapon in powerups.txt can play with `effect NAME` or
-# fire as its bullets with `bullet NAME`.
+# fire as its bullets with `bullet NAME`, or a ranged zombie in enemies.txt can shoot with `shot NAME`.
+# A zombie's shot draws its section's art, never a shot style: one wider than tall points right along its flight.
 
 [muzzle_pistol]
 art MUZZLE
@@ -298,6 +299,20 @@ flare SHOT_FLARE
 [pop]
 art POP
 fps 18
+
+# How a zombie goes down, by what put it down: a shot or a blow, a cut from a blade, a blast, or fire. A mod's file
+# can leave any of them out.
+#   topple  tips over whole, the way it was hit
+#   knees   drops to its knees, sways, then keels over
+#   flung   is thrown off its feet, bounces and slides
+#   split   comes apart at the waist: the top flies off and the legs stand a moment
+#   ash     chars where it stands and crumbles from the head down
+#   soil    is dragged back under the field
+[deaths]
+shot knees
+cut split
+blast flung
+fire ash
 
 # The colors of particles, as red, green and blue from 0 to 1. A mod's file can leave any of them out.
 [colors]

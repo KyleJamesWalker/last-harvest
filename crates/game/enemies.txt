@@ -21,7 +21,10 @@
 #   per_minute  P         added to chance for each minute of the night; 0 when left out
 #   charge      N         times its speed once within tuning.txt's charge_reach of the player; 1 when left out
 #   ranged      PIXELS    stops this near the player, with a clear shot, and spits its damage at them, up to 160;
-#                         effects.txt's [spit] is how it looks; 0 when left out, for a biter
+#                         0 when left out, for a biter
+#   shot        NAME      the effects.txt section its shot plays; spit when left out
+#   shot_speed  N         pixels a second its shot flies, 20 to 300; tuning.txt's spit_speed when 0 or left out
+#   shot_every  SECONDS   between its shots, 0.5 to 30; tuning.txt's spit_every when 0 or left out
 #   burrow      SECONDS   tunnels out of reach to within tuning.txt's burrow_reach of the player, rises, and digs
 #                         back under after this long up unless it's that near; up to 60; 0 when left out, for never
 #   rise_bite   P         the share of its bite it lands while still climbing out of the ground, rooted; 0 for

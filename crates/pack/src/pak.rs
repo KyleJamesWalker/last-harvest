@@ -246,6 +246,7 @@ impl Pak {
                     .unwrap_or_default()
             };
             last_harvest_game::check_effect_names(table(POWERUPS), table(EFFECTS))?;
+            last_harvest_game::check_shot_names(table(ENEMIES), table(EFFECTS))?;
         }
         self.files.extend(tables);
         Ok(())
@@ -442,17 +443,24 @@ impl Pak {
         .filter_map(check)
         .collect();
         let refused = |file| problems.iter().any(|(f, _)| *f == file);
-        if !refused(POWERUPS)
-            && let Some(Ok(powerups)) = self.get(POWERUPS).map(std::str::from_utf8)
-        {
-            let effects = match self.get(EFFECTS).map(std::str::from_utf8) {
-                Some(Ok(text)) if !refused(EFFECTS) => text,
-                _ => last_harvest_game::built_in_table(EFFECTS).unwrap_or_default(),
-            };
-            if let Err(e) = last_harvest_game::check_effect_names(powerups, effects) {
-                problems.push((POWERUPS, e));
-            }
-        }
+        let effects = match self.get(EFFECTS).map(std::str::from_utf8) {
+            Some(Ok(text)) if !refused(EFFECTS) => text,
+            _ => last_harvest_game::built_in_table(EFFECTS).unwrap_or_default(),
+        };
+        type Check = fn(&str, &str) -> Result<(), String>;
+        let names: [(&'static str, Check); 2] = [
+            (POWERUPS, last_harvest_game::check_effect_names),
+            (ENEMIES, last_harvest_game::check_shot_names),
+        ];
+        let bad: Vec<_> = names
+            .into_iter()
+            .filter(|(file, _)| !refused(file))
+            .filter_map(|(file, check)| {
+                let text = std::str::from_utf8(self.get(file)?).ok()?;
+                Some((file, check(text, effects).err()?))
+            })
+            .collect();
+        problems.extend(bad);
         problems
     }
 
@@ -991,6 +999,20 @@ mod tests {
             "a mod's bullet may fly as its own effects.txt's section"
         );
         assert!(check(&[(POWERUPS, powerups.as_bytes())]).is_ok());
+        let enemies = format!(
+            "{}\nranged 60\nshot thorn\n",
+            include_str!("../../game/enemies.txt")
+        );
+        let effects = format!(
+            "{}\n[thorn]\nart BULLET",
+            include_str!("../../game/effects.txt")
+        );
+        assert!(
+            check(&[(ENEMIES, enemies.as_bytes())])
+                .unwrap_err()
+                .ends_with("shot thorn: no [thorn] in effects.txt")
+        );
+        assert!(check(&[(ENEMIES, enemies.as_bytes()), (EFFECTS, effects.as_bytes())]).is_ok());
     }
 
     #[test]

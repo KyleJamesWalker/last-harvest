@@ -7,8 +7,8 @@ use super::juice::{self, Tone};
 use super::player::PlayerId;
 use super::powerups::{Aim, Does, Kind, Lands, Pattern, Stat, Targets, book};
 use super::{
-    Barrel, Bullet, Drop, DropKind, FLASH_TIME, Fetch, Flow, Fx, Grenade, Harvest, ME, Rumble,
-    TILE, Thrown, Zombie, len, norm, strike, sub,
+    Barrel, Bullet, Cause, Drop, DropKind, FLASH_TIME, Fetch, Flow, Fx, Grenade, Harvest, ME,
+    Rumble, TILE, Thrown, Zombie, len, norm, strike, sub,
 };
 use crate::art::Art;
 use crate::{Sfx, Tier};
@@ -785,9 +785,14 @@ pub(super) fn ignite(z: &mut Zombie, dps: f32, secs: f32, owner: PlayerId, by: O
 }
 
 /// Damage with no shove, from fire or tacks.
-fn singe(z: &mut Zombie, juice: &mut juice::Juice, damage: f32) {
+pub(super) fn singe(z: &mut Zombie, juice: &mut juice::Juice, damage: f32) {
     juice.tally.land(damage, z.hp);
     z.hp -= damage;
+    z.cause = if z.burn > 0.0 {
+        Cause::Fire
+    } else {
+        Cause::Shot
+    };
     z.flash = FLASH_TIME;
     juice.popup(z.pos, z.tall(), damage, Tone::Hit);
 }
@@ -997,8 +1002,7 @@ impl Harvest {
             None => self
                 .barrel_in_view(range)
                 .or_else(|| self.nearest_in(crate::tuning::tuning().point_blank.min(range), None))
-                .or_else(|| self.nearest_in(range, Some((self.actor().aim, self.ahead_half()))))
-                .or_else(|| self.nearest_in(range, None)),
+                .or_else(|| self.nearest_in(range, Some((self.actor().aim, self.ahead_half())))),
         };
         let Some(offset) = target else { return false };
         self.mark_shot(a, offset);
@@ -4020,7 +4024,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pistol_prefers_what_is_ahead() {
+    fn the_pistol_shoots_only_what_is_ahead() {
         let mut h = with("pistol", [120.0, 0.0]);
         h.zombies.push(Zombie::new(
             ZKind::named("big"),
@@ -4035,13 +4039,14 @@ mod tests {
             h.bullets[0].vel[0] > 0.0,
             "it shot ahead, not at the closer one behind"
         );
-        h.zombies[1].pos = [h.me().pos[0] - 20.0, h.me().pos[1]];
-        h.me_mut().kit.weapons[0].cd = 0.0;
-        h.fire(1.0 / 60.0, &mut Vec::new());
-        assert!(
-            h.bullets.last().unwrap().vel[0] < 0.0,
-            "but one at point blank comes first"
-        );
+        h.zombies.remove(0);
+        for behind in [90.0, 12.0] {
+            h.bullets.clear();
+            h.zombies[0].pos = [h.me().pos[0] - behind, h.me().pos[1]];
+            h.me_mut().kit.weapons[0].cd = 0.0;
+            h.fire(1.0 / 60.0, &mut Vec::new());
+            assert!(h.bullets.is_empty(), "never back, even {behind} away");
+        }
     }
 
     #[test]

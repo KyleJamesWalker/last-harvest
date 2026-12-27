@@ -361,7 +361,8 @@ pub fn parse(text: &str) -> Result<(Vec<Written>, Extra), String> {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            colors = name == "colors";
+            // `parse_colors` and `death::parse` read these.
+            colors = matches!(name, "colors" | "deaths");
             if colors {
                 continue;
             }
@@ -584,6 +585,27 @@ fn section<'a>(own: &'a [Written], extra: &'a Extra, name: Option<&str>) -> Opti
             .position(|k| *k == n)
             .map(|k| &own[k])
             .or_else(|| extra.iter().find(|(k, _)| k == n).map(|(_, w)| w)),
+    }
+}
+
+/// Whether `name` can head a section a weapon or a zombie names.
+pub fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Checks that `text`, as effects.txt, has a section called `name`.
+pub fn has(text: &str, name: &str) -> Result<(), String> {
+    if NAMES.contains(&name) {
+        return Ok(());
+    }
+    let (_, extra) = parse(text).map_err(|e| format!("effects.txt:{e}"))?;
+    if extra.iter().any(|(k, _)| k == name) {
+        Ok(())
+    } else {
+        Err(format!("no [{name}] in effects.txt"))
     }
 }
 

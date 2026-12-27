@@ -8,6 +8,7 @@ mod carve;
 mod draw;
 mod effects;
 pub use effects::{DEFAULT_FPS, SPRITES as SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
+mod death;
 mod enemies;
 mod highlights;
 mod juice;
@@ -59,6 +60,7 @@ use std::f32::consts::{FRAC_PI_4, PI, TAU};
 use crate::art::{self, Art};
 use crate::rng::Rng;
 use crate::{Buttons, Color, Difficulty, Input, SCREEN_H, SCREEN_W, Sfx, Tier};
+pub use death::{CAUSES, Cause, Death, death_in};
 use enemies::Enemy;
 pub use enemies::{
     ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_PLAYER_WALK, MAX_WALK,
@@ -68,6 +70,7 @@ pub use enemies::{
     CardFields, FLAGS as CARD_FLAGS, NUMBERS as CARD_NUMBERS, SpawnMix, card_fields,
     set_card_field, spawn_mix,
 };
+pub use enemies::{SHOT_EVERY, SHOT_SPEED, SPIT};
 pub(crate) use enemies::{install_cards, off_from_ids, off_ids, roster};
 use juice::{Corpse, Juice, Particle, Tone};
 pub use map::check_map_on_any_farm;
@@ -315,6 +318,31 @@ impl Kind {
         Kind(roster().common() as u8)
     }
 
+    /// What its shot plays, the game's spit when effects.txt lacks the one it names.
+    fn shot(self) -> effects::Effect {
+        let fx = effects::effects();
+        fx.named(&self.stats().shot).unwrap_or(fx.spit)
+    }
+
+    fn shot_speed(self) -> f32 {
+        match self.stats().shot_speed {
+            0.0 => crate::tuning::tuning().spit_speed.max(1.0),
+            own => own,
+        }
+    }
+
+    fn shot_every(self) -> f32 {
+        match self.stats().shot_every {
+            0.0 => crate::tuning::tuning().spit_every.max(0.1),
+            own => own,
+        }
+    }
+
+    /// Seconds it stands raising each shot.
+    fn shot_raise(self) -> f32 {
+        SHOT_RAISE.min(self.shot_every() * SHOT_RAISE_SHARE)
+    }
+
     #[cfg(test)]
     fn named(id: &str) -> Self {
         Kind(
@@ -416,6 +444,7 @@ pub fn check_table(file: &str, text: &str) -> Result<(), String> {
         "props.txt" => map::parse_props(text).map(|_| ()).map_err(fail),
         "effects.txt" => effects::parse(text)
             .and_then(|_| effects::parse_colors(text, Some(&effects::built_in_colors())))
+            .and_then(|_| death::parse(text, death::built_in()))
             .map(|_| ())
             .map_err(fail),
         "ground.txt" => map::parse_ground(text).map(|_| ()).map_err(fail),
@@ -550,18 +579,32 @@ fn words_in(file: &str, text: &str) -> Result<Vec<(String, &'static str, Words)>
 /// Checks that every effects.txt section powerups.txt's `effect`, `bullet` and `patch` lines name is in `effects`,
 /// the effects.txt read beside it. Errors name powerups.txt's line. Reads none of the game's data.
 pub fn check_effect_names(powerups: &str, effects: &str) -> Result<(), String> {
+    check_named(
+        "powerups.txt",
+        powerups,
+        &["effect", "bullet", "patch"],
+        effects,
+    )
+}
+
+/// `check_effect_names` for the sections enemies.txt's `shot` lines name.
+pub fn check_shot_names(enemies: &str, effects: &str) -> Result<(), String> {
+    check_named("enemies.txt", enemies, &["shot"], effects)
+}
+
+fn check_named(file: &str, text: &str, keys: &[&str], effects: &str) -> Result<(), String> {
     let (_, extra) = effects::parse(effects).map_err(|e| format!("effects.txt:{e}"))?;
-    for (i, line) in powerups.lines().enumerate() {
+    for (i, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
         let (key, name) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(k, v)| (k, v.trim()));
-        if matches!(key, "effect" | "bullet" | "patch")
+        if keys.contains(&key)
             && !effects::NAMES.contains(&name)
             && !extra.iter().any(|(k, _)| k == name)
         {
             return Err(format!(
-                "powerups.txt:{}: {key} {name}: no [{name}] in effects.txt",
+                "{file}:{}: {key} {name}: no [{name}] in effects.txt",
                 i + 1
             ));
         }
@@ -569,8 +612,8 @@ pub fn check_effect_names(powerups: &str, effects: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `check_effect_names` for `text` as `file`, with `other` giving the table it's read beside: a powerups.txt's
-/// effects.txt, or an effects.txt's powerups.txt.
+/// `check_effect_names` and `check_shot_names` for `text` as `file`, with `other` giving the tables it's read beside:
+/// effects.txt for a powerups.txt or an enemies.txt, or both of those for an effects.txt.
 pub fn check_effect_names_beside(
     file: &str,
     text: &str,
@@ -578,7 +621,11 @@ pub fn check_effect_names_beside(
 ) -> Result<(), String> {
     match file {
         "powerups.txt" => other("effects.txt").map_or(Ok(()), |e| check_effect_names(text, &e)),
-        "effects.txt" => other("powerups.txt").map_or(Ok(()), |p| check_effect_names(&p, text)),
+        "enemies.txt" => other("effects.txt").map_or(Ok(()), |e| check_shot_names(text, &e)),
+        "effects.txt" => {
+            other("powerups.txt").map_or(Ok(()), |p| check_effect_names(&p, text))?;
+            other("enemies.txt").map_or(Ok(()), |e| check_shot_names(&e, text))
+        }
         _ => Ok(()),
     }
 }
@@ -612,6 +659,8 @@ struct Zombie {
     knock: [f32; 2],
     /// Speed a blast throws the body at, if a blast killed it.
     fling: f32,
+    /// What hit it last, for how it goes down.
+    cause: Cause,
     /// Seconds left rooted by a heavy blow; only big zombies stagger, the rest are knocked back.
     stagger: f32,
     facing: (Facing, bool),
@@ -637,6 +686,8 @@ struct Zombie {
     boss: bool,
     /// Seconds until a ranged zombie can spit again.
     cd: f32,
+    /// Seconds it has stood raising its next shot.
+    aim: f32,
     /// Seconds above ground since it last surfaced, which a burrower digs back under after.
     up: f32,
     /// Seconds off screen and past `[spawn] straggler` from the player.
@@ -663,6 +714,7 @@ impl Zombie {
             squash: 0.0,
             knock: [0.0; 2],
             fling: 0.0,
+            cause: Cause::Shot,
             stagger: 0.0,
             facing: (Facing::Front, false),
             anim,
@@ -679,6 +731,7 @@ impl Zombie {
             leader: false,
             boss: false,
             cd: 0.0,
+            aim: 0.0,
             up: 0.0,
             away: 0.0,
             roam: 0.0,
@@ -698,6 +751,38 @@ impl Zombie {
             let walk = &look.walk[facing.index()];
             walk[self.step() % walk.len()]
         }
+    }
+
+    /// Whether it can spit at `prey` from where it stands.
+    fn has_shot(&self, map: &Map, prey: [f32; 2]) -> bool {
+        !self.boss
+            && len(sub(prey, self.pos)) <= self.kind.stats().ranged
+            && clear_shot(map, self.pos, prey)
+    }
+
+    /// Raises its next shot while it stands with one, starting over when it loses it; true once it's due.
+    fn takes_aim(&mut self, spitting: bool, dt: f32) -> bool {
+        let raise = self.kind.shot_raise();
+        self.aim = match spitting {
+            true if self.cd <= raise => self.aim + dt,
+            _ => 0.0,
+        };
+        spitting && self.cd <= 0.0 && self.aim >= raise - 1e-3
+    }
+
+    /// How far through its shot it is: 0 to 1 raising it, 1 to 2 just after it left.
+    fn throwing(&self) -> Option<f32> {
+        if self.cd > 0.0 {
+            let every = self.kind.shot_every();
+            let (since, follow) = (every - self.cd, ATTACK_FOLLOW.min(every * 0.4));
+            if since < follow {
+                return Some(1.0 + (since / follow).max(0.0));
+            }
+        }
+        let raise = self.kind.shot_raise();
+        // A guest isn't told which zombies a leader holds back: with no shot by now, this one isn't throwing.
+        let held = self.aim > raise + SHOT_RAISE;
+        (self.aim > 0.0 && !held).then(|| (self.aim / raise).min(0.999))
     }
 
     /// How tall it is drawn, in map pixels.
@@ -782,12 +867,22 @@ struct Spit {
 }
 
 impl Spit {
-    /// The spit in its kind's own blood, if it has one.
+    /// The frame it shows now.
+    fn art(&self) -> Art {
+        self.kind.shot().looping(self.age)
+    }
+
+    /// The game's spit in its kind's own blood, if it has one; a shot of another name keeps its art's colors.
     fn tint(&self) -> [f32; 3] {
-        let spit = effects::effects().spit;
-        spit.frames
+        let e = self.kind.stats();
+        if e.shot != enemies::SPIT {
+            return [1.0; 3];
+        }
+        self.kind
+            .shot()
+            .frames
             .first()
-            .map_or([1.0; 3], |&a| juice::blood_tint(a, self.kind.stats().blood))
+            .map_or([1.0; 3], |&a| juice::blood_tint(a, e.blood))
     }
 }
 
@@ -1102,6 +1197,9 @@ const ATTACK_SLACK: f32 = 3.0;
 /// The longest an attack follows through after the bite, in seconds, and the most of the player's safe time it takes.
 const ATTACK_FOLLOW: f32 = 0.3;
 const ATTACK_FOLLOW_SHARE: f32 = 0.6;
+/// The longest a ranged zombie raises its attack before each shot, in seconds, and the most of the time between two.
+const SHOT_RAISE: f32 = 0.5;
+const SHOT_RAISE_SHARE: f32 = 0.5;
 
 /// Frames a second an attack of `n` frames swings at after the bite, at its slowest; closeness, not time, raises it.
 pub fn attack_fps(n: usize) -> f32 {
@@ -1138,6 +1236,9 @@ impl Harvest {
         }
         if self.range.is_some() || matches!(self.phase, Phase::Over { .. }) {
             return None;
+        }
+        if let Some(k) = z.throwing() {
+            return Some(k);
         }
         let (away, pl) = self
             .players
@@ -2002,6 +2103,8 @@ impl Harvest {
                 fall: [fm::cos(a), fm::sin(a)],
                 age: 1.0,
                 spin: 0.0,
+                death: Death::Topple,
+                air: 0.0,
             });
             h.juice.burst(
                 at,
@@ -3836,6 +3939,7 @@ impl Harvest {
             z.squash = (z.squash - dt * 5.0).max(0.0);
             z.cd = (z.cd - dt).max(0.0);
             if z.rise < 1.0 {
+                z.aim = 0.0;
                 z.rise = (z.rise + dt / crate::tuning::tuning().rise).min(1.0);
                 continue;
             }
@@ -3873,11 +3977,8 @@ impl Harvest {
                 } * (1.0 - z.slow_k);
                 let direct = sub(prey, z.pos);
                 let lure = lure_at(&self.decoys, z.pos);
-                let spitting = self.range.is_none()
-                    && !z.boss
-                    && lure.is_none()
-                    && len(direct) <= ranged
-                    && clear_shot(&self.map, z.pos, prey);
+                let spitting =
+                    self.range.is_none() && lure.is_none() && z.has_shot(&self.map, prey);
                 let to = match lure {
                     Some(at) => norm(sub(at, z.pos)),
                     None if spitting || len(direct) < TILE * 1.5 => norm(direct),
@@ -3895,9 +3996,10 @@ impl Harvest {
             } else {
                 s
             };
-            if spitting && z.cd <= 0.0 {
-                z.cd = t.spit_every.max(0.1);
-                let fly = t.spit_speed.max(1.0);
+            if z.takes_aim(spitting, dt) {
+                z.aim = 0.0;
+                z.cd = z.kind.shot_every();
+                let fly = z.kind.shot_speed();
                 let pos = [z.pos[0], z.pos[1] - 6.0];
                 spits.push(Spit {
                     kind: z.kind,
@@ -4763,6 +4865,7 @@ impl Harvest {
                     );
                 }
                 z.fling = 60.0 + 150.0 * (1.0 - len(d) / radius);
+                z.cause = Cause::Blast;
             }
         }
         self.lights.blast(downed);
@@ -4945,13 +5048,14 @@ impl Harvest {
     }
 
     /// A zombie dying at `pos`, knocked toward `fall` and flung `fling` hard: blood in its `own` color or the game's, a
-    /// stain, gibs and its corpse.
+    /// stain, gibs and its corpse, which goes down as `death` says.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn gore(
         &mut self,
         pos: [f32; 2],
         fall: [f32; 2],
         fling: f32,
+        death: Death,
         dir: [f32; 2],
         look: &Look,
         gibs: usize,
@@ -4973,8 +5077,10 @@ impl Harvest {
             pos[1] - stain.h() / 2.0,
             juice::blood_tint(stain, own),
         ));
-        let (vel, vz) = if fling > 0.0 {
+        let (vel, vz) = if fling > 0.0 && matches!(death, Death::Topple | Death::Flung) {
             ([fall[0] * fling, fall[1] * fling], fling * 0.9)
+        } else if death == Death::Flung {
+            ([fall[0] * 60.0, fall[1] * 60.0], 85.0)
         } else {
             ([fall[0] * 25.0, fall[1] * 25.0], 0.0)
         };
@@ -4992,6 +5098,8 @@ impl Harvest {
             fall,
             age: 0.0,
             spin: 0.0,
+            death,
+            air: 2.0 * vz / juice::CORPSE_WEIGHT,
         });
         self.juice.burst(
             pos,
@@ -5039,6 +5147,7 @@ impl Harvest {
                     z.pos,
                     fall,
                     z.fling,
+                    death::of(z.cause),
                     z.dir,
                     &s.look,
                     s.gibs as usize,
@@ -5052,6 +5161,9 @@ impl Harvest {
                 self.waves = Some((crate::tuning::tuning().harvester_again, 2));
             }
             self.kills += 1;
+            if self.net.role == online::Role::Host {
+                self.net.fell.borrow_mut().push((z.id, z.cause));
+            }
             if z.boss || z.leader || z.kind.stats().heavy {
                 self.lights.heavy();
             }
@@ -5071,6 +5183,7 @@ impl Harvest {
                 z.pos,
                 fall,
                 z.fling,
+                death::of(z.cause),
                 z.dir,
                 &s.look,
                 s.gibs as usize,
@@ -5660,6 +5773,8 @@ fn strike(
     z.hurt = HURT_FRAMES;
     z.squash = 1.0;
     z.knock = dir;
+    z.cause = Cause::of(juice.tally.by.and_then(|i| powerups::book().defs[i].does));
+    z.fling = 0.0;
     let k = force / z.kind.stats().mass / if z.boss { 6.0 } else { 1.0 };
     z.push = [dir[0] * k, dir[1] * k];
     juice.popup(
@@ -6203,6 +6318,163 @@ mod tests {
         assert_eq!(shown(&h, bite - 1.0), None, "nobody left to bite");
     }
 
+    /// A shooter with attack frames 60 pixels east of the player, who carries nothing.
+    fn thrower(change: impl FnOnce(&mut Enemy)) -> (Harvest, Kind) {
+        let mut h = open_field();
+        h.me_mut().kit.weapons.clear();
+        let kind = swinger(|e| {
+            e.ranged = 80.0;
+            change(e);
+        });
+        let at = [h.me().pos[0] + 60.0, h.me().pos[1]];
+        h.zombies.push(Zombie::new(kind, at, 1000.0, 1.0, 0.0));
+        (h, kind)
+    }
+
+    fn attack_shown(h: &Harvest) -> Option<usize> {
+        let z = &h.zombies[0];
+        let shown = h.zombie_art(z, Facing::Front);
+        let look = &z.kind.stats().look;
+        look.attack[0].iter().position(|&a| a == shown)
+    }
+
+    #[test]
+    fn every_shot_is_raised_before_it_leaves_and_swung_after() {
+        let (mut h, _) = thrower(|_| ());
+        let (mut shown, mut fired, mut times) = (Vec::new(), Vec::new(), Vec::new());
+        for tick in 0..60 * 7usize {
+            let before = h.zombies[0].cd;
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            if h.zombies[0].cd > before {
+                fired.push(tick);
+                times.push(h.t);
+            }
+            shown.push(attack_shown(&h));
+        }
+        assert_eq!(fired.len(), 3, "{fired:?}");
+        let every = crate::tuning::tuning().spit_every;
+        for (i, &at) in fired.iter().enumerate() {
+            let raised: Vec<_> = shown[at.saturating_sub(28)..at].to_vec();
+            assert!(raised.is_sorted(), "shot {i} rises: {raised:?}");
+            assert_eq!(
+                (raised[0], raised.last().copied().flatten()),
+                (Some(0), Some(2)),
+                "shot {i} has a whole raise before it"
+            );
+            assert_eq!(
+                [0, 8, 16, 20].map(|k| shown[at + k]),
+                [Some(3), Some(4), Some(5), None],
+                "and swings once it has left"
+            );
+            assert_eq!(shown[at + 60], None, "then it waits");
+        }
+        for pair in times.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!((gap - every).abs() < 0.04, "the raise slows nothing: {gap}");
+        }
+    }
+
+    #[test]
+    fn a_shot_lost_to_cover_or_distance_is_raised_afresh() {
+        let (mut h, _) = thrower(|_| ());
+        let near = h.me().pos;
+        for _ in 0..20 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(h.zombies[0].aim > 0.0 && attack_shown(&h).is_some());
+        h.me_mut().pos[0] -= 200.0;
+        h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        assert_eq!((h.zombies[0].aim, attack_shown(&h)), (0.0, None));
+        h.me_mut().pos = near;
+        for _ in 0..20 {
+            h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+        }
+        assert!(h.spits.is_empty(), "no shot without its whole warning");
+    }
+
+    #[test]
+    fn a_kinds_own_shot_speed_and_time_take_the_place_of_the_games() {
+        let played = |speed: f32, every: f32| {
+            let (mut h, kind) = thrower(|e| (e.shot_speed, e.shot_every) = (speed, every));
+            while h.spits.is_empty() {
+                h.update(&Input::default(), 1.0 / 60.0, &mut Vec::new());
+            }
+            (len(h.spits[0].vel), h.zombies[0].cd, kind.shot_raise())
+        };
+        let t = crate::tuning::tuning();
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} is not {b}");
+        let (fly, cd, raise) = played(0.0, 0.0);
+        close(fly, t.spit_speed);
+        close(cd, t.spit_every);
+        close(raise, SHOT_RAISE);
+        let (fly, cd, raise) = played(120.0, 0.6);
+        close(fly, 120.0);
+        close(cd, 0.6);
+        close(raise, 0.3);
+    }
+
+    #[test]
+    fn a_guest_sees_the_raise_and_the_swing_from_where_things_stand() {
+        let (mut h, kind) = thrower(|_| ());
+        let dt = 1.0 / 60.0;
+        for _ in 0..25 {
+            h.lay_aims(dt);
+        }
+        assert_eq!(attack_shown(&h), Some(2), "raised, by its own reckoning");
+        assert!(h.spits.is_empty(), "it fires nothing itself");
+        let at = h.zombies[0].pos;
+        let shot = |from: [f32; 2], age: f32| Spit {
+            kind,
+            pos: [from[0] - 36.0 * age, from[1] - 6.0],
+            vel: [-36.0, 0.0],
+            damage: 0.0,
+            life: 1.0,
+            age,
+        };
+        h.spits = vec![shot([at[0] + 20.0, at[1]], 0.0)];
+        h.lay_aims(dt);
+        assert_eq!(attack_shown(&h), Some(2), "another's shot swings nothing");
+        h.spits = vec![shot(at, 0.15)];
+        h.lay_aims(dt);
+        assert_eq!(attack_shown(&h), Some(4), "half swung as its shot flies");
+        h.spits.clear();
+        for _ in 0..30 {
+            h.lay_aims(dt);
+        }
+        assert_eq!(attack_shown(&h), None, "then waits out its time");
+        h.zombies[0].cd = 0.0;
+        for _ in 0..90 {
+            h.lay_aims(dt);
+        }
+        assert_eq!(attack_shown(&h), None, "one held back lowers it again");
+    }
+
+    #[test]
+    fn a_shot_of_another_name_plays_its_section_in_its_own_colors() {
+        let own = Some([0x7A, 0xA0, 0x62]);
+        let shot = |name: &str| {
+            let kind = skinny_but(|e| (e.shot, e.blood) = (name.into(), own));
+            Spit {
+                kind,
+                pos: [0.0; 2],
+                vel: [1.0, 0.0],
+                damage: 1.0,
+                life: 1.0,
+                age: 0.0,
+            }
+        };
+        let fx = effects::effects();
+        assert_eq!(shot("bullet").art(), fx.bullet.looping(0.0));
+        assert_eq!(shot("bullet").tint(), [1.0; 3]);
+        assert_eq!(shot("spit").art(), fx.spit.looping(0.0));
+        assert_ne!(shot("spit").tint(), [1.0; 3]);
+        assert_eq!(
+            shot("gone").art(),
+            fx.spit.looping(0.0),
+            "a section that isn't there spits"
+        );
+    }
+
     #[test]
     fn a_zombie_climbs_out_with_its_attack_raised_and_one_without_attacks_walks() {
         let h = open_field();
@@ -6243,8 +6515,12 @@ mod tests {
             let zombies: Vec<_> = h.zombies.iter().map(|z| (z.pos, z.hp)).collect();
             (h.me().hp, zombies)
         };
-        let plain = played(skinny_but(|e| e.burrow = 5.0));
-        assert_eq!(played(swinger(|e| e.burrow = 5.0)), plain);
+        for change in [
+            |e: &mut Enemy| e.burrow = 5.0,
+            |e: &mut Enemy| e.ranged = 80.0,
+        ] {
+            assert_eq!(played(swinger(change)), played(skinny_but(change)));
+        }
     }
 
     #[test]
@@ -6344,6 +6620,24 @@ mod tests {
             Ok(())
         );
         assert_eq!(check_effect_names_beside("enemies.txt", "", own), Ok(()));
+        let thrower = "[spitter]\nranged 60\nshot thorn\n";
+        assert_eq!(
+            check_effect_names_beside("enemies.txt", thrower, own),
+            Err("enemies.txt:3: shot thorn: no [thorn] in effects.txt".into())
+        );
+        let with = |enemies: &'static str| {
+            move |f: &str| match f {
+                "enemies.txt" => Some(enemies.to_string()),
+                _ => built_in_table(f).map(str::to_string),
+            }
+        };
+        let effects = built_in_table("effects.txt").unwrap();
+        assert!(check_effect_names_beside("effects.txt", effects, with(thrower)).is_err());
+        let added = format!("{effects}\n[thorn]\nart BULLET");
+        assert_eq!(
+            check_effect_names_beside("effects.txt", &added, with(thrower)),
+            Ok(())
+        );
     }
 
     #[test]
@@ -6360,6 +6654,8 @@ mod tests {
             built_in_table("effects.txt").unwrap(),
         );
         assert_eq!(check_effect_names(powerups, effects), Ok(()));
+        let enemies = built_in_table("enemies.txt").unwrap();
+        assert_eq!(check_shot_names(enemies, effects), Ok(()));
         for (from, to) in [
             ("bullet    pistol_shot", "bullet    pistol_shoot"),
             ("effect    muzzle_varmint", "effect    muzzle_varmit"),
@@ -8531,6 +8827,8 @@ mod tests {
                     .hits(p[0], p[1], crate::tuning::tuning().zombie_half())
             })
             .unwrap();
+        let d = sub(at, h.me().pos);
+        h.me_mut().view_yaw = fm::atan2(d[1], d[0]);
         h.zombies
             .push(Zombie::new(Kind::named("skinny"), at, 5.0, 1.0, 0.0));
         let mut sounds = Vec::new();

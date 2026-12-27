@@ -42,6 +42,8 @@ pub(super) struct Net {
     pub placed: std::cell::RefCell<Vec<Placed>>,
     /// Blasts this tick, by center and radius, for clients to draw.
     pub blasts: std::cell::RefCell<Vec<([f32; 2], f32)>>,
+    /// The zombies that died since the host last sent a tick, and of what.
+    pub fell: std::cell::RefCell<Vec<(u32, super::Cause)>>,
     pub client: Option<Box<super::remote::Client>>,
     /// Players whose device has stopped sending input, by place in `players`.
     pub away: Vec<bool>,
@@ -58,6 +60,7 @@ impl Clone for Net {
             seats: self.seats.clone(),
             placed: self.placed.clone(),
             blasts: self.blasts.clone(),
+            fell: self.fell.clone(),
             client: None,
             away: self.away.clone(),
             remote_pause: self.remote_pause,
@@ -362,6 +365,7 @@ impl Extract {
         };
         let placed = std::mem::take(&mut *h.net.placed.borrow_mut());
         let blasts = std::mem::take(&mut *h.net.blasts.borrow_mut());
+        let fell = std::mem::take(&mut *h.net.fell.borrow_mut());
         for &(c, r) in &blasts {
             out.events.push(Event::Blast {
                 pos: q_pos(c),
@@ -432,6 +436,7 @@ impl Extract {
                         kind,
                         pos: q_pos(pos),
                         by,
+                        cause: fell.iter().find(|f| f.0 == id).map_or(0, |f| f.1 as u8),
                     },
                 );
             }
@@ -1135,6 +1140,38 @@ mod tests {
             links[0].bytes as f64 / (ticks as f64 / 60.0),
             start.elapsed().as_secs_f64()
         );
+    }
+
+    #[test]
+    fn a_client_sees_each_zombie_go_down_as_its_killer_would_have_it() {
+        use super::super::{Cause, death};
+        for cause in Cause::ALL {
+            let mut h = Harvest::calm(3).with_players(2).hosting(1);
+            let at = [h.players[0].pos[0] + 60.0, h.players[0].pos[1]];
+            h.zombies = vec![super::super::Zombie::new(
+                super::super::Kind::named("skinny"),
+                at,
+                20.0,
+                1.0,
+                0.0,
+            )];
+            let mut extract = Extract::default();
+            extract.record(&h, 1, &[]);
+            h.zombies[0].hp = 0.0;
+            h.zombies[0].cause = cause;
+            let mut sounds = Vec::new();
+            h.reap(&mut sounds, &mut super::super::Flow::default());
+            let fresh = extract.record(&h, 2, &sounds);
+            let kill = fresh
+                .events
+                .into_iter()
+                .find(|e| matches!(e, Event::Kill { .. }))
+                .expect("a kill");
+            assert!(h.net.fell.borrow().is_empty(), "taken for this tick");
+            let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+            client.client_event(kill, &mut sounds);
+            assert_eq!(client.juice.corpses[0].death, death::of(cause), "{cause:?}");
+        }
     }
 
     #[test]
