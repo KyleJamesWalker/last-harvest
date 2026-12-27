@@ -39,6 +39,8 @@ pub(crate) enum Page {
     Daily,
     /// A file dropped on the window.
     Dropped,
+    /// Publishing a pack of the player's own through the store.
+    Publish,
 }
 
 const MAIN: [(Page, &str); 8] = [
@@ -177,6 +179,7 @@ const REPLAYS: [f32; 4] = [22.0, 660.0, 300.0, 76.0];
 enum ModAction {
     /// Opens the store's page of packs.
     More,
+    Publish,
     Restart,
 }
 
@@ -350,7 +353,8 @@ impl Game {
             .filter(|s| match s {
                 Setting::Enemies | Setting::Reset => !self.settings_in_run,
                 Setting::Mods => {
-                    !self.settings_in_run && (!self.packs.is_empty() || self.items_offered)
+                    !self.settings_in_run
+                        && (!self.packs.is_empty() || self.items_offered || self.publishes)
                 }
                 Setting::Folder => !self.settings_in_run && self.folder.is_some(),
                 Setting::Relay => !self.settings_in_run && self.online_available(),
@@ -443,6 +447,7 @@ impl Game {
             }
             Page::Replays => self.replays_page(input, tapped),
             Page::Dropped => self.dropped_page(input, tapped),
+            Page::Publish => self.publish_page(input, tapped),
             Page::History if back => {
                 self.page = Page::Stats;
                 self.sounds.push(Sfx::MenuBack);
@@ -958,7 +963,8 @@ impl Game {
     fn mod_actions(&self) -> Vec<ModAction> {
         let more = self.items_offered.then_some(ModAction::More);
         let restart = (self.restarts && self.packs_pending()).then_some(ModAction::Restart);
-        more.into_iter().chain(restart).collect()
+        let publish = self.publishes.then_some(ModAction::Publish);
+        more.into_iter().chain(publish).chain(restart).collect()
     }
 
     /// Up and Down choose a row. A, Left, Right or a tap turns a pack on or off from the next start, and A or a tap
@@ -1017,6 +1023,7 @@ impl Game {
             }
             match actions[i] {
                 ModAction::More => self.asks.push(crate::Ask::BrowseItems),
+                ModAction::Publish => self.open_publish(),
                 ModAction::Restart => self.drops.restart = true,
             }
             self.sounds.push(Sfx::MenuOpen);
@@ -1061,6 +1068,7 @@ impl Game {
             Page::Separate => self.draw_separate(c),
             Page::Daily => self.draw_daily(c),
             Page::Dropped => self.draw_dropped(c),
+            Page::Publish => self.draw_publish(c),
         }
     }
 
@@ -1753,6 +1761,7 @@ impl Game {
                 board::draw(c, [x, y, w, h], Board::on(sel));
                 let text = match actions[i - self.packs.len()] {
                     ModAction::More => tr("mods.more"),
+                    ModAction::Publish => tr("mods.publish"),
                     ModAction::Restart => tr("mods.restart_now"),
                 };
                 let color = if sel { HOT } else { WHITE };

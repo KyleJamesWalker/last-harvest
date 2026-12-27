@@ -89,6 +89,7 @@ impl Game {
                     | Page::Join
                     | Page::Lobby
                     | Page::Relay
+                    | Page::Publish
             )
     }
 

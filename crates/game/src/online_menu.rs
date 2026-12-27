@@ -135,14 +135,43 @@ fn step_key(at: usize, dx: i32, dy: i32, chars: usize, cols: usize) -> usize {
 }
 
 /// What a press on the keys did.
-enum Typed {
+pub(crate) enum Typed {
     Nothing,
     Done,
     Back,
 }
 
 impl Entry {
-    fn input(
+    /// Makes the last letter a capital where it starts a word of its own or a sentence.
+    pub(crate) fn capitalize(&mut self) {
+        let mut before = self.text.chars().rev();
+        let Some(last) = before.next() else { return };
+        if matches!(
+            (before.next(), before.next()),
+            (None, _) | (Some(' '), Some('.' | '!' | '?'))
+        ) {
+            self.text.pop();
+            self.text.push(last.to_ascii_uppercase());
+        }
+    }
+
+    /// Takes words from a keyboard as typed, at most `max` characters; true once Enter ends them.
+    pub(crate) fn typed_words(&mut self, text: &str, max: usize) -> bool {
+        let mut done = false;
+        for c in text.chars() {
+            match c {
+                '\u{8}' | '\u{7f}' => drop(self.text.pop()),
+                '\r' | '\n' => done = true,
+                c if crate::font::drawable(c) && self.text.chars().count() < max => {
+                    self.text.push(c);
+                }
+                _ => {}
+            }
+        }
+        done
+    }
+
+    pub(crate) fn input(
         &mut self,
         input: &Input,
         tapped: Option<[f32; 2]>,
@@ -216,11 +245,12 @@ impl Entry {
         done
     }
 
-    fn draw(&self, c: &mut Canvas, chars: &[u8], cols: usize) {
+    pub(crate) fn draw(&self, c: &mut Canvas, chars: &[u8], cols: usize) {
         for (i, (r, key)) in keys(chars, cols).into_iter().enumerate() {
             let on = i == self.at;
             board::draw(c, r, Board::on(on));
             let (name, size) = match key {
+                Key::Char(b' ') => (tr("online.space").to_string(), 24.0),
                 Key::Char(ch) => ((ch as char).to_string(), if cols > 7 { 40.0 } else { 52.0 }),
                 Key::Back => (tr("online.back").to_string(), 40.0),
                 Key::Delete => (tr("online.delete").to_string(), 40.0),
@@ -298,7 +328,9 @@ impl Game {
     }
 
     pub fn wants_text(&self) -> bool {
-        matches!(self.state, State::Title) && matches!(self.page, Page::Join | Page::Relay)
+        matches!(self.state, State::Title)
+            && (matches!(self.page, Page::Join | Page::Relay)
+                || self.page == Page::Publish && self.publish.types())
     }
 
     /// The page was served over https, so it can reach only a secure relay.
@@ -583,6 +615,7 @@ impl Game {
             Page::Relay if self.online.relay.typed(text, RELAY_KEYS, RELAY_MAX, false) => {
                 self.close_relay();
             }
+            Page::Publish => self.typed_publish(text),
             _ => {}
         }
     }

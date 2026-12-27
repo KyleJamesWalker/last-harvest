@@ -40,6 +40,7 @@ pub mod pad;
 mod pad_menu_tests;
 pub mod paint;
 pub mod photo;
+mod publish;
 mod rng;
 mod room;
 mod save;
@@ -110,6 +111,7 @@ pub use harvest::{SwingShow, outlined, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
+pub use publish::{Audience, OwnPack, PackWords, PublishAsk, Sending};
 pub use save::{
     Consent, FrameCap, Kept, ModsOff, PastRun, Records, Save, TextSize, TouchControls, mods_off_in,
     pack_key,
@@ -355,6 +357,9 @@ pub struct Game {
     overlay: bool,
     /// Files dropped on the window.
     drops: dropped::Drops,
+    /// Publishing a pack of the player's own.
+    publish: publish::Publish,
+    publishes: bool,
     /// The UTC day by the platform's clock; none until a shell sets it.
     today: Option<Day>,
     /// The day's board by its date, as the platform last fetched it.
@@ -456,6 +461,8 @@ impl Game {
             looked_at: [None; SEATS],
             asks: Vec::new(),
             metrics_offered: false,
+            publish: Default::default(),
+            publishes: false,
             items_offered: false,
             items_changed: false,
             restarts: false,
@@ -4637,6 +4644,82 @@ mod tests {
         press(&mut game, Buttons::A);
         assert!(game.restart_asked());
         game.draw();
+    }
+
+    #[test]
+    fn a_pack_is_published_with_the_words_typed_and_its_end_waits_for_the_player() {
+        let mut game = Game::new(1);
+        game.set_publishes(true);
+        game.page = Page::Mods;
+        press(&mut game, Buttons::A);
+        assert_eq!(game.page, Page::Publish);
+        assert_eq!(game.take_publish_ask(), Some(PublishAsk::List));
+        game.draw();
+        press(&mut game, Buttons::A);
+        assert_eq!(game.take_publish_ask(), None, "there is no pack to send");
+        let words = PackWords {
+            title: "Oak".into(),
+            ..PackWords::default()
+        };
+        let own = |file: &str| OwnPack {
+            file: file.into(),
+            words: words.clone(),
+            published: false,
+        };
+        game.set_own_packs(vec![own("oak.pak"), own("ash.pak")]);
+        press(&mut game, Buttons::RIGHT);
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::A);
+        assert!(game.wants_text());
+        game.typed("s of Old\u{8}");
+        press(&mut game, Buttons::A);
+        game.typed("\r");
+        assert!(!game.wants_text());
+        for to in [Buttons::DOWN, Buttons::DOWN, Buttons::RIGHT, Buttons::DOWN] {
+            press(&mut game, to);
+        }
+        press(&mut game, Buttons::A);
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::A);
+        assert_eq!(game.take_publish_ask(), Some(PublishAsk::Terms));
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::A);
+        let sent = PackWords {
+            title: "Oaks of Ola".into(),
+            audience: Audience::Friends,
+            mature: true,
+            ..PackWords::default()
+        };
+        assert_eq!(
+            game.take_publish_ask(),
+            Some(PublishAsk::Send("ash.pak".into(), sent))
+        );
+        game.set_sending(Sending::On(Some(40)));
+        press(&mut game, Buttons::B);
+        assert_eq!(game.page, Page::Mods, "it carries on without the page");
+        game.set_sending(Sending::Hidden);
+        press(&mut game, Buttons::A);
+        assert_eq!(game.page, Page::Publish);
+        assert_eq!(game.take_publish_ask(), None, "the end shows, not the form");
+        press(&mut game, Buttons::A);
+        assert_eq!(game.take_publish_ask(), Some(PublishAsk::See));
+        game.set_sending(Sending::Failed("No.".into()));
+        press(&mut game, Buttons::A);
+        assert_eq!(
+            game.publish.title(),
+            "Oaks of Ola",
+            "trying again keeps them"
+        );
+    }
+
+    #[test]
+    fn typed_words_start_with_a_capital_as_sentences_do() {
+        let mut entry = online_menu::Entry::default();
+        for c in "oak. an old one".chars() {
+            entry.text.push(c);
+            entry.capitalize();
+        }
+        assert_eq!(entry.text, "Oak. An old one");
     }
 
     #[test]

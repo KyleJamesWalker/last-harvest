@@ -138,6 +138,45 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
     game.page = Page::Dropped;
     shot(&mut game, "dropped added");
     game.drops = Default::default();
+    game.set_publishes(true);
+    game.page = Page::Mods;
+    game.draw();
+    game.open_publish();
+    shot(&mut game, "publish none");
+    for published in [false, true] {
+        game.set_own_packs(vec![crate::OwnPack {
+            file: "WW ".repeat(12),
+            words: crate::PackWords {
+                title: "WW ".repeat(20),
+                about: "WW ".repeat(66),
+                ..Default::default()
+            },
+            published,
+        }]);
+        for row in 0..7 {
+            shot(&mut game, &format!("publish {published} {row}"));
+            press(&mut game, Buttons::DOWN);
+        }
+    }
+    for row in 1..=2 {
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::A);
+        shot(&mut game, &format!("publish typing {row}"));
+        press(&mut game, Buttons::START);
+    }
+    for sending in [
+        crate::Sending::Checking,
+        crate::Sending::On(Some(100)),
+        crate::Sending::Hidden,
+        crate::Sending::Done,
+        crate::Sending::Failed("WW ".repeat(60)),
+    ] {
+        let name = format!("publish {sending:?}");
+        game.set_sending(sending);
+        shot(&mut game, &name);
+    }
+    game.publish = Default::default();
+    game.set_publishes(false);
     game.reset_shown = 2.0;
     game.page = Page::Main;
     game.save.one_screen = false;

@@ -218,6 +218,8 @@ restart.en Restart the game to apply the changes
 restart.es Reinicia el juego para aplicar los cambios
 more.en Get more packs
 more.es Conseguir más mods
+publish.en Publish a pack
+publish.es Publicar un mod
 restart_now.en Restart now
 restart_now.es Reiniciar ahora
 item.en Item {0}
@@ -349,6 +351,66 @@ policy.es Política de privacidad: {0}
 ok.en OK
 ok.es Aceptar
 
+[publish]
+pack.en Pack
+pack.es Archivo
+title.en Title
+title.es Título
+about.en About
+about.es Descripción
+audience.en Who sees it
+audience.es Quién lo ve
+everyone.en Everyone
+everyone.es Todos
+friends.en Friends
+friends.es Amigos
+only_me.en Only me
+only_me.es Solo yo
+mature.en Mature content
+mature.es Contenido para adultos
+yes.en Yes
+yes.es Sí
+no.en No
+no.es No contiene
+empty.en Nothing yet
+empty.es Nada todavía
+terms.en By publishing it you agree to the store's terms. Read them here.
+terms.es Al publicarlo aceptas las condiciones de la tienda. Léelas aquí.
+send.en Publish
+send.es Publicar
+update.en Publish the update
+update.es Publicar la actualización
+none.en You have no packs of your own here. Make one in the card editor and drop it on this window.
+none.es Aquí no tienes mods propios. Crea uno en el editor de cartas y suéltalo en esta ventana.
+sending.en Sending it to the store
+sending.es Enviándolo a la tienda
+carries_on.en You can leave this page. It carries on.
+carries_on.es Puedes salir de esta página: el envío continúa.
+checking.en Checking the pack
+checking.es Comprobando el mod
+percent.en {0}% sent
+percent.es {0}% enviado
+leave.en Back
+leave.es Volver
+done.en Published!
+done.es ¡Publicado!
+done_why.en It's in the store now, for everyone you chose.
+done_why.es Ya está en la tienda, para quienes elegiste.
+hidden.en One more step
+hidden.es Un paso más
+hidden_why.en It's in the store, but hidden until you accept the store's agreement on its page.
+hidden_why.es Está en la tienda, pero oculto hasta que aceptes el acuerdo de la tienda en su página.
+see.en See its page
+see.es Ver su página
+finish.en Done
+finish.es Listo
+later.en Later
+later.es Más tarde
+failed.en Not published
+failed.es No se ha publicado
+again.en Try again
+again.es Reintentar
+
 [dropped]
 ask.en Add this to the game?
 ask.es ¿Añadir esto al juego?
@@ -440,6 +502,8 @@ back.en Back
 back.es Volver
 delete.en Delete
 delete.es Borrar
+space.en Space
+space.es Espacio
 done.en Done
 done.es Listo
 no_lan.en Hosting on this network isn't available here.
