@@ -1,6 +1,7 @@
 //! The daily night: one seed per UTC day fixes the farm, the waves, the starting kit and the powerups the cards deal
 //! from, so every player plays the same night, and the best run of the day goes to the day's board.
 
+use crate::board::{self, Board};
 use crate::draw::{Align, Canvas};
 use crate::harvest::{self, Progress, Run};
 use crate::input::{Buttons, Input};
@@ -226,7 +227,6 @@ impl Game {
     }
 
     pub(crate) fn draw_daily(&self, c: &mut Canvas) {
-        c.rect(0.0, 0.0, SCREEN_W, crate::SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
         let mid = SCREEN_W / 2.0;
         c.label(tr("daily.title"), mid, 24.0, 52.0, WHITE, Align::Center);
         let Some(today) = self.today else {
@@ -288,7 +288,7 @@ impl Game {
 
     fn draw_daily_buttons(&self, c: &mut Canvas, open: bool) {
         let [x, y, w, h] = BACK;
-        c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+        board::draw(c, [x, y, w, h], Board::Plain);
         c.label(
             pad::menu_hint(tr("menu.back")),
             x + w / 2.0,
@@ -300,11 +300,11 @@ impl Game {
         let [x, y, w, h] = START;
         let pulse = 0.55 + 0.45 * fm::sin(self.clock * 3.0).abs();
         let (fill, text) = if open {
-            ([1.0, 0.85, 0.3, 0.3], [HOT[0], HOT[1], HOT[2], pulse])
+            (Board::Lit, [HOT[0], HOT[1], HOT[2], pulse])
         } else {
-            ([1.0, 1.0, 1.0, 0.05], DIM)
+            (Board::Off, DIM)
         };
-        c.rect(x, y, w, h, fill);
+        board::draw(c, [x, y, w, h], fill);
         c.label(
             tr("setup.start"),
             x + w / 2.0,

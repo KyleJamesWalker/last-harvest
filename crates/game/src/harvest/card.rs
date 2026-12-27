@@ -119,7 +119,7 @@ impl Words {
 /// there, or else two, the first beside the tag.
 fn blurb(text: &str, first: f32) -> Vec<Line> {
     let most = comfort::text(SMALL).min(MOST);
-    let one = |room: f32| most.min((room - 0.1) / fit::em(text).max(1e-3));
+    let one = |room: f32| fit::largest(text, most, room - 0.1);
     let single = |text: String, size: f32, y: f32| {
         let y = y - (size - SMALL) / 2.0;
         vec![Line { text, y, size }]

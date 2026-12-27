@@ -2,6 +2,7 @@
 # A test checks every sound here against the Sources table in assets/private/README.md, both ways.
 [Font]
 Atkinson Hyperlegible | Braille Institute of America | SIL Open Font License 1.1 |
+Jersey 15 | The Soft Type Project Authors | SIL Open Font License 1.1 |
 [Sounds]
 Universal Sound FX | Imphenzia | Unity Asset Store EULA | ambience arc bolt boom casing casing-2 caw caw-2 crit crit-2 dawn drone drone-2 drone-3 drone_burst groan groan-2 heartbeat-2 heartbeat-3 hurt hurt-2 kill-kid kill-kid-2 kill-skinny levelup-2 menu-back menu-move menu-open menu-open-2 miss nail pick rifle rifle-2 rise rocket rocket-2 rocket_pop shot shot-2 shovel slash-3 spray stake stump_blast stump_blast-2 thud title-moan title-moan-2 title-moan-3 varmint_hit wire_land wire_land-2
 Bug Zapper | freesound_community on Pixabay | Pixabay Content License | zap

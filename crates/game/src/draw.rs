@@ -11,6 +11,33 @@ pub enum Align {
     Right,
 }
 
+/// Which of the game's two faces words draw in. Both have the same height and baseline at a size, and `Sign` is never
+/// the wider, so words measured in `Reading` fit in either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Face {
+    /// The clear one, for sentences and small print.
+    #[default]
+    Reading,
+    /// The chunky pixel one, for headings, buttons, names and numbers.
+    Sign,
+}
+
+/// How much larger the signs' face draws than its size says, to stand as tall as the reading face.
+pub const SIGN_SCALE: f32 = 1.25;
+
+/// The smallest text the signs' face draws, at the usual text size; sentences stay in the reading face at any size.
+const SIGN_LEAST: f32 = 30.0;
+
+impl Face {
+    pub(crate) fn of(size: f32) -> Self {
+        if size >= SIGN_LEAST {
+            Self::Sign
+        } else {
+            Self::Reading
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Rect {
@@ -46,6 +73,7 @@ pub enum Shape {
         size: f32,
         color: Color,
         align: Align,
+        face: Face,
     },
     /// Shapes after this are cut to the rectangle (x, y, w, h), or no longer cut for None.
     Clip { rect: Option<[f32; 4]> },
@@ -118,6 +146,7 @@ impl Canvas {
                     size,
                     color,
                     align,
+                    face,
                 } => {
                     let (x, y) = p(x, y);
                     Shape::Text {
@@ -127,6 +156,7 @@ impl Canvas {
                         size: size * k,
                         color,
                         align,
+                        face,
                     }
                 }
                 Shape::Clip { rect } => Shape::Clip {
@@ -309,7 +339,15 @@ impl Canvas {
             size
         };
         let shown = crate::comfort::text(size).min(fits).max(least);
-        self.label_exact(text, x, y - (shown - size) / 2.0, shown, color, align);
+        self.label_face(
+            Face::of(size),
+            text,
+            x,
+            y - (shown - size) / 2.0,
+            shown,
+            color,
+            align,
+        );
     }
 
     /// A `label` that shrinks to two thirds of `size` where its true width passes `room`, then is cut short.
@@ -326,12 +364,35 @@ impl Canvas {
     ) {
         let least = crate::comfort::readable(size * 2.0 / 3.0);
         let (text, shown) = crate::fit::line(text, crate::comfort::text(size), room, least);
-        self.label_exact(text, x, y - (shown - size) / 2.0, shown, color, align);
+        self.label_face(
+            Face::of(size),
+            text,
+            x,
+            y - (shown - size) / 2.0,
+            shown,
+            color,
+            align,
+        );
     }
 
     /// TrueType text at exactly `size`, whatever the player's text size.
     pub(crate) fn label_exact(
         &mut self,
+        text: impl Into<String>,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        align: Align,
+    ) {
+        self.label_face(Face::of(size), text, x, y, size, color, align);
+    }
+
+    /// A `label_exact` in the face given.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn label_face(
+        &mut self,
+        face: Face,
         text: impl Into<String>,
         x: f32,
         y: f32,
@@ -346,7 +407,28 @@ impl Canvas {
             size,
             color,
             align,
+            face,
         });
+    }
+
+    /// Words in the signs' face at the player's text size, with a dark line around them to read over the night.
+    pub(crate) fn outlined(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        align: Align,
+    ) {
+        let shown = crate::comfort::text(size);
+        let (y, size) = (y - (shown - size) / 2.0, shown);
+        let d = (size / 14.0).max(1.5);
+        let dark = [0.05, 0.04, 0.06, color[3] * color[3]];
+        for (dx, dy) in [(-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d), (d, 1.8 * d)] {
+            self.label_face(Face::Sign, text, x + dx, y + dy, size, dark, align);
+        }
+        self.label_face(Face::Sign, text, x, y, size, color, align);
     }
 
     /// A `pad::hint`, shrunk to the width the RG DS's names give it.

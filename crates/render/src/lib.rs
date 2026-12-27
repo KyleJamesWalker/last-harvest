@@ -742,8 +742,9 @@ impl Renderer {
                     size,
                     color,
                     align,
+                    face,
                 } => {
-                    for g in self.atlas.layout(text, x, y, size, align) {
+                    for g in self.atlas.layout(face, text, x, y, size, align) {
                         let [gx, gy, gw, gh] = g.rect;
                         self.textured(gx, gy, gw, gh, g.uv, color);
                     }

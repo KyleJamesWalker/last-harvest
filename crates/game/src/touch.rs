@@ -71,7 +71,7 @@ fn fit([x, y, w, h]: Rect) -> Rect {
 }
 
 /// A run shows one screen with the controls around it, or filling the window without `touch` or room beside it; menus
-/// show the bottom screen alone. A run in `photo` mode has the photo keys.
+/// show the bottom screen alone, filling the window. A run in `photo` mode has the photo keys.
 pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
     let [w, h] = size;
     let wide = w >= h;
@@ -80,7 +80,7 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
         let (top, bottom) = if run {
             (Some([0.0, 0.0, w, h]), None)
         } else {
-            (None, Some(fit([0.0, 0.0, w, h])))
+            (None, Some([0.0, 0.0, w, h]))
         };
         return Layout {
             size,
@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn at_every_shape_menus_show_the_bottom_screen_alone_as_large_as_fits_and_take_touches() {
+    fn at_every_shape_menus_show_the_bottom_screen_alone_over_the_whole_window_and_take_touches() {
         for size in (4..=25)
             .map(|tenths| [1000.0 * tenths as f32 / 10.0, 1000.0])
             .chain([
@@ -595,20 +595,15 @@ mod tests {
             for touch in [false, true] {
                 let l = layout(size, false, touch, false);
                 assert!(l.top.is_none(), "{size:?}: one screen");
-                let [x, y, bw, bh] = l.bottom.unwrap();
-                assert!(
-                    (bw / bh - SCREEN_W / SCREEN_H).abs() < 1e-3
-                        && ((bw - w).abs() < 0.01 || (bh - h).abs() < 0.01),
-                    "{size:?}: {bw}x{bh} is the largest 4:3 that fits"
-                );
+                assert_eq!(l.bottom, Some([0.0, 0.0, w, h]), "{size:?}: no bars");
                 assert_eq!(Touchpad::default().draw(&l).shapes.len(), 0);
                 let mut pad = Touchpad::default();
                 let t = pad
-                    .update(&fingers(&[[x + bw / 2.0, y + bh / 4.0]]), &l, false)
+                    .update(&fingers(&[[w / 2.0, h / 2.0]]), &l, false)
                     .touch
                     .unwrap();
                 assert!(
-                    (t[0] - SCREEN_W / 2.0).abs() < 1.0 && (t[1] - SCREEN_H / 4.0).abs() < 1.0,
+                    (t[0] - SCREEN_W / 2.0).abs() < 1.0 && (t[1] - SCREEN_H / 2.0).abs() < 1.0,
                     "{size:?}: {t:?}"
                 );
             }

@@ -13,6 +13,9 @@ fn press(game: &mut Game, b: Buttons) {
     game.update(&Input::default(), 1.0 / 60.0);
 }
 
+/// The face of an unchosen button's board, 0x443830.
+const BUTTON: [f32; 4] = [68.0 / 255.0, 56.0 / 255.0, 48.0 / 255.0, 1.0];
+
 /// A label's text and its estimated box: left, top, right and bottom.
 type Label = (String, [f32; 4]);
 
@@ -37,7 +40,9 @@ fn stats(code: &str, text: TextSize, window: [f32; 2]) -> (Vec<Label>, Vec<[f32;
         .shapes
         .iter()
         .filter_map(|s| match *s {
-            Shape::Rect { x, y, w, h, .. } => Some([x, y, x + w, y + h]),
+            Shape::Rect { x, y, w, h, color } if h > 40.0 && color == BUTTON => {
+                Some([x, y, x + w, y + h])
+            }
             _ => None,
         })
         .collect();

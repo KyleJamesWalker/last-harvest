@@ -35,4 +35,4 @@ The code is under the [MIT License](LICENSE).
 
 The game's art is not under that license. It lives in the private `assets/private` submodule, and may not be reused or redistributed. Published binaries and web pages never build it in, and read it from `game_data.pak` at run time. Without access to the submodule, the game builds with placeholder shapes.
 
-The font is Atkinson Hyperlegible, under the SIL Open Font License in `assets/fonts/OFL.txt`.
+The fonts are Atkinson Hyperlegible and Jersey 15, under the SIL Open Font License in `assets/fonts/OFL.txt`.

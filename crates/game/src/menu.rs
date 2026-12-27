@@ -1,8 +1,9 @@
 //! The title's bottom-screen menu and its pages; Settings also opens over a paused run.
 
+use crate::board::{self, Board};
 use crate::controls::{ACTIONS, BINDABLE, Controls};
 use crate::data::FoundPack;
-use crate::draw::{Align, Canvas, Color, Frame};
+use crate::draw::{Align, Canvas, Color, Face, Frame};
 use crate::fmath as fm;
 use crate::harvest::{self, roster};
 use crate::input::{Buttons, Input};
@@ -140,6 +141,8 @@ impl Setting {
     }
 }
 
+/// The title's night sky.
+pub(crate) const NIGHT: Color = [0.06, 0.07, 0.11, 1.0];
 /// The Play button, as x, y, width and height.
 const PLAY: [f32; 4] = [212.0, 30.0, 600.0, 100.0];
 /// The rows under Play.
@@ -283,7 +286,7 @@ fn draw_paging(c: &mut Canvas, top: usize, n: usize, window: usize) {
         (PAGE_DOWN, "menu.page_down", top + window < n),
     ] {
         let [x, y, w, h] = rect;
-        c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+        board::draw(c, [x, y, w, h], Board::Plain);
         c.label(
             tr(text),
             x + w / 2.0,
@@ -1000,6 +1003,9 @@ impl Game {
 
     pub(crate) fn draw_menu(&self, f: &mut Frame) {
         let c = &mut f.bottom;
+        if !self.title_on_one() {
+            self.draw_backdrop(c);
+        }
         match self.page {
             Page::Main => self.draw_main(c),
             Page::Settings => self.draw_settings(c),
@@ -1021,10 +1027,24 @@ impl Game {
         }
     }
 
+    /// The title's night, darkened to read over, behind every page.
+    fn draw_backdrop(&self, c: &mut Canvas) {
+        c.clear = NIGHT;
+        self.draw_night(c, [924.0, 84.0], 1.0, 640.0, true);
+        c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.03, 0.03, 0.05, 0.55]);
+    }
+
+    /// What Settings hides of the run it opens over.
+    fn draw_run_back(&self, c: &mut Canvas) {
+        if self.settings_in_run {
+            c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, NIGHT);
+        }
+    }
+
     /// The first launch's question, or the notice where stats are on by default, over the title's night.
     fn draw_share(&self, c: &mut Canvas) {
         let mid = SCREEN_W / 2.0;
-        c.clear = [0.06, 0.07, 0.11, 1.0];
+        c.clear = NIGHT;
         self.draw_night(c, [924.0, 84.0], 1.0, 620.0, false);
         let [x, y, w, h] = SHARE_PANEL;
         c.rect(x, y, w, h, [0.08, 0.08, 0.1, 0.8]);
@@ -1064,7 +1084,7 @@ impl Game {
         );
         let [x, y, w, h] = NOTICE_BOX;
         if on_box {
-            c.rect(x, y, w, h, [1.0, 0.85, 0.3, 0.2]);
+            board::draw(c, [x, y, w, h], Board::Lit);
         }
         let color = if on_box { HOT } else { WHITE };
         let (left, top) = (x + 70.0, y + 14.0);
@@ -1094,7 +1114,7 @@ impl Game {
             return;
         };
         let mid = SCREEN_W / 2.0;
-        c.clear = [0.06, 0.07, 0.11, 1.0];
+        c.clear = NIGHT;
         self.draw_night(c, [924.0, 84.0], 1.0, 620.0, false);
         let [x, y, w, _] = SHARE_PANEL;
         c.rect(x, y, w, 480.0, [0.08, 0.08, 0.1, 0.8]);
@@ -1157,16 +1177,10 @@ impl Game {
             let [x, y, w, h] = main_row(i);
             let on = i == self.row;
             let off = i == 0 && missing.is_some();
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if on {
-                    [1.0, 0.85, 0.3, if off { 0.12 } else { 0.3 }]
-                } else {
-                    [1.0, 1.0, 1.0, 0.08]
-                },
+            board::draw(
+                c,
+                [x, y, w, h],
+                if off { Board::Off } else { Board::on(on) },
             );
             let color = if off {
                 DIM
@@ -1239,7 +1253,7 @@ impl Game {
         if let Some(r) = &self.rebind {
             return self.draw_controls(c, r);
         }
-        c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
+        self.draw_run_back(c);
         c.label(
             tr("menu.settings"),
             SCREEN_W / 2.0,
@@ -1254,17 +1268,7 @@ impl Game {
         for (i, &s) in list.iter().enumerate().skip(first).take(SET_ROWS) {
             let [x, y, w, h] = setting_row(i - first, shown);
             let on = i == self.setting;
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if on {
-                    [1.0, 0.85, 0.3, 0.25]
-                } else {
-                    [1.0, 1.0, 1.0, 0.06]
-                },
-            );
+            board::draw(c, [x, y, w, h], Board::on(on));
             let mid = y + h / 2.0;
             let armed = s == Setting::Reset && self.reset_armed > 0.0;
             let red = [1.0, 0.45, 0.4, 1.0];
@@ -1494,7 +1498,7 @@ impl Game {
     /// Each job with the pad button that does it, named as the last pad used names it, and the key where there is
     /// a keyboard; the row awaiting a button pulses.
     fn draw_controls(&self, c: &mut Canvas, r: &Rebind) {
-        c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
+        self.draw_run_back(c);
         c.label(
             tr("settings.controls"),
             SCREEN_W / 2.0,
@@ -1545,19 +1549,10 @@ impl Game {
             let [x, y, w, h] = setting_row(row, CONTROL_ROWS);
             let sel = i == r.row;
             let armed = sel && r.waiting();
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if armed {
-                    [1.0, 0.85, 0.3, 0.25 * pulse + 0.1]
-                } else if sel {
-                    [1.0, 0.85, 0.3, 0.25]
-                } else {
-                    [1.0, 1.0, 1.0, 0.06]
-                },
-            );
+            board::draw(c, [x, y, w, h], Board::on(sel));
+            if armed {
+                c.rect(x, y, w, h, [1.0, 0.85, 0.3, 0.3 * pulse]);
+            }
             let mid = y + h / 2.0;
             let name_color = if sel { HOT } else { WHITE };
             let Some(&(game, name)) = ACTIONS.get(i) else {
@@ -1628,7 +1623,6 @@ impl Game {
 
     fn draw_enemies(&self, c: &mut Canvas) {
         let r = roster();
-        c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
         c.label(
             tr("settings.enemies"),
             SCREEN_W / 2.0,
@@ -1642,17 +1636,7 @@ impl Game {
         for (row, i) in (first..r.enemies.len().min(first + ENEMY_ROWS)).enumerate() {
             let [x, y, w, h] = setting_row(row, ENEMY_ROWS);
             let (sel, on) = (i == self.enemy, self.save.enemies_off & 1 << i == 0);
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if sel {
-                    [1.0, 0.85, 0.3, 0.25]
-                } else {
-                    [1.0, 1.0, 1.0, 0.06]
-                },
-            );
+            board::draw(c, [x, y, w, h], Board::on(sel));
             let [cr, cg, cb, _] = self.mix_shade(i);
             c.rect(x, y, 10.0, h, [cr, cg, cb, if on { 1.0 } else { 0.25 }]);
             let e = &r.enemies[i];
@@ -1712,7 +1696,6 @@ impl Game {
     /// Each pack by name, with its file and key under it, whether it plays from the next start, and a note on any
     /// that the next start changes.
     fn draw_mods(&self, c: &mut Canvas) {
-        c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, [0.12, 0.12, 0.15, 1.0]);
         c.label(
             tr("settings.mods"),
             SCREEN_W / 2.0,
@@ -1727,17 +1710,7 @@ impl Game {
             let [x, y, w, h] = setting_row(row, MOD_ROWS);
             let p = &self.packs[i];
             let (sel, on) = (i == self.mod_row, self.pack_wanted(p));
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if sel {
-                    [1.0, 0.85, 0.3, 0.25]
-                } else {
-                    [1.0, 1.0, 1.0, 0.06]
-                },
-            );
+            board::draw(c, [x, y, w, h], Board::on(sel));
             let room = w - 260.0;
             fit_label(
                 c,
@@ -2103,6 +2076,8 @@ impl Game {
         );
         for (i, (name, value)) in rows.iter().enumerate() {
             let y = STATS_TOP + i as f32 * STATS_H;
+            let row = [120.0, y - 5.0, SCREEN_W - 240.0, STATS_H - 4.0];
+            board::draw(c, row, Board::Off);
             c.label(*name, 160.0, y, 36.0, DIM, Align::Left);
             c.label(value.clone(), SCREEN_W - 160.0, y, 36.0, HOT, Align::Right);
         }
@@ -2140,7 +2115,7 @@ impl Game {
         }
         back_button(c);
         let [x, y, w, h] = REPLAYS;
-        c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+        board::draw(c, [x, y, w, h], Board::Plain);
         c.label(
             pad::menu_hint(tr("stats.replays")),
             x + w / 2.0,
@@ -2150,7 +2125,7 @@ impl Game {
             Align::Center,
         );
         let [x, y, w, h] = HISTORY;
-        c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+        board::draw(c, [x, y, w, h], Board::Plain);
         c.label(
             pad::menu_hint(tr("stats.history")),
             x + w / 2.0,
@@ -2222,13 +2197,7 @@ impl Game {
         );
         for (i, (icon, text)) in self.how_to_lines().iter().enumerate() {
             let y = HOW_TO_TOP + i as f32 * HOW_TO_H;
-            c.rect(
-                40.0,
-                y,
-                SCREEN_W - 80.0,
-                HOW_TO_H - 12.0,
-                [1.0, 1.0, 1.0, 0.06],
-            );
+            board::draw(c, [40.0, y, SCREEN_W - 80.0, HOW_TO_H - 12.0], Board::Plain);
             if let Some(icon) = *icon {
                 let scale = (HOW_TO_ICON - 16.0) / icon.w().max(icon.h());
                 c.art(
@@ -2259,7 +2228,7 @@ impl Game {
             return back_button(c);
         }
         let [x, y, w, h] = BACK;
-        c.rect(x, y, w, h, [1.0, 0.85, 0.3, 0.3]);
+        board::draw(c, [x, y, w, h], Board::Lit);
         c.label(
             if self.how_to_by_touch() {
                 tr("menu.play").to_string()
@@ -2337,17 +2306,7 @@ impl Game {
         for (i, saved) in self.saved_replays.iter().enumerate() {
             let [x, y, w, h] = replay_row(i);
             let on = i == self.replay_row;
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if on {
-                    [1.0, 0.85, 0.3, 0.3]
-                } else {
-                    [1.0, 1.0, 1.0, 0.08]
-                },
-            );
+            board::draw(c, [x, y, w, h], Board::on(on));
             let (text, color) = match &saved.line {
                 Ok(line) => (line.clone(), if on { HOT } else { WHITE }),
                 Err(e) => (
@@ -2372,7 +2331,7 @@ impl Game {
         back_button(c);
         if !self.saved_replays.is_empty() {
             let [x, y, w, h] = HISTORY;
-            c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+            board::draw(c, [x, y, w, h], Board::Plain);
             c.label(
                 pad::menu_hint(tr("replays.watch")),
                 x + w / 2.0,
@@ -2399,6 +2358,7 @@ impl Game {
             WHITE,
             Align::Center,
         );
+        board::draw(c, [40.0, 88.0, SCREEN_W - 80.0, 560.0], Board::Off);
         let cols: [(f32, &str, Align); 5] = [
             (60.0, tr("history.difficulty"), Align::Left),
             (300.0, tr("history.result"), Align::Left),
@@ -2453,7 +2413,7 @@ impl Game {
         back_button(c);
         if self.history_pages() > 1 {
             let [x, y, w, h] = HISTORY;
-            c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+            board::draw(c, [x, y, w, h], Board::Plain);
             c.label(
                 trf("history.page", &[&(page + 1), &self.history_pages()]),
                 x + w / 2.0,
@@ -2489,7 +2449,15 @@ pub(crate) fn fit_label(
     align: Align,
 ) {
     let (text, fits) = fitted(text, crate::comfort::text(size), room, size * 2.0 / 3.0);
-    c.label_exact(text, x, y + (size - fits) / 2.0, fits, color, align);
+    c.label_face(
+        Face::of(size),
+        text,
+        x,
+        y + (size - fits) / 2.0,
+        fits,
+        color,
+        align,
+    );
 }
 
 /// Draws `text` at the player's text size, cut short with an ellipsis where it would pass `room` pixels.
@@ -2505,7 +2473,15 @@ pub(crate) fn cut_label(
     align: Align,
 ) {
     let (text, fits) = fitted(text, crate::comfort::text(size), room, size);
-    c.label_exact(text, x, y - (fits - size) / 2.0, fits, color, align);
+    c.label_face(
+        Face::of(size),
+        text,
+        x,
+        y - (fits - size) / 2.0,
+        fits,
+        color,
+        align,
+    );
 }
 
 /// The player's text size for `text` wrapped to `lines` of `room`, or `size` where the larger one would leave a line
@@ -2537,7 +2513,8 @@ pub(crate) fn wrap_label(
     let shown = wrap_size(text, size, room, lines);
     for (i, line) in wrapped(text, shown, room, lines).into_iter().enumerate() {
         let (line, fits) = fitted(&line, shown, room, size * 2.0 / 3.0);
-        c.label_exact(
+        c.label_face(
+            Face::Reading,
             line,
             x,
             y + (shown - fits) / 2.0 + i as f32 * shown * 1.25,
@@ -2550,12 +2527,7 @@ pub(crate) fn wrap_label(
 
 /// A question's or a notice's button, lit when it's the one in focus.
 fn button(c: &mut Canvas, [x, y, w, h]: [f32; 4], text: &str, on: bool) {
-    let back = if on {
-        [0.36, 0.31, 0.14, 1.0]
-    } else {
-        [0.2, 0.2, 0.23, 1.0]
-    };
-    c.rect(x, y, w, h, back);
+    board::draw(c, [x, y, w, h], Board::on(on));
     c.menu_hint(
         text,
         x + w / 2.0,
@@ -2612,7 +2584,7 @@ pub(crate) fn fitted(text: &str, size: f32, room: f32, least: f32) -> (String, f
 
 pub(crate) fn back_button(c: &mut Canvas) {
     let [x, y, w, h] = BACK;
-    c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+    board::draw(c, [x, y, w, h], Board::Plain);
     c.label(
         pad::menu_hint(tr("menu.back")),
         x + w / 2.0,

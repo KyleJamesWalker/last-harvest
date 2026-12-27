@@ -360,6 +360,7 @@ mod built_in {
     pub const FONT: Option<&[u8]> = Some(include_bytes!(
         "../../../assets/fonts/AtkinsonHyperlegible-Regular.ttf"
     ));
+    pub const SIGN_FONT: &[u8] = include_bytes!("../../../assets/fonts/Jersey15-Regular.ttf");
     pub const POWERUPS: Option<&str> = Some(include_str!("../powerups.txt"));
     pub const ENEMIES: Option<&str> = Some(include_str!("../enemies.txt"));
     pub const PROPS: Option<&str> = Some(include_str!("../props.txt"));
@@ -553,6 +554,12 @@ pub fn font() -> &'static [u8] {
         .as_deref()
         .or(built_in::FONT)
         .unwrap_or_else(|| missing("font"))
+}
+
+/// The face of the game's signs, headings and numbers; none when the player's own data brings a font, which then
+/// draws everything.
+pub fn sign_font() -> Option<&'static [u8]> {
+    (font() == built_in_font()).then_some(built_in::SIGN_FONT)
 }
 
 /// The font built into the game, for when a pack's won't do.

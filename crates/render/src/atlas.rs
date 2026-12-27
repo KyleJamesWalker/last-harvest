@@ -1,8 +1,8 @@
-//! One RGBA texture holding a rasterized font.
+//! One RGBA texture holding the game's rasterized fonts.
 
 use std::collections::HashMap;
 
-use last_harvest_game::Align;
+use last_harvest_game::{Align, Face, SIGN_SCALE};
 
 /// Glyphs are rasterized once at this height and scaled when drawn; mipmaps keep small text smooth.
 const GLYPH_PX: f32 = 48.0;
@@ -21,7 +21,11 @@ pub struct Glyph {
 pub struct Atlas {
     pub rgba: Vec<u8>,
     glyphs: HashMap<char, Glyph>,
+    /// The signs' face; a letter it lacks draws in the reading one.
+    signs: HashMap<char, Glyph>,
     ascent: f32,
+    /// Where the next glyph goes, and how tall its row is.
+    pen: [u32; 3],
 }
 
 /// A positioned glyph quad in screen pixels.
@@ -33,25 +37,52 @@ pub struct Placed {
 impl Atlas {
     /// The text atlas from the pack's font, else the game's own when a mod's won't read or fit.
     pub fn build() -> Result<Self, String> {
-        Self::from_font(last_harvest_game::data::font()).or_else(|e| {
-            eprintln!("font: {e}; using the game's own");
-            Self::from_font(last_harvest_game::data::built_in_font())
-        })
+        Self::from_font(last_harvest_game::data::font())
+            .or_else(|e| {
+                eprintln!("font: {e}; using the game's own");
+                Self::from_font(last_harvest_game::data::built_in_font())
+            })
+            .map(|a| a.with_signs(last_harvest_game::data::sign_font()))
     }
 
     fn from_font(bytes: &[u8]) -> Result<Self, String> {
-        let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
         let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())?;
         let ascent = font
             .horizontal_line_metrics(GLYPH_PX)
             .map_or(GLYPH_PX * 0.8, |m| m.ascent);
+        let mut atlas = Self {
+            rgba: vec![0u8; (SIZE * SIZE * 4) as usize],
+            glyphs: HashMap::new(),
+            signs: HashMap::new(),
+            ascent,
+            pen: [PAD, PAD, 0],
+        };
+        atlas.glyphs = atlas.add(&font, GLYPH_PX)?;
+        Ok(atlas)
+    }
+
+    /// Adds the signs' face where there is room; without it the reading face draws everything.
+    fn with_signs(mut self, bytes: Option<&[u8]>) -> Self {
+        let Some(bytes) = bytes else { return self };
+        let signs = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+            .map_err(String::from)
+            .and_then(|font| self.add(&font, GLYPH_PX * SIGN_SCALE));
+        match signs {
+            Ok(signs) => self.signs = signs,
+            Err(e) => eprintln!("sign font: {e}"),
+        }
+        self
+    }
+
+    /// Rasterizes `font` at `px` into what is left of the texture.
+    fn add(&mut self, font: &fontdue::Font, px: f32) -> Result<HashMap<char, Glyph>, String> {
         let mut glyphs = HashMap::new();
-        let (mut x, mut y, mut row_h) = (PAD, PAD, 0);
+        let [mut x, mut y, mut row_h] = self.pen;
         // A font without the accented letters, or without the room for them, still loads.
         let extra = ('\u{a1}'..='\u{17f}').filter(|&ch| font.lookup_glyph_index(ch) != 0);
         for ch in (' '..='~').chain(extra) {
             let needed = ch.is_ascii();
-            let m = font.metrics(ch, GLYPH_PX);
+            let m = font.metrics(ch, px);
             if m.width as u32 + 2 * PAD > SIZE || m.height as u32 + 2 * PAD > SIZE {
                 if !needed {
                     continue;
@@ -60,7 +91,7 @@ impl Atlas {
                     "its {ch:?} is too big for the {SIZE}px text texture"
                 ));
             }
-            let (m, bitmap) = font.rasterize(ch, GLYPH_PX);
+            let (m, bitmap) = font.rasterize(ch, px);
             let (gw, gh) = (m.width as u32, m.height as u32);
             if x + gw + PAD > SIZE {
                 (x, y, row_h) = (PAD, y + row_h + PAD, 0);
@@ -75,7 +106,7 @@ impl Atlas {
                 for col in 0..gw {
                     let a = bitmap[(row * gw + col) as usize];
                     let i = (((y + row) * SIZE + x + col) * 4) as usize;
-                    rgba[i..i + 4].copy_from_slice(&[255, 255, 255, a]);
+                    self.rgba[i..i + 4].copy_from_slice(&[255, 255, 255, a]);
                 }
             }
             let s = SIZE as f32;
@@ -96,20 +127,29 @@ impl Atlas {
             x += gw + PAD;
             row_h = row_h.max(gh);
         }
-        Ok(Self {
-            rgba,
-            glyphs,
-            ascent,
-        })
+        self.pen = [x, y, row_h];
+        Ok(glyphs)
     }
 
     /// Lays out one line of text; unknown characters advance like a space.
-    pub fn layout(&self, text: &str, x: f32, y: f32, size: f32, align: Align) -> Vec<Placed> {
+    pub fn layout(
+        &self,
+        face: Face,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        align: Align,
+    ) -> Vec<Placed> {
+        let glyph = |c: &char| match face {
+            Face::Sign => self.signs.get(c).or_else(|| self.glyphs.get(c)),
+            Face::Reading => self.glyphs.get(c),
+        };
         let scale = size / GLYPH_PX;
-        let space = self.glyphs.get(&' ').map_or(GLYPH_PX * 0.3, |g| g.advance);
+        let space = glyph(&' ').map_or(GLYPH_PX * 0.3, |g| g.advance);
         let width: f32 = text
             .chars()
-            .map(|c| self.glyphs.get(&c).map_or(space, |g| g.advance))
+            .map(|c| glyph(&c).map_or(space, |g| g.advance))
             .sum::<f32>()
             * scale;
         let mut pen = match align {
@@ -120,7 +160,7 @@ impl Atlas {
         let baseline = y + self.ascent * scale;
         let mut out = Vec::new();
         for c in text.chars() {
-            let Some(g) = self.glyphs.get(&c) else {
+            let Some(g) = glyph(&c) else {
                 pen += space * scale;
                 continue;
             };
@@ -168,13 +208,28 @@ mod tests {
     #[test]
     fn the_game_measures_text_as_it_draws() {
         let atlas = Atlas::build().unwrap();
-        for (c, g) in &atlas.glyphs {
-            let measured = last_harvest_game::text_width(&c.to_string(), GLYPH_PX);
-            assert!((measured - g.advance).abs() < 0.01, "{c:?}");
+        for (face, size) in [(Face::Reading, 20.0), (Face::Sign, 40.0)] {
+            let of = match face {
+                Face::Reading => &atlas.glyphs,
+                Face::Sign => &atlas.signs,
+            };
+            for (c, g) in of {
+                let measured = last_harvest_game::text_width(&c.to_string(), size);
+                let drawn = g.advance * size / GLYPH_PX;
+                assert!((measured - drawn).abs() < 0.01, "{face:?} {c:?}");
+            }
+            let space = last_harvest_game::text_width(" ", size);
+            for unknown in ["\u{a0}", "\u{4e00}"] {
+                assert_eq!(last_harvest_game::text_width(unknown, size), space);
+            }
         }
-        let space = last_harvest_game::text_width(" ", GLYPH_PX);
-        for unknown in ["\u{a0}", "\u{4e00}"] {
-            assert_eq!(last_harvest_game::text_width(unknown, GLYPH_PX), space);
+    }
+
+    #[test]
+    fn the_signs_face_has_every_letter_the_languages_use() {
+        let atlas = Atlas::build().unwrap();
+        for c in (' '..='~').chain("áéíóúüñÁÉÍÓÚÜÑ¿¡".chars()) {
+            assert!(atlas.signs.contains_key(&c), "{c}");
         }
     }
 
@@ -182,8 +237,8 @@ mod tests {
     fn builds_and_lays_out_text() {
         let atlas = Atlas::build().unwrap();
         assert!(atlas.glyphs.contains_key(&'A'));
-        let left = atlas.layout("Hi", 0.0, 0.0, 24.0, Align::Left);
-        let centered = atlas.layout("Hi", 100.0, 0.0, 24.0, Align::Center);
+        let left = atlas.layout(Face::Reading, "Hi", 0.0, 0.0, 24.0, Align::Left);
+        let centered = atlas.layout(Face::Reading, "Hi", 100.0, 0.0, 24.0, Align::Center);
         assert_eq!(left.len(), 2);
         assert!(centered[0].rect[0] < 100.0 && centered[1].rect[0] > 100.0 - 24.0);
     }

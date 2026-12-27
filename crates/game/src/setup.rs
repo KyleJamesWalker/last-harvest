@@ -1,5 +1,6 @@
 //! Play's page: each seated player's card, the map and the difficulty, then Start.
 
+use crate::board::{self, Board};
 use crate::draw::{Align, Canvas};
 use crate::fmath as fm;
 use crate::input::{Buttons, Input};
@@ -278,13 +279,6 @@ impl Game {
         for seat in 0..seats {
             self.draw_seat(c, seat, seats);
         }
-        let shade = |on: bool| {
-            if on {
-                [1.0, 0.85, 0.3, 0.25]
-            } else {
-                [1.0, 1.0, 1.0, 0.06]
-            }
-        };
         let arrows = |c: &mut Canvas, [x, y, w, h]: [f32; 4], live: [bool; 2], on: bool| {
             let color = |l: bool| {
                 if !l {
@@ -314,7 +308,7 @@ impl Game {
         };
         let [x, y, w, h] = MAP;
         let on = self.setup_row == MAP_ROW;
-        c.rect(x, y, w, h, shade(on));
+        board::draw(c, [x, y, w, h], Board::on(on));
         let maps = crate::data::maps();
         let name = maps
             .iter()
@@ -334,7 +328,7 @@ impl Game {
         let [x, y, w, h] = DIFFICULTY;
         let on = self.setup_row == DIFFICULTY_ROW;
         let d = self.save.difficulty;
-        c.rect(x, y, w, h, shade(on));
+        board::draw(c, [x, y, w, h], Board::on(on));
         arrows(c, [x, y, w, 72.0], [!d.is_first(), !d.is_last()], on);
         fit_label(
             c,
@@ -358,7 +352,7 @@ impl Game {
             Align::Center,
         );
         let [x, y, w, h] = BACK;
-        c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+        board::draw(c, [x, y, w, h], Board::Plain);
         c.label(
             pad::menu_hint(tr("menu.back")),
             x + w / 2.0,
@@ -371,17 +365,7 @@ impl Game {
         let on = self.setup_row == START_ROW;
         let ready = self.locked_seat().is_none();
         let pulse = 0.55 + 0.45 * fm::sin(self.clock * 3.0).abs();
-        c.rect(
-            x,
-            y,
-            w,
-            h,
-            if on {
-                [1.0, 0.85, 0.3, 0.3]
-            } else {
-                [1.0, 1.0, 1.0, 0.08]
-            },
-        );
+        board::draw(c, [x, y, w, h], Board::on(on));
         c.label(
             tr("setup.start"),
             x + w / 2.0,
@@ -414,17 +398,7 @@ impl Game {
         let lock = self.card_lock(&p.id);
         let [x, y, w, h] = seat_row(seat, seats);
         let on = seat == 0 && self.setup_row == PLAYER_ROW;
-        c.rect(
-            x,
-            y,
-            w,
-            h,
-            if on {
-                [1.0, 0.85, 0.3, 0.25]
-            } else {
-                [1.0, 1.0, 1.0, 0.06]
-            },
-        );
+        board::draw(c, [x, y, w, h], Board::on(on));
         let arrow = if looks.len() < 2 {
             OFF
         } else if on || seat > 0 {
