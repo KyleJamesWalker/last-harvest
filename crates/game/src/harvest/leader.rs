@@ -91,7 +91,7 @@ impl Harvest {
         if rise < 1.0 {
             self.fx.push(super::Fx::play(
                 super::effects::effects().zombie_rises,
-                [at[0], at[1] - 3.0],
+                [at[0], at[1] - 6.0],
                 0.0,
             ));
         }

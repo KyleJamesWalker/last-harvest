@@ -1984,7 +1984,21 @@ pub fn scene(h: &Harvest) -> CardScene {
                 Board {
                     tint: f.tint,
                     alpha: f.alpha(),
-                    ..Board::new(a, false, [f.pos[0], f.pos[1] + 6.0], 0.25, 0.0)
+                    shift: [
+                        0.0,
+                        if f.ground {
+                            CHARACTER_DEPTH / 2.0 + PX
+                        } else {
+                            0.0
+                        },
+                    ],
+                    ..Board::new(
+                        a,
+                        false,
+                        [f.pos[0], f.pos[1] + 6.0],
+                        if f.ground { 0.0 } else { 0.25 },
+                        0.0,
+                    )
                 },
             ),
         }
@@ -3116,7 +3130,7 @@ mod tests {
         let kind = Kind::named("skinny");
         h.zombies.push(Zombie::new(kind, at, 10.0, 0.0, 0.0));
         let eruption = effects().zombie_rises;
-        h.fx.push(Fx::play(eruption, [at[0], at[1] - 3.0], 0.0));
+        h.fx.push(Fx::play(eruption, [at[0], at[1] - 6.0], 0.0));
         let life = eruption.frames.len() as f32 / eruption.fps;
         let shows = |c: &Card, arts: &[Art]| {
             let (u, v) = (
@@ -3130,7 +3144,7 @@ mod tests {
         };
         let walk: Vec<Art> = kind.stats().look.walk.iter().flatten().copied().collect();
         let mut last = f32::MAX;
-        for k in [0.2, 0.5, 0.75, 0.95] {
+        for k in [0.2, 0.8, 0.9, 0.97] {
             h.fx[0].t = k * life;
             h.zombies[0].rise = k;
             let s = scene(&h);
@@ -3139,17 +3153,72 @@ mod tests {
                 !zombie.is_empty() && zombie.iter().all(|c| c.alpha == 1.0),
                 "the zombie is solid at {k}"
             );
-            let clear: Vec<&Card> = s.cards.iter().filter(|c| c.alpha < 1.0).collect();
+            let mut clear = s.cards.iter().filter(|c| c.alpha < 1.0);
             assert!(
-                !clear.is_empty() && clear.iter().all(|c| shows(c, eruption.frames)),
+                clear.all(|c| shows(c, eruption.frames)),
                 "only the eruption is see-through at {k}"
             );
-            let alpha = clear.iter().map(|c| c.alpha).fold(0.0, f32::max);
+            let soil = s.cards.iter().filter(|c| shows(c, eruption.frames));
+            let alpha = soil.map(|c| c.alpha).fold(0.0, f32::max);
             assert!(
-                alpha < last,
+                0.0 < alpha && alpha < last,
                 "the eruption fades as it plays: {alpha} at {k}, {last} before"
             );
             last = alpha;
+        }
+    }
+
+    #[test]
+    fn soil_stands_on_the_ground_between_a_climbing_zombie_and_each_viewer() {
+        use crate::harvest::{Fx, Kind, Zombie, effects::effects};
+        let mut h = Harvest::calm(7).with_players(2).with_views(2);
+        h.map.props.clear();
+        let kind = Kind::named("skinny");
+        let soil = effects().mound_breaks;
+        let walk: Vec<Art> = kind.stats().look.walk.iter().flatten().copied().collect();
+        let shows = |c: &Card, arts: &[Art]| {
+            let (u, v) = (
+                (c.uv[0] + c.uv[2]) / 2.0 * ATLAS_W as f32,
+                (c.uv[1] + c.uv[3]) / 2.0 * ATLAS_H as f32,
+            );
+            arts.iter().any(|a| {
+                let [x, y, w, hh] = a.rect().map(f32::from);
+                (x..x + w).contains(&u) && (y..y + hh).contains(&v)
+            })
+        };
+        for v in 0..2 {
+            for turn in 0..8 {
+                let yaw = turn as f32 * std::f32::consts::FRAC_PI_4 + 0.2;
+                h.players[v].view_yaw = yaw;
+                let (at, toward) = (h.players[v].pos, [yaw.cos(), yaw.sin()]);
+                let at = [at[0] + toward[0] * 40.0, at[1] + toward[1] * 40.0];
+                h.zombies = vec![Zombie::new(kind, at, 10.0, 0.5, 0.0)];
+                h.fx = vec![Fx::play(soil, [at[0], at[1] - 6.0], 0.0)];
+                let s = h.as_view(v, |h| scene(h));
+                let away = |c: &Card| {
+                    let far = c
+                        .corners
+                        .map(|q| (q.x - at[0] * PX) * toward[0] + (q.z - at[1] * PX) * toward[1]);
+                    far.into_iter().fold(f32::MAX, f32::min)
+                };
+                let nearest = |arts: &[Art]| {
+                    let own = s.cards.iter().filter(|c| shows(c, arts));
+                    own.map(away).fold(f32::MAX, f32::min)
+                };
+                let (pile, body) = (nearest(soil.frames), nearest(&walk));
+                assert!(
+                    pile < body && body - pile < 3.0 * PX,
+                    "view {v} at {yaw}: soil {pile}, body {body}"
+                );
+                let foot = s.cards.iter().filter(|c| shows(c, soil.frames));
+                let foot = foot
+                    .flat_map(|c| c.corners.map(|q| q.y))
+                    .fold(f32::MAX, f32::min);
+                assert!(
+                    foot.abs() < 0.01,
+                    "view {v} at {yaw}: its foot is at {foot}"
+                );
+            }
         }
     }
 

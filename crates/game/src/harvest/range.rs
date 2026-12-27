@@ -521,7 +521,7 @@ impl Harvest {
         for z in self.zombies.drain(..).chain(self.burrowed.drain(..)) {
             self.fx.push(Fx::play(
                 effects::effects().mound_breaks,
-                [z.pos[0], z.pos[1] - 3.0],
+                [z.pos[0], z.pos[1] - 6.0],
                 0.0,
             ));
         }

@@ -850,7 +850,13 @@ impl Harvest {
             );
         }
         for fx in &self.fx {
-            let (sx, sy) = at(fx.pos[0], fx.pos[1]);
+            // Placed by its middle; one on the ground has its foot 6 pixels below its spot, as in the 3D view.
+            let up = if fx.ground {
+                fx.frame().h() / 2.0 - 6.0
+            } else {
+                0.0
+            };
+            let (sx, sy) = at(fx.pos[0], fx.pos[1] - up);
             let [r, g, b] = fx.tint;
             c.art_rotated(
                 fx.frame(),
