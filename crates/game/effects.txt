@@ -297,6 +297,20 @@ flare SHOT_FLARE
 art POP
 fps 18
 
+# How a zombie goes down, by what put it down: a shot or a blow, a cut from a blade, a blast, or fire. A mod's file
+# can leave any of them out.
+#   topple  tips over whole, the way it was hit
+#   knees   drops to its knees, sways, then keels over
+#   flung   is thrown off its feet, bounces and slides
+#   split   comes apart at the waist: the top flies off and the legs stand a moment
+#   ash     chars where it stands and crumbles from the head down
+#   soil    is dragged back under the field
+[deaths]
+shot knees
+cut split
+blast flung
+fire ash
+
 # The colors of particles, as red, green and blue from 0 to 1. A mod's file can leave any of them out.
 [colors]
 blood 0.369 0.082 0.149

@@ -250,7 +250,7 @@ fn choices(store: &dyn Store, pick: usize, players: &[String]) -> Vec<String> {
     effects
         .sections()
         .into_iter()
-        .filter(|s| s != table::TOP && s != "colors")
+        .filter(|s| s != table::TOP && s != "colors" && s != "deaths")
         .collect()
 }
 

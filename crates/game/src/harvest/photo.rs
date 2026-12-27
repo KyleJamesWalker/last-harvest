@@ -4,6 +4,7 @@
 // Drawing only: nothing here may feed Harvest::update, so std's float functions are fine.
 #![allow(clippy::disallowed_methods)]
 
+use super::death::Death;
 use super::juice::{CORPSE_FALL, Corpse};
 use super::map::TILE;
 use super::{Facing, Flow, Harvest, PAUSE_PHOTO, Zombie, len, map_scale, norm, sub, view3d};
@@ -765,6 +766,8 @@ impl Harvest {
                 fall: [-dir[0], -dir[1]],
                 age: CORPSE_FALL,
                 spin: 0.0,
+                death: Death::Topple,
+                air: 0.0,
             });
         }
     }

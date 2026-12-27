@@ -309,7 +309,7 @@ A take's words file holds `tags`, `credit`, `license` and `note` lines. In the d
 
 ## Data files
 
-The game reads its rules from eight text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt` and `strings.txt`, and the `[colors]` section of its `effects.txt`, need only the lines they change. The other files replace the whole file, unless the pack [adds to them](#adding-to-a-data-file).
+The game reads its rules from eight text files in `crates/game/`. The packer puts them in `game_data.pak`, and a mod pack can replace any of them. Each file's header comments list every key. A pack's `tuning.txt` and `strings.txt`, and the `[colors]` and `[deaths]` sections of its `effects.txt`, need only the lines they change. The other files replace the whole file, unless the pack [adds to them](#adding-to-a-data-file).
 
 | File | Sets |
 |---|---|
@@ -317,7 +317,7 @@ The game reads its rules from eight text files in `crates/game/`. The packer put
 | [`props.txt`](#propstxt) | The game's own props a map can place |
 | [`ground.txt`](#groundtxt) | Each ground code |
 | [`farm.txt`](#farmtxt) | How the random farm lays itself out |
-| [`effects.txt`](#effectstxt) | Effects, bullets, shot styles and particle colors |
+| [`effects.txt`](#effectstxt) | Effects, bullets, shot styles, particle colors and how zombies go down |
 | [`powerups.txt`](#powerupstxt) | Every weapon and passive |
 | [`enemies.txt`](#enemiestxt) | Every kind of zombie |
 | [`strings.txt`](#stringstxt) | The game's words in each language |
@@ -513,6 +513,17 @@ A section can instead set a shot style, which a weapon fires with `bullet NAME`.
 A shot-style section needs no `art`. It takes what it leaves out from `[bullet]`, the style of a gun without a `bullet` line. The pistol fires `[pistol_shot]`, the shotgun and back holster `[shotgun_pellet]`, and the rifle `[rifle_round]`. A missing or unknown sprite draws as a plain colored shape. The game's own shot sprites are the `SHOT_` placeholders.
 
 `[colors]` sets the particle colors `blood`, `dark_blood`, `dirt`, `spark`, `ember`, `gold`, `firefly` and `soak`, each as red, green and blue from 0 to 1. `soak` also tints a zombie soaked in fuel.
+
+`[deaths]` sets how a zombie goes down by what killed it: `shot` for a bullet, a blow or anything not below, `cut` for a blade, `blast`, and `fire`. A file can leave any of them out. It changes only the look, never what a night plays. The game's own uses `knees`, `split`, `flung` and `ash`, in that order.
+
+| Style | The zombie |
+|---|---|
+| `topple` | Tips over whole |
+| `knees` | Drops to its knees, sways and keels over |
+| `flung` | Is thrown off its feet, bounces and slides |
+| `split` | Comes apart at the waist |
+| `ash` | Chars and crumbles away |
+| `soil` | Is dragged back under the field |
 
 ### powerups.txt
 

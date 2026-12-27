@@ -257,6 +257,7 @@ fn twenty_percent_loss_and_reordering_still_converge_and_events_come_once_in_ord
                     kind: 1,
                     pos: [1, 2],
                     by: 0,
+                    cause: 1,
                 }
             } else {
                 Event::LevelUp {

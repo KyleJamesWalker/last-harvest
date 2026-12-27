@@ -358,6 +358,8 @@ enum Action {
     MapFit,
     /// Hits the card's figure in the previews, killing it when true.
     Strike(bool),
+    /// Steps what Kill puts the figure down with.
+    KillBy,
     /// Turns whether a prop stops shots, the open prop's or the map's selected one.
     Cover,
     /// Steps a prop's hit points, the open prop's or the map's selected one, by 10 times the value.
@@ -689,6 +691,8 @@ pub struct Editor {
     pub changed: bool,
     /// A Hurt (false) or Kill (true) for the previews to play.
     pub strike: Option<bool>,
+    /// What Kill puts the figure down with.
+    pub cause: last_harvest_game::Cause,
     /// A weapon range setup Try it asked the platform to open in the game.
     pub tried: Option<String>,
     /// New pack's dialog is open.
@@ -851,6 +855,7 @@ impl Editor {
             dirty: false,
             changed: true,
             strike: None,
+            cause: Default::default(),
             tried: None,
             clearing: false,
             export_all_asked: false,
@@ -1076,6 +1081,12 @@ impl Editor {
         self.crop_at = self.crop.is_some().then_some(out.len());
         out.extend(self.crop_surfaces());
         out
+    }
+
+    /// How Kill's cause puts a zombie down, by the `effects.txt` kept here.
+    pub fn death(&self) -> last_harvest_game::Death {
+        let text = self.store.read_table("effects.txt").unwrap_or_default();
+        last_harvest_game::death_in(&text, self.cause)
     }
 
     /// The card's figure as packed for the previews, for Hurt and Kill.
@@ -2096,6 +2107,15 @@ impl Editor {
                 30.0,
                 Action::Strike(true),
                 "Kill",
+                false,
+            );
+            push(
+                SIDE_X + 156.0,
+                566.0,
+                76.0,
+                30.0,
+                Action::KillBy,
+                ["by shot", "by cut", "by blast", "by fire"][self.cause as usize],
                 false,
             );
             if self.still_row().is_some() {
@@ -3171,6 +3191,11 @@ impl Editor {
                 if self.view.is_none() && self.frames_refused(a) => {}
             Action::Stand(_) if self.is_card() => self.say("A card stands as a figure"),
             Action::Strike(kill) => self.strike = Some(kill),
+            Action::KillBy => {
+                let all = last_harvest_game::Cause::ALL;
+                self.cause = all[(self.cause as usize + 1) % all.len()];
+                self.strike = Some(true);
+            }
             Action::Generate => self.generate_part(),
             Action::ClearPart => self.clear_part(),
             Action::ClearColor => self.clear_color(),
@@ -9302,6 +9327,69 @@ mod tests {
                 );
                 buttons_fit(&e);
             }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn how_zombies_go_down_is_picked_by_cause_in_both_editors_and_kill_plays_it() {
+        use last_harvest_game::{CAUSES, Cause, Death};
+        for modding in [false, true] {
+            let dir = tmp().join(format!("deaths-{modding}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            e.switch_to("DATA_EFFECTS_DEATHS".into());
+            let rows = |e: &Editor| e.data.as_ref().unwrap().table.entries("deaths");
+            assert_eq!(rows(&e).iter().map(|r| &*r.key).collect::<Vec<_>>(), CAUSES);
+            let fire = Cause::Fire as usize;
+            for row in 0..CAUSES.len() {
+                assert!(
+                    e.buttons()
+                        .iter()
+                        .any(|b| b.action == Action::DataChoice(row, 1)),
+                    "row {row}, modding {modding}"
+                );
+            }
+            assert!(
+                !e.buttons()
+                    .iter()
+                    .any(|b| b.action == Action::Ask(Ask::Copy))
+            );
+            buttons_fit(&e);
+            let mut seen = Vec::new();
+            for _ in Death::ALL {
+                e.act(Action::DataChoice(fire, 1), false);
+                seen.push(rows(&e)[fire].value.clone());
+            }
+            seen.sort();
+            let mut all = Death::ALL.map(Death::name);
+            all.sort();
+            assert_eq!(seen, all, "it steps through every style");
+            while rows(&e)[fire].value != "soil" {
+                e.act(Action::DataChoice(fire, -1), false);
+            }
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "the game reads it");
+            let mut shown = Vec::new();
+            for _ in Cause::ALL {
+                e.act(Action::KillBy, false);
+                assert_eq!(e.strike.take(), Some(true));
+                shown.push((e.cause, e.death()));
+            }
+            assert_eq!(
+                shown,
+                [
+                    (Cause::Cut, Death::Split),
+                    (Cause::Blast, Death::Flung),
+                    (Cause::Fire, Death::Soil),
+                    (Cause::Shot, Death::Knees),
+                ],
+                "modding {modding}"
+            );
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

@@ -233,7 +233,13 @@ impl Harvest {
                     other => other,
                 });
             }
-            Event::Kill { kind, pos, by, .. } => {
+            Event::Kill {
+                kind,
+                pos,
+                by,
+                cause,
+                ..
+            } => {
                 let pos = unq_pos(pos);
                 let Some(s) = roster().enemies.get(kind as usize) else {
                     return;
@@ -245,7 +251,16 @@ impl Harvest {
                 });
                 let killer = by.unwrap_or(ME);
                 let fall = norm(sub(pos, self.players[killer].pos));
-                self.gore(pos, fall, 0.0, fall, &s.look, s.gibs as usize, s.blood);
+                self.gore(
+                    pos,
+                    fall,
+                    0.0,
+                    super::death::of(super::Cause::from_wire(cause)),
+                    fall,
+                    &s.look,
+                    s.gibs as usize,
+                    s.blood,
+                );
                 self.kill_bump = 0.0;
             }
             Event::Blast { pos, radius } => self.blast_juice(unq_pos(pos), radius as f32),

@@ -8,6 +8,7 @@ mod carve;
 mod draw;
 mod effects;
 pub use effects::{DEFAULT_FPS, SPRITES as SHOT_SPRITES, Shot, shot_named, shot_sprite_names};
+mod death;
 mod enemies;
 mod highlights;
 mod juice;
@@ -59,6 +60,7 @@ use std::f32::consts::{FRAC_PI_4, PI, TAU};
 use crate::art::{self, Art};
 use crate::rng::Rng;
 use crate::{Buttons, Color, Difficulty, Input, SCREEN_H, SCREEN_W, Sfx, Tier};
+pub use death::{CAUSES, Cause, Death, death_in};
 use enemies::Enemy;
 pub use enemies::{
     ABOUT_MAX, ATTACK_PARTS, MAX_FRAME as CARD_MAX_FRAME, MAX_PLAYER_WALK, MAX_WALK,
@@ -416,6 +418,7 @@ pub fn check_table(file: &str, text: &str) -> Result<(), String> {
         "props.txt" => map::parse_props(text).map(|_| ()).map_err(fail),
         "effects.txt" => effects::parse(text)
             .and_then(|_| effects::parse_colors(text, Some(&effects::built_in_colors())))
+            .and_then(|_| death::parse(text, death::built_in()))
             .map(|_| ())
             .map_err(fail),
         "ground.txt" => map::parse_ground(text).map(|_| ()).map_err(fail),
@@ -612,6 +615,8 @@ struct Zombie {
     knock: [f32; 2],
     /// Speed a blast throws the body at, if a blast killed it.
     fling: f32,
+    /// What hit it last, for how it goes down.
+    cause: Cause,
     /// Seconds left rooted by a heavy blow; only big zombies stagger, the rest are knocked back.
     stagger: f32,
     facing: (Facing, bool),
@@ -663,6 +668,7 @@ impl Zombie {
             squash: 0.0,
             knock: [0.0; 2],
             fling: 0.0,
+            cause: Cause::Shot,
             stagger: 0.0,
             facing: (Facing::Front, false),
             anim,
@@ -2000,6 +2006,8 @@ impl Harvest {
                 fall: [fm::cos(a), fm::sin(a)],
                 age: 1.0,
                 spin: 0.0,
+                death: Death::Topple,
+                air: 0.0,
             });
             h.juice.burst(
                 at,
@@ -4761,6 +4769,7 @@ impl Harvest {
                     );
                 }
                 z.fling = 60.0 + 150.0 * (1.0 - len(d) / radius);
+                z.cause = Cause::Blast;
             }
         }
         self.lights.blast(downed);
@@ -4943,13 +4952,14 @@ impl Harvest {
     }
 
     /// A zombie dying at `pos`, knocked toward `fall` and flung `fling` hard: blood in its `own` color or the game's, a
-    /// stain, gibs and its corpse.
+    /// stain, gibs and its corpse, which goes down as `death` says.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn gore(
         &mut self,
         pos: [f32; 2],
         fall: [f32; 2],
         fling: f32,
+        death: Death,
         dir: [f32; 2],
         look: &Look,
         gibs: usize,
@@ -4971,8 +4981,10 @@ impl Harvest {
             pos[1] - stain.h() / 2.0,
             juice::blood_tint(stain, own),
         ));
-        let (vel, vz) = if fling > 0.0 {
+        let (vel, vz) = if fling > 0.0 && matches!(death, Death::Topple | Death::Flung) {
             ([fall[0] * fling, fall[1] * fling], fling * 0.9)
+        } else if death == Death::Flung {
+            ([fall[0] * 60.0, fall[1] * 60.0], 85.0)
         } else {
             ([fall[0] * 25.0, fall[1] * 25.0], 0.0)
         };
@@ -4990,6 +5002,8 @@ impl Harvest {
             fall,
             age: 0.0,
             spin: 0.0,
+            death,
+            air: 2.0 * vz / juice::CORPSE_WEIGHT,
         });
         self.juice.burst(
             pos,
@@ -5037,6 +5051,7 @@ impl Harvest {
                     z.pos,
                     fall,
                     z.fling,
+                    death::of(z.cause),
                     z.dir,
                     &s.look,
                     s.gibs as usize,
@@ -5050,6 +5065,9 @@ impl Harvest {
                 self.waves = Some((crate::tuning::tuning().harvester_again, 2));
             }
             self.kills += 1;
+            if self.net.role == online::Role::Host {
+                self.net.fell.borrow_mut().push((z.id, z.cause));
+            }
             if z.boss || z.leader || z.kind.stats().heavy {
                 self.lights.heavy();
             }
@@ -5069,6 +5087,7 @@ impl Harvest {
                 z.pos,
                 fall,
                 z.fling,
+                death::of(z.cause),
                 z.dir,
                 &s.look,
                 s.gibs as usize,
@@ -5658,6 +5677,8 @@ fn strike(
     z.hurt = HURT_FRAMES;
     z.squash = 1.0;
     z.knock = dir;
+    z.cause = Cause::of(juice.tally.by.and_then(|i| powerups::book().defs[i].does));
+    z.fling = 0.0;
     let k = force / z.kind.stats().mass / if z.boss { 6.0 } else { 1.0 };
     z.push = [dir[0] * k, dir[1] * k];
     juice.popup(
