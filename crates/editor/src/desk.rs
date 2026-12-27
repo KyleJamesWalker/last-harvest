@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::files::{self, Files, For, Hit};
 use last_harvest_game::{Align, Canvas, text_width};
 use sprite_editor::editor::{Editor, Key};
 use sprite_editor::modstore::ModStore;
@@ -52,6 +53,10 @@ pub struct Desk {
     typing: bool,
     /// The window was asked to close over unsaved changes; asking again closes it.
     closing: bool,
+    /// The list of files a pad picks from, while it's up.
+    files: Option<Files>,
+    /// The folder a pad last picked from.
+    last: Option<PathBuf>,
 }
 
 /// The folder holding the program, or its app bundle on macOS.
@@ -88,6 +93,8 @@ pub fn open() -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
         name: String::new(),
         typing: false,
         closing: false,
+        files: None,
+        last: None,
     };
     Ok((desk, store, note.or(missing)))
 }
@@ -191,8 +198,8 @@ impl Desk {
         c
     }
 
-    /// A press at `x` in a bar `w` wide.
-    pub fn press(&mut self, editor: &mut Editor, w: f32, x: f32) {
+    /// A press at `x` in a bar `w` wide, by a pad or the mouse.
+    pub fn press(&mut self, editor: &mut Editor, w: f32, x: f32, pad: bool) {
         self.stop_typing(editor);
         let hit = layout(w)
             .1
@@ -206,7 +213,11 @@ impl Desk {
             Some(Act::ExportAll) => self.export_all(editor),
             Some(Act::Export) => {
                 if let Some((file, bytes)) = modpack::export(editor)
-                    && let Some(to) = rfd::FileDialog::new().set_file_name(&file).save_file()
+                    && let Some(to) = if pad {
+                        Some(files::unused(&files::downloads(), &file))
+                    } else {
+                        rfd::FileDialog::new().set_file_name(&file).save_file()
+                    }
                 {
                     let said = match write_whole(&to, &bytes) {
                         Ok(()) => format!("Saved {}", to.display()),
@@ -215,34 +226,75 @@ impl Desk {
                     editor.say(said);
                 }
             }
+            Some(Act::Import) if pad => self.list(For::Import),
+            Some(Act::Sound) if pad => self.list(For::Sound),
+            Some(Act::Palette) if pad => self.list(For::Palette),
             Some(Act::Import) => {
                 let asked = rfd::FileDialog::new()
-                    .add_filter("Packs, cards, props, maps", &["pak", "png", "txt"])
+                    .add_filter("Packs, cards, props, maps", For::Import.kinds())
                     .pick_files();
                 for path in asked.into_iter().flatten() {
                     self.bring(editor, &path);
                 }
             }
             Some(Act::Sound) => {
-                let asked = rfd::FileDialog::new().add_filter("Sounds", &["ogg", "wav"]);
-                with_file(editor, asked.pick_file(), |editor, name, bytes| {
-                    editor.attach_sound(name, bytes);
-                });
+                let asked = rfd::FileDialog::new().add_filter("Sounds", For::Sound.kinds());
+                if let Some(path) = asked.pick_file() {
+                    self.picked(editor, For::Sound, &path);
+                }
             }
             Some(Act::Palette) => {
-                let asked = rfd::FileDialog::new().add_filter("Palettes", &["hex", "txt"]);
-                with_file(editor, asked.pick_file(), |editor, name, bytes| {
-                    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
-                    editor.use_palette(stem, &String::from_utf8_lossy(bytes));
-                });
+                let asked = rfd::FileDialog::new().add_filter("Palettes", For::Palette.kinds());
+                if let Some(path) = asked.pick_file() {
+                    self.picked(editor, For::Palette, &path);
+                }
             }
             None => {}
         }
     }
 
+    fn list(&mut self, wanted: For) {
+        let dir = self.last.clone().filter(|d| d.is_dir());
+        self.files = Some(Files::open(wanted, dir.unwrap_or_else(files::downloads)));
+    }
+
+    /// The list of files, which takes every press and key while it's up.
+    pub fn files(&mut self) -> Option<&mut Files> {
+        self.files.as_mut()
+    }
+
+    pub fn close_files(&mut self) {
+        self.files = None;
+    }
+
+    pub fn press_files(&mut self, editor: &mut Editor, size: [f32; 2], p: [f32; 2]) {
+        let Some(files) = &mut self.files else { return };
+        let (hit, wanted) = (files.press(size, p), files.wanted);
+        self.last = Some(files.dir.clone());
+        if hit != Hit::Stays {
+            self.files = None;
+        }
+        if let Hit::Picked(path) = hit {
+            self.picked(editor, wanted, &path);
+        }
+    }
+
+    fn picked(&mut self, editor: &mut Editor, wanted: For, path: &Path) {
+        match wanted {
+            For::Import => self.bring(editor, path),
+            For::Sound => with_file(editor, path, |editor, name, bytes| {
+                editor.attach_sound(name, bytes);
+            }),
+            For::Palette => with_file(editor, path, |editor, name, bytes| {
+                let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+                editor.use_palette(stem, &String::from_utf8_lossy(bytes));
+            }),
+        }
+    }
+
     /// Takes in a file dropped on the window or picked with Import.
     pub fn bring(&mut self, editor: &mut Editor, path: &Path) {
-        with_file(editor, Some(path.to_path_buf()), |editor, name, bytes| {
+        with_file(editor, path, |editor, name, bytes| {
             let ext = name
                 .rsplit_once('.')
                 .map_or("", |(_, e)| e)
@@ -258,6 +310,17 @@ impl Desk {
     /// Whether the pack's name is being typed, which takes every key.
     pub fn typing(&self) -> bool {
         self.typing
+    }
+
+    /// What is being typed in the window, if anything.
+    pub fn text<'a>(&'a self, editor: &'a Editor) -> Option<&'a str> {
+        if self.files.is_some() {
+            None
+        } else if self.typing {
+            Some(&self.name)
+        } else {
+            editor.text()
+        }
     }
 
     pub fn type_text(&mut self, text: &str) {
@@ -343,10 +406,9 @@ impl Desk {
     }
 }
 
-fn with_file(editor: &mut Editor, path: Option<PathBuf>, f: impl FnOnce(&mut Editor, &str, &[u8])) {
-    let Some(path) = path else { return };
+fn with_file(editor: &mut Editor, path: &Path, f: impl FnOnce(&mut Editor, &str, &[u8])) {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    match std::fs::read(&path) {
+    match std::fs::read(path) {
         Ok(bytes) => f(editor, &name, &bytes),
         Err(e) => editor.say(format!("{name}: {e}")),
     }
@@ -377,6 +439,8 @@ mod tests {
             name: String::new(),
             typing: true,
             closing: false,
+            files: None,
+            last: None,
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");

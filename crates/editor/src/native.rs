@@ -123,6 +123,12 @@ struct App {
     sound: SoundIo,
     #[cfg(feature = "modding")]
     desk: crate::desk::Desk,
+    #[cfg(feature = "modding")]
+    pads: crate::hand::Pads,
+    #[cfg(feature = "modding")]
+    hand: crate::hand::Hand,
+    #[cfg(feature = "modding")]
+    keyboard: crate::keyboard::Keyboard,
 }
 
 impl App {
@@ -175,6 +181,12 @@ impl App {
             sound: SoundIo::default(),
             #[cfg(feature = "modding")]
             desk,
+            #[cfg(feature = "modding")]
+            pads: crate::hand::Pads::open(),
+            #[cfg(feature = "modding")]
+            hand: Default::default(),
+            #[cfg(feature = "modding")]
+            keyboard: Default::default(),
         })
     }
 
@@ -190,6 +202,8 @@ impl App {
     fn frame(&mut self) {
         let dt = self.last.elapsed().as_secs_f32().min(0.05);
         self.last = Instant::now();
+        #[cfg(feature = "modding")]
+        self.play_pad(dt);
         let room = self.room();
         let Some(g) = &mut self.gl else { return };
         for call in self.remote.iter().flat_map(|rx| rx.try_iter()) {
@@ -251,6 +265,22 @@ impl App {
             &self.desk.canvas(self.size[0]),
             [0, px(room[1]), px(self.size[0]), px(BAR)],
         );
+        #[cfg(feature = "modding")]
+        if self.hand.active || self.desk.files().is_some() {
+            let mut over = last_harvest_game::Canvas {
+                clear: [0.0; 4],
+                size: Some(self.size),
+                ..Default::default()
+            };
+            if let Some(typed) = self.desk.text(&self.studio.editor) {
+                self.keyboard.draw(&mut over, self.size, typed);
+            }
+            if let Some(files) = self.desk.files() {
+                files.draw(&mut over, self.size);
+            }
+            self.hand.draw(&mut over);
+            g.renderer.draw(&g.gl, &over, whole);
+        }
         self.frames += 1;
         // SPRITE_EDITOR_SHOT saves the window once the previews have settled, then quits: for checking the editor from scripts.
         let scripted = std::env::var_os("SPRITE_EDITOR_SHOT").filter(|_| self.frames == 40);
@@ -279,8 +309,110 @@ impl App {
         }
     }
 
+    fn point_at(&mut self, now: [f32; 2]) {
+        let (pane, p) = self.studio.locate_move(self.room(), self.in_room(now));
+        let (_, before) = self
+            .studio
+            .locate_move(self.room(), self.in_room(self.cursor));
+        self.cursor = now;
+        self.studio.motion(pane, p, p[0] - before[0]);
+    }
+
+    fn point_down(&mut self, right: bool, shift: bool) {
+        #[cfg(feature = "modding")]
+        {
+            self.desk.stay();
+            if self.desk.files().is_some() {
+                self.desk
+                    .press_files(&mut self.studio.editor, self.size, self.cursor);
+                return;
+            }
+            if self.cursor[1] < BAR {
+                if !right {
+                    self.desk.press(
+                        &mut self.studio.editor,
+                        self.size[0],
+                        self.cursor[0],
+                        self.hand.active,
+                    );
+                }
+                return;
+            }
+            self.desk.stop_typing(&mut self.studio.editor);
+        }
+        let (pane, p) = Studio::locate(self.room(), self.in_room(self.cursor));
+        self.studio.press(pane, p, right, shift);
+    }
+
+    fn scroll(&mut self, dy: f32) {
+        #[cfg(feature = "modding")]
+        if let Some(files) = self.desk.files() {
+            return files.scroll(self.size, dy);
+        }
+        let (pane, p) = Studio::locate(self.room(), self.in_room(self.cursor));
+        self.studio.wheel(pane, p, dy);
+    }
+
+    /// Hides the pad's pointer and brings the mouse's back.
+    #[cfg(feature = "modding")]
+    fn mouse_takes_over(&mut self, at: [f32; 2]) {
+        if self.hand.active
+            && let Some(g) = &self.gl
+        {
+            g.window.set_cursor_visible(true);
+        }
+        self.hand.yield_to(at);
+    }
+
+    #[cfg(feature = "modding")]
+    fn play_pad(&mut self, dt: f32) {
+        use crate::hand::Does;
+        let was = self.hand.active;
+        // Pads report to every window: the game's play must not draw here.
+        let ours = self.gl.as_ref().is_some_and(|g| g.window.has_focus());
+        let read = self.pads.read();
+        let now = if ours { read } else { Default::default() };
+        for does in self.hand.step(now, dt, self.size) {
+            match does {
+                Does::Move(at) => self.point_at(at),
+                Does::Press { right } => self.pad_press(right),
+                Does::Release => self.studio.release(),
+                Does::Scroll(dy) => self.scroll(dy),
+                Does::Pick(on) => self.studio.editor.peek(on),
+                Does::Key(k) => self.give(k),
+            }
+        }
+        if self.hand.active != was
+            && let Some(g) = &self.gl
+        {
+            g.window.set_cursor_visible(!self.hand.active);
+        }
+    }
+
+    /// A press of the pad's pointer: on the keyboard while it's up, else as a mouse's.
+    #[cfg(feature = "modding")]
+    fn pad_press(&mut self, right: bool) {
+        use crate::keyboard::Press;
+        if self.desk.text(&self.studio.editor).is_some()
+            && let Some(on_it) = self.keyboard.press(self.size, self.cursor)
+        {
+            match on_it {
+                Some(Press::Char(c)) if self.typed(&c.to_string()) => {}
+                Some(Press::Char(c)) => self.give(Key::Char(c.to_ascii_lowercase())),
+                Some(Press::Key(k)) => self.give(k),
+                Some(Press::Shift) | None => {}
+            }
+            return;
+        }
+        self.point_down(right, self.hand.shift());
+    }
+
     /// Gives typed `text` as it is to a line that takes any letters; false when none is open.
     fn typed(&mut self, text: &str) -> bool {
+        #[cfg(feature = "modding")]
+        if self.desk.files().is_some() {
+            return true;
+        }
         #[cfg(feature = "modding")]
         if self.desk.typing() {
             self.desk.type_text(text);
@@ -330,11 +462,25 @@ impl App {
             }
             _ => return,
         };
+        self.give(k);
+    }
+
+    fn give(&mut self, k: Key) {
+        let shift = self.modifiers.shift_key();
+        #[cfg(feature = "modding")]
+        if self.desk.files().is_some() {
+            if k == Key::Escape {
+                self.desk.close_files();
+            }
+            return;
+        }
         #[cfg(feature = "modding")]
         if self.desk.typing() {
             return self.desk.type_key(&mut self.studio.editor, k);
         }
-        self.studio.editor.nudge = if self.modifiers.shift_key() { 8 } else { 1 };
+        #[cfg(feature = "modding")]
+        let shift = shift || self.hand.shift();
+        self.studio.editor.nudge = if shift { 8 } else { 1 };
         self.studio.editor.key(k);
     }
 }
@@ -431,52 +577,21 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let s = self.gl.as_ref().map_or(1.0, |g| g.window.scale_factor()) as f32;
                 let now = [position.x as f32 / s, position.y as f32 / s];
-                let (pane, p) = self.studio.locate_move(self.room(), self.in_room(now));
-                let (_, before) = self
-                    .studio
-                    .locate_move(self.room(), self.in_room(self.cursor));
-                self.cursor = now;
-                self.studio.motion(pane, p, p[0] - before[0]);
-            }
-            #[cfg(feature = "modding")]
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } if self.cursor[1] < BAR => {
-                self.desk
-                    .press(&mut self.studio.editor, self.size[0], self.cursor[0]);
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
                 #[cfg(feature = "modding")]
-                if state == ElementState::Pressed {
-                    self.desk.stay();
-                    self.desk.stop_typing(&mut self.studio.editor);
-                }
-                let (pane, p) = Studio::locate(self.room(), self.in_room(self.cursor));
-                match state {
-                    ElementState::Pressed
-                        if matches!(button, MouseButton::Left | MouseButton::Right) =>
-                    {
-                        self.studio.press(
-                            pane,
-                            p,
-                            button == MouseButton::Right,
-                            self.modifiers.shift_key(),
-                        );
-                    }
-                    ElementState::Pressed => {}
-                    ElementState::Released => self.studio.release(),
-                }
+                self.mouse_takes_over(now);
+                self.point_at(now);
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 20.0,
-                };
-                let (pane, p) = Studio::locate(self.room(), self.in_room(self.cursor));
-                self.studio.wheel(pane, p, dy);
-            }
+            WindowEvent::MouseInput { state, button, .. } => match (state, button) {
+                (ElementState::Pressed, MouseButton::Left | MouseButton::Right) => {
+                    self.point_down(button == MouseButton::Right, self.modifiers.shift_key())
+                }
+                (ElementState::Pressed, _) => {}
+                (ElementState::Released, _) => self.studio.release(),
+            },
+            WindowEvent::MouseWheel { delta, .. } => self.scroll(match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 20.0,
+            }),
             WindowEvent::RedrawRequested => self.frame(),
             #[cfg(feature = "modding")]
             WindowEvent::DroppedFile(path) => self.desk.bring(&mut self.studio.editor, &path),

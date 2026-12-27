@@ -10,7 +10,7 @@ default = ["tileset"]
 # Builds the game's private art in. A page built with it must never be published.
 tileset = ["last-harvest-game/embed"]
 # The mod editor, in the browser or a window, previewed with the game's own game_data.pak.
-modding = ["last-harvest-pack/pak", "dep:rfd"]
+modding = ["last-harvest-pack/pak", "dep:gilrs", "dep:rfd"]
 
 [dependencies]
 glow.workspace = true
@@ -22,6 +22,7 @@ png = "0.18"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cpal = "0.18"
+gilrs = { version = "0.11", optional = true }
 raw-window-handle = "0.6"
 rfd = { version = "0.18", optional = true }
 tiny_http = "0.12"

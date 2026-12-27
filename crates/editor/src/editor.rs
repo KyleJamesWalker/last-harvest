@@ -5616,11 +5616,12 @@ impl Editor {
                 40.0,
                 [0.0, 0.0, 0.0, 0.7 * a],
             );
+            let size = label_size(text, CANVAS.w, 18.0);
             c.label(
                 text.clone(),
                 CANVAS.x + CANVAS.w / 2.0,
-                CANVAS.y + CANVAS.h - 30.0,
-                18.0,
+                CANVAS.y + CANVAS.h - 21.0 - size / 2.0,
+                size,
                 [1.0, 1.0, 1.0, a],
                 Align::Center,
             );

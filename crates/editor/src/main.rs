@@ -2,6 +2,12 @@
 
 #[cfg(all(feature = "modding", not(target_arch = "wasm32")))]
 mod desk;
+#[cfg(all(feature = "modding", not(target_arch = "wasm32")))]
+mod files;
+#[cfg(all(feature = "modding", not(target_arch = "wasm32")))]
+mod hand;
+#[cfg(all(feature = "modding", not(target_arch = "wasm32")))]
+mod keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
