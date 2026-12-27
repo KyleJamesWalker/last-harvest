@@ -241,4 +241,18 @@ Only the page opened with `?remote` answers, and only while it stays open. It ad
 
 One editor opens a work folder at a time. Export all replaces its own earlier pack, never another of the same name.
 
+A gamepad works the whole window, with a keyboard on screen while something is typed:
+
+| Pad (Xbox names) | Does |
+|---|---|
+| Left stick; right stick | Moves the pointer, slower the lighter the push; scrolls |
+| A or RT; X | Left click; right click |
+| B; Start; Back | Escape; save; search |
+| LB; RB | Undo; redo |
+| LT held | Shift; with LB, RB and Back it copies, pastes and cuts |
+| Y held | Picks a color |
+| D-pad; right stick pressed | Arrow keys; play |
+
+The system's own file windows, which Import and Export open, still need a mouse or a touch.
+
 `SPRITE_EDITOR_SHOT` and `SPRITE_EDITOR_REMOTE` work as in the sprite editor.

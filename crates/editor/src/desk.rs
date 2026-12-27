@@ -260,6 +260,15 @@ impl Desk {
         self.typing
     }
 
+    /// What is being typed in the window, if anything.
+    pub fn text<'a>(&'a self, editor: &'a Editor) -> Option<&'a str> {
+        if self.typing {
+            Some(&self.name)
+        } else {
+            editor.text()
+        }
+    }
+
     pub fn type_text(&mut self, text: &str) {
         let more = text.chars().filter(|c| !c.is_control());
         let room = NAME_MAX.saturating_sub(self.name.chars().count());
