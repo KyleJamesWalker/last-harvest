@@ -16,6 +16,7 @@ mod maps;
 mod pace;
 mod palette;
 mod remote;
+mod skies;
 mod sounds;
 mod tables;
 mod weapons;
@@ -54,7 +55,7 @@ const MAX_SIZE: usize = 256;
 const STANDS: [&str; 6] = ["Prop", "Slab", "Figure", "Ground", "Carve", "Turned"];
 const CARVE: u8 = 4;
 const TURNED: u8 = 5;
-const VIEW_NAMES: [&str; 7] = [
+const VIEW_NAMES: [&str; 8] = [
     "South view",
     "East view",
     "Footprint",
@@ -62,10 +63,20 @@ const VIEW_NAMES: [&str; 7] = [
     "Top",
     "North view",
     "West view",
+    "Back",
 ];
 /// Each view's name on its thumbnail.
-const VIEW_LABELS: [&str; 7] = ["South", "East", "Footprint", "Top", "Top", "North", "West"];
-const VIEW_HINTS: [&str; 7] = [
+const VIEW_LABELS: [&str; 8] = [
+    "South",
+    "East",
+    "Footprint",
+    "Top",
+    "Top",
+    "North",
+    "West",
+    "Back",
+];
+const VIEW_HINTS: [&str; 8] = [
     "the sprite seen from the south: west on the left",
     "the sprite seen from the east: south on the left",
     "the outline from above: only opaque or clear counts",
@@ -73,6 +84,7 @@ const VIEW_HINTS: [&str; 7] = [
     "the colors on top in 3D; clear leaves the sprite's",
     "the sprite seen from the north: east on the left; clear leaves the south view's",
     "the sprite seen from the west: north on the left; clear leaves the east view's",
+    "this frame seen from behind; clear leaves the front's, mirrored",
 ];
 /// The most a capital letter or digit takes of a title's size across, on average over a name.
 const TITLE_WIDTH: f32 = 0.66;
@@ -83,6 +95,8 @@ const TOP: usize = 3;
 const ROOF: usize = 4;
 const NORTH: usize = 5;
 const WEST: usize = 6;
+/// What the frame on show shows from behind, for a prop; each frame has its own.
+const BEHIND: usize = 7;
 /// The pictures a carving may have or not, in the order they pack after its south and east views.
 const CARVE_EXTRAS: [usize; 4] = [FOOTPRINT, ROOF, NORTH, WEST];
 /// Every picture a sprite may have or not.
@@ -346,6 +360,8 @@ enum Action {
     PlayerUnlockBy(i32),
     /// Steps the farm the map page paints and lays out with through the game's and each farm kept here.
     MapFarm(i32),
+    MapSky(i32),
+    NewSky,
     MapTool(MapTool),
     Ground(u8),
     /// Picks a prop by its place in the map editor's picker.
@@ -604,11 +620,12 @@ const BACK: Rect = Rect {
 };
 
 /// Everything an undo puts back: the frames, the carving views, the optional pictures in `OPTIONAL` order, the
-/// grenade's spots and the detail.
+/// backs, the grenade's spots and the detail.
 type Snapshot = (
     Vec<Frame>,
     Option<[Frame; 2]>,
     [Option<Frame>; 5],
+    Vec<Option<Frame>>,
     Vec<Worn>,
     Detail,
 );
@@ -639,13 +656,14 @@ fn snapshot_of(s: &Sprite) -> Snapshot {
         s.frames.clone(),
         s.views.clone(),
         OPTIONAL.map(|v| optional(s, v).clone()),
+        s.backs.clone(),
         s.worn.clone(),
         s.detail,
     )
 }
 
-fn restore(s: &mut Sprite, (frames, views, pictures, worn, detail): Snapshot) {
-    (s.frames, s.views, s.worn, s.detail) = (frames, views, worn, detail);
+fn restore(s: &mut Sprite, (frames, views, pictures, backs, worn, detail): Snapshot) {
+    (s.frames, s.views, s.backs, s.worn, s.detail) = (frames, views, backs, worn, detail);
     for (v, f) in OPTIONAL.into_iter().zip(pictures) {
         *optional_mut(s, v) = f;
     }
@@ -717,6 +735,8 @@ pub struct Editor {
     card_tops: Vec<Option<Frame>>,
     /// Which of `surfaces` colors another's depth in the previews: the picture's place, then its Top strip's.
     tops_at: Vec<(usize, usize)>,
+    /// Each packed frame and what it shows from behind, by place.
+    backs_at: Vec<(usize, usize)>,
     /// The hand-made map being edited, in place of a sprite.
     map: Option<MapEdit>,
     /// The data file section open on the data page, if one is.
@@ -811,6 +831,28 @@ pub struct Editor {
     pub import_asked: bool,
     /// Takes' words as the list's search last read them, by id.
     take_words: std::cell::RefCell<std::collections::HashMap<String, last_harvest_sound::TakeMeta>>,
+    /// Where the props that a data file draws list.
+    prop_homes: std::cell::RefCell<std::collections::HashMap<String, &'static str>>,
+}
+
+/// `size`, or smaller where a button `w` wide wouldn't hold `label` at it.
+fn label_size(label: &str, w: f32, size: f32) -> f32 {
+    size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
+}
+
+impl Button {
+    fn write_label(&self, c: &mut Canvas, size: f32) {
+        let r = self.rect;
+        let size = label_size(&self.label, r.w, size);
+        c.label(
+            self.label.clone(),
+            r.x + r.w / 2.0,
+            r.y + (r.h - size) / 2.0,
+            size,
+            if self.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
+            Align::Center,
+        );
+    }
 }
 
 impl Editor {
@@ -831,6 +873,7 @@ impl Editor {
             north: None,
             west: None,
             top: None,
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -870,6 +913,7 @@ impl Editor {
             card_parts: Vec::new(),
             card_tops: Vec::new(),
             tops_at: Vec::new(),
+            backs_at: Vec::new(),
             map: None,
             data: None,
             data_link: None,
@@ -925,12 +969,13 @@ impl Editor {
             playback: None,
             import_asked: false,
             take_words: Default::default(),
+            prop_homes: Default::default(),
         };
         e.names = e.all_names();
+        e.install_ground(false);
         if !e.open_table(name) && !e.open_sound(name) {
             e.open_map(name);
         }
-        e.install_ground(false);
         e.install_farm(false);
         e.load_stand();
         e.load_front_style();
@@ -1002,6 +1047,7 @@ impl Editor {
     fn own_packed(&self) -> usize {
         self.solids_at
             .map(|(k, _)| k)
+            .or(self.backs_at.first().map(|&(_, k)| k))
             .or(self.coats_at)
             .or(self.crop_at)
             .unwrap_or(self.live.len())
@@ -1038,6 +1084,7 @@ impl Editor {
     /// floating pixels shown where they would land, then a card's figure.
     pub fn surfaces(&mut self) -> Vec<Frame> {
         self.tops_at.clear();
+        self.backs_at.clear();
         if self.data.is_some() || self.sound.is_some() {
             self.figure_at = None;
             self.solids_at = None;
@@ -1047,6 +1094,7 @@ impl Editor {
             self.figure_at = None;
             let (frames, props) = self.prop_surfaces();
             self.tops_at = maps::tops_at(&props);
+            self.backs_at = maps::backs_at(&props);
             self.map_props = props;
             return frames;
         }
@@ -1077,6 +1125,7 @@ impl Editor {
             self.solids_at = Some((out.len(), n));
             out.extend(solids);
         }
+        self.add_backs(&mut out);
         self.coats_at = None;
         if self.coats_page && !self.none_open() {
             self.coats_at = Some(out.len());
@@ -1139,12 +1188,14 @@ impl Editor {
             .chain(extras)
             .filter(|_| self.by_views());
         let top = self.sprite.top.iter().filter(|_| self.stands_whole());
+        let back = self.sprite.back(self.frame).filter(|_| self.has_backs());
         let mut out: Vec<Frame> = self
             .sprite
             .frames
             .iter()
             .chain(views)
             .chain(top)
+            .chain(back)
             .map(|f| self.in_coat(f))
             .collect();
         if let Some(Selection {
@@ -1163,11 +1214,12 @@ impl Editor {
     }
 
     /// Where a view's drawing sits among `surfaces`: the carving views follow the frames, then the carving's extras
-    /// it has, and a Top strip follows the frames.
+    /// it has, a Top strip follows the frames, and the back of the frame on show follows any Top strip.
     fn surface_of(&self, view: usize) -> usize {
         let n = self.sprite.frames.len();
         match view {
             TOP => n,
+            BEHIND => n + (self.sprite.top.is_some() && self.stands_whole()) as usize,
             0 | 1 => n + view,
             _ => n + 2 + self.carve_extras().take_while(|&v| v != view).count(),
         }
@@ -1209,6 +1261,32 @@ impl Editor {
         self.tops_at = pairs;
     }
 
+    /// Packs what each frame with a back shows from behind, as it stands in 3D.
+    fn add_backs(&mut self, out: &mut Vec<Frame>) {
+        if self.none_open() || !self.has_backs() {
+            return;
+        }
+        // Its 3D copies follow the pictures; without colors cleared in 3D the frames stand themselves.
+        let stands = self.solids_at.map_or(0, |(k, _)| k);
+        for k in 0..self.sprite.frames.len() {
+            let Some(own) = self.sprite.back(k) else {
+                continue;
+            };
+            let back = if k == self.frame {
+                out[self.surface_of(BEHIND)].clone()
+            } else {
+                self.in_coat(own)
+            };
+            self.backs_at.push((k, out.len()));
+            out.push(back.seen_behind(&out[stands + k]));
+        }
+    }
+
+    /// Whether the open sprite can show a picture of its own from behind: a prop, folded or not.
+    fn has_backs(&self) -> bool {
+        self.stand == 0 && !self.is_card()
+    }
+
     /// The Top strip the game gives a card's `row`: its own, or for an attack or shooting row without one its walking row's.
     fn card_strip(&self, row: usize) -> Option<&Frame> {
         let open = sprite::card_part(&self.sprite.name).is_some_and(|(_, r)| r == row);
@@ -1231,7 +1309,11 @@ impl Editor {
     /// The frames to show in the previews: all of them while playing, else the one being edited.
     /// A still part's frames show as the game draws them: blank ones from the walk.
     pub fn shown(&self) -> Vec<Art> {
-        if self.map.is_some() || self.data.is_some() || self.sound.is_some() {
+        if self.map.is_some()
+            || self.data.is_some()
+            || self.sound.is_some()
+            || self.live_sky().is_some()
+        {
             return Vec::new();
         }
         let n = self.sprite.frames.len().min(self.live.len());
@@ -1256,13 +1338,23 @@ impl Editor {
 
     /// The live pictures' Top strips, by place, for the previews.
     pub fn live_tops(&self) -> Vec<Option<Art>> {
-        let mut tops = vec![None; self.live.len()];
-        for &(i, strip) in &self.tops_at {
-            if let Some(top) = tops.get_mut(i) {
-                *top = self.live.get(strip).copied();
+        self.live_with(&self.tops_at)
+    }
+
+    /// The live pictures' backs, by place, for the previews.
+    pub fn live_backs(&self) -> Vec<Option<Art>> {
+        self.live_with(&self.backs_at)
+    }
+
+    /// By place, the live picture that goes with each of `pairs`' first.
+    fn live_with(&self, pairs: &[(usize, usize)]) -> Vec<Option<Art>> {
+        let mut out = vec![None; self.live.len()];
+        for &(i, picture) in pairs {
+            if let Some(with) = out.get_mut(i) {
+                *with = self.live.get(picture).copied();
             }
         }
-        tops
+        out
     }
 
     pub fn set_live(&mut self, live: Vec<Art>) {
@@ -1275,6 +1367,9 @@ impl Editor {
         self.live = live;
         if self.map.is_some() {
             self.register_props();
+        } else {
+            // The last map's props name live sprites these have replaced.
+            last_harvest_game::set_props(Vec::new());
         }
     }
 
@@ -1289,7 +1384,7 @@ impl Editor {
         }
         format!(
             "{}{} - {app}",
-            self.sprite.name,
+            self.shown_name(&self.sprite.name),
             if self.unsaved() { " *" } else { "" }
         )
     }
@@ -1306,10 +1401,23 @@ impl Editor {
     fn current(&self) -> &Frame {
         match (self.view, &self.sprite.views) {
             (Some(v), Some(views)) if v < 2 => &views[v],
-            (Some(v), _) if v >= 2 && optional(&self.sprite, v).is_some() => {
-                optional(&self.sprite, v).as_ref().unwrap()
-            }
+            (Some(v), _) if v >= 2 => self.picture(v).unwrap_or(&self.sprite.frames[self.frame]),
             _ => &self.sprite.frames[self.frame],
+        }
+    }
+
+    /// One of the pictures the sprite may have or not, by its view; a back is the frame's on show.
+    fn picture(&self, view: usize) -> Option<&Frame> {
+        match view {
+            BEHIND => self.sprite.back(self.frame),
+            _ => optional(&self.sprite, view).as_ref(),
+        }
+    }
+
+    fn picture_mut(&mut self, view: usize) -> Option<&mut Frame> {
+        match view {
+            BEHIND => self.sprite.backs.get_mut(self.frame)?.as_mut(),
+            _ => optional_mut(&mut self.sprite, view).as_mut(),
         }
     }
 
@@ -1318,9 +1426,7 @@ impl Editor {
             Some(v) if v < 2 && self.sprite.views.is_some() => {
                 &mut self.sprite.views.as_mut().unwrap()[v]
             }
-            Some(v) if v >= 2 && optional(&self.sprite, v).is_some() => {
-                optional_mut(&mut self.sprite, v).as_mut().unwrap()
-            }
+            Some(v) if v >= 2 && self.picture(v).is_some() => self.picture_mut(v).unwrap(),
             _ => &mut self.sprite.frames[self.frame],
         }
     }
@@ -2358,6 +2464,27 @@ impl Editor {
                 self.view == Some(TOP),
             );
         }
+        if self.has_backs() {
+            let action = if self.sprite.back(self.frame).is_some() {
+                Action::View(BEHIND)
+            } else {
+                Action::AddView(BEHIND)
+            };
+            let beside = if self.stands_whole() {
+                THUMB + 6.0
+            } else {
+                0.0
+            };
+            push(
+                after + 56.0 + beside,
+                622.0,
+                THUMB,
+                THUMB,
+                action,
+                "",
+                self.view == Some(BEHIND),
+            );
+        }
         if carving {
             // Narrower than a frame's, so all six fit beside two frames.
             let slot = 52.0;
@@ -3074,6 +3201,8 @@ impl Editor {
             | Action::PickPage(_)
             | Action::Picket(_)
             | Action::MapSize(..)
+            | Action::MapSky(_)
+            | Action::NewSky
             | Action::Randomize
             | Action::MapFit
             | Action::PropDefaults => {}
@@ -3154,6 +3283,8 @@ impl Editor {
                         self.reveal();
                         let next = if self.is_card() {
                             "Restart the game to load it."
+                        } else if self.is_sky() && !matches!(self.sprite.frames.len(), 4 | 8) {
+                            "A sky needs 4 frames, or 8 with lightning, before a map can use it."
                         } else if self.modding {
                             "Export all to play it."
                         } else {
@@ -3416,6 +3547,10 @@ impl Editor {
                 self.remember();
                 let copy = self.current().clone();
                 self.sprite.frames.insert(self.frame + 1, copy);
+                if self.frame < self.sprite.backs.len() {
+                    let back = self.sprite.backs[self.frame].clone();
+                    self.sprite.backs.insert(self.frame + 1, back);
+                }
                 self.frame += 1;
                 self.repace();
             }
@@ -3445,12 +3580,21 @@ impl Editor {
                     _ => "West view removed: the east view colors the west side again",
                 });
             }
+            Action::DeleteFrame if self.view == Some(BEHIND) => {
+                self.remember();
+                self.sprite.set_back(self.frame, None);
+                self.view = None;
+                self.say("Back removed: this frame shows its front mirrored from behind again");
+            }
             Action::DeleteFrame if self.view.is_some() => {
                 self.say("Pick a frame first: a view isn't one of the frames")
             }
             Action::DeleteFrame if self.sprite.frames.len() > 1 => {
                 self.remember();
                 self.sprite.frames.remove(self.frame);
+                if self.frame < self.sprite.backs.len() {
+                    self.sprite.backs.remove(self.frame);
+                }
                 self.repace();
                 self.frame = self.frame.min(self.sprite.frames.len() - 1);
             }
@@ -3460,6 +3604,11 @@ impl Editor {
                 if to >= 0 && (to as usize) < self.sprite.frames.len() {
                     self.remember();
                     self.sprite.frames.swap(self.frame, to as usize);
+                    let backs = &mut self.sprite.backs;
+                    if !backs.is_empty() {
+                        backs.resize(self.sprite.frames.len(), None);
+                        backs.swap(self.frame, to as usize);
+                    }
                     self.frame = to as usize;
                 }
             }
@@ -3481,6 +3630,16 @@ impl Editor {
                 }
                 self.open_strip();
                 self.say("Paint its depth for 3D: each column from front, the first row, to back");
+            }
+            Action::AddView(BEHIND) => {
+                self.deselect();
+                self.last_dot = None;
+                self.playing = false;
+                self.remember();
+                let front = self.sprite.frames[self.frame].mirrored();
+                self.sprite.set_back(self.frame, Some(front));
+                self.view = Some(BEHIND);
+                self.say("Paint this frame's back; what's clear shows its front, mirrored");
             }
             Action::AddView(v) => {
                 let Some([south, east]) = self.sprite.views.clone() else {
@@ -3529,6 +3688,9 @@ impl Editor {
                     "The Top strip is as tall as a figure is deep, 3 game pixels"
                 })
             }
+            Action::Height(_) if self.view == Some(BEHIND) => {
+                self.say("A back is its frame's size: resize the frames instead")
+            }
             Action::Height(_) if self.view == Some(FOOTPRINT) => {
                 self.say("The footprint is the sprite's size: resize the frames instead")
             }
@@ -3565,6 +3727,9 @@ impl Editor {
                     .into_iter()
                     .flatten()
                 {
+                    *f = f.resized(w, h);
+                }
+                for f in self.sprite.backs.iter_mut().flatten() {
                     *f = f.resized(w, h);
                 }
                 if let Some(f) = &mut self.sprite.north {
@@ -3892,15 +4057,15 @@ impl Editor {
         let mut rows = Vec::new();
         let listed = self.listed();
         for (i, entry) in listed.iter().enumerate() {
-            let title = sprite::section(&entry.0);
-            let before = i.checked_sub(1).map(|b| sprite::section(&listed[b].0));
+            let title = self.section(&entry.0);
+            let before = i.checked_sub(1).map(|b| self.section(&listed[b].0));
             let mut shown = true;
             for (depth, path) in sprite::section_path(title).enumerate() {
                 let open = searching || self.unfolded.contains(&path);
                 if !before.is_some_and(|b| sprite::within(b, path)) {
                     let group = listed[i..]
                         .iter()
-                        .take_while(|e| sprite::within(sprite::section(&e.0), path));
+                        .take_while(|e| sprite::within(self.section(&e.0), path));
                     let (count, saved) = group.fold((0, 0), |(n, s), e| (n + 1, s + e.1 as usize));
                     rows.push(Row::Heading {
                         title: path,
@@ -3989,17 +4154,30 @@ impl Editor {
             self.say("Names start with a letter and use A-Z, 0-9 and _");
         } else if self.names.iter().any(|(n, _)| *n == name) {
             self.say(format!("{name} already exists"));
+        } else if self.map.as_ref().is_some_and(|m| m.dirty) {
+            self.say("Save the map first");
         } else {
             self.ask = None;
+            self.map = None;
+            let sky = last_harvest_game::map_sky::is_sky(&name);
             let pictures = if kind == Ask::Copy {
                 self.snapshot()
             } else {
                 (
-                    vec![Frame::blank(32, 32)],
+                    if sky {
+                        Self::blank_sky()
+                    } else {
+                        vec![Frame::blank(32, 32)]
+                    },
                     None,
                     Default::default(),
                     Vec::new(),
-                    Detail::PLAIN,
+                    Vec::new(),
+                    if sky {
+                        last_harvest_game::map_sky::DETAIL
+                    } else {
+                        Detail::PLAIN
+                    },
                 )
             };
             let card = crate::store::props::id(&name)
@@ -4027,6 +4205,7 @@ impl Editor {
                 north: None,
                 west: None,
                 top: None,
+                backs: Vec::new(),
                 card,
                 clear_in_3d,
                 paint,
@@ -4040,11 +4219,18 @@ impl Editor {
             self.dirty = true;
             self.changed = true;
             if !self.names.iter().any(|(n, _)| *n == name) {
-                self.names.push((name.clone(), false));
+                let mut names = std::mem::take(&mut self.names);
+                names.push((name.clone(), false));
+                self.group(&mut names);
+                self.names = names;
             }
             self.reveal();
             self.pace();
-            self.say(format!("{name} is new: Save writes it to disk"));
+            self.say(if sky && kind == Ask::New {
+                format!("{name} is new: frames 1 to 4 are east, south, west and north")
+            } else {
+                format!("{name} is new: Save writes it to disk")
+            });
         }
     }
 
@@ -4104,7 +4290,7 @@ impl Editor {
         if self.none_open() {
             return;
         }
-        for title in sprite::section_path(sprite::section(&self.sprite.name)) {
+        for title in sprite::section_path(self.section(&self.sprite.name)) {
             if !self.unfolded.contains(&title) {
                 self.unfolded.push(title);
             }
@@ -4182,7 +4368,8 @@ impl Editor {
         for f in s.views.iter_mut().flatten().chain(
             [&mut s.footprint, &mut s.roof, &mut s.north, &mut s.west]
                 .into_iter()
-                .flatten(),
+                .flatten()
+                .chain(s.backs.iter_mut().flatten()),
         ) {
             *f = f.redetailed(from, to);
         }
@@ -4337,7 +4524,9 @@ impl Editor {
         let carving = self.stand == CARVE && self.sprite.views.is_some();
         if carving {
             2
-        } else if self.by_views() || self.stands_whole() {
+        } else if self.has_backs() && self.stands_whole() {
+            5
+        } else if self.by_views() || self.stands_whole() || self.has_backs() {
             6
         } else {
             7
@@ -4813,7 +5002,8 @@ impl Editor {
 
     /// The open sprite's name, small enough to end before the buttons beside it, with a star while it has unsaved changes.
     pub(crate) fn draw_title(&self, c: &mut Canvas, unsaved: bool) {
-        let title = format!("{}{}", self.sprite.name, if unsaved { " *" } else { "" });
+        let name = self.shown_name(&self.sprite.name);
+        let title = format!("{name}{}", if unsaved { " *" } else { "" });
         let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
         let room = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min) - 24.0;
         let size = (room / (title.chars().count() as f32 * TITLE_WIDTH)).min(26.0);
@@ -5035,9 +5225,9 @@ impl Editor {
                         c.rect(LIST.x, y, LIST.w, LIST_ROW, [0.35, 0.3, 0.18, 1.0]);
                     }
                     let mark = if *saved { "  *" } else { "" };
-                    let depth = sprite::section(name).matches('/').count() as f32;
+                    let depth = self.section(name).matches('/').count() as f32;
                     c.label(
-                        format!("{}{mark}", list_label(name)),
+                        format!("{}{mark}", self.label(name)),
                         LIST.x + 14.0 + INDENT * depth,
                         y + 2.0,
                         17.0,
@@ -5047,6 +5237,15 @@ impl Editor {
                 }
             }
         }
+    }
+
+    /// How the list shows `name`: in full where a card's part would read as one of the game's own sprites.
+    fn label(&self, name: &str) -> String {
+        let short = list_label(self.shown_name(name));
+        if sprite::card_id(name).is_some() && self.names.iter().any(|(n, _)| *n == short) {
+            return name.to_string();
+        }
+        short
     }
 
     fn draw_controls(&self, c: &mut Canvas) {
@@ -5137,14 +5336,7 @@ impl Editor {
                 continue;
             }
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
-            c.label(
-                b.label,
-                r.x + r.w / 2.0,
-                r.y + (r.h - 18.0) / 2.0,
-                18.0,
-                if b.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
-                Align::Center,
-            );
+            b.write_label(c, 18.0);
         }
 
         // Color: a swatch, then red, green and blue bars.
@@ -5570,7 +5762,7 @@ impl Editor {
                 "Its name from lospec.com/palette-list, such as endesga-32; blank for the game's"
                     .to_string()
             } else if self.modding {
-                "Its id: letters, digits and _. PLAYER_ makes a player card, PROP_ a prop, MAP_ a map".to_string()
+                "Its id: letters, digits and _. PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
             } else {
                 format!(
                     "Start with {} for an enemy card, {} for a player card",
@@ -6802,6 +6994,100 @@ mod tests {
             assert!(!own.exists(), "{part} stays out of the free game's folder");
             assert_ne!(std::fs::read(&paid).unwrap(), was, "{part} saved");
         }
+    }
+
+    #[test]
+    fn a_prop_lists_by_what_draws_it_and_without_its_prefix() {
+        let dir = tmp().join("prop-homes");
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in ["props", "steam/props", "steam/add"] {
+            std::fs::create_dir_all(dir.join(f)).unwrap();
+        }
+        for (folder, id) in [
+            ("props", "barrel"),
+            ("props", "skiff"),
+            ("steam/props", "reed"),
+        ] {
+            let named = last_harvest_pack::prop::write(&format!("[{id}]"), 8, 8, &[255; 256]);
+            std::fs::write(
+                dir.join(folder).join(format!("{id}.prop.png")),
+                named.unwrap(),
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            dir.join("steam/add/ground.txt"),
+            "[~]\nart PROP_REED\ncell field\n",
+        )
+        .unwrap();
+        let e = Editor::new(
+            Box::new(FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            }),
+            "PROP_SKIFF",
+        );
+        for (name, home, shown) in [
+            ("PROP_SKIFF", sprite::section("GAS_STATION"), "SKIFF"),
+            ("PROP_REED", sprite::section("DIRT"), "REED"),
+            ("PROP_BARREL", sprite::PROP_SECTION, "PROP_BARREL"),
+        ] {
+            assert_eq!((e.section(name), e.shown_name(name)), (home, shown));
+        }
+        let mut e = e;
+        for card in ["CARD_GHOUL_FRONT", "CARD_BIG_FRONT", "PLAYER_CARD_JO_FRONT"] {
+            e.names.push((card.into(), true));
+        }
+        let mut names = std::mem::take(&mut e.names);
+        e.group(&mut names);
+        e.names = names;
+        assert_eq!(e.section("CARD_GHOUL_FRONT"), e.section("SKINNY_FRONT"));
+        assert_eq!(e.section("PLAYER_CARD_JO_FRONT"), e.section("PLAYER_FRONT"));
+        assert_eq!(e.label("CARD_GHOUL_FRONT"), "GHOUL_FRONT");
+        assert_eq!(e.label("CARD_BIG_FRONT"), "CARD_BIG_FRONT");
+        let mut heads: Vec<_> = e.names.iter().map(|(n, _)| e.section(n)).collect();
+        heads.dedup();
+        let count = heads.len();
+        heads.sort();
+        heads.dedup();
+        assert_eq!(heads.len(), count, "each heading shows once");
+        for (_, home) in sprite::PROP_USES {
+            assert!(
+                heads.contains(&home),
+                "{home} is a heading of the catalog's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_button_label_shrinks_to_fit() {
+        assert_eq!(label_size("Dirt", 74.0, 18.0), 18.0);
+        let size = label_size("Swamp water", 74.0, 18.0);
+        assert!(size < 18.0 && last_harvest_game::text_width("Swamp water", size) <= 74.0);
+    }
+
+    #[test]
+    fn a_map_opens_on_the_ground_only_the_store_builds_carry() {
+        let dir = tmp().join("steam-ground");
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in ["maps", "steam/add"] {
+            std::fs::create_dir_all(dir.join(f)).unwrap();
+        }
+        let mut wet = last_harvest_game::MapSource::new("Wet", [40, 40]);
+        wet.ground[5] = b'~';
+        std::fs::write(dir.join("maps/wet.map.txt"), wet.to_text()).unwrap();
+        let ground = "[~]\nname Mire\nart PROP_NOT_HERE\nslow 0.5\n";
+        std::fs::write(dir.join("steam/add/ground.txt"), ground).unwrap();
+        let store = FsStore {
+            dir: dir.join("sprites"),
+            catalog: dir.join("art.txt"),
+            cards: dir.join("enemies"),
+        };
+        let e = Editor::new(Box::new(store), "MAP_WET");
+        assert!(e.map.is_some(), "{:?}", e.status);
+        last_harvest_game::set_map_ground(last_harvest_game::built_in_table("ground.txt").unwrap())
+            .unwrap();
     }
 
     #[test]
@@ -11183,7 +11469,7 @@ mod tests {
             "only the open sprite's group is unfolded"
         );
         assert!(
-            shown.contains(&"# Ground".to_string()) && shown.contains(&"# Characters".to_string())
+            shown.contains(&"# Ground".to_string()) && shown.contains(&"# Zombies".to_string())
         );
         let ground = shown.iter().position(|r| r == "# Ground").unwrap();
         e.mouse_down(
@@ -11683,6 +11969,101 @@ mod tests {
             e.act(Action::Stand(FIGURE), false);
             buttons_fit(&e);
         }
+    }
+
+    #[test]
+    fn each_frame_of_a_prop_gets_a_back_that_starts_as_its_front_mirrored_and_saves() {
+        let store = style_store("backs");
+        let folder = store().dir.join("SIGN");
+        let red = [200, 0, 0, 255];
+        for name in ["SIGN", "PROP_SIGN"] {
+            let mut e = Editor::new(Box::new(store()), "SIGN");
+            coarsest(&mut e);
+            if name != "SIGN" {
+                e.act(Action::Ask(Ask::New), false);
+                name.chars().for_each(|c| e.key(Key::Char(c)));
+                e.key(Key::Enter);
+            }
+            assert_eq!(e.sprite.name, name);
+            e.act(Action::Stand(0), false);
+            let mut front = Frame::blank(4, 3);
+            front.set(0, 1, red);
+            front.set(1, 1, [9, 9, 9, 255]);
+            e.sprite.frames = vec![front.clone(), front.clone()];
+            e.act(Action::Frame(1), false);
+            buttons_fit(&e);
+            e.act(Action::AddView(BEHIND), false);
+            assert_eq!(e.sprite.back(1), Some(&front.mirrored()));
+            assert_eq!((e.sprite.back(0), e.view), (None, Some(BEHIND)));
+            e.current_mut().set(3, 1, CLEAR);
+            e.current_mut().set(2, 1, [7, 7, 7, 255]);
+            e.current_mut().set(0, 0, red);
+            e.draw(&mut Canvas::default());
+
+            let packed = e.surfaces();
+            e.set_live((0..packed.len() as u16).map(Art).collect());
+            assert_eq!(&packed[e.surface_of(BEHIND)], e.current());
+            let behind = e.live_backs();
+            assert_eq!(behind[0], None);
+            let seen = &packed[behind[1].unwrap().0 as usize];
+            assert_eq!(seen.get(3, 1), Some(red), "clear shows the front, mirrored");
+            assert_eq!(seen.get(2, 1), Some([7, 7, 7, 255]));
+            assert_eq!(
+                seen.get(0, 0),
+                Some(CLEAR),
+                "never past the front's outline"
+            );
+
+            e.act(Action::Width(1), false);
+            assert_eq!(e.current().w, 4, "it follows its frame");
+            let back = e.sprite.back(1).cloned();
+            e.act(Action::Save, false);
+            let again = Editor::new(Box::new(store()), name);
+            assert_eq!(again.sprite.backs, [None, back.clone()], "{:?}", e.status);
+
+            e.act(Action::Frame(1), false);
+            e.act(Action::MoveFrame(-1), false);
+            assert_eq!(e.sprite.back(0), back.as_ref(), "it moves with its frame");
+            e.act(Action::AddFrame, false);
+            assert_eq!(e.sprite.back(1), back.as_ref(), "and is copied with it");
+            e.act(Action::DeleteFrame, false);
+            e.act(Action::View(BEHIND), false);
+            e.act(Action::Frame(0), false);
+            e.act(Action::View(BEHIND), false);
+            e.act(Action::DeleteFrame, false);
+            assert!(e.sprite.backs.iter().all(Option::is_none) && e.view.is_none());
+            e.key(Key::Undo);
+            assert_eq!(e.sprite.back(0), back.as_ref());
+            e.key(Key::Redo);
+            e.act(Action::Save, false);
+            let again = Editor::new(Box::new(store()), name);
+            assert!(again.sprite.backs.is_empty());
+            e.act(Action::Stand(1), false);
+            assert!(!e.has_backs(), "only a prop shows one");
+        }
+        assert!(!folder.join("back0.png").exists() && !folder.join("back1.png").exists());
+    }
+
+    #[test]
+    fn the_mod_editor_packs_a_back_alone_as_the_game_reads_it() {
+        let mut e = Editor::new(Box::<OwnOnly>::default(), "SIGN");
+        e.set_modding();
+        e.act(Action::Stand(0), false);
+        e.act(Action::Frame(1), false);
+        e.act(Action::AddView(BEHIND), false);
+        e.current_mut().set(3, 1, [7, 7, 7, 255]);
+        let back = e.current().clone();
+        e.act(Action::Save, false);
+        let files = e.store.sprite_files();
+        let has = |f: &str| files.iter().any(|(p, _)| p == &format!("sprites/SIGN/{f}"));
+        assert!(has("back1.png") && !has("back0.png") && !has("0.png"));
+        let pak = last_harvest_pack::Pak::from_files(files.clone());
+        let read = pak.sprites().remove(0).unwrap();
+        let (size, px) = read.backs[1].clone().unwrap();
+        assert_eq!(size, [back.w as u32, back.h as u32]);
+        assert_eq!(px, back.px.as_flattened());
+        e.open("SIGN");
+        assert_eq!(e.sprite.back(1), Some(&back));
     }
 
     #[test]

@@ -180,6 +180,12 @@ impl App {
         g.window.set_title(&self.studio.editor.title());
         let s = g.window.scale_factor() as f32;
         let px = |v: f32| (v * s).round() as i32;
+        let blank = last_harvest_game::Canvas {
+            clear: [0.1, 0.1, 0.12, 1.0],
+            ..Default::default()
+        };
+        let whole = [0, 0, px(self.size[0]), px(self.size[1])];
+        g.renderer.draw(&g.gl, &blank, whole);
         for (canvas, [x, y, w, h]) in self.studio.canvases().iter().zip(Studio::panes(self.size)) {
             g.renderer.draw(
                 &g.gl,
@@ -369,6 +375,9 @@ impl ApplicationHandler for App {
                     .file_name()
                     .map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 match std::fs::read(&path) {
+                    Ok(bytes) if self.studio.editor.is_sky() => {
+                        self.studio.editor.import_sky(&name, &bytes)
+                    }
                     Ok(bytes) => self.studio.editor.import_sound(&name, &bytes),
                     Err(e) => self.studio.editor.say(format!("{name}: {e}")),
                 }

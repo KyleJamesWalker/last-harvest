@@ -2,7 +2,9 @@
 //! drawing, and painted with ground, props, fences, the spawn and home.
 
 use last_harvest_game::art::Art;
-use last_harvest_game::{MapSource, PROP_MAX_HP, PropFields, PropLine, SCREEN_H, SCREEN_W};
+use last_harvest_game::{
+    MapSource, PROP_MAX_HP, PropFields, PropLine, SCREEN_H, SCREEN_W, map_sky,
+};
 
 use super::*;
 
@@ -61,6 +63,7 @@ const PICK_CELL: f32 = 57.0;
 const SIZE_Y: f32 = 470.0;
 /// The map page's farm row, under Randomize.
 const FARM_Y: f32 = SIZE_Y + 112.0;
+const SKY_Y: f32 = FARM_Y + 36.0;
 /// The most zoom, in screen pixels to a map pixel.
 const MAX_SCALE: f32 = 4.0;
 /// Where a prop's hit points and cover show: the selected one's under Move, and an open prop's sprite's under
@@ -81,6 +84,23 @@ pub(super) fn tops_at(props: &[MapProp]) -> Vec<(usize, usize)> {
         for _ in 0..f.paint.copies() {
             if f.top > 0 {
                 out.extend((0..f.frames as usize).map(|i| (at + i, at + n - 1)));
+            }
+            at += n + copies;
+        }
+    }
+    out
+}
+
+/// The place of each prop's frames among those packed for the previews, with what each shows from behind, which are
+/// before any Top strip.
+pub(super) fn backs_at(props: &[MapProp]) -> Vec<(usize, usize)> {
+    let (mut at, mut out) = (0, Vec::new());
+    for (f, n, copies, _) in props {
+        let frames = f.frames as usize;
+        for _ in 0..f.paint.copies() {
+            if f.back {
+                let first = at + n - (f.top > 0) as usize - frames;
+                out.extend((0..frames).map(|i| (at + i, first + i)));
             }
             at += n + copies;
         }
@@ -121,7 +141,7 @@ pub(super) struct MapEdit {
     pub changed: bool,
     /// The tile the previews look at.
     pub focus: [usize; 2],
-    problem: Option<String>,
+    pub(super) problem: Option<String>,
     /// How many farms Randomize has laid out, so each press gives a new one.
     rolls: u64,
 }
@@ -397,7 +417,7 @@ impl Editor {
     }
 
     /// Every player's prop the store keeps, to pack for the previews while a map is open: their frames, then the
-    /// footprint, roof and views of one that stands by them, as `PropFields::stand_by` takes them, then the frames again without the colors it clears in 3D, in
+    /// footprint, roof and views of one that stands by them, as `PropFields::stand_by` takes them, its backs and its Top strip, then the frames again without the colors it clears in 3D, in
     /// turn and all again for each coat, and each one's fields, how many it packed before those copies, how many
     /// copies, and its detail.
     pub(super) fn prop_surfaces(&self) -> (Vec<Frame>, Vec<MapProp>) {
@@ -437,8 +457,6 @@ impl Editor {
             let views: Vec<Frame> = views.into_iter().flatten().collect();
             let strip = s.top.filter(|_| f.top > 0);
             f.top = strip.as_ref().map_or(0, |t| t.h as u32);
-            let packed =
-                s.frames.len() + before.len() + views.len() + after.len() + strip.iter().len();
             let cleared = |fr: &Frame| Frame {
                 px: fr
                     .px
@@ -453,6 +471,22 @@ impl Editor {
                     .collect(),
                 ..fr.clone()
             };
+            f.back = s.backs.iter().any(Option::is_some);
+            let seen = |(k, front): (usize, &Frame)| match s.backs.get(k) {
+                Some(Some(back)) => back.seen_behind(&cleared(front)),
+                _ => cleared(front).mirrored(),
+            };
+            let backs: Vec<Frame> = if f.back {
+                s.frames.iter().enumerate().map(seen).collect()
+            } else {
+                Vec::new()
+            };
+            let packed = s.frames.len()
+                + before.len()
+                + views.len()
+                + after.len()
+                + backs.len()
+                + strip.iter().len();
             let copies: Vec<Frame> = if f.clear.is_empty() {
                 Vec::new()
             } else {
@@ -464,6 +498,7 @@ impl Editor {
                 .chain(&before)
                 .chain(&views)
                 .chain(&after)
+                .chain(&backs)
                 .chain(&strip)
                 .chain(&copies)
                 .cloned()
@@ -509,7 +544,7 @@ impl Editor {
         }
     }
 
-    /// The open map's file, every player's prop it places or its ground's crops stand, and the mod's own
+    /// The open map's file, every player's prop it places or its ground and farm name, its sky, and the mod's own
     /// `ground.txt`, as saved, for Export; None with a word why.
     pub fn export_map(&mut self) -> Option<(String, Files)> {
         let m = self.map.as_ref()?;
@@ -539,22 +574,46 @@ impl Editor {
                     None
                 }
             })
+            .chain(m.src.sky.clone())
             .collect();
         if let Some(t) = &ground {
             let table = crate::table::Table::new("ground.txt", t);
             let used =
                 |code: &String| code.len() == 1 && m.src.ground.contains(&code.as_bytes()[0]);
-            let crops = table
-                .sections()
-                .into_iter()
-                .filter(used)
-                .flat_map(|code| table.entries(&code).into_iter().filter(|e| e.key == "crop"));
+            let crops = table.sections().into_iter().filter(used).flat_map(|code| {
+                table
+                    .entries(&code)
+                    .into_iter()
+                    .filter(|e| ["art", "crop"].contains(&e.key.as_str()))
+            });
             placed.extend(crops.flat_map(|e| {
                 e.value
                     .split_whitespace()
                     .map(str::to_string)
                     .collect::<Vec<_>>()
             }));
+        }
+        let farm: Files = self
+            .map_farm
+            .iter()
+            .flat_map(|id| {
+                [
+                    last_harvest_game::farm_file(id, false),
+                    last_harvest_game::farm_file(id, true),
+                ]
+            })
+            .filter_map(|f| Some((f.clone(), self.store.read_table(&f)?.into_bytes())))
+            .collect();
+        for (_, text) in &farm {
+            let text = String::from_utf8_lossy(text);
+            let words = text
+                .lines()
+                .flat_map(|l| l.split('#').next().unwrap_or("").split_whitespace());
+            placed.extend(
+                words
+                    .filter(|w| w.starts_with(last_harvest_game::PROP_PREFIX))
+                    .map(str::to_string),
+            );
         }
         let mut missing = Vec::new();
         for name in &placed {
@@ -589,17 +648,6 @@ impl Editor {
             with
         };
         files.extend(ground.map(|t| ("ground.txt".to_string(), t.into_bytes())));
-        let farm: Files = self
-            .map_farm
-            .iter()
-            .flat_map(|id| {
-                [
-                    last_harvest_game::farm_file(id, false),
-                    last_harvest_game::farm_file(id, true),
-                ]
-            })
-            .filter_map(|f| Some((f.clone(), self.store.read_table(&f)?.into_bytes())))
-            .collect();
         let with = if farm.is_empty() {
             with
         } else {
@@ -766,7 +814,45 @@ impl Editor {
         }));
         names.extend(self.data_names());
         names.extend(self.sound_names());
+        self.group(&mut names);
         names
+    }
+
+    /// Puts the names that list under one heading together, the game's own first. A prop's is by the data file that draws
+    /// it.
+    pub(super) fn group(&self, names: &mut [(String, bool)]) {
+        let mut homes = std::collections::HashMap::new();
+        for (file, home) in sprite::PROP_USES {
+            let texts = [self.store.read_table(file), self.store.store_table(file)];
+            for line in texts.iter().flatten().flat_map(|t| t.lines()) {
+                let words = line.split('#').next().unwrap_or("").split_whitespace();
+                for w in words.filter(|w| w.starts_with(last_harvest_game::PROP_PREFIX)) {
+                    homes.entry(w.to_string()).or_insert(home);
+                }
+            }
+        }
+        *self.prop_homes.borrow_mut() = homes;
+        let mut order: Vec<&str> = Vec::new();
+        for (n, _) in names.iter() {
+            let home = self.section(n);
+            if !order.contains(&home) {
+                order.push(home);
+            }
+        }
+        names.sort_by_cached_key(|(n, _)| order.iter().position(|h| *h == self.section(n)));
+    }
+
+    /// The heading `name` lists under.
+    pub(super) fn section(&self, name: &str) -> &'static str {
+        let home = self.prop_homes.borrow().get(name).copied();
+        home.unwrap_or_else(|| sprite::section(name))
+    }
+
+    /// `name` as the editor shows it: a prop without its prefix, unless one of the game's sprites has that name.
+    pub(super) fn shown_name<'a>(&self, name: &'a str) -> &'a str {
+        name.strip_prefix(last_harvest_game::PROP_PREFIX)
+            .filter(|n| !self.names.iter().any(|(m, _)| m == n))
+            .unwrap_or(name)
     }
 
     /// Opens a map from the store; true if `name` is one.
@@ -801,6 +887,7 @@ impl Editor {
             north: None,
             west: None,
             top: None,
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -1132,6 +1219,18 @@ impl Editor {
             ">",
             false,
         );
+        for (x, d, l) in [(130.0, -1, "<"), (182.0, 1, ">")] {
+            push(SIDE_X + x, SKY_Y, 46.0, 30.0, Action::MapSky(d), l, false);
+        }
+        push(
+            SIDE_X,
+            SKY_Y + 36.0,
+            228.0,
+            30.0,
+            Action::NewSky,
+            "New sky",
+            false,
+        );
     }
 
     /// Paints, checks and lays out maps with the map page's farm over the game's, or the game's alone.
@@ -1245,6 +1344,24 @@ impl Editor {
                 m.edited();
                 let [w, h] = m.src.size;
                 self.say(format!("{w}x{h} tiles"));
+            }
+            Action::NewSky if m.dirty => self.say("Save the map first, then draw its sky"),
+            Action::NewSky => {
+                self.ask = Some((Ask::New, format!("{}_", map_sky::OWN)));
+            }
+            Action::MapSky(d) => {
+                m.remember();
+                let skies: Vec<String> = std::iter::once(map_sky::NONE.to_string())
+                    .chain(map_sky::names())
+                    .collect();
+                m.src.sky = super::step_farm(&skies, m.src.sky.as_deref(), d);
+                m.edited();
+                let which = match m.src.sky.as_deref() {
+                    None => "The farm's own sky".to_string(),
+                    Some(map_sky::NONE) => "No sky, only fog".to_string(),
+                    Some(s) => format!("The sky {s}"),
+                };
+                self.say(which);
             }
             Action::Save => self.save_map(),
             Action::Revert => {
@@ -1544,14 +1661,7 @@ impl Editor {
                 }
                 continue;
             }
-            c.label(
-                b.label,
-                r.x + r.w / 2.0,
-                r.y + (r.h - 18.0) / 2.0,
-                18.0,
-                if b.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
-                Align::Center,
-            );
+            b.write_label(c, 18.0);
         }
         let what = match m.tool {
             MapTool::Paint => "Drag to paint; Shift-click: a line".to_string(),
@@ -1620,9 +1730,11 @@ impl Editor {
                         0 => "Blocks every row".to_string(),
                         n => format!("Top {n} open"),
                     },
-                    frame.map_or("All frames".to_string(), |f| {
-                        format!("Frame {} of {}", f + 1, p.frame_count())
-                    }),
+                    match frame {
+                        Some(f) => format!("Frame {} of {}", f + 1, p.frame_count()),
+                        None if p.coat_count() > 1 => "Any coat".to_string(),
+                        None => "All frames".to_string(),
+                    },
                     if *fps > 0.0 {
                         format!("{fps} fps")
                     } else {
@@ -1662,6 +1774,16 @@ impl Editor {
             format!("Farm {}", self.map_farm.as_deref().unwrap_or("game's")),
             SIDE_X,
             FARM_Y + 6.0,
+            17.0,
+            TEXT,
+            Align::Left,
+        );
+        let sky = m.src.sky.as_deref().unwrap_or("farm's");
+        let sky = sky.trim_start_matches("PROP_").trim_start_matches("SKY_");
+        c.label(
+            format!("Sky {}", sky.to_lowercase()),
+            SIDE_X,
+            SKY_Y + 6.0,
             17.0,
             TEXT,
             Align::Left,
@@ -2074,7 +2196,7 @@ mod tough_tests {
 }
 
 #[cfg(test)]
-mod prop_tests {
+pub(super) mod prop_tests {
     use super::*;
     use crate::store::FsStore;
 
@@ -2093,7 +2215,39 @@ mod prop_tests {
     }
 
     #[test]
+    fn a_maps_props_show_their_backs_in_the_previews() {
+        let dir = std::env::temp_dir().join(format!("lh-prop-backs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut e = Editor::new(store(&dir), "BARREL");
+        new(&mut e, "prop sign");
+        let of = |c: [u8; 4]| Frame {
+            w: 16,
+            h: 24,
+            px: vec![c; 16 * 24],
+        };
+        let (front, back) = (of([200, 40, 40, 255]), of([9, 9, 9, 255]));
+        e.sprite.frames = vec![front.clone(); 2];
+        e.sprite.top = Some(Frame::blank(16, 3));
+        e.sprite.set_back(1, Some(back.clone()));
+        e.dirty = true;
+        e.act(Action::Save, false);
+        new(&mut e, "map sign farm");
+        let frames = e.surfaces();
+        assert_eq!(frames.len(), 5, "two frames, their backs and the strip");
+        e.live = (0..5).map(Art).collect();
+        let look = |all: Vec<Option<Art>>, k: usize| all[k].map(|a| frames[a.0 as usize].clone());
+        assert_eq!(look(e.live_backs(), 0), Some(front.mirrored()));
+        assert_eq!(look(e.live_backs(), 1), Some(back));
+        assert_eq!(look(e.live_tops(), 1).map(|f| f.h), Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Held by a test that sets the props every test shares.
+    pub static SETS_PROPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
     fn a_map_with_a_players_prop_exports_and_imports_whole() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("lh-props-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut e = Editor::new(store(&dir), "BARREL");

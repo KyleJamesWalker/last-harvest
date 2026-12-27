@@ -17,6 +17,7 @@ Save writes each frame to `assets/private/sprites/NAME/0.png`, `1.png` and so on
 - A carved sprite keeps `south.png`, `east.png`, and the optional `footprint.png`, `roof.png`, `north.png` and `west.png`, with `carve` in `stand.txt`. A build without them, such as a fresh clone, stands it as a slab.
 - Coats go in `paints.txt`.
 - A see-through sprite keeps its [alpha](modding.md#alpha) in `alpha.txt`, and its [depth and outline](modding.md#depth-and-outline) in `depth.txt`, `outline.txt` and `top.png`.
+- A prop keeps its frames' [backs](modding.md#backs) in `back0.png`, `back1.png` and so on.
 - The next build packs a saved sprite in place of its placeholder in `art.txt`. A folder whose name is not in `art.txt` becomes a new sprite, `art::NAME`, for the code to use.
 - Delete a sprite's folder to go back to its placeholder.
 
@@ -37,6 +38,7 @@ The game's art is private. Commit sprites in the `assets/private` submodule and 
 | Draw at finer pixels, same size in the game | Detail - and + step through `0.5`, `1`, `2` and `4`, up to `2` on a card. A new sprite is at `1`, 2 of its pixels to a game pixel. Going coarser keeps each block's most common color. See [Detail](modding.md#detail). |
 | Draw a sprite or prop see-through | Alpha - and + step the frame on show by a tenth, from 0.1 to 1. Shift steps every frame. |
 | Color a sprite's depth in the 3D view | Depth, in the 2.5D view, steps through `edge`, `black`, `tops` and `tops+sides`, on a sprite that stands as a Prop (unfolded) or a Figure and on any card. The last two open its [Top strip](modding.md#depth-and-outline), which starts in the colors its tops have now: paint each column from front, the first row, to back. The Top thumbnail beside the frames opens it again, the strip gains and loses rows with the prop's Depth, and Delete drops it. |
+| Draw a frame's back | The Back thumbnail beside the frames, on a sprite that stands as a Prop, folded or not. Each frame has its own [back](modding.md#backs): its `+` starts it as the front, mirrored, and Delete drops it. |
 | Outline a sprite in the 3D view | Outline, beside it, steps through `none`, `thin` and `full`. On a zombie's or player's `_FRONT` sprite, Depth and Outline cover the figure's other parts too, but each part has its own strip. |
 | Place a player's ready grenade | W, or Grenade, on a player's walking part, then click. The first click sets every frame, a later click sets the frame on show, and Shift-click sets every frame. |
 | Compare a sprite with its family | C, or Compare |
@@ -93,7 +95,7 @@ Coats repaint a sprite, so one drawing comes in several colors.
 2. Press **Coats**, then **Add coat**. The coat takes the current color, and its darker shades follow the drawing's. Click a shade to give it the current color.
 3. Click a coat's picture to preview it, or As drawn for the drawing's own colors.
 
-The build packs every frame once in each coat, the first coat first, and repaints the views, footprint and top to match. A map's `frame N` and the random farm pick among them.
+The build packs every frame once in each coat, the first coat first, and repaints the views, footprint and top to match. The random farm picks among them, and on a map each copy wears the coat its tile picks unless it has a `frame N`.
 
 ### Palette
 
@@ -115,14 +117,14 @@ The editor lists the cards, props and maps in `assets/private/`.
 
 It also lists the ones in `assets/private/steam/`, which holds what only the store builds carry, in the same folders: `enemies/`, `players/`, `props/` and `maps/`. Each saves back where it came from. A new one starts among the game's own; move its file to `steam/` to keep it out of the free game. No free build or device sync reads that folder.
 
-- **Enemy cards** list as nine sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`, then `_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` attacking. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on, with `_SHOOTFRONT`, `_SHOOTSIDE` and `_SHOOTBACK` in place of the attack parts.
+- **Enemy cards** list under Zombies and player cards under Players, after the game's own. An enemy card is nine sprites: `CARD_<ID>_FRONT`, `_SIDE` and `_BACK` walking, then `_FLASH`, `_HURT` and `_DEAD`, then `_ATKFRONT`, `_ATKSIDE` and `_ATKBACK` attacking. **Player cards** list as `PLAYER_CARD_<ID>_FRONT` and so on, with `_SHOOTFRONT`, `_SHOOTSIDE` and `_SHOOTBACK` in place of the attack parts.
     - Each part saves into its row of the card's PNG. Resizing one part resizes the whole card.
     - A walking part takes 1 to 8 frames, and the other walking parts follow its count. On a player card it takes 1 to 16, and the shooting parts follow it too.
     - An attack part takes 1 to 8 frames, and the other two follow its count. Drawing in any of them gives the card attacks, and clearing all three takes them away. A player card's shooting parts work the same, always as long as its walk.
     - A new card leaves the flash, hurt and dead parts clear for the game to draw. Generate draws them in, and Clear empties them again.
     - New with a name starting `CARD_` starts a card. Copy on a part copies the whole card under a new id.
     - The Stats page (T) works as in the card editor.
-- **Props** list as `PROP_<ID>`. The stand, fps, Cover, Broken frame and HP buttons set the prop's text. New with a name starting `PROP_` starts one.
+- **Props** list with the game's own sprites, by what draws them: a tile of `ground.txt` under Ground, a powerup's icon under Icons, an effect's picture under Weapons and shots, and the rest under Buildings and props. The editor shows a prop's name without its `PROP_`, unless the game has a sprite of that name; maps and data files write it in full. The stand, fps, Cover, Broken frame and HP buttons set the prop's text. New with a name starting `PROP_` starts one, and `PROP_SKY_` a [sky](modding.md#maps), which lists under Skies. Drop a PNG of the whole horizon on the window to cut it into an open sky's frames.
 - **Maps** list as `MAP_<ID>`. New with a name starting `MAP_` starts a dirt map in `assets/private/maps/`. The map tools match the card editor's.
 - **Delete** in the top row removes the open card, prop or map from `assets/private/`. Press it twice. The game's own sprites have no Delete.
 
@@ -199,7 +201,7 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | Call | Does |
 |---|---|
 | `GET /state` | The open sprite, its pictures and sizes, the one on show, the status line and any text being typed |
-| `GET /surface/<pic>`, `PUT /surface/<pic>` | Read or redraw a picture as a PNG of the same size. A picture is a frame number, or `south`, `east`, `footprint`, `top`, `roof`, `north` or `west`. |
+| `GET /surface/<pic>`, `PUT /surface/<pic>` | Read or redraw a picture as a PNG of the same size. A picture is a frame number, or `south`, `east`, `footprint`, `top`, `roof`, `north`, `west` or `back`, the back of the frame on show. |
 | `POST /show/<pic>`, `POST /add/<pic>`, `POST /open/<NAME>` | Show a picture, add a carving's optional picture as its + tile does, open another sprite |
 | `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. |
 | `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |

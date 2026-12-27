@@ -175,6 +175,11 @@ pub trait Store {
         last_harvest_game::built_in_table(file).map(str::to_string)
     }
 
+    /// What only the store builds add to a data file.
+    fn store_table(&self, _file: &str) -> Option<String> {
+        None
+    }
+
     fn save_table(&self, _file: &str, _text: &str) -> Result<(), String> {
         Err("the game's data files aren't kept here".into())
     }
@@ -265,7 +270,7 @@ pub mod props {
         String,
         Vec<Frame>,
         Option<[Frame; 2]>,
-        Vec<(&'static str, Frame)>,
+        Vec<(String, Frame)>,
         Detail,
     );
 
@@ -299,12 +304,18 @@ pub mod props {
                 [north_x + f.north as u32 * fw, fh, fh, vh],
             ),
         ];
-        let strip = (f.top > 0).then(|| (sprite::TOP_FILE, cut([0, fh + vh, fw, f.top])));
+        let strip = (f.top > 0).then(|| (sprite::TOP_FILE.into(), cut([0, fh + vh, fw, f.top])));
+        let backs = (0..f.frames)
+            .filter(|_| f.back)
+            .map(|k| (k, cut([k * fw, fh + vh + f.top, fw, fh])))
+            .filter(|(_, b)| b.px.iter().any(|p| p[3] > 0))
+            .map(|(k, b)| (sprite::back_file(k as usize), b));
         let optional = optional
             .into_iter()
             .filter(|(on, ..)| carving && *on)
-            .map(|(_, file, r)| (file, cut(r)))
+            .map(|(_, file, r)| (file.to_string(), cut(r)))
             .chain(strip)
+            .chain(backs)
             .collect();
         let views = carving.then(|| [cut([0, fh, fw, vh]), cut([fw, fh, fh, vh])]);
         Some((p.text, frames, views, optional, p.detail))
@@ -408,7 +419,9 @@ pub mod props {
         fields.top = strip.map_or(0, |t| t.h as u32);
         let sw = fields.sheet_w(w as u32, h as u32) as usize;
         let vh = fields.views as usize;
-        let down = h + vh + fields.top as usize;
+        let back = |k: usize| sprite.back(k).filter(|b| (b.w, b.h) == (w, h));
+        fields.back = (0..n).any(|k| back(k).is_some());
+        let down = fields.sheet_h(h as u32) as usize;
         let mut sheet = vec![0u8; sw * down * 4];
         let mut put = |f: &Frame, x0: usize, y0: usize| {
             for y in 0..f.h {
@@ -440,6 +453,9 @@ pub mod props {
         if let Some(f) = strip {
             put(f, 0, h + vh);
         }
+        for (k, f) in (0..n).filter_map(|k| Some((k, back(k)?))) {
+            put(f, k * w, h + vh + fields.top as usize);
+        }
         prop::write_at(
             &last_harvest_game::prop_text(&fields),
             sprite.detail,
@@ -467,7 +483,7 @@ pub mod props {
             &last_harvest_game::prop_text(&fields),
             p.detail,
             fields.sheet_w(fw, fh),
-            fh + fields.views + fields.top,
+            fields.sheet_h(fh),
             &p.sheet,
         )
     }
@@ -813,7 +829,7 @@ pub mod cards {
 }
 
 /// The mod editor's changes to the game's own sprites, kept as the files of a pack's `sprites/<NAME>/` folder: the
-/// frames and the Top strip when drawn, `stand.txt`, `depth.txt` and `outline.txt` when they differ from the game's,
+/// frames, the Top strip and the backs when drawn, `stand.txt`, `depth.txt` and `outline.txt` when they differ from the game's,
 /// and `clear.txt`.
 pub mod own {
     use last_harvest_game::art::{self, Art};
@@ -879,7 +895,9 @@ pub mod own {
         sprite.detail = match read(keyed, name, DETAIL_FILE) {
             Some(_) => sprite.detail,
             // Drawn by an editor from before the finer grid.
-            None if kept("0.png") || kept(TOP_FILE) => last_harvest_game::untagged_detail(name),
+            None if kept("0.png") || kept(TOP_FILE) || !sprite.backs.is_empty() => {
+                last_harvest_game::untagged_detail(name)
+            }
             None => arts[0].detail(),
         };
         if !kept("0.png") {
@@ -891,7 +909,7 @@ pub mod own {
         Some(sprite)
     }
 
-    /// Keeps the frames and the Top strip, unless blank, `clear.txt`, and a style that differs from the game's.
+    /// Keeps the frames, the Top strip and the backs, unless blank, `clear.txt`, and a style that differs from the game's.
     pub fn save(keyed: &dyn Keyed, sprite: &Sprite) -> Result<(), String> {
         let name = &sprite.name;
         let arts = frames(name).ok_or_else(|| format!("the game has no sprite {name}"))?;
@@ -900,6 +918,8 @@ pub mod own {
             sprite.frames.iter().any(painted),
             sprite.top.iter().any(painted),
         );
+        let back = |k: usize| sprite.back(k).is_some_and(painted);
+        let behind = (0..sprite.frames.len()).any(back);
         for k in keyed.keys() {
             let file = k.strip_prefix(&key(name, ""));
             if file.is_some_and(|f| {
@@ -913,8 +933,10 @@ pub mod own {
             let png = file
                 .strip_suffix(".png")
                 .is_some_and(|n| n.parse::<usize>().is_ok());
-            let detail = file == DETAIL_FILE && (drawn || strip);
-            if (png && drawn) || (file == TOP_FILE && strip) || file == CLEAR_FILE || detail {
+            let detail = file == DETAIL_FILE && (drawn || strip || behind);
+            let back = sprite::back_of(&file).is_some_and(back);
+            if (png && drawn) || (file == TOP_FILE && strip) || back || file == CLEAR_FILE || detail
+            {
                 keyed.set(&key(name, &file), &to_text(&bytes))?;
             }
         }
@@ -1138,6 +1160,7 @@ mod tests {
             north: None,
             west: None,
             top: None,
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -1198,6 +1221,46 @@ mod tests {
     }
 
     #[test]
+    fn a_prop_keeps_a_back_for_each_frame_that_has_one() {
+        let dot = |c: u8| {
+            let mut f = Frame::blank(4, 3);
+            f.set(i32::from(c) % 4, 1, [c, c, c, 255]);
+            f
+        };
+        let s = Sprite {
+            name: "PROP_SIGN".into(),
+            worn: Vec::new(),
+            detail: last_harvest_game::detail::Detail::HALF,
+            style: Default::default(),
+            alpha: Vec::new(),
+            frames: vec![dot(1), dot(2), dot(3)],
+            views: None,
+            footprint: None,
+            roof: None,
+            north: None,
+            west: None,
+            top: Some(Frame::blank(4, 2)),
+            backs: vec![Some(dot(5)), None, Some(dot(7))],
+            card: None,
+            clear_in_3d: Vec::new(),
+            paint: Default::default(),
+        };
+        let bytes =
+            super::props::with_stand(&super::props::from_sprite(&s).unwrap(), "prop 2").unwrap();
+        let read = |f: &str| super::props::file(&bytes, f);
+        let back = Sprite::load_from("PROP_SIGN", read).unwrap();
+        assert_eq!((&back.frames, &back.backs), (&s.frames, &s.backs));
+        assert_eq!(back.top, s.top);
+        let plain = Sprite {
+            backs: Vec::new(),
+            ..s
+        };
+        let bytes = super::props::from_sprite(&plain).unwrap();
+        let text = super::props::file(&bytes, sprite::CARD_FILE).unwrap();
+        assert!(!String::from_utf8(text).unwrap().contains("back"));
+    }
+
+    #[test]
     fn a_carved_prop_keeps_its_top_and_north_and_west_views() {
         let dot = |w, h, x, c: u8| {
             let mut f = Frame::blank(w, h);
@@ -1217,6 +1280,7 @@ mod tests {
             north: Some(dot(4, 5, 0, 5)),
             west: Some(dot(3, 5, 1, 6)),
             top: None,
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -1811,6 +1875,11 @@ mod fs {
             std::fs::read_to_string(self.catalog.with_file_name(file))
                 .ok()
                 .or_else(|| last_harvest_game::built_in_table(file).map(str::to_string))
+        }
+
+        fn store_table(&self, file: &str) -> Option<String> {
+            let add = self.cards.with_file_name("steam").join("add");
+            std::fs::read_to_string(add.join(file)).ok()
         }
 
         /// Writes a data file beside the catalog, which the game's build takes in, once the game would read it as

@@ -1,10 +1,7 @@
 //! Requests from a local agent to read and redraw the open sprite, or paint the open map, while its artist watches.
 //! Each redraw is one undo step and nothing saves: the artist keeps or drops it.
 
-use super::{
-    Action, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST, optional,
-    optional_mut,
-};
+use super::{Action, BEHIND, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST};
 use crate::sprite::{self, Frame};
 
 /// A reply: status, content type and body.
@@ -25,7 +22,7 @@ enum Surface {
     View(usize),
 }
 
-const VIEWS: [(&str, usize); 7] = [
+const VIEWS: [(&str, usize); 8] = [
     ("south", 0),
     ("east", 1),
     ("footprint", FOOTPRINT),
@@ -33,6 +30,7 @@ const VIEWS: [(&str, usize); 7] = [
     ("roof", ROOF),
     ("north", NORTH),
     ("west", WEST),
+    ("back", BEHIND),
 ];
 
 fn surface(name: &str) -> Option<Surface> {
@@ -102,7 +100,7 @@ impl Editor {
         match s {
             Surface::Frame(i) => self.sprite.frames.get(i),
             Surface::View(v) if v < 2 => self.sprite.views.as_ref().map(|views| &views[v]),
-            Surface::View(v) => optional(&self.sprite, v).as_ref(),
+            Surface::View(v) => self.picture(v),
         }
     }
 
@@ -110,7 +108,7 @@ impl Editor {
         match s {
             Surface::Frame(i) => self.sprite.frames.get_mut(i),
             Surface::View(v) if v < 2 => self.sprite.views.as_mut().map(|views| &mut views[v]),
-            Surface::View(v) => optional_mut(&mut self.sprite, v).as_mut(),
+            Surface::View(v) => self.picture_mut(v),
         }
     }
 
@@ -387,14 +385,18 @@ impl Editor {
             ("POST", ["add", s]) => match (self.remote_busy(), surface(s)) {
                 (Some(why), _) => text(409, why),
                 (None, Some(Surface::View(v)))
-                    if CARVE_EXTRAS.contains(&v) && self.sprite.views.is_some() =>
+                    if CARVE_EXTRAS.contains(&v) && self.sprite.views.is_some()
+                        || v == BEHIND && self.has_backs() =>
                 {
                     if self.surface(Surface::View(v)).is_none() {
                         self.act(Action::AddView(v), false);
                     }
                     text(200, self.remote_state())
                 }
-                (None, _) => text(404, "a carved sprite adds footprint, roof, north or west"),
+                (None, _) => text(
+                    404,
+                    "a carved sprite adds footprint, roof, north or west, and a prop a back",
+                ),
             },
             ("GET", ["buttons"]) => text(200, self.remote_buttons()),
             ("POST", ["press"]) => match (

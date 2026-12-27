@@ -480,6 +480,7 @@ impl Editor {
             north: None,
             west: None,
             top: None,
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -2024,14 +2025,7 @@ impl Editor {
             let r = b.rect;
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
             let size = if r.h < 24.0 { 14.0 } else { 16.0 };
-            c.label(
-                b.label,
-                r.x + r.w / 2.0,
-                r.y + (r.h - size) / 2.0,
-                size,
-                if b.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
-                Align::Center,
-            );
+            b.write_label(c, size);
         }
         let help = match s.page {
             Page::Recorder => {

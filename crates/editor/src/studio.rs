@@ -71,8 +71,8 @@ impl Page {
             let w = w.min(room * 8.0 / 9.0).floor();
             [w, (w * 9.0 / 8.0).floor()]
         } else {
-            let w = w.min(room * 2.0).floor();
-            [w, (w / 2.0).floor()]
+            let w = w.min(room * 8.0 / 3.0).floor();
+            [w, (w / 2.0).min(room).floor()]
         };
         Self {
             panes,
@@ -125,6 +125,8 @@ pub struct Studio {
     grenade: bool,
     /// Whether the previews show a hand-made map rather than the quiet farm.
     on_map: bool,
+    /// The quarter of the horizon the view last turned to, for a sky.
+    quarter: Option<usize>,
 }
 
 impl Studio {
@@ -149,6 +151,7 @@ impl Studio {
             player: true,
             grenade: true,
             on_map: false,
+            quarter: None,
         }
     }
 
@@ -158,8 +161,17 @@ impl Studio {
         let (cx, cy) = (x.clamp(0.0, size[0] - 1.0), y.clamp(0.0, size[1] - 1.0));
         let at = panes
             .iter()
-            .position(|&[px, py, pw, ph]| cx >= px && cy >= py && cx < px + pw && cy < py + ph);
-        let pane = [Pane::Edit, Pane::View, Pane::Map][at.unwrap_or(0)];
+            .position(|&[px, py, pw, ph]| cx >= px && cy >= py && cx < px + pw && cy < py + ph)
+            .unwrap_or_else(|| {
+                let off = |&[px, py, pw, ph]: &[f32; 4]| {
+                    let (dx, dy) = (cx - cx.clamp(px, px + pw), cy - cy.clamp(py, py + ph));
+                    dx * dx + dy * dy
+                };
+                (0..panes.len())
+                    .min_by(|&a, &b| off(&panes[a]).total_cmp(&off(&panes[b])))
+                    .unwrap_or(0)
+            });
+        let pane = [Pane::Edit, Pane::View, Pane::Map][at];
         let [px, py, pw, ph] = panes[pane as usize];
         (pane, [(x - px) / pw * SCREEN_W, (y - py) / ph * SCREEN_H])
     }
@@ -178,23 +190,40 @@ impl Studio {
         }
     }
 
-    /// The editing pane, the 2.5D view and the map as x, y, w, h from the top-left of a window `size` big. A wide
-    /// window, twice as wide as tall, puts the view and the map down the right; a tall one, 8 wide by 9 tall, puts
-    /// them side by side under the editing pane.
+    /// The editing pane, the 2.5D view and the map as x, y, w, h from the top-left of a window `size` big, each four
+    /// wide by three tall and the previews at least half the editing pane's size. The previews go down the right, side by
+    /// side on the right, or side by side underneath: whichever shows the most.
     pub fn panes([w, h]: [f32; 2]) -> [[f32; 4]; 3] {
-        if h > w {
-            let (top, half) = (w * 0.75, w / 2.0);
-            return [
-                [0.0, 0.0, w, top],
-                [0.0, top, half, h - top],
-                [half, top, w - half, h - top],
-            ];
-        }
-        let edit = w * 2.0 / 3.0;
+        let shape = SCREEN_H / SCREEN_W;
+        let tall = h / shape;
+        let stacked = {
+            let edit = (w / 1.5).min(tall);
+            let side = (w - edit).min(tall / 2.0);
+            ([edit, side], [[edit, 0.0], [edit, side * shape]])
+        };
+        let beside = {
+            let edit = (w / 2.0).min(tall);
+            let side = ((w - edit) / 2.0).min(tall);
+            ([edit, side], [[edit, 0.0], [edit + side, 0.0]])
+        };
+        let under = {
+            let edit = w.min(tall / 1.5);
+            let side = (w / 2.0).min(tall - edit);
+            ([edit, side], [[0.0, edit * shape], [side, edit * shape]])
+        };
+        let shown = |&([edit, side], _): &([f32; 2], _)| edit * edit + side * side;
+        let ([edit, side], at) = [beside, under].into_iter().fold(stacked, |best, next| {
+            if shown(&next) > shown(&best) {
+                next
+            } else {
+                best
+            }
+        });
+        let preview = |[x, y]: [f32; 2]| [x, y, side, side * shape];
         [
-            [0.0, 0.0, edit, h],
-            [edit, 0.0, w - edit, h / 2.0],
-            [edit, h / 2.0, w - edit, h / 2.0],
+            [0.0, 0.0, edit, edit * shape],
+            preview(at[0]),
+            preview(at[1]),
         ]
     }
 
@@ -233,10 +262,20 @@ impl Studio {
             .swing(last_harvest_game::swing_shown(&self.editor.sprite.name));
         self.showcase
             .show(self.editor.shown(), self.editor.stand(), self.editor.fps);
+        self.showcase
+            .show_sky(self.editor.live_sky(), self.editor.live_sun());
+        let quarter = self.editor.sky_quarter();
+        if quarter != self.quarter {
+            self.quarter = quarter;
+            if let Some(q) = quarter {
+                self.yaw = (q as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
+            }
+        }
         art::set_live_detail(self.editor.live_detail());
         art::set_live_alpha(self.editor.live_alpha());
         art::set_live_style(self.editor.live_style());
         art::set_live_tops(self.editor.live_tops());
+        art::set_live_backs(self.editor.live_backs());
         let (worn, wears) = self.editor.live_worn();
         last_harvest_game::art::set_live_worn(worn);
         self.showcase.wear_grenade(wears && self.grenade);
@@ -248,35 +287,49 @@ impl Studio {
 
     /// Draws the sprite's frames into the scratch area and points the live sprites at them.
     fn pack(&mut self) {
-        let [sx, sy, sw, sh] = art::SCRATCH.rect().map(|v| v as usize);
-        for row in sy..sy + sh {
-            let i = (row * ATLAS_W as usize + sx) * 4;
-            self.atlas[i..i + sw * 4].fill(0);
+        // The scratch area, then the rows below every sprite for what it can't hold.
+        let below = usize::from(art::unused_top()) + 1;
+        let (all_w, all_h) = (ATLAS_W as usize, art::ATLAS_H as usize);
+        let spaces = [
+            art::SCRATCH.rect().map(usize::from),
+            [0, below, all_w, all_h - below],
+        ];
+        for [sx, sy, sw, sh] in spaces {
+            for row in sy..sy + sh {
+                let i = (row * all_w + sx) * 4;
+                self.atlas[i..i + sw * 4].fill(0);
+            }
         }
         let mut rects = Vec::new();
-        let (mut x, mut y, mut shelf) = (0, 0, 0);
+        let mut shelves = spaces.map(|_| [0; 3]);
         let surfaces = self.editor.surfaces();
         for f in &surfaces {
-            if x + f.w > sw {
-                (x, y, shelf) = (0, y + shelf + 1, 0);
-            }
-            if f.w > sw || y + f.h > sh {
-                break;
-            }
+            let spot = spaces
+                .iter()
+                .zip(&mut shelves)
+                .find_map(|(&[sx, sy, sw, sh], at)| {
+                    let [mut x, mut y, mut shelf] = *at;
+                    if x + f.w > sw {
+                        (x, y, shelf) = (0, y + shelf + 1, 0);
+                    }
+                    if f.w > sw || y + f.h > sh {
+                        return None;
+                    }
+                    *at = [x + f.w + 1, y, shelf.max(f.h)];
+                    Some([sx + x, sy + y])
+                });
+            let Some([x, y]) = spot else { break };
             for row in 0..f.h {
                 for col in 0..f.w {
-                    let i = ((sy + y + row) * ATLAS_W as usize + sx + x + col) * 4;
+                    let i = ((y + row) * all_w + x + col) * 4;
                     self.atlas[i..i + 4].copy_from_slice(&f.px[row * f.w + col]);
                 }
             }
-            rects.push([(sx + x) as u16, (sy + y) as u16, f.w as u16, f.h as u16]);
-            x += f.w + 1;
-            shelf = shelf.max(f.h);
+            rects.push([x as u16, y as u16, f.w as u16, f.h as u16]);
         }
         if rects.len() < surfaces.len() {
-            self.editor.say(format!(
-                "Too big to preview whole: the frames and views must fit in {sw}x{sh} pixels"
-            ));
+            self.editor
+                .say("Too big to preview whole: the frames and views are more than the texture has room for");
         }
         let live = art::set_live(rects, self.atlas.clone());
         self.editor.set_live(live);
@@ -818,6 +871,52 @@ mod tests {
     }
 
     #[test]
+    fn a_map_with_more_props_than_the_scratch_area_holds_shows_them_all_and_opens_again() {
+        let _live = packing();
+        let dir = std::env::temp_dir().join(format!("studio-big-map-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("props")).unwrap();
+        let sheet = [200, 40, 40, 255].repeat(600 * 200);
+        for k in 0..3 {
+            let text = format!("[big{k}]\nframes 3\n");
+            let png = last_harvest_pack::prop::write(&text, 600, 200, &sheet).unwrap();
+            std::fs::write(dir.join(format!("props/big{k}.prop.png")), png).unwrap();
+        }
+        let mut s = Studio::new(
+            Box::new(FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            }),
+            "BARREL",
+        );
+        let frames = |name: &str| {
+            let all = last_harvest_game::named_props();
+            all.into_iter().find(|p| p.name == name).map(|p| p.frames)
+        };
+        s.editor.remote("POST", "/press", b"New");
+        "map yard".chars().for_each(|c| s.editor.key(Key::Char(c)));
+        s.editor.key(Key::Enter);
+        s.editor.remote("POST", "/press", b"Save");
+        s.tick(0.1);
+        for k in 0..3 {
+            let name = format!("PROP_BIG{k}");
+            let art = frames(&name).expect("packed")[2];
+            let [x, y, w, h] = art.rect().map(usize::from);
+            let last = ((y + h - 1) * ATLAS_W as usize + x + w - 1) * 4;
+            assert_eq!((w, h), (200, 200));
+            assert_eq!(s.atlas[last..last + 4], [200, 40, 40, 255], "{name}");
+        }
+        assert_eq!(s.editor.remote("POST", "/open/BARREL", b"").0, 200);
+        s.tick(0.1);
+        assert!(frames("PROP_BIG0").is_none());
+        assert_eq!(s.editor.remote("POST", "/open/MAP_YARD", b"").0, 200);
+        s.tick(0.1);
+        assert!(frames("PROP_BIG2").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn an_open_crop_piece_stands_live_with_the_others_saved_in_both_previews() {
         let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-crop-{}", std::process::id()));
@@ -905,6 +1004,47 @@ mod tests {
             Studio::locate([1536.0, 768.0], [1600.0, 100.0]).0,
             Pane::View,
             "past the window's edge, the pane nearest"
+        );
+    }
+
+    #[test]
+    fn the_panes_keep_their_shape_inside_any_window_and_never_overlap() {
+        let sizes = [
+            [1536.0, 768.0],
+            [1924.0, 517.0],
+            [2560.0, 720.0],
+            [1000.0, 900.0],
+            [800.0, 900.0],
+            [500.0, 1400.0],
+            [400.0, 300.0],
+        ];
+        for [w, h] in sizes {
+            let panes = Studio::panes([w, h]);
+            for (i, &[x, y, pw, ph]) in panes.iter().enumerate() {
+                assert!(
+                    (pw / ph - SCREEN_W / SCREEN_H).abs() < 0.01,
+                    "{w}x{h}: {panes:?}"
+                );
+                assert!(
+                    x >= 0.0 && y >= 0.0 && x + pw <= w + 0.1 && y + ph <= h + 0.1,
+                    "{w}x{h}: {panes:?}"
+                );
+                assert!(pw + 0.1 >= panes[0][2] / 2.0, "{w}x{h}: {panes:?}");
+                for &[x2, y2, w2, h2] in &panes[i + 1..] {
+                    assert!(
+                        x + pw <= x2 + 0.1
+                            || x2 + w2 <= x + 0.1
+                            || y + ph <= y2 + 0.1
+                            || y2 + h2 <= y + 0.1,
+                        "{w}x{h}: {panes:?}"
+                    );
+                }
+            }
+        }
+        let [_, view, map] = Studio::panes([1924.0, 517.0]);
+        assert!(
+            view[1] == map[1] && view[2] > 600.0,
+            "side by side when there's room"
         );
     }
 

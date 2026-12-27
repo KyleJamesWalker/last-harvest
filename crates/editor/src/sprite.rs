@@ -107,6 +107,16 @@ impl Frame {
         }
     }
 
+    /// What frame `front` shows from behind with this for its back, as the game draws it.
+    pub fn seen_behind(&self, front: &Frame) -> Self {
+        let px =
+            last_harvest_game::back::seen(front.px.as_flattened(), self.px.as_flattened(), front.w);
+        Self {
+            px: px.as_chunks::<4>().0.to_vec(),
+            ..front.clone()
+        }
+    }
+
     /// The frame drawn at detail `to` instead of `from`: each pixel copied into a block going up, and each block read as
     /// its most common opaque pixel going down, clear where it has none.
     pub fn redetailed(&self, from: Detail, to: Detail) -> Self {
@@ -198,6 +208,9 @@ pub struct Sprite {
     /// Its Top strip, which colors a figure's or prop's depth in the 3D view, its front row first; a clear pixel leaves
     /// that column's own.
     pub top: Option<Frame>,
+    /// What each frame shows from behind standing as a prop, drawn as seen from there; a clear pixel shows the frame's
+    /// own, mirrored, and so does a frame past the last.
+    pub backs: Vec<Option<Frame>>,
     /// An enemy card's `enemies.txt` section, when this is one of a card's parts.
     pub card: Option<String>,
     /// Colors the 3D view leaves out, where the 2D view keeps them.
@@ -227,12 +240,13 @@ pub const WORN_FILE: &str = "grenade.txt";
 pub const ALPHA_FILE: &str = "alpha.txt";
 pub use last_harvest_pack::card::Kind as CardKind;
 pub use last_harvest_pack::{DEPTH_FILE, DETAIL_FILE, OUTLINE_FILE, TOP_FILE};
+pub use last_harvest_pack::{back_file, back_of};
 
 /// A card lists as nine sprites, a player's last three shooting where an enemy's attack: `CARD_<ID>_FRONT` and so on, or
 /// `PLAYER_CARD_<ID>_FRONT`, each a row of the card's sheet.
 pub const CARD_PREFIX: &str = "CARD_";
 pub const PLAYER_CARD_PREFIX: &str = "PLAYER_CARD_";
-pub const PLAYER_SECTION: &str = "Player cards";
+pub const PLAYER_SECTION: &str = "Players";
 pub const CARD_PARTS: [&str; 9] = [
     "FRONT", "SIDE", "BACK", "FLASH", "HURT", "DEAD", "ATKFRONT", "ATKSIDE", "ATKBACK",
 ];
@@ -250,7 +264,7 @@ pub const PLAYER_CARD_PARTS: [&str; 9] = [
 /// The first attack or shooting row, and how many rows a card without them has.
 pub const CARD_ATTACK: usize = 6;
 pub const CARD_PART_FRAMES: usize = 3;
-pub const CARD_SECTION: &str = "Enemy cards";
+pub const CARD_SECTION: &str = "Zombies";
 
 fn prefix(kind: CardKind) -> &'static str {
     match kind {
@@ -477,6 +491,9 @@ pub fn section(name: &str) -> &'static str {
             _ => "Data",
         };
     }
+    if name.starts_with(last_harvest_game::map_sky::OWN) {
+        return section("SKY_SUN");
+    }
     if name.starts_with(last_harvest_game::PROP_PREFIX) {
         return PROP_SECTION;
     }
@@ -525,8 +542,14 @@ pub const MAP_PREFIX: &str = "MAP_";
 pub const MAP_SECTION: &str = "Maps";
 /// A section of one of the game's data files lists as `DATA_<FILE>_<SECTION>`, under a heading for its file.
 pub const DATA_PREFIX: &str = "DATA_";
-/// A player's prop lists as `PROP_<ID>` under Props.
-pub const PROP_SECTION: &str = "Props";
+/// Where a prop lists, unless a data file draws it as something else.
+pub const PROP_SECTION: &str = "Buildings and props";
+/// The data files that name sprites, with where a prop one names lists.
+pub const PROP_USES: [(&str, &str); 3] = [
+    ("ground.txt", "Ground"),
+    ("powerups.txt", "Icons"),
+    ("effects.txt", "Weapons and shots"),
+];
 /// A sound lists as `SOUND_<NAME>` under Sounds, after the recorder, and a take as `TAKE_<ID>` under Sounds/takes.
 pub const SOUND_PREFIX: &str = "SOUND_";
 pub const TAKE_PREFIX: &str = "TAKE_";
@@ -673,6 +696,10 @@ impl Sprite {
             depth: text(DEPTH_FILE).and_then(|t| Depth::parse(&t).ok()),
             outline: text(OUTLINE_FILE).and_then(|t| Outline::parse(&t).ok()),
         };
+        let mut backs: Vec<_> = (0..frames.len())
+            .map(|k| Some(png(&back_file(k))?.resized(frames[k].w, frames[k].h)))
+            .collect();
+        backs.truncate(backs.iter().rposition(Option::is_some).map_or(0, |k| k + 1));
         let sprite = Self {
             name: name.to_string(),
             frames,
@@ -682,6 +709,7 @@ impl Sprite {
             north: png(NORTH_FILE),
             west: png(WEST_FILE),
             top: png(TOP_FILE),
+            backs,
             card,
             clear_in_3d,
             paint,
@@ -693,8 +721,8 @@ impl Sprite {
         (!broken.get()).then_some(sprite)
     }
 
-    /// The files a save writes: the frames, then the views, footprint, roof, north and west views and top when it has
-    /// them.
+    /// The files a save writes: the frames, then the views, footprint, roof, north and west views, top and backs when
+    /// it has them.
     pub fn files(&self) -> Vec<(String, Vec<u8>)> {
         let frames = self
             .frames
@@ -712,6 +740,7 @@ impl Sprite {
         let pngs = frames
             .chain(views)
             .chain(optional)
+            .chain(self.backs())
             .map(|(n, f)| (n, encode_png(f)));
         let clear = self
             .clear_text()
@@ -742,6 +771,22 @@ impl Sprite {
         .chain(alpha)
         .chain(style)
         .collect()
+    }
+
+    /// The back of frame `k`, if it has one.
+    pub fn back(&self, k: usize) -> Option<&Frame> {
+        self.backs.get(k)?.as_ref()
+    }
+
+    /// Sets the back of frame `k`, or takes it away.
+    pub fn set_back(&mut self, k: usize, back: Option<Frame>) {
+        self.backs.resize(self.backs.len().max(k + 1), None);
+        self.backs[k] = back;
+    }
+
+    /// Its frames' backs, by the file each saves as.
+    fn backs(&self) -> impl Iterator<Item = (String, &Frame)> {
+        (0..self.frames.len()).filter_map(|k| Some((back_file(k), self.back(k)?)))
     }
 
     /// The pictures a sprite may have or not, by the file each saves as.
@@ -818,6 +863,15 @@ impl Sprite {
                 None => {
                     let _ = std::fs::remove_file(path.join(file));
                 }
+            }
+        }
+        for (file, back) in self.backs() {
+            write_png(&path.join(file), back)?;
+        }
+        for file in std::fs::read_dir(&path).into_iter().flatten().flatten() {
+            let k = file.file_name().to_str().and_then(back_of);
+            if k.is_some_and(|k| k >= self.frames.len() || self.back(k).is_none()) {
+                let _ = std::fs::remove_file(file.path());
             }
         }
         for (file, text) in [
@@ -1152,35 +1206,28 @@ mod tests {
     }
 
     #[test]
-    fn the_gunshots_heading_lists_only_the_shot_sprites() {
+    fn a_family_of_sprites_lists_under_one_heading() {
         let sections = sections_of(include_str!("../../game/art.txt"));
-        let under = |h: &str| {
-            sections
+        for (family, heading) in [
+            ("TOUCH_", "Touch controls"),
+            ("ICON_", "Icons"),
+            ("PLAYER_", PLAYER_SECTION),
+            ("SKINNY_", CARD_SECTION),
+            ("BIG_", "Zombies"),
+            ("KID_", "Zombies"),
+            ("SHOT_", "Weapons and shots"),
+            ("SIGN", PROP_SECTION),
+        ] {
+            let under: Vec<_> = sections
                 .iter()
-                .filter(|(_, s)| s == h)
-                .map(|(n, _)| n.as_str())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            under("Gunshots"),
-            [
-                "SHOT_TRACER",
-                "SHOT_PELLET",
-                "SHOT_ROUND",
-                "SHOT_SPARK",
-                "SHOT_SMOKE",
-                "SHOT_FLARE"
-            ]
-        );
-        let touch: Vec<&str> = sections
-            .iter()
-            .filter(|(n, _)| n.starts_with("TOUCH_"))
-            .map(|(_, h)| h.as_str())
-            .collect();
-        assert!(
-            !touch.is_empty() && touch.iter().all(|h| *h == touch[0] && *h != "Gunshots"),
-            "{touch:?}"
-        );
+                .filter(|(n, _)| n.starts_with(family))
+                .map(|(_, h)| h.as_str())
+                .collect();
+            assert!(
+                !under.is_empty() && under.iter().all(|h| *h == heading),
+                "{family}: {under:?}"
+            );
+        }
     }
 
     #[test]
@@ -1190,12 +1237,12 @@ mod tests {
         let want = [("DIRT", "Ground"), ("PATH", "Ground"), ("RAIL", "Fences")]
             .map(|(a, b)| (a.to_string(), b.to_string()));
         assert_eq!(got, want);
-        assert_eq!(section("PLAYER_FRONT"), "Characters");
+        assert_eq!(section("PLAYER_FRONT"), PLAYER_SECTION);
         assert_eq!(section("ICON_AMMO_CRATE"), "Icons");
         assert_eq!(section("ICON_KNIFE"), "Icons");
         assert_eq!(section("ICON_DEEP_POCKETS"), "Icons");
         assert_eq!(section("ICON_PISTOL"), "Icons");
-        assert_eq!(section("TOUCH_RING"), "On-screen touch controls");
+        assert_eq!(section("TOUCH_RING"), "Touch controls");
         assert_eq!(section("NOT_IN_THE_CATALOG"), NEW_SECTION);
     }
 
@@ -1235,6 +1282,7 @@ mod tests {
             north: None,
             west: None,
             top: None,
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -1268,6 +1316,7 @@ mod tests {
             north: None,
             west: None,
             top: Some(Frame::blank(3, 1)),
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),

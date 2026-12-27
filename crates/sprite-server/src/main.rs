@@ -30,6 +30,7 @@ fn sprite_file(file: &str) -> bool {
         .strip_suffix(".png")
         .is_some_and(|n| !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()));
     frame
+        || sprite::back_of(file).is_some()
         || matches!(
             file,
             "south.png"
@@ -501,6 +502,7 @@ mod tests {
             north: None,
             west: None,
             top: Some(Frame::blank(4, 1)),
+            backs: Vec::new(),
             card: None,
             clear_in_3d: Vec::new(),
             paint: Default::default(),
@@ -614,6 +616,7 @@ mod tests {
             north: None,
             west: None,
             top: None,
+            backs: Vec::new(),
             card: Some("[ghoul]\nhp 40\n".into()),
             clear_in_3d: Vec::new(),
             paint: Default::default(),
