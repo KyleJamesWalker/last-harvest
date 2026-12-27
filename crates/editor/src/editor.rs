@@ -10545,8 +10545,9 @@ mod tests {
             self.0.borrow_mut().insert(key.into(), value.into());
             Ok(())
         }
-        fn remove(&self, key: &str) {
+        fn remove(&self, key: &str) -> Result<(), String> {
             self.0.borrow_mut().remove(key);
+            Ok(())
         }
         fn keys(&self) -> Vec<String> {
             self.0.borrow().keys().cloned().collect()

@@ -1,0 +1,628 @@
+//! The mod editor's store: the rules for a player's own cards, props, maps, data files, sounds and changes to the
+//! game's sprites, over whatever a build keeps them in.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+
+use last_harvest_pack::browser::{MAP_KEY, PROP_KEY, TABLE_KEY, card_key, is_editor_key};
+use last_harvest_sound::Pcm;
+
+use crate::history::Commit;
+use crate::sprite::{self, CardKind, Sprite};
+use crate::store::own::Keyed;
+use crate::store::{Store, cards, own, props};
+
+/// File names with their bytes.
+pub type Files = Vec<(String, Vec<u8>)>;
+
+/// Keeps a player's work: text by key as `Keyed` says, and the sounds beside it.
+pub trait Keep: Keyed {
+    /// Keeps a file of the sound pages: `take/<id>.flac` and `.txt`, `recipe/<name>` or `sound/<file>`.
+    fn put_kit(&self, key: &str, bytes: &[u8]) -> Result<(), String>;
+    fn drop_kit(&self, key: &str) -> Result<(), String>;
+    /// Keeps the enemy card `id`'s own death sound.
+    fn put_sound(&self, id: &str, file: &str, bytes: &[u8]) -> Result<(), String>;
+    fn drop_sound(&self, id: &str) -> Result<(), String>;
+    /// Drops every card's sound and every file of the sound pages.
+    fn clear_sounds(&self) -> Result<(), String>;
+    /// `pcm` as Ogg, or none when it comes later through `Store::swap_ogg` with the same `save`.
+    fn ogg(&self, name: &str, pcm: &Pcm, save: u32) -> Result<Option<Vec<u8>>, String>;
+}
+
+/// The sounds a `Keep` held when it was opened.
+#[derive(Default)]
+pub struct Kept {
+    /// Enemy cards' own death sounds by id, as file name and bytes.
+    pub sounds: HashMap<String, (String, Vec<u8>)>,
+    /// The sound pages' files by their keys.
+    pub kit: BTreeMap<String, Vec<u8>>,
+}
+
+pub struct ModStore<K> {
+    keep: K,
+    sounds: RefCell<HashMap<String, (String, Vec<u8>)>>,
+    kit: RefCell<BTreeMap<String, Vec<u8>>>,
+    /// The sound files of the installed game data.
+    games: Files,
+    /// How many sounds have been saved, and each one's latest save, so an Ogg of an older save is dropped.
+    saves: RefCell<(u32, HashMap<String, u32>)>,
+}
+
+fn stem(file: &str) -> &str {
+    file.rsplit_once('.').map_or(file, |(s, _)| s)
+}
+
+/// The kind and id of the card the part `name` belongs to.
+fn card_of(name: &str) -> Option<(CardKind, String)> {
+    Some((sprite::card_kind(name)?, sprite::card_id(name)?))
+}
+
+impl<K: Keep> ModStore<K> {
+    /// `games` holds the game data's sounds, which play but can't be edited.
+    pub fn new(keep: K, kept: Kept, games: Files) -> Self {
+        Self {
+            keep,
+            sounds: RefCell::new(kept.sounds),
+            kit: RefCell::new(kept.kit),
+            games,
+            saves: RefCell::default(),
+        }
+    }
+
+    fn get(&self, kind: CardKind, id: &str) -> Option<Vec<u8>> {
+        cards::from_text(&self.keep.get(&card_key(kind, id))?)
+    }
+
+    fn put(&self, kind: CardKind, id: &str, bytes: &[u8]) -> Result<(), String> {
+        self.keep.set(&card_key(kind, id), &cards::to_text(bytes))
+    }
+
+    fn ids(&self, kind: CardKind) -> Vec<String> {
+        self.keyed(&card_key(kind, ""))
+    }
+
+    /// The ids kept under keys starting `prefix`, sorted.
+    fn keyed(&self, prefix: &str) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .keep
+            .keys()
+            .iter()
+            .filter_map(|k| k.strip_prefix(prefix).map(str::to_string))
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    fn kit_put(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        self.keep.put_kit(key, bytes)?;
+        self.kit
+            .borrow_mut()
+            .insert(key.to_string(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn kit_drop(&self, key: &str) -> Result<(), String> {
+        if self.kit.borrow().contains_key(key) {
+            self.keep.drop_kit(key)?;
+            self.kit.borrow_mut().remove(key);
+        }
+        Ok(())
+    }
+
+    fn kit_get(&self, key: &str) -> Option<Vec<u8>> {
+        self.kit.borrow().get(key).cloned()
+    }
+
+    /// The names after `prefix` among the kit's keys, with `suffix` cut off.
+    fn kit_names(&self, prefix: &str, suffix: &str) -> Vec<String> {
+        self.kit
+            .borrow()
+            .keys()
+            .filter_map(|key| key.strip_prefix(prefix)?.strip_suffix(suffix))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+impl<K: Keep> Store for ModStore<K> {
+    fn names(&self) -> Vec<(String, bool)> {
+        let mut names: Vec<(String, bool)> = [CardKind::Enemy, CardKind::Player]
+            .into_iter()
+            .flat_map(|k| cards::listing(k, self.ids(k)))
+            .collect();
+        names.extend(
+            self.keyed(PROP_KEY)
+                .iter()
+                .map(|id| (props::name(id), true)),
+        );
+        names.extend(own::names(&self.keep));
+        names
+    }
+
+    fn read(&self, name: &str, file: &str) -> Option<Vec<u8>> {
+        if own::frames(name).is_some() {
+            return own::read(&self.keep, name, file);
+        }
+        if let Some(id) = props::id(name) {
+            return props::file(&self.prop_bytes(&id)?, file);
+        }
+        let (kind, id) = card_of(name)?;
+        cards::file(&self.get(kind, &id)?, name, file)
+    }
+
+    fn load(&self, name: &str) -> Option<Sprite> {
+        match own::frames(name) {
+            Some(_) => own::load(&self.keep, name),
+            None => Sprite::load_from(name, |file| self.read(name, file)),
+        }
+    }
+
+    fn save(&self, sprite: &Sprite) -> Result<(), String> {
+        if own::frames(&sprite.name).is_some() {
+            return own::save(&self.keep, sprite);
+        }
+        if let Some(id) = props::id(&sprite.name) {
+            return self.put_prop(&id, &props::from_sprite(sprite)?);
+        }
+        let (kind, id) =
+            card_of(&sprite.name).ok_or("the mod editor keeps cards, props and maps only")?;
+        let bytes = cards::with_part(self.get(kind, &id).as_deref(), sprite)?;
+        self.put(kind, &id, &bytes)
+    }
+
+    fn stand(&self, name: &str) -> Option<String> {
+        if own::frames(name).is_some() {
+            return own::stand(&self.keep, name);
+        }
+        match props::id(name) {
+            Some(id) => props::stand(&self.prop_bytes(&id)?),
+            None => Some("figure".into()),
+        }
+    }
+
+    fn save_stand(&self, name: &str, how: &str) -> Result<(), String> {
+        if own::frames(name).is_some() {
+            return own::save_stand(&self.keep, name, how);
+        }
+        let Some(id) = props::id(name) else {
+            return Ok(());
+        };
+        let bytes = self.prop_bytes(&id).ok_or("save the prop first")?;
+        self.put_prop(&id, &props::with_stand(&bytes, how)?)
+    }
+
+    fn prop_bytes(&self, id: &str) -> Option<Vec<u8>> {
+        cards::from_text(&self.keep.get(&format!("{PROP_KEY}{id}"))?)
+    }
+
+    fn put_prop(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+        last_harvest_pack::prop::read(id, bytes)?;
+        self.keep
+            .set(&format!("{PROP_KEY}{id}"), &cards::to_text(bytes))
+    }
+
+    fn history(&self, _name: &str) -> Option<(Vec<Commit>, bool)> {
+        None
+    }
+
+    fn version(&self, _id: &str, _name: &str, _file: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// A card's own death sound comes out of its PNG and is kept beside it.
+    fn import_card(&self, file: &str, bytes: &[u8]) -> Result<String, String> {
+        use last_harvest_pack::card;
+        let (kind, id) = cards::identify(file, bytes)?;
+        let names = sprite::card_names_of(kind, &id).ok_or_else(|| {
+            format!("its id [{id}] needs to be letters, digits and _ to open here")
+        })?;
+        self.put(kind, &id, &card::with_sound(bytes, None)?)?;
+        if let Some((ext, sound)) = card::sound(bytes)
+            .ok()
+            .flatten()
+            .filter(|_| kind == CardKind::Enemy)
+        {
+            self.set_card_sound(&id, &format!("kill-{id}.{ext}"), sound)?;
+        }
+        Ok(names[0].clone())
+    }
+
+    fn card_bytes(&self, name: &str) -> Option<Vec<u8>> {
+        let (kind, id) = card_of(name)?;
+        self.get(kind, &id)
+    }
+
+    fn all_cards(&self) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::new();
+        for kind in [CardKind::Enemy, CardKind::Player] {
+            let mut ids = self.ids(kind);
+            ids.sort();
+            out.extend(ids.into_iter().filter_map(|id| {
+                Some((format!("{id}{}", kind.extension()), self.get(kind, &id)?))
+            }));
+        }
+        out
+    }
+
+    fn card_sound(&self, id: &str) -> Option<(String, Vec<u8>)> {
+        self.sounds.borrow().get(id).cloned()
+    }
+
+    fn set_card_sound(&self, id: &str, file: &str, bytes: &[u8]) -> Result<(), String> {
+        self.keep.put_sound(id, file, bytes)?;
+        self.sounds
+            .borrow_mut()
+            .insert(id.to_string(), (file.to_string(), bytes.to_vec()));
+        Ok(())
+    }
+
+    fn remove_card_sound(&self, id: &str) -> Result<(), String> {
+        self.keep.drop_sound(id)?;
+        self.sounds.borrow_mut().remove(id);
+        Ok(())
+    }
+
+    fn sound_groups(&self) -> Vec<String> {
+        let sounds = self.sounds.borrow();
+        let kit = self.kit_names("sound/", "");
+        crate::store::sound_groups(
+            self.games
+                .iter()
+                .map(|(n, _)| n)
+                .chain(sounds.values().map(|(file, _)| file))
+                .chain(&kit),
+        )
+    }
+
+    /// Every card's own death sound, then every sound made on the sound pages, for Export all.
+    fn all_sounds(&self) -> Vec<(String, Vec<u8>)> {
+        let mut ids = self.ids(CardKind::Enemy);
+        ids.sort();
+        let mut out: Vec<(String, Vec<u8>)> =
+            ids.iter().filter_map(|id| self.card_sound(id)).collect();
+        for file in self.kit_names("sound/", "") {
+            if !out.iter().any(|(f, _)| stem(f) == stem(&file))
+                && let Some(bytes) = self.kit_get(&format!("sound/{file}"))
+            {
+                out.push((file, bytes));
+            }
+        }
+        out
+    }
+
+    fn sound_files(&self) -> Vec<String> {
+        let mut out = self.kit_names("sound/", "");
+        out.extend(self.games.iter().map(|(n, _)| n.clone()));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn read_sound(&self, file: &str) -> Option<Vec<u8>> {
+        self.kit_get(&format!("sound/{file}")).or_else(|| {
+            let (_, bytes) = self.games.iter().find(|(n, _)| n == file)?;
+            Some(bytes.clone())
+        })
+    }
+
+    fn plays_only(&self, name: &str) -> bool {
+        let kit = self.kit.borrow();
+        let kept = kit.contains_key(&format!("recipe/{name}"))
+            || kit
+                .keys()
+                .filter_map(|k| k.strip_prefix("sound/"))
+                .any(|f| stem(f) == name);
+        !kept && self.games.iter().any(|(f, _)| stem(f) == name)
+    }
+
+    fn save_sound(&self, name: &str, recipe: &str, pcm: &Pcm) -> Result<String, String> {
+        if !last_harvest_sound::valid_id(name) {
+            return Err("a sound's name is lowercase letters, digits, - and _".into());
+        }
+        let save = {
+            let (n, latest) = &mut *self.saves.borrow_mut();
+            *n += 1;
+            latest.insert(name.to_string(), *n);
+            *n
+        };
+        let (made, old) = match self.keep.ogg(name, pcm, save)? {
+            Some(ogg) => {
+                self.kit_put(&format!("sound/{name}.ogg"), &ogg)?;
+                ("ogg", "wav")
+            }
+            None => {
+                let wav = last_harvest_sound::wav(pcm);
+                self.kit_put(&format!("sound/{name}.wav"), &wav)?;
+                ("wav", "ogg")
+            }
+        };
+        self.kit_drop(&format!("sound/{name}.{old}"))?;
+        self.kit_put(&format!("recipe/{name}"), recipe.as_bytes())?;
+        Ok(format!("{name}.{made}"))
+    }
+
+    fn swap_ogg(&self, name: &str, save: u32, ogg: &[u8]) -> bool {
+        let wav = format!("sound/{name}.wav");
+        let latest = self.saves.borrow().1.get(name) == Some(&save);
+        latest
+            && self.kit_get(&wav).is_some()
+            && self.kit_put(&format!("sound/{name}.ogg"), ogg).is_ok()
+            && self.kit_drop(&wav).is_ok()
+    }
+
+    fn delete_sound(&self, name: &str) -> Result<(), String> {
+        let keys = [
+            format!("sound/{name}.wav"),
+            format!("sound/{name}.ogg"),
+            format!("recipe/{name}"),
+        ];
+        if keys.iter().all(|k| self.kit_get(k).is_none()) {
+            return Err("it's the game's own sound".into());
+        }
+        keys.iter().try_for_each(|k| self.kit_drop(k))
+    }
+
+    fn recipe_names(&self) -> Vec<String> {
+        self.kit_names("recipe/", "")
+    }
+
+    fn recipe(&self, name: &str) -> Option<String> {
+        self.kit_get(&format!("recipe/{name}"))
+            .and_then(|b| String::from_utf8(b).ok())
+    }
+
+    fn take_ids(&self) -> Vec<String> {
+        self.kit_names("take/", ".flac")
+    }
+
+    fn read_take(&self, id: &str) -> Option<Vec<u8>> {
+        self.kit_get(&format!("take/{id}.flac"))
+    }
+
+    fn take_meta(&self, id: &str) -> Option<String> {
+        self.kit_get(&format!("take/{id}.txt"))
+            .and_then(|b| String::from_utf8(b).ok())
+    }
+
+    fn save_take(&self, id: &str, flac: Option<&[u8]>, meta: &str) -> Result<(), String> {
+        if !last_harvest_sound::valid_id(id) {
+            return Err("a take's name is lowercase letters, digits, - and _".into());
+        }
+        match flac {
+            Some(bytes) => self.kit_put(&format!("take/{id}.flac"), bytes)?,
+            None if self.read_take(id).is_none() => return Err(format!("there's no take {id}")),
+            None => {}
+        }
+        self.kit_put(&format!("take/{id}.txt"), meta.as_bytes())
+    }
+
+    fn delete_take(&self, id: &str) -> Result<(), String> {
+        self.kit_drop(&format!("take/{id}.flac"))?;
+        self.kit_drop(&format!("take/{id}.txt"))
+    }
+
+    fn delete_card(&self, name: &str) -> Result<(), String> {
+        let (kind, id) = card_of(name).ok_or("not a card")?;
+        self.keep.remove(&card_key(kind, &id))?;
+        if kind == CardKind::Enemy {
+            self.remove_card_sound(&id)?;
+        }
+        Ok(())
+    }
+
+    fn clear_all(&self) -> Result<(), String> {
+        for key in self.keep.keys().iter().filter(|k| is_editor_key(k)) {
+            self.keep.remove(key)?;
+        }
+        self.keep.clear_sounds()?;
+        self.sounds.borrow_mut().clear();
+        self.kit.borrow_mut().clear();
+        Ok(())
+    }
+
+    fn sprite_files(&self) -> Vec<(String, Vec<u8>)> {
+        own::files(&self.keep)
+    }
+
+    fn import_sprites(&self, files: &[(String, Vec<u8>)]) -> Result<Vec<String>, String> {
+        own::import(&self.keep, files)
+    }
+
+    fn delete_change(&self, name: &str) -> Result<(), String> {
+        own::delete(&self.keep, name)
+    }
+
+    fn delete_prop(&self, id: &str) -> Result<(), String> {
+        self.keep.remove(&format!("{PROP_KEY}{id}"))
+    }
+
+    fn delete_map(&self, id: &str) -> Result<(), String> {
+        self.keep.remove(&format!("{MAP_KEY}{id}"))
+    }
+
+    fn map_ids(&self) -> Vec<String> {
+        self.keyed(MAP_KEY)
+    }
+
+    fn farm_ids(&self) -> Vec<String> {
+        let files = self.keyed(&format!("{TABLE_KEY}{}", last_harvest_game::FARM_DIR));
+        crate::store::farm_ids(
+            files
+                .into_iter()
+                .map(|f| format!("{}{f}", last_harvest_game::FARM_DIR)),
+        )
+    }
+
+    fn delete_table(&self, file: &str) -> Result<(), String> {
+        if last_harvest_game::farm_of_file(file).is_none() {
+            return Err(format!("{file} isn't a farm's"));
+        }
+        self.keep.remove(&format!("{TABLE_KEY}{file}"))
+    }
+
+    fn read_map(&self, id: &str) -> Option<String> {
+        self.keep.get(&format!("{MAP_KEY}{id}"))
+    }
+
+    fn save_map(&self, id: &str, text: &str) -> Result<(), String> {
+        self.keep.set(&format!("{MAP_KEY}{id}"), text)
+    }
+
+    fn read_table(&self, file: &str) -> Option<String> {
+        if last_harvest_game::farm_of_file(file).is_some() {
+            return self.keep.get(&format!("{TABLE_KEY}{file}"));
+        }
+        let built_in = last_harvest_game::built_in_table(file)?;
+        Some(
+            self.keep
+                .get(&format!("{TABLE_KEY}{file}"))
+                .unwrap_or_else(|| built_in.to_string()),
+        )
+    }
+
+    /// Keeps a data file the mod changes; one the same as the game's own is dropped, so Export leaves it out.
+    fn save_table(&self, file: &str, text: &str) -> Result<(), String> {
+        last_harvest_game::check_table(file, text)?;
+        last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
+        let key = format!("{TABLE_KEY}{file}");
+        if last_harvest_game::farm_of_file(file).is_none()
+            && last_harvest_game::built_in_table(file) == Some(text)
+        {
+            return self.keep.remove(&key);
+        }
+        self.keep.set(&key, text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keeps text as the browser does, and hands an Ogg over later.
+    #[derive(Default)]
+    pub struct Mem(RefCell<BTreeMap<String, String>>);
+
+    impl Keyed for Mem {
+        fn get(&self, key: &str) -> Option<String> {
+            self.0.borrow().get(key).cloned()
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.0.borrow_mut().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, key: &str) -> Result<(), String> {
+            self.0.borrow_mut().remove(key);
+            Ok(())
+        }
+        fn keys(&self) -> Vec<String> {
+            self.0.borrow().keys().cloned().collect()
+        }
+    }
+
+    impl Keep for Mem {
+        fn put_kit(&self, _: &str, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn drop_kit(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn put_sound(&self, _: &str, _: &str, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn drop_sound(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn clear_sounds(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn ogg(&self, _: &str, _: &Pcm, _: u32) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+    }
+
+    fn games() -> Files {
+        vec![("caw.ogg".into(), b"the game's".to_vec())]
+    }
+
+    fn follows_the_rules(s: &dyn Store) {
+        let pcm = Pcm::mono(8000, vec![0.2; 4000]);
+        assert!(s.plays_only("caw") && !s.plays_only("mine"));
+        assert!(s.delete_sound("caw").is_err());
+        assert!(s.all_sounds().is_empty(), "a pack never holds the game's");
+        let first = s.save_sound("caw", "take a", &pcm).unwrap();
+        assert_ne!(s.read_sound(&first).unwrap(), b"the game's");
+        assert!(!s.plays_only("caw") && s.recipe("caw").as_deref() == Some("take a"));
+        s.save_sound("caw", "take a", &pcm).unwrap();
+        assert!(!s.swap_ogg("caw", 1, b"old"), "saved over since");
+        if first.ends_with(".wav") {
+            assert!(s.swap_ogg("caw", 2, b"new"));
+        }
+        assert_eq!(s.all_sounds().len(), 1);
+        assert_eq!(s.all_sounds()[0].0, "caw.ogg");
+        s.delete_sound("caw").unwrap();
+        assert!(s.plays_only("caw") && s.recipe_names().is_empty());
+
+        assert!(s.save_take("a-001", None, "tags x").is_err());
+        s.save_take("a-001", Some(b"flac"), "tags x").unwrap();
+        s.save_take("a-001", None, "tags y").unwrap();
+        assert_eq!(s.take_ids(), ["a-001"]);
+        assert_eq!(s.take_meta("a-001").as_deref(), Some("tags y"));
+
+        s.save_map("Yard", "map").unwrap();
+        s.save_map("yard", "other").unwrap();
+        assert_eq!(s.map_ids(), ["Yard", "yard"]);
+        s.set_card_sound("ghoul", "kill-ghoul.ogg", b"moan")
+            .unwrap();
+        assert_eq!(s.card_sound("ghoul").unwrap().0, "kill-ghoul.ogg");
+
+        let own = last_harvest_game::built_in_table("tuning.txt").unwrap();
+        let mine = format!("{own}\n# mine\n");
+        s.save_table("tuning.txt", &mine).unwrap();
+        assert_eq!(s.read_table("tuning.txt").as_deref(), Some(&mine[..]));
+        s.save_table("tuning.txt", own).unwrap();
+        assert_eq!(s.read_table("tuning.txt").as_deref(), Some(own));
+
+        s.save_stand("HOUSE", "figure").unwrap();
+        assert_eq!(s.sprite_files().len(), 1);
+        assert!(
+            s.load("HOUSE").unwrap().frames[0]
+                .px
+                .iter()
+                .all(|p| p[3] == 0)
+        );
+        s.delete_change("HOUSE").unwrap();
+        assert!(s.sprite_files().is_empty());
+    }
+
+    #[test]
+    fn a_browser_and_a_disk_keep_work_by_the_same_rules() {
+        follows_the_rules(&ModStore::new(Mem::default(), Kept::default(), games()));
+        let dir = std::env::temp_dir().join(format!("lh-modstore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = crate::disk::open(&dir, games()).unwrap();
+        follows_the_rules(&store);
+        store
+            .save_sound("own", "take a", &Pcm::mono(8000, vec![0.2; 4000]))
+            .unwrap();
+        assert!(
+            crate::disk::open(&dir, games()).is_err_and(|e| e.contains("already open")),
+            "two editors would save over each other"
+        );
+        drop(store);
+
+        std::fs::write(dir.join("last-harvest-map%3a%59ard.part"), "torn").unwrap();
+        let store = crate::disk::open(&dir, games()).unwrap();
+        assert_eq!(store.map_ids(), ["Yard", "yard"]);
+        assert_eq!(store.read_map("Yard").as_deref(), Some("map"));
+        assert_eq!(store.card_sound("ghoul").unwrap().1, b"moan");
+        assert_eq!(store.take_meta("a-001").as_deref(), Some("tags y"));
+        assert_eq!(store.all_sounds()[0].0, "own.ogg");
+        store.clear_all().unwrap();
+        drop(store);
+        let store = crate::disk::open(&dir, games()).unwrap();
+        assert!(store.map_ids().is_empty() && store.take_ids().is_empty());
+        assert!(store.all_sounds().is_empty() && store.card_sound("ghoul").is_none());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

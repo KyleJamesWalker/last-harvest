@@ -758,7 +758,7 @@ fn element<T: JsCast>(document: &Document, id: &str) -> Result<T, String> {
 fn start() -> Result<(), String> {
     // The renderer uploads the sprite atlas as it starts, so the mod editor's data goes in first.
     #[cfg(feature = "modding")]
-    let note = modding::install_data()?;
+    let (note, sounds) = modding::install_data()?;
     #[cfg(not(feature = "modding"))]
     let note: Option<String> = None;
     let window = web_sys::window().ok_or("no window")?;
@@ -797,7 +797,7 @@ fn start() -> Result<(), String> {
     #[cfg(feature = "modding")]
     let store: Box<dyn Store> = {
         modding::show_tools(&document);
-        Box::new(local::LocalStore::open()?)
+        Box::new(local::open(sounds)?)
     };
     #[cfg(not(feature = "modding"))]
     let store: Box<dyn Store> = Box::new(http::HttpStore);
@@ -1093,7 +1093,7 @@ fn start() -> Result<(), String> {
             let save = field(&detail, "save")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0) as u32;
-            if local::kit_ogg(&name, save, &bytes) {
+            if w.studio.editor.swap_ogg(&name, save, &bytes) {
                 w.studio.editor.say(format!("{name} is kept as Ogg"));
             }
         },
@@ -1184,8 +1184,8 @@ mod modding {
 
     /// Installs the sprite atlas from the player's own game_data.pak, which the page keeps in IndexedDB, else the
     /// site's, either left on `window.lastHarvestPak`, or a blank one; returns a word for the player when their pack
-    /// couldn't be used.
-    pub fn install_data() -> Result<Option<String>, String> {
+    /// couldn't be used, and the pack's sounds.
+    pub fn install_data() -> Result<(Option<String>, Files), String> {
         let window = web_sys::window().ok_or("no window")?;
         let pak = js_sys::Reflect::get(&window, &"lastHarvestPak".into())
             .ok()
@@ -1193,12 +1193,13 @@ mod modding {
         let shared = js_sys::Reflect::get(&window, &"lastHarvestPakShared".into())
             .is_ok_and(|v| v.is_truthy());
         let size = (ATLAS_W * ATLAS_H * 4) as usize;
+        let mut sounds = Files::new();
         // A stored pack that can't be used must leave the page working, or Game data could never replace it.
         let (atlas, note) = match pak.map(|v| js_sys::Uint8Array::new(&v).to_vec()) {
             Some(bytes) => match Pak::read(std::io::Cursor::new(bytes))
                 .map(|mut p| (p.take(ATLAS), p.take_dir(last_harvest_pack::SOUNDS)))
-                .map(|(atlas, sounds)| {
-                    super::local::set_pak_sounds(sounds);
+                .map(|(atlas, found)| {
+                    sounds = found;
                     atlas
                 }) {
                 Ok(Some(atlas)) if atlas.len() == size => (
@@ -1220,7 +1221,7 @@ mod modding {
             atlas: Some(atlas.unwrap_or_else(plain_ground).into()),
             ..Data::default()
         })?;
-        Ok(note)
+        Ok((note, sounds))
     }
 
     /// An atlas with none of the game's art in it but flat colors where the ground tiles go, so a card in the

@@ -72,6 +72,12 @@ pub trait Store {
         false
     }
 
+    /// Swaps the sound that `save_sound` kept in its save number `save` for the Ogg made from it since; false when
+    /// it has gone or been saved over.
+    fn swap_ogg(&self, _name: &str, _save: u32, _ogg: &[u8]) -> bool {
+        false
+    }
+
     /// Keeps the sound a recipe made as `<name>.ogg`, in place of any other file of that name, and the recipe
     /// beside its takes; returns the file name written.
     fn save_sound(&self, _name: &str, _recipe: &str, _pcm: &Pcm) -> Result<String, String> {
@@ -849,7 +855,7 @@ pub mod own {
     pub trait Keyed {
         fn get(&self, key: &str) -> Option<String>;
         fn set(&self, key: &str, value: &str) -> Result<(), String>;
-        fn remove(&self, key: &str);
+        fn remove(&self, key: &str) -> Result<(), String>;
         fn keys(&self) -> Vec<String>;
     }
 
@@ -931,7 +937,7 @@ pub mod own {
                 f.ends_with(".png")
                     || [CLEAR_FILE, DEPTH_FILE, OUTLINE_FILE, DETAIL_FILE].contains(&f)
             }) {
-                keyed.remove(&k);
+                keyed.remove(&k)?;
             }
         }
         for (file, bytes) in sprite.files() {
@@ -969,8 +975,7 @@ pub mod own {
         let arts = frames(name).ok_or_else(|| format!("the game has no sprite {name}"))?;
         let own = arts[0].stand().map(sprite::stand_text);
         if own.as_deref() == Some(how) {
-            keyed.remove(&key(name, STAND_FILE));
-            return Ok(());
+            return keyed.remove(&key(name, STAND_FILE));
         }
         if sprite::parse_stand(how).is_none() {
             return Err(
@@ -1010,7 +1015,7 @@ pub mod own {
             .map(|change| change.map(|c| c.name))
             .collect::<Result<_, _>>()?;
         for name in &names {
-            delete(keyed, name);
+            delete(keyed, name)?;
         }
         for (path, bytes) in files {
             if let Some(rest) = path.strip_prefix(SPRITES) {
@@ -1021,14 +1026,15 @@ pub mod own {
     }
 
     /// Drops the change, so the game's own sprite comes back.
-    pub fn delete(keyed: &dyn Keyed, name: &str) {
+    pub fn delete(keyed: &dyn Keyed, name: &str) -> Result<(), String> {
         for k in keyed
             .keys()
             .iter()
             .filter(|k| k.starts_with(&key(name, "")))
         {
-            keyed.remove(k);
+            keyed.remove(k)?;
         }
+        Ok(())
     }
 }
 
@@ -1048,8 +1054,9 @@ mod tests {
             self.0.borrow_mut().insert(key.into(), value.into());
             Ok(())
         }
-        fn remove(&self, key: &str) {
+        fn remove(&self, key: &str) -> Result<(), String> {
             self.0.borrow_mut().remove(key);
+            Ok(())
         }
         fn keys(&self) -> Vec<String> {
             self.0.borrow().keys().cloned().collect()
