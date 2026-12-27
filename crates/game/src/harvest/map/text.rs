@@ -50,6 +50,8 @@ pub struct PropKind {
     pub name: &'static str,
     /// How many of its top rows a figure walks through.
     pub open: usize,
+    /// The width and depth of the box it blocks at its foot, zeros for nothing; its picture's when None.
+    pub blocks: Option<[f32; 2]>,
     /// Whether it stops shots.
     pub cover: bool,
     /// Hit points before zombies or shots break it; 0 for one that doesn't break.
@@ -63,6 +65,31 @@ pub struct PropBook {
     pub props: Vec<PropKind>,
     pub fence: PropKind,
     pub other: PropKind,
+}
+
+/// The most game pixels a prop's box is across or deep.
+const MAX_BLOCKS: f32 = 256.0;
+pub const BLOCKS_HELP: &str = "blocks is no, or the width and depth in pixels of the box it blocks at its foot, each up to 256";
+
+/// Reads a `blocks` line's value: `no` as zeros, else a box's width and depth.
+pub fn parse_blocks(value: &str) -> Option<[f32; 2]> {
+    if value == "no" {
+        return Some([0.0; 2]);
+    }
+    let v = value
+        .split_whitespace()
+        .map(|w| w.parse().ok().filter(|v| (0.5..=MAX_BLOCKS).contains(v)))
+        .collect::<Option<Vec<f32>>>()?;
+    v.try_into().ok()
+}
+
+/// A `blocks` line's value, as `parse_blocks` reads it.
+pub fn blocks_text([w, d]: [f32; 2]) -> String {
+    if w * d > 0.0 {
+        format!("{w} {d}")
+    } else {
+        "no".into()
+    }
 }
 
 /// Reads `props.txt`; errors name the line.
@@ -81,6 +108,7 @@ pub fn parse_props(text: &str) -> Result<PropBook, String> {
             sections.push(PropKind {
                 name: name.to_string().leak(),
                 open: 0,
+                blocks: None,
                 cover: true,
                 hp: 0.0,
             });
@@ -99,6 +127,9 @@ pub fn parse_props(text: &str) -> Result<PropBook, String> {
                     .ok()
                     .filter(|v| *v <= 64)
                     .ok_or_else(|| format!("{n}: open is 0 to 64 rows"))?
+            }
+            "blocks" => {
+                k.blocks = Some(parse_blocks(value).ok_or_else(|| format!("{n}: {BLOCKS_HELP}"))?)
             }
             "cover" => {
                 k.cover = yes_no(Some(value)).ok_or_else(|| format!("{n}: cover is yes or no"))?

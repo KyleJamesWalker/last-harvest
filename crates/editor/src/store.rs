@@ -514,6 +514,7 @@ pub mod props {
             frames: 1,
             fps: 0.0,
             open: 0,
+            blocks: None,
             stand: None,
             by_views: None,
             views: 0,

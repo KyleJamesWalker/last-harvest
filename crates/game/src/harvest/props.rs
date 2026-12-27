@@ -5,6 +5,7 @@
 //! frames 2        # frames across the sheet, 1 to MAX_FRAMES; 1 when left out
 //! fps 4           # how fast they animate; still when left out
 //! open 1          # top rows a figure walks through
+//! blocks 6 4      # it blocks only a box this wide and deep at its foot, or no for nothing; its picture when left out
 //! stand prop 8    # prop N, fold N, slab N, figure, ground, carve or turned; prop by its size when left out
 //! views 12        # how tall its south and east views are, drawn under its frames, for carve and turned
 //! footprint yes   # its outline from above for carving follows its frames; its own outline when left out
@@ -50,6 +51,8 @@ pub struct PropFields {
     pub frames: u32,
     pub fps: f32,
     pub open: usize,
+    /// The width and depth of the box it blocks at its foot, zeros for nothing; its picture's when None.
+    pub blocks: Option<[f32; 2]>,
     pub stand: Option<Stand>,
     /// A stand made from the views under its frames, which `stand_by` turns into `stand` once they are packed.
     pub by_views: Option<ByViews>,
@@ -152,6 +155,7 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
         frames: 1,
         fps: 0.0,
         open: 0,
+        blocks: None,
         stand: None,
         by_views: None,
         views: 0,
@@ -202,6 +206,7 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
             "frames" => f.frames = Some(number()? as u32).filter(|v| (1..=MAX_FRAMES).contains(v)).ok_or_else(|| format!("{n}: frames is 1 to {MAX_FRAMES}"))?,
             "fps" => f.fps = Some(number()?).filter(|v| *v <= 60.0).ok_or_else(|| format!("{n}: fps is a number from 0 to 60"))?,
             "open" => f.open = Some(number()? as usize).filter(|v| *v <= 64).ok_or_else(|| format!("{n}: open is 0 to 64 rows"))?,
+            "blocks" => f.blocks = Some(super::map::parse_blocks(value).ok_or_else(|| format!("{n}: {}", super::map::BLOCKS_HELP))?),
             "stand" if value == "carve" => f.by_views = Some(ByViews::Carve),
             "stand" if value.starts_with("turned") => f.by_views = Some(ByViews::Turned { depth: turned_depth(value).ok_or_else(|| format!("{n}: turned takes a depth from 1 to 64 pixels, or none"))? }),
             "stand" => f.stand = Some(parse_stand(value).ok_or_else(|| format!("{n}: a stand is prop N, fold N, slab N, slab N float N, figure, ground, carve or turned"))?),
@@ -251,6 +256,9 @@ pub fn prop_text(f: &PropFields) -> String {
     }
     if f.open > 0 {
         s += &format!("open {}\n", f.open);
+    }
+    if let Some(b) = f.blocks {
+        s += &format!("blocks {}\n", super::map::blocks_text(b));
     }
     match (f.by_views, f.stand) {
         (Some(ByViews::Carve), _) => s += "stand carve\n",
@@ -385,6 +393,7 @@ pub struct Named {
     pub frames: &'static [Art],
     pub fps: f32,
     pub open: usize,
+    pub blocks: Option<[f32; 2]>,
     pub stands: Vec<Option<Stand>>,
     pub cover: bool,
     pub hp: f32,
@@ -459,6 +468,7 @@ fn named(f: &PropFields, coats: Vec<Coat>) -> Named {
         frames: frames.leak(),
         fps: f.fps,
         open: f.open,
+        blocks: f.blocks,
         stands,
         cover: f.cover,
         hp: f.hp,
@@ -530,7 +540,7 @@ pub(crate) fn named_of(art: Art) -> Option<Named> {
 /// Loads props into a texture of their own, so maps that place them can be checked away from the game, as the
 /// packer does; returns a line for each left out. Once a run: the sprites it adds can't be added again.
 pub fn load_for_checks(props: &[Card]) -> Vec<String> {
-    let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
+    let mut atlas = crate::data::sheets_for_checks();
     let (notes, rects, detail, named, _, tops, backs) = pack(
         props,
         &mut atlas,
@@ -541,6 +551,7 @@ pub fn load_for_checks(props: &[Card]) -> Vec<String> {
     crate::art::set_added_tops(&tops);
     crate::art::set_added_backs(&backs);
     set_props(named);
+    crate::data::keep_for_checks(atlas);
     notes
 }
 
@@ -983,7 +994,7 @@ mod tests {
     #[test]
     fn a_prop_reads_and_writes_its_text() {
         let f = prop_fields(
-            "[rusty_tank]\nframes 2\nfps 4\nopen 1\nstand slab 6\ncover no\nhp 40\nbroken yes\n",
+            "[rusty_tank]\nframes 2\nfps 4\nopen 1\nblocks 6 4.5\nstand slab 6\ncover no\nhp 40\nbroken yes\n",
         )
         .unwrap();
         assert_eq!(
@@ -993,6 +1004,7 @@ mod tests {
                 frames: 2,
                 fps: 4.0,
                 open: 1,
+                blocks: Some([6.0, 4.5]),
                 stand: Some(Stand::Slab {
                     height: 6.0,
                     lift: 0.0
@@ -1020,6 +1032,13 @@ mod tests {
             "[a]\n",
             "defaults stay out"
         );
+        let grass = prop_fields("[a]\nblocks no").unwrap();
+        assert_eq!(grass.blocks, Some([0.0; 2]));
+        assert_eq!(prop_text(&grass), "[a]\nblocks no\n");
+        for bad in ["", "yes", "6", "0 4", "-1 4", "6 4 2", "6 999"] {
+            let e = prop_fields(&format!("[a]\nblocks {bad}")).unwrap_err();
+            assert!(e.starts_with("2: blocks"), "{bad}: {e}");
+        }
         assert!(prop_fields("frames 2").unwrap_err().contains("[id]"));
         assert!(prop_fields("[A]").unwrap_err().contains("lowercase"));
         assert!(

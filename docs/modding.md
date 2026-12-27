@@ -164,6 +164,7 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `frames N` | Frames across the sheet, 1 to 16 | 1 |
 | `fps N` | Animation speed | Still |
 | `open N` | Top rows a figure walks through | 0 |
+| `blocks no` or `blocks W D` | What it blocks: nothing, such as a tuft of grass, or only a box W wide and D deep in game pixels at its foot, such as a palm's trunk. The box sits at the middle of the bottom edge, or the middle of a picture drawn from above. It replaces `open`, and `hp` and `cover` count only in the box. | Its picture |
 | `stand prop N`, `fold N`, `slab N`, `slab N float N`, `figure`, `figure float N`, `ground`, `carve` or `turned [N]` | How it stands in 3D. See [stands](sprite-editor.md#stands). | Prop |
 | `views N` | Height of the south and east views, for a prop that carves or turns | |
 | `footprint yes` | A carving's outline from above comes from a footprint drawing | |
@@ -426,7 +427,7 @@ spawn.per_player 1.2
 
 ### props.txt
 
-Each `[NAME]` section is a sprite from the game's art, with the prop lines `open N`, `cover no` and `hp N`. `[fence]` sets these for every fence piece, and `[other]` for any other sprite a map places.
+Each `[NAME]` section is a sprite from the game's art, with the prop lines `open N`, `blocks`, `cover no` and `hp N`. `[fence]` sets these for every fence piece, and `[other]` for any other sprite a map places.
 
 ### ground.txt
 

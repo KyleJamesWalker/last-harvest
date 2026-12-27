@@ -1856,12 +1856,21 @@ pub fn scene(h: &Harvest) -> CardScene {
             )
         });
     }
+    let mut turning = Vec::new();
     for b in &h.barrels {
         let a = if b.flash > 0.0 {
             art::BARREL_FLASH
         } else {
             art::BARREL
         };
+        // A mod's own drawing of a barrel can turn to face the camera; it goes with the figures below.
+        if a.is_redrawn()
+            && let Some(Stand::Figure { lift }) = a.stand()
+        {
+            let [x, y] = b.center();
+            turning.push(Board::figure(a, false, [x, y + a.w() / 4.0], lift * PX));
+            continue;
+        }
         let base = Vec3::new(b.pos[0] * PX, 0.0, (b.pos[1] + a.h()) * PX);
         if ahead(
             base + Vec3::new(a.w() / 2.0, 0.0, -6.0) * PX,
@@ -1912,6 +1921,9 @@ pub fn scene(h: &Harvest) -> CardScene {
             });
         }
     };
+    for b in turning {
+        board(&mut cards, b);
+    }
     // Only the game's own camera stands where the veils were worked out for.
     let own_camera = focus.is_none() && !orbiting && shown.is_none() && h.photo.is_none();
     let veil = |who| {

@@ -109,7 +109,7 @@ pub(super) fn backs_at(props: &[MapProp]) -> Vec<(usize, usize)> {
 }
 
 pub(super) const PROP_HP_Y: f32 = 440.0;
-pub(super) const PROP_OPEN_Y: f32 = 470.0;
+const PROP_OPEN_Y: f32 = 470.0;
 const PROP_COVER_Y: f32 = 406.0;
 
 pub(super) struct MapEdit {
@@ -395,6 +395,21 @@ impl Editor {
             Action::Hp(1),
             "+",
             false,
+        );
+        let blocks = match (f.blocks, f.open) {
+            (Some(b), _) => format!("Blocks {}", last_harvest_game::prop_blocks_text(b)),
+            (None, 0) => "Blocks every row".into(),
+            (None, 1) => "Top row open".into(),
+            (None, n) => format!("Top {n} rows open"),
+        };
+        push(
+            SIDE_X,
+            PROP_OPEN_Y,
+            126.0,
+            30.0,
+            Action::Ask(Ask::Blocks),
+            &blocks,
+            f.blocks.is_some(),
         );
         push(
             SIDE_X + 130.0,
