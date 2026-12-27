@@ -324,6 +324,8 @@ enum Action {
     /// Steps one of `CARD_NUMBERS` by its step times the value.
     StatStep(usize, i32),
     Flag(usize),
+    /// Steps the effects.txt section a zombie's shot plays.
+    Shot(i32),
     Sound(i32),
     DropSound,
     /// Steps a card's own blood color through the game's palette, or back to effects.txt's.
@@ -484,7 +486,7 @@ enum Action {
 }
 
 /// What each of a card's numbers is called on its stats page, and how far a press of - or + moves it.
-const STAT_ROWS: [(&str, f32); 13] = [
+const STAT_ROWS: [(&str, f32); 15] = [
     ("Health", 5.0),
     ("Speed", 1.0),
     ("Bite", 1.0),
@@ -498,11 +500,13 @@ const STAT_ROWS: [(&str, f32); 13] = [
     ("Spits from (pixels, 0 bites)", 5.0),
     ("Burrows after (seconds up)", 1.0),
     ("Bite while rising (share)", 0.1),
+    ("Shot speed (0 the game's)", 5.0),
+    ("Seconds between shots (0 the game's)", 0.25),
 ];
 const FLAG_NAMES: [&str; 3] = ["Heavy", "Leads hordes", "Harvester"];
 const STAT_TOP: f32 = CANVAS.y + 100.0;
-const STAT_ROW: f32 = 20.0;
-const STAT_BUTTON: f32 = 18.0;
+const STAT_ROW: f32 = 17.5;
+const STAT_BUTTON: f32 = 16.5;
 const NAME_MAX: usize = 24;
 const DELETE_CONFIRM: f32 = 3.0;
 /// A player card's stats: a block per difficulty with its weapon toggles, four rows of at least five across.
@@ -1893,6 +1897,18 @@ impl Editor {
                 );
             }
             let y = STAT_TOP + STAT_ROWS.len() as f32 * STAT_ROW;
+            for (x, d, label) in [(400.0, -1, "<"), (474.0, 1, ">")] {
+                push(
+                    CANVAS.x + x,
+                    y,
+                    66.0,
+                    STAT_BUTTON,
+                    Action::Shot(d),
+                    label,
+                    false,
+                );
+            }
+            let y = y + STAT_ROW;
             push(
                 CANVAS.x + 400.0,
                 y,
@@ -1950,7 +1966,7 @@ impl Editor {
                 let on = fields.as_ref().is_some_and(|f| f.flags[i].1);
                 push(
                     CANVAS.x + 20.0 + i as f32 * 176.0,
-                    y + 26.0,
+                    y + STAT_ROW + 1.0,
                     168.0,
                     24.0,
                     Action::Flag(i),
@@ -3233,6 +3249,14 @@ impl Editor {
                 };
                 let mut v = ((value + step * bigger * d as f32) / step).round() * step;
                 v = v.max(lo);
+                let least = match key {
+                    "shot_speed" => last_harvest_game::SHOT_SPEED[0],
+                    "shot_every" => last_harvest_game::SHOT_EVERY[0],
+                    _ => 0.0,
+                };
+                if v < least {
+                    v = if d < 0 { 0.0 } else { least };
+                }
                 if key == "chance" {
                     v = v.min(1.0);
                 }
@@ -3250,6 +3274,24 @@ impl Editor {
                 };
                 let (key, on) = f.flags[i];
                 self.set_card(key, if on { None } else { Some("") });
+            }
+            Action::Shot(d) => {
+                let Some(f) = self
+                    .sprite
+                    .card
+                    .as_deref()
+                    .and_then(|t| last_harvest_game::card_fields(t).ok())
+                else {
+                    return;
+                };
+                let mut shots = weapons::effect_sections(&*self.store);
+                if !shots.contains(&f.shot) {
+                    shots.push(f.shot.clone());
+                }
+                let at = shots.iter().position(|s| *s == f.shot).unwrap_or(0) as i32;
+                let next = &shots[(at + d).rem_euclid(shots.len() as i32) as usize];
+                let own = (next != last_harvest_game::SPIT).then_some(next.as_str());
+                self.set_card("shot", own);
             }
             Action::Sound(d) => {
                 let Some(f) = self
@@ -6578,6 +6620,30 @@ mod tests {
                 .contains("ranged      50\nburrow      1\n"),
             "each a line of the card's text"
         );
+        let now = |e: &Editor| {
+            let f = last_harvest_game::card_fields(e.sprite.card.as_deref().unwrap()).unwrap();
+            (f.numbers[13].1, f.numbers[14].1, f.shot)
+        };
+        assert_eq!(now(&e), (0.0, 0.0, "spit".into()));
+        for i in [13, 14] {
+            e.act(Action::StatStep(i, 1), false);
+        }
+        e.act(Action::Shot(1), false);
+        assert_eq!(
+            now(&e),
+            (20.0, 0.5, "mound".into()),
+            "each starts at its least"
+        );
+        for i in [13, 14] {
+            e.act(Action::StatStep(i, -1), false);
+        }
+        e.act(Action::Shot(-1), false);
+        assert_eq!(
+            now(&e),
+            (0.0, 0.0, "spit".into()),
+            "and steps back to the game's"
+        );
+        assert!(!e.sprite.card.as_deref().unwrap().contains("shot  "));
         e.act(Action::Blood(1), false);
         e.act(Action::Blood(1), false);
         let [r, g, b, _] = sprite::palette()[1];

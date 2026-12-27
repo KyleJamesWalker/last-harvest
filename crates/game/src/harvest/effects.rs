@@ -581,6 +581,27 @@ fn section<'a>(own: &'a [Written], extra: &'a Extra, name: Option<&str>) -> Opti
     }
 }
 
+/// Whether `name` can head a section a weapon or a zombie names.
+pub fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Checks that `text`, as effects.txt, has a section called `name`.
+pub fn has(text: &str, name: &str) -> Result<(), String> {
+    if NAMES.contains(&name) {
+        return Ok(());
+    }
+    let (_, extra) = parse(text).map_err(|e| format!("effects.txt:{e}"))?;
+    if extra.iter().any(|(k, _)| k == name) {
+        Ok(())
+    } else {
+        Err(format!("no [{name}] in effects.txt"))
+    }
+}
+
 /// A sprite's frames by name: the catalog's, else a player's prop's.
 fn frames_of(name: &str) -> Option<&'static [Art]> {
     if name.is_empty() {

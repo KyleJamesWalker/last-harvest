@@ -243,6 +243,11 @@ fn choices(store: &dyn Store, pick: usize, players: &[String]) -> Vec<String> {
         "charge" => return CHARGE.map(str::to_string).to_vec(),
         _ => {}
     }
+    effect_sections(store)
+}
+
+/// The effects.txt sections a weapon or a zombie's shot can name.
+pub(super) fn effect_sections(store: &dyn Store) -> Vec<String> {
     let effects = Table::new(
         "effects.txt",
         &store.read_table("effects.txt").unwrap_or_default(),

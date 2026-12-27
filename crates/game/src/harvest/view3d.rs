@@ -1097,6 +1097,39 @@ fn stretched(out: &mut Vec<Card>, eye: Vec3, from: Vec3, to: Vec3, width: f32, a
     });
 }
 
+/// The least of its length a pointed sprite shows, flying straight at the eye or away.
+const POINTED_LEAST: f32 = 0.5;
+
+/// A sprite centered on `at` and facing `eye`, its right edge pointing the way it flies as the eye sees it.
+fn pointed(out: &mut Vec<Card>, eye: Vec3, at: Vec3, way: Vec3, art: Art, tint: [f32; 3]) {
+    let normal = (eye - at).normalize_or_zero();
+    let seen = |v: Vec3| v - normal * v.dot(normal);
+    let flat = seen(way);
+    let along = if flat.length() > 1e-3 {
+        flat.normalize()
+    } else {
+        seen(Vec3::NEG_Y).normalize_or(Vec3::X)
+    };
+    let half = along * (art.w() / 2.0 * PX * flat.length().max(POINTED_LEAST));
+    let up = normal.cross(along) * (art.h() / 2.0 * PX);
+    let [rx, ry, w, h] = art.rect().map(f32::from);
+    let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
+    let uv = [rx / aw, ry / ah, (rx + w) / aw, (ry + h) / ah];
+    out.push(Card {
+        tint,
+        ..Card::new(
+            [
+                at - half + up,
+                at + half + up,
+                at + half - up,
+                at - half - up,
+            ],
+            uv,
+            normal,
+        )
+    });
+}
+
 /// A sprite standing up and facing the camera, `size` across, centered on `at`.
 fn sprite_speck(out: &mut Vec<Card>, at: Vec3, size: f32, right: Vec3, art: Art, glow: f32) {
     let (r, u) = (
@@ -2050,12 +2083,23 @@ pub fn scene(h: &Harvest) -> CardScene {
         }
     }
     for s in &h.spits {
-        let a = super::effects::effects().spit.looping(s.age);
+        let a = s.art();
+        let ground = [s.pos[0], s.pos[1] + 6.0];
+        if a.w() > a.h() {
+            let q = world(ground) + Vec3::Y * (0.35 + a.h() / 2.0 * PX);
+            if near(q) && (q - p).dot(forward) > -0.8 && (q - eye).length() > 1.4 {
+                let way = Vec3::new(s.vel[0], 0.0, s.vel[1]).normalize_or_zero();
+                faded(&mut cards, a.alpha(), |cards| {
+                    pointed(cards, eye, q, way, a, s.tint())
+                });
+            }
+            continue;
+        }
         board(
             &mut cards,
             Board {
                 tint: s.tint(),
-                ..Board::new(a, false, [s.pos[0], s.pos[1] + 6.0], 0.35, 0.0)
+                ..Board::new(a, false, ground, 0.35, 0.0)
             },
         );
     }
@@ -2238,6 +2282,72 @@ mod tests {
             [0.0, 0.0],
             "a tile fills its cell"
         );
+    }
+
+    #[test]
+    fn a_pointed_sprite_leads_with_its_right_edge_from_any_side() {
+        let at = Vec3::new(4.0, 0.5, 4.0);
+        let art = art::BULLET;
+        assert!(art.w() > art.h());
+        for turn in 0..16 {
+            let a = turn as f32 / 16.0 * std::f32::consts::TAU;
+            let eye = at + Vec3::new(a.cos() * 5.0, 2.0, a.sin() * 5.0);
+            let forward = (at - eye).normalize();
+            let right = forward.cross(Vec3::Y).normalize();
+            let up = right.cross(forward);
+            let flat = |v: Vec3| glam::Vec2::new(v.dot(right), v.dot(up));
+            for fly in 0..16 {
+                let b = fly as f32 / 16.0 * std::f32::consts::TAU;
+                let way = Vec3::new(b.cos(), 0.0, b.sin());
+                let mut out = Vec::new();
+                pointed(&mut out, eye, at, way, art, [1.0; 3]);
+                let [tl, tr, br, bl] = out[0].corners.map(|c| flat(c - at));
+                let seen = flat(way);
+                let along = (tr + br) / 2.0 - (tl + bl) / 2.0;
+                assert!(
+                    along.normalize().dot(seen.normalize()) > 0.999,
+                    "eye {turn}, flight {fly}"
+                );
+                assert!(along.length() >= art.w() * PX * POINTED_LEAST - 1e-4);
+                assert!((tl - bl).length() >= art.h() * PX - 1e-4, "never edge-on");
+            }
+        }
+        let mut out = Vec::new();
+        pointed(&mut out, at + Vec3::X * 5.0, at, Vec3::X, art, [1.0; 3]);
+        assert!(out[0].corners.iter().all(|c| c.is_finite()), "dead ahead");
+    }
+
+    #[test]
+    fn only_a_shot_wider_than_tall_points_along_its_flight() {
+        use crate::harvest::{Kind, Spit};
+        let drawn = |shot: &str, vel: [f32; 2]| {
+            let mut h = Harvest::calm(1);
+            let kind = crate::harvest::tests::skinny_but(|e| e.shot = shot.into());
+            let yaw = h.eye().view_yaw;
+            let me = h.me().pos;
+            let spit = |kind: Kind| Spit {
+                kind,
+                pos: [me[0] + yaw.cos() * 40.0, me[1] + yaw.sin() * 40.0 - 6.0],
+                vel,
+                damage: 1.0,
+                life: 1.0,
+                age: 0.0,
+            };
+            h.spits = vec![spit(kind)];
+            let art = h.spits[0].art();
+            let [x, y, ..] = art.rect().map(f32::from);
+            let corner = [x / ATLAS_W as f32, y / ATLAS_H as f32];
+            let scene = scene(&h);
+            let of = |c: &&Card| [c.uv[0], c.uv[1]] == corner;
+            let all: Vec<_> = scene.cards.iter().filter(of).map(|c| c.corners).collect();
+            assert!(!all.is_empty(), "{shot} draws");
+            all
+        };
+        let ways = [[30.0, 0.0], [0.0, 30.0], [-30.0, 10.0]];
+        let [a, b, c] = ways.map(|v| drawn("spit", v));
+        assert!(a == b && b == c, "a blob faces the camera however it flies");
+        let [a, b, c] = ways.map(|v| drawn("bullet", v));
+        assert!(a != b && b != c && a != c);
     }
 
     #[test]
