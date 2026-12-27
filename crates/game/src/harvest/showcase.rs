@@ -1,6 +1,7 @@
 //! One sprite placed on a quiet farm and drawn the way the game draws both screens, for the sprite editor.
 
 use crate::fmath as fm;
+use crate::{SCREEN_H, SCREEN_W};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use super::juice::{CORPSE_FALL, Corpse};
@@ -13,6 +14,8 @@ use crate::{Canvas, Color};
 /// The sprite on show, centered at `pos` with its feet on the ground.
 #[derive(Clone)]
 pub(super) struct Shown {
+    /// Seconds since dusk that the scene is lit as, or as long as it has run.
+    pub night: Option<f32>,
     pub frames: Vec<Art>,
     pub stand: Stand,
     pub fps: f32,
@@ -92,6 +95,7 @@ impl Showcase {
         harvest.birds.clear();
         let pos = [harvest.map.spawn[0], harvest.map.spawn[1] - 3.0 * TILE];
         harvest.shown = Some(Shown {
+            night: None,
             frames: Vec::new(),
             stand: Stand::Figure { lift: 0.0 },
             fps: 6.0,
@@ -214,6 +218,13 @@ impl Showcase {
         }
     }
 
+    /// Lights the scene as it is `minutes` after dusk, whatever its own clock says.
+    pub fn at_night(&mut self, minutes: f32) {
+        if let Some(s) = &mut self.harvest.shown {
+            s.night = Some(minutes * 60.0);
+        }
+    }
+
     /// How many faces the sprite on show is drawn with in 3D, before those turned from the camera are left out.
     pub fn quads(&self) -> Option<usize> {
         let s = self
@@ -264,6 +275,20 @@ impl Showcase {
     pub fn new_farm(&mut self, seed: u64, barricade: bool) {
         self.seed = seed;
         self.rebuild(barricade, true);
+    }
+
+    /// Stands the sprite, and so the views, where its middle is at `p` on the canvas of `map(zoom, from)`.
+    pub fn place(&mut self, p: [f32; 2], zoom: f32, from: [f32; 2]) {
+        if let Some(at) = self.shown_at() {
+            let scale = map_scale() * zoom;
+            let middle = [SCREEN_W / 2.0, SCREEN_H / 2.0];
+            self.walk([0, 1].map(|i| from[i] + (p[i] - middle[i]) / scale - at[i]));
+        }
+    }
+
+    /// `from`, the middle of `map(zoom, from)`, scrolled `by` of its canvas.
+    pub fn scrolled(from: [f32; 2], by: [f32; 2], zoom: f32) -> [f32; 2] {
+        [0, 1].map(|i| from[i] + by[i] / (map_scale() * zoom))
     }
 
     /// Moves the sprite, and so the views, `delta` map pixels, staying on the map.
@@ -458,7 +483,7 @@ impl Showcase {
     }
 
     /// The map around the sprite, as on the bottom screen, magnified `zoom` times past the game's own scale.
-    pub fn map(&self, zoom: f32) -> Canvas {
+    pub fn map(&self, zoom: f32, from: Option<[f32; 2]>) -> Canvas {
         let mut c = Canvas {
             clear: [0.0, 0.0, 0.0, 1.0],
             ..Default::default()
@@ -466,9 +491,10 @@ impl Showcase {
         let h = &self.harvest;
         let Some(s) = &h.shown else { return c };
         let scale = map_scale() * zoom;
+        let at = from.unwrap_or(s.pos);
         let cam = [
-            s.pos[0] - view_w() / zoom / 2.0,
-            s.pos[1] - 8.0 - view_h() / zoom / 2.0,
+            at[0] - view_w() / zoom / 2.0,
+            at[1] - 8.0 - view_h() / zoom / 2.0,
         ];
         let wash = view3d::sky(h).wash;
         let tint: Color = [0, 1, 2, 3].map(|i| {
@@ -503,6 +529,24 @@ mod tests {
             gibs: 9,
             blood: None,
         }
+    }
+
+    #[test]
+    fn the_scene_is_lit_by_the_time_set_and_holds_there_while_it_runs() {
+        let mut s = Showcase::new(7);
+        let fog = |s: &Showcase| view3d::sky(&s.harvest).fog;
+        let dusk = fog(&s);
+        s.at_night(super::super::night_minutes());
+        let dawn = fog(&s);
+        assert!(dawn[0] > dusk[0], "warmer by dawn");
+        s.at_night(0.0);
+        s.harvest.t = super::super::dawn();
+        assert_eq!(fog(&s), dusk, "its own clock doesn't move it");
+        s.at_night(super::super::night_minutes() - 1.5);
+        let late = fog(&s);
+        assert!(dusk[0] < late[0] && late[0] < dawn[0], "between the two");
+        s.show_map(None).unwrap();
+        assert_eq!(fog(&s), late, "and a new farm keeps it");
     }
 
     #[test]
@@ -573,7 +617,12 @@ mod tests {
         // A sprite with no place of its own wears it where the game picks.
         s.show(vec![art::SKINNY_FRONT[0]], Stand::Figure { lift: 0.0 }, 6.0);
         s.update(0.01, Showcase::yaw(), 48.0);
-        let drawn = |s: &Showcase| (s.top().cards.unwrap().cards.len(), s.map(1.0).shapes.len());
+        let drawn = |s: &Showcase| {
+            (
+                s.top().cards.unwrap().cards.len(),
+                s.map(1.0, None).shapes.len(),
+            )
+        };
         let bare = drawn(&s);
         s.wear_grenade(true);
         let (cards, shapes) = drawn(&s);

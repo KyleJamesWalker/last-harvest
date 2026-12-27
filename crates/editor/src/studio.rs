@@ -2,7 +2,7 @@
 //! on the left and the 2.5D view above the map on the right, each 4:3 like the device's screens.
 
 use last_harvest_game::art::{self, ATLAS_W};
-use last_harvest_game::{Align, Canvas, SCREEN_H, SCREEN_W, Showcase};
+use last_harvest_game::{Align, Canvas, SCREEN_H, SCREEN_W, Showcase, night_minutes};
 
 use crate::editor::Editor;
 use crate::store::Store;
@@ -17,6 +17,17 @@ const FARTHEST: f32 = 200.0;
 const PLAYER_SWITCH: [f32; 4] = [SCREEN_W - 300.0, 8.0, 290.0, 48.0];
 /// The switch under it for a player facing's ready grenade, shown only for a sprite that wears one.
 const GRENADE_SWITCH: [f32; 4] = [SCREEN_W - 300.0, 64.0, 290.0, 48.0];
+/// The slider for the time of night in the 2.5D view, which lights the map too.
+const NIGHT_BAR: [f32; 4] = [16.0, 122.0, 548.0, 48.0];
+/// The map's switch that puts the sprite back where it started, shown once it has moved.
+const START_SWITCH: [f32; 4] = [SCREEN_W - 300.0, 64.0, 290.0, 48.0];
+/// How far a press on the map strays before it drags the sprite, in pane units.
+const STRAY: f32 = 16.0;
+/// How near the map's edge a carried sprite comes before the map scrolls, in pane units.
+const MAP_EDGE: f32 = 40.0;
+/// Pane units a second the map scrolls for each one the pointer is past there, and the most it does.
+const MAP_SCROLL: f32 = 5.0;
+const MAP_SCROLL_MOST: f32 = 900.0;
 /// Room the web page leaves for its toolbar, in CSS pixels: under the panes, or beside them on a phone held sideways.
 const TOOLBAR: f32 = 180.0;
 const BESIDE: f32 = 220.0;
@@ -100,6 +111,12 @@ pub struct Studio {
     map_lens: f32,
     /// The pane a press began in, which keeps the pointer until it lets go.
     held: Option<Pane>,
+    /// Minutes after dusk the previews are lit as, and whether its slider is being dragged.
+    night: f32,
+    on_bar: bool,
+    /// How far the sprite has moved over the map from where it started, in map pixels.
+    moved: [f32; 2],
+    carry: Option<Carry>,
     /// How the previews' labels say to move them.
     pub hints: [&'static str; 2],
     /// Whether the player stands in the previews.
@@ -121,7 +138,14 @@ impl Studio {
             zoom: 2.0,
             map_lens: 2.0,
             held: None,
-            hints: ["drag to turn, scroll to move closer", "scroll to zoom"],
+            night: 0.0,
+            on_bar: false,
+            moved: [0.0; 2],
+            carry: None,
+            hints: [
+                "drag to turn, scroll to move closer",
+                "drag the sprite about, scroll to zoom",
+            ],
             player: true,
             grenade: true,
             on_map: false,
@@ -177,6 +201,7 @@ impl Studio {
     /// Moves time on; returns the art texture when the sprite changed, for the renderer to upload.
     pub fn tick(&mut self, dt: f32) -> Option<&[u8]> {
         self.editor.tick(dt);
+        self.scroll_map(dt);
         let packed = std::mem::take(&mut self.editor.changed);
         if packed {
             self.pack();
@@ -198,6 +223,7 @@ impl Studio {
             self.on_map = true;
         } else if self.on_map && self.editor.map_source().is_none() {
             let _ = self.showcase.show_map(None);
+            self.moved = [0.0; 2];
             self.on_map = false;
         }
         self.showcase.lie(self.editor.lying_figure());
@@ -214,6 +240,7 @@ impl Studio {
         last_harvest_game::art::set_live_worn(worn);
         self.showcase.wear_grenade(wears && self.grenade);
         self.showcase.show_player(self.player && !self.on_map);
+        self.showcase.at_night(self.night);
         self.showcase.update(dt, self.yaw, self.distance);
         packed.then_some(&self.atlas[..])
     }
@@ -299,6 +326,19 @@ impl Studio {
             [1.0, 1.0, 1.0, 0.9],
             Align::Center,
         );
+        let [x, y, w, h] = NIGHT_BAR;
+        view.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.5]);
+        let at = x + w * (self.night / night_minutes()).clamp(0.0, 1.0);
+        view.rect(x, y, at - x, h, [1.0, 0.75, 0.3, 0.25]);
+        view.rect(at - 3.0, y, 6.0, h, [1.0, 1.0, 1.0, 0.9]);
+        view.label(
+            self.night_label(),
+            x + w / 2.0,
+            y + 8.0,
+            28.0,
+            [1.0, 1.0, 1.0, 0.9],
+            Align::Center,
+        );
         for b in self.editor.style_switches() {
             let r = b.rect;
             view.rect(r.x, r.y, r.w, r.h, [0.0, 0.0, 0.0, 0.5]);
@@ -328,7 +368,9 @@ impl Studio {
                 Align::Center,
             );
         }
-        let mut map = self.showcase.map(self.zoom);
+        let mut map = self
+            .showcase
+            .map(self.zoom, self.carry.as_ref().map(|c| c.from));
         map.label(
             format!("Map at {}x the game's scale: {}", self.zoom, self.hints[1]),
             16.0,
@@ -337,6 +379,18 @@ impl Studio {
             [1.0, 1.0, 1.0, 0.85],
             Align::Left,
         );
+        if self.moved != [0.0; 2] && !self.on_map {
+            let [x, y, w, h] = START_SWITCH;
+            map.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.5]);
+            map.label(
+                "Back to start",
+                x + w / 2.0,
+                y + 8.0,
+                28.0,
+                [1.0, 1.0, 1.0, 0.9],
+                Align::Center,
+            );
+        }
         [edit, view, map]
     }
 
@@ -361,7 +415,30 @@ impl Studio {
         if pane == Pane::View && self.editor.press_switch(p) {
             return;
         }
+        let [x, y, w, h] = START_SWITCH;
+        if pane == Pane::Map
+            && self.moved != [0.0; 2]
+            && !self.on_map
+            && (x..x + w).contains(&p[0])
+            && (y..y + h).contains(&p[1])
+        {
+            self.step(self.moved.map(|v| -v));
+            self.moved = [0.0; 2];
+            return;
+        }
         self.held = Some(pane);
+        if pane == Pane::Map && !self.on_map {
+            self.carry = self.showcase.shown_at().map(|from| Carry {
+                from,
+                press: p,
+                to: None,
+            });
+        }
+        let [x, y, w, h] = NIGHT_BAR;
+        if pane == Pane::View && (x..x + w).contains(&p[0]) && (y..y + h).contains(&p[1]) {
+            self.on_bar = true;
+            self.slide_night(p[0]);
+        }
         if pane == Pane::Edit {
             self.editor.mouse_down(p, right, shift);
         }
@@ -370,8 +447,9 @@ impl Studio {
     /// The pointer moved to `p` in `pane`, by `dx` pane units across.
     pub fn motion(&mut self, pane: Pane, p: [f32; 2], dx: f32) {
         match self.held {
+            Some(Pane::View) if self.on_bar => self.slide_night(p[0]),
             Some(Pane::View) => self.yaw += dx * TURN,
-            Some(Pane::Map) => {}
+            Some(Pane::Map) => self.drag_sprite(p),
             _ if pane == Pane::Edit => self.editor.drag(p),
             _ => {}
         }
@@ -383,8 +461,94 @@ impl Studio {
         self.distance = (self.distance - closer).clamp(NEAREST, FARTHEST);
     }
 
+    /// Lights the previews as `minutes` after dusk, up to dawn.
+    pub fn set_night(&mut self, minutes: f32) {
+        self.night = minutes.clamp(0.0, night_minutes());
+    }
+
+    /// Sets the time of night from `x` in the 2.5D view, in steps of ten seconds.
+    fn slide_night(&mut self, x: f32) {
+        let minutes = (x - NIGHT_BAR[0]) / NIGHT_BAR[2] * night_minutes();
+        self.set_night((minutes * 6.0).round() / 6.0);
+    }
+
+    fn night_label(&self) -> String {
+        let clock = |minutes: f32| {
+            let s = (minutes * 60.0).round() as u32;
+            format!("{}:{:02}", s / 60, s % 60)
+        };
+        format!("Night: {} of {}", clock(self.night), clock(night_minutes()))
+    }
+
+    /// Moves the sprite `by` map pixels, as far as the map goes.
+    pub fn step(&mut self, by: [f32; 2]) {
+        self.moving(|s| s.walk(by));
+    }
+
+    /// Moves the sprite as far over the map as the pointer, now at `p`, has come since its press.
+    fn drag_sprite(&mut self, p: [f32; 2]) {
+        let Some(c) = &mut self.carry else { return };
+        let by = [p[0] - c.press[0], p[1] - c.press[1]];
+        if c.to.is_none() && by[0].hypot(by[1]) < STRAY {
+            return;
+        }
+        c.to = Some([SCREEN_W / 2.0 + by[0], SCREEN_H / 2.0 + by[1]]);
+        self.place_carried();
+    }
+
+    fn place_carried(&mut self) {
+        if let Some((from, to)) = self.carry.as_ref().and_then(|c| Some((c.from, c.to?))) {
+            let zoom = self.zoom;
+            self.moving(|s| s.place(inside(to), zoom, from));
+        }
+    }
+
+    /// Scrolls the map toward a sprite dragged to its edge or past it.
+    fn scroll_map(&mut self, dt: f32) {
+        let Some((from, to)) = self.carry.as_ref().and_then(|c| Some((c.from, c.to?))) else {
+            return;
+        };
+        let held = inside(to);
+        let by = [0, 1].map(|i| {
+            ((to[i] - held[i]) * MAP_SCROLL).clamp(-MAP_SCROLL_MOST, MAP_SCROLL_MOST) * dt
+        });
+        if by == [0.0; 2] {
+            return;
+        }
+        let was = self.showcase.shown_at();
+        let scrolled = Showcase::scrolled(from, by, self.zoom);
+        self.center_map(scrolled);
+        self.place_carried();
+        // Where the sprite is stopped by the map's end, so is the map.
+        if let (Some(was), Some(now)) = (was, self.showcase.shown_at()) {
+            self.center_map([0, 1].map(|i| {
+                if now[i] == was[i] {
+                    from[i]
+                } else {
+                    scrolled[i]
+                }
+            }));
+        }
+    }
+
+    fn center_map(&mut self, from: [f32; 2]) {
+        if let Some(c) = &mut self.carry {
+            c.from = from;
+        }
+    }
+
+    fn moving(&mut self, go: impl FnOnce(&mut Showcase)) {
+        let was = self.showcase.shown_at();
+        go(&mut self.showcase);
+        if let (Some(was), Some(now)) = (was, self.showcase.shown_at()) {
+            self.moved = [0, 1].map(|i| self.moved[i] + now[i] - was[i]);
+        }
+    }
+
     pub fn release(&mut self) {
+        self.carry = None;
         self.held = None;
+        self.on_bar = false;
         self.editor.mouse_up();
     }
 
@@ -413,6 +577,23 @@ impl Studio {
             }
         }
     }
+}
+
+/// A press on the map, dragging the sprite over it.
+struct Carry {
+    /// Where the map stays centered meanwhile, in map pixels.
+    from: [f32; 2],
+    press: [f32; 2],
+    /// Where the drag has the sprite's middle, in pane units; None until the press strays.
+    to: Option<[f32; 2]>,
+}
+
+/// `p` kept off the map pane's edge.
+fn inside(p: [f32; 2]) -> [f32; 2] {
+    [
+        p[0].clamp(MAP_EDGE, SCREEN_W - MAP_EDGE),
+        p[1].clamp(MAP_EDGE, SCREEN_H - MAP_EDGE),
+    ]
 }
 
 #[cfg(test)]
@@ -470,6 +651,85 @@ mod tests {
         }
         assert_eq!(s.distance, NEAREST);
         assert!(s.distance < 0.0, "past where the player would stand");
+    }
+
+    #[test]
+    fn the_night_slider_sets_the_time_without_turning_the_view() {
+        let dir = std::env::temp_dir().join(format!("studio-night-{}", std::process::id()));
+        let mut s = Studio::new(
+            Box::new(FsStore {
+                dir: dir.clone(),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            }),
+            "SKINNY_FRONT",
+        );
+        let ([x, y, w, h], yaw) = (NIGHT_BAR, s.yaw);
+        for b in s.editor.style_switches() {
+            assert!(b.rect.y + b.rect.h <= y, "clear of the switches");
+        }
+        assert_eq!(s.night_label(), "Night: 0:00 of 10:00");
+        s.press(Pane::View, [x + w / 2.0, y + h / 2.0], false, false);
+        assert_eq!(s.night_label(), "Night: 5:00 of 10:00");
+        s.motion(Pane::View, [x + w + 90.0, y + 200.0], 300.0);
+        assert_eq!(s.night_label(), "Night: 10:00 of 10:00", "held at dawn");
+        assert_eq!(s.yaw, yaw, "the view stays put");
+        s.release();
+        s.press(Pane::View, [500.0, 500.0], false, false);
+        s.motion(Pane::View, [600.0, 500.0], 100.0);
+        assert_ne!(s.yaw, yaw, "a drag elsewhere still turns it");
+        assert_eq!(s.night_label(), "Night: 10:00 of 10:00");
+    }
+
+    #[test]
+    fn a_drag_on_the_map_carries_the_sprite_and_the_switch_puts_it_back() {
+        let dir = std::env::temp_dir().join(format!("studio-move-{}", std::process::id()));
+        let mut s = Studio::new(
+            Box::new(FsStore {
+                dir: dir.clone(),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            }),
+            "BARREL",
+        );
+        s.tick(1.0 / 60.0);
+        let at = |s: &Studio| s.showcase.shown_at().unwrap();
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.01;
+        let (start, middle) = (at(&s), [SCREEN_W / 2.0, SCREEN_H / 2.0]);
+        s.press(Pane::Map, [200.0, 200.0], false, false);
+        s.motion(Pane::Map, [204.0, 200.0], 4.0);
+        s.release();
+        assert!(near(at(&s), start), "a click moves nothing");
+        s.press(Pane::Map, middle, false, false);
+        s.motion(Pane::Map, [middle[0] + 90.0, middle[1]], 90.0);
+        let once = at(&s);
+        s.motion(Pane::Map, [middle[0] + 180.0, middle[1]], 90.0);
+        let twice = at(&s);
+        assert!(once[0] > start[0]);
+        assert!(
+            near(twice, [2.0 * once[0] - start[0], start[1]]),
+            "it keeps under the pointer"
+        );
+        s.tick(0.1);
+        assert!(near(at(&s), twice), "the map holds still");
+        s.motion(Pane::Map, [SCREEN_W + 100.0, middle[1]], 0.0);
+        let edge = at(&s);
+        s.tick(0.1);
+        let scrolled = at(&s);
+        assert!(scrolled[0] > edge[0], "past the edge the map scrolls");
+        for _ in 0..600 {
+            s.tick(0.1);
+        }
+        let end = at(&s);
+        s.motion(Pane::Map, middle, 0.0);
+        assert!(
+            at(&s)[0] < end[0],
+            "it comes straight back from the map's end"
+        );
+        s.release();
+        let [x, y, w, h] = START_SWITCH;
+        s.press(Pane::Map, [x + w / 2.0, y + h / 2.0], false, false);
+        assert!(near(at(&s), start));
     }
 
     #[test]
