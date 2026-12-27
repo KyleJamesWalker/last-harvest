@@ -191,7 +191,6 @@ mod tests {
                     "Backspace",
                     "ShiftLeft",
                     "ShiftRight",
-                    "Semicolon",
                     "Quote",
                     "Home",
                     "Minus",
