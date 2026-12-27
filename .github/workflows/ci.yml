@@ -79,6 +79,12 @@ jobs:
           cargo run -q --locked -p last-harvest-pack
           cargo clippy --locked -p last-harvest --all-targets --no-default-features --features store -- -D warnings
           cargo test --locked -p last-harvest --features store
+      - name: The desktop mod editor compiles, without the private art
+        run: |
+          cargo clippy --locked -p sprite-editor --all-targets --no-default-features --features modding -- -D warnings
+          cargo test --locked -p sprite-editor --bin sprite-editor --no-default-features --features modding
+          cargo tree -e features -i last-harvest-game -p sprite-editor --no-default-features --features modding \
+            | grep -qE 'feature "(embed|store)"' && { echo "the private art is built into the editor"; exit 1; } || true
       - name: The wasm builds compile, without the private art
         run: |
           cargo check --locked --target wasm32-unknown-unknown -p last-harvest --lib --no-default-features

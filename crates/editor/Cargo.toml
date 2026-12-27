@@ -9,8 +9,8 @@ publish.workspace = true
 default = ["tileset"]
 # Builds the game's private art in. A page built with it must never be published.
 tileset = ["last-harvest-game/embed"]
-# The public mod editor: enemy cards only, kept in the browser, previewed with the player's own game_data.pak.
-modding = ["last-harvest-pack/pak"]
+# The mod editor, in the browser or a window, previewed with the game's own game_data.pak.
+modding = ["last-harvest-pack/pak", "dep:rfd"]
 
 [dependencies]
 glow.workspace = true
@@ -25,6 +25,7 @@ cpal = "0.18"
 glutin = { version = "0.32", default-features = false, features = ["egl", "wayland"] }
 glutin-winit = { version = "0.5", default-features = false, features = ["egl", "wayland"] }
 raw-window-handle = "0.6"
+rfd = { version = "0.18", optional = true }
 tiny_http = "0.12"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
 

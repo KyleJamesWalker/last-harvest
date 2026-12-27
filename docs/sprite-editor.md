@@ -228,3 +228,17 @@ scripts/mod-editor.sh --remote   # then open http://127.0.0.1:8094/?remote
 ```
 
 Only the page opened with `?remote` answers, and only while it stays open. It adds two calls for its toolbar: `GET /acts` lists the buttons on show, and `POST /act/<name>` presses one by its name, such as `export-all`. `GET /shot.png` pictures the panes, without the toolbar.
+
+## The mod editor in a window
+
+`cargo run -p sprite-editor --no-default-features --features modding` opens the card editor as a desktop program, with the browser one's rules and none of the game's art built in.
+
+| Variable | Default, beside the program | Holds |
+|---|---|---|
+| `LAST_HARVEST_PAK` | `data/game_data.pak` | The game data for the previews and the game's sounds |
+| `LAST_HARVEST_MODS` | `data/mods` | Where Export all puts the pack |
+| `LAST_HARVEST_EDITOR` | `editor` | The player's work, a file for each card, prop, map, data file and sound |
+
+One editor opens a work folder at a time. Export all replaces its own earlier pack, never another of the same name.
+
+`SPRITE_EDITOR_SHOT` and `SPRITE_EDITOR_REMOTE` work as in the sprite editor.

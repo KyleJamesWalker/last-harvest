@@ -1,5 +1,7 @@
-//! The sprite editor: in a window on macOS, or in a web page served by `sprite-server`.
+//! The sprite editor, or with `modding` the mod editor: in a window, or in a web page.
 
+#[cfg(all(feature = "modding", not(target_arch = "wasm32")))]
+mod desk;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
