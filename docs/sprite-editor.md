@@ -253,6 +253,6 @@ A gamepad works the whole window, with a keyboard on screen while something is t
 | Y held | Picks a color |
 | D-pad; right stick pressed | Arrow keys; play |
 
-The system's own file windows, which Import and Export open, still need a mouse or a touch.
+Import, Death sound and Palette then pick from a list of files inside the window, and Export saves to the Downloads folder, never over a file there.
 
 `SPRITE_EDITOR_SHOT` and `SPRITE_EDITOR_REMOTE` work as in the sprite editor.

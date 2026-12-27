@@ -266,7 +266,7 @@ impl App {
             [0, px(room[1]), px(self.size[0]), px(BAR)],
         );
         #[cfg(feature = "modding")]
-        if self.hand.active {
+        if self.hand.active || self.desk.files().is_some() {
             let mut over = last_harvest_game::Canvas {
                 clear: [0.0; 4],
                 size: Some(self.size),
@@ -274,6 +274,9 @@ impl App {
             };
             if let Some(typed) = self.desk.text(&self.studio.editor) {
                 self.keyboard.draw(&mut over, self.size, typed);
+            }
+            if let Some(files) = self.desk.files() {
+                files.draw(&mut over, self.size);
             }
             self.hand.draw(&mut over);
             g.renderer.draw(&g.gl, &over, whole);
@@ -319,10 +322,19 @@ impl App {
         #[cfg(feature = "modding")]
         {
             self.desk.stay();
+            if self.desk.files().is_some() {
+                self.desk
+                    .press_files(&mut self.studio.editor, self.size, self.cursor);
+                return;
+            }
             if self.cursor[1] < BAR {
                 if !right {
-                    self.desk
-                        .press(&mut self.studio.editor, self.size[0], self.cursor[0]);
+                    self.desk.press(
+                        &mut self.studio.editor,
+                        self.size[0],
+                        self.cursor[0],
+                        self.hand.active,
+                    );
                 }
                 return;
             }
@@ -333,6 +345,10 @@ impl App {
     }
 
     fn scroll(&mut self, dy: f32) {
+        #[cfg(feature = "modding")]
+        if let Some(files) = self.desk.files() {
+            return files.scroll(self.size, dy);
+        }
         let (pane, p) = Studio::locate(self.room(), self.in_room(self.cursor));
         self.studio.wheel(pane, p, dy);
     }
@@ -394,6 +410,10 @@ impl App {
     /// Gives typed `text` as it is to a line that takes any letters; false when none is open.
     fn typed(&mut self, text: &str) -> bool {
         #[cfg(feature = "modding")]
+        if self.desk.files().is_some() {
+            return true;
+        }
+        #[cfg(feature = "modding")]
         if self.desk.typing() {
             self.desk.type_text(text);
             return true;
@@ -447,6 +467,13 @@ impl App {
 
     fn give(&mut self, k: Key) {
         let shift = self.modifiers.shift_key();
+        #[cfg(feature = "modding")]
+        if self.desk.files().is_some() {
+            if k == Key::Escape {
+                self.desk.close_files();
+            }
+            return;
+        }
         #[cfg(feature = "modding")]
         if self.desk.typing() {
             return self.desk.type_key(&mut self.studio.editor, k);
