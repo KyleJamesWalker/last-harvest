@@ -9,8 +9,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 
 use glow::HasContext;
 use last_harvest::{audio, clock, log, pak, replays, samples};
-use last_harvest_game::Frame;
 use last_harvest_game::replay::{Replay, Viewer};
+use last_harvest_game::{Frame, SCREEN_H, SCREEN_W};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -109,6 +109,12 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         return Err("--to must come after --from".into());
     }
     Ok(o)
+}
+
+/// The canvas of a `w`x`h` picture: the least of its shape that holds a 1024x768 screen.
+fn filling([w, h]: [f32; 2]) -> [f32; 2] {
+    let k = (w / SCREEN_W).min(h / SCREEN_H);
+    [w / k, h / k]
 }
 
 /// Exports the replay `args` name, or says why it can't.
@@ -267,6 +273,9 @@ impl Job {
             }
             let mut f = Frame::default();
             viewer.draw(player, 1.0, &mut f, false);
+            if !both {
+                f.top.refit(filling([w as f32, h as f32]));
+            }
             target.draw(&hidden.gl, &mut hidden.renderer, &f, both, &mut pixels);
             enc.frame(&pixels)?;
             let done = t + 1 - from;
@@ -537,6 +546,13 @@ mod tests {
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_wide_or_tall_videos_canvas_reaches_its_edges() {
+        assert_eq!(filling([1024.0, 768.0]), [SCREEN_W, SCREEN_H]);
+        assert_eq!(filling([2048.0, 768.0]), [2048.0, SCREEN_H]);
+        assert_eq!(filling([1024.0, 1536.0]), [SCREEN_W, 1536.0]);
     }
 
     #[test]
