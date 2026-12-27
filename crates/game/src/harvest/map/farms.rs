@@ -107,7 +107,7 @@ fn read(f: &FarmFile) -> Result<(Farm, Vec<Ground>), String> {
             ground::parse_noting(text).map_err(|e| format!("farms/{}.ground.txt:{e}", f.id))?;
         for name in missing {
             crate::data::note(format!(
-                "farms/{}.ground.txt: no prop called {name}, so its crop is left off",
+                "farms/{}.ground.txt: no prop called {name}, so it is left off",
                 f.id
             ));
         }

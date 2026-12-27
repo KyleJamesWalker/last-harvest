@@ -578,7 +578,10 @@ impl Extract {
                     },
                 down: pl.down.map_or(0, |t| (t * 10.0).clamp(0.0, 255.0) as u8),
                 grenades: (pl.grenades * 16.0).clamp(0.0, 255.0) as u8,
-                speed: (pl.lead.map_or(pl.kit.speed(), super::leader::Lead::speed) * 16.0)
+                speed: (match pl.lead {
+                    Some(lead) => lead.speed(),
+                    None => pl.kit.speed() * h.map.pace_at(pl.pos),
+                } * 16.0)
                     .clamp(0.0, u16::MAX as f32) as u16,
                 lead: match pl.lead {
                     Some(super::leader::Lead::Leading(id)) => id,
@@ -1214,7 +1217,11 @@ mod tests {
 
     #[test]
     fn a_client_draws_a_homing_shot_without_a_gap_close_to_the_host_and_sees_it_pop() {
-        let mut h = Harvest::calm(3).with_players(2).hosting(1);
+        let open_map = super::super::map::MapSource::new("Open", [60, 60]);
+        let mut h = Harvest::calm_on(3, &open_map)
+            .unwrap()
+            .with_players(2)
+            .hosting(1);
         let from = [h.players[0].pos[0], h.players[0].pos[1] - 6.0];
         let mut z = super::super::Zombie::new(
             super::super::Kind::named("big"),
@@ -1249,7 +1256,10 @@ mod tests {
             lift: [0.0; 2],
             steer,
         });
-        let mut client = Harvest::calm(3).with_players(2).client_of(&[1], &[0, 1]);
+        let mut client = Harvest::calm_on(3, &open_map)
+            .unwrap()
+            .with_players(2)
+            .client_of(&[1], &[0, 1]);
         let (mut extract, mut host, mut link, mut mirror) = (
             Extract::default(),
             HostLink::default(),

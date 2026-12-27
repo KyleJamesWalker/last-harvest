@@ -47,6 +47,9 @@ pub type Pieces = (&'static [Art], &'static [Art], &'static [Art]);
 /// The most cards a crop stands one above another in 3D.
 pub const TALL_MAX: u8 = 6;
 
+/// The most of a walker's speed a ground can take.
+pub const SLOW_MAX: f32 = 0.9;
+
 /// A crop standing on one cell in 3D: a column of `tall` cards, the `lower` two by turns under a `top`, swaying as one
 /// stalk.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,6 +139,8 @@ pub struct Ground {
     pub sway: Sway,
     /// Cards the crop stands one above another in 3D.
     pub tall: u8,
+    /// The share of its speed anyone walking on it loses, players and zombies alike.
+    pub slow: f32,
 }
 
 impl Ground {
@@ -226,7 +231,8 @@ pub fn parse(text: &str) -> Result<Vec<Ground>, String> {
     parse_noting(text).map(|(g, _)| g)
 }
 
-/// Reads `ground.txt`, and names each player's prop a crop asks for that isn't loaded; that crop is left off.
+/// Reads `ground.txt`, and names each player's prop a tile or crop asks for that isn't loaded; the tile
+/// is then dirt, and the crop is left off.
 pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), String> {
     let (mut out, mut missing): (Vec<Ground>, Vec<String>) = (Vec::new(), Vec::new());
     // For each code, the line of a crop_3d it says and whether it says a crop.
@@ -259,6 +265,7 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 crop_3d: None,
                 sway: Sway::default(),
                 tall: 1,
+                slow: 0.0,
             });
             said.push((None, false));
             continue;
@@ -293,6 +300,11 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
         let at = said.len() - 1;
         match key {
             "name" => g.name = value.to_string(),
+            "art"
+                if value.starts_with(crate::harvest::props::PREFIX) && frames(value).is_none() =>
+            {
+                missing.push(value.to_string());
+            }
             "art" => g.art = art_of(value)?,
             "joins" => {
                 g.joins = Some(match value {
@@ -324,6 +336,13 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                     .ok()
                     .filter(|t| (1..=TALL_MAX).contains(t))
                     .ok_or_else(|| format!("{n}: tall is 1 to {TALL_MAX} cards"))?;
+            }
+            "slow" => {
+                g.slow = value
+                    .parse()
+                    .ok()
+                    .filter(|s| (0.0..=SLOW_MAX).contains(s))
+                    .ok_or_else(|| format!("{n}: slow is 0 to {SLOW_MAX} of a walker's speed"))?;
             }
             "sway" => {
                 let words: Vec<f32> = value
@@ -381,7 +400,7 @@ pub fn ground() -> &'static [Ground] {
         parse_noting(&crate::data::ground()).unwrap_or_else(|e| panic!("ground.txt:{e}"));
     for name in missing {
         crate::data::note(format!(
-            "ground.txt: no prop called {name}, so its crop is left off"
+            "ground.txt: no prop called {name}, so it is left off"
         ));
     }
     GROUND
@@ -540,6 +559,20 @@ mod tests {
     }
 
     #[test]
+    fn slow_reads_its_bounds() {
+        assert_eq!(parse("[x]\n").unwrap()[0].slow, 0.0);
+        assert_eq!(parse("[x]\nslow 0.4\n").unwrap()[0].slow, 0.4);
+        for bad in ["slow -0.1", "slow 1", "slow", "slow NaN"] {
+            assert!(
+                parse(&format!("[x]\n{bad}\n"))
+                    .unwrap_err()
+                    .contains("slow is 0 to 0.9"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn tall_reads_its_bounds_and_stacks_stalks_under_the_tops_frame() {
         assert_eq!(
             parse("[x]\n").unwrap()[0].tall,
@@ -692,6 +725,9 @@ mod tests {
         let wheat = "[w]\nname Wheat\nart SOIL\ncell field\ncrop PROP_WHEAT_TOP PROP_WHEAT PROP_WHEAT_BOTTOM\n";
         let (g, missing) = parse_noting(wheat).unwrap();
         assert!(g[0].crop.is_none(), "left off until its props load");
+        let (tile, gone) = parse_noting("[w]\nart PROP_NOT_LOADED\n").unwrap();
+        assert_eq!(gone, ["PROP_NOT_LOADED"]);
+        assert_eq!(tile[0].art, &art::DIRT, "dirt until its prop loads");
         assert_eq!(
             missing,
             ["PROP_WHEAT_TOP", "PROP_WHEAT", "PROP_WHEAT_BOTTOM"]

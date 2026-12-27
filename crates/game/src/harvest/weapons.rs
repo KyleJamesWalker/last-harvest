@@ -3256,7 +3256,8 @@ mod tests {
     }
 
     fn with(id: &str, offset: [f32; 2]) -> Harvest {
-        let mut h = Harvest::calm(3);
+        let open_map = super::super::map::MapSource::new("Open", [60, 60]);
+        let mut h = Harvest::calm_on(3, &open_map).unwrap();
         h.me_mut().kit.weapons.clear();
         armed(&mut h, id, 1);
         h.me_mut().view_yaw = 0.0;

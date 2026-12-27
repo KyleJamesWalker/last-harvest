@@ -736,6 +736,7 @@ impl Map {
             ground: vec![art::DIRT[0]; w * h],
             overlay: vec![None; w * h],
             standing: vec![None; w * h],
+            slow: vec![0.0; w * h],
             solid: vec![false; w * h],
             shape: vec![[super::WHOLE, super::NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -775,6 +776,7 @@ impl Map {
                     g
                 };
                 self.ground[i] = laid.tile(x, y, before, after);
+                self.slow[i] = g.slow;
                 if g.cell != Cell::Open {
                     self.cells[i] = g.cell;
                 }

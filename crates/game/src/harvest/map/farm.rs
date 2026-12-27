@@ -133,7 +133,7 @@ pub enum Near {
 }
 
 /// A sprite's frames by name: the catalog's, else a player's prop's.
-fn frames(name: &str) -> Option<&'static [Art]> {
+pub(super) fn frames(name: &str) -> Option<&'static [Art]> {
     art::ALL
         .iter()
         .find(|(n, _)| *n == name)

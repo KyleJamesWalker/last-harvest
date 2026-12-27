@@ -3021,7 +3021,7 @@ impl Harvest {
         pl.aim = f;
         pl.facing = Facing::of(f);
         if len(mv) > 0.2 {
-            let k = pl.kit.speed() * dt * len(mv).min(1.0) / len(mv);
+            let k = pl.kit.speed() * self.map.pace_at(pl.pos) * dt * len(mv).min(1.0) / len(mv);
             pl.heading = norm(mv);
             pl.pos = self
                 .map
@@ -3952,6 +3952,7 @@ impl Harvest {
             let prey = nearest(z.pos);
             let ranged = z.kind.stats().ranged;
             let led = z.led_by(&leaders, prey);
+            let pace = self.map.pace_at(z.pos);
             let (to, speed, spitting) = if let Some((id, wish, at)) = led {
                 let (to, speed) = if z.id == id {
                     let k = len(wish).min(1.0);
@@ -3963,7 +3964,7 @@ impl Harvest {
                 } else {
                     z.trail(at)
                 };
-                (to, speed * (1.0 - z.slow_k), false)
+                (to, speed * (1.0 - z.slow_k) * pace, false)
             } else {
                 let charge = if len(sub(prey, z.pos)) < t.charge_reach {
                     z.kind.stats().charge
@@ -3974,7 +3975,8 @@ impl Harvest {
                     t.harvester_speed
                 } else {
                     z.kind.stats().speed * charge
-                } * (1.0 - z.slow_k);
+                } * (1.0 - z.slow_k)
+                    * pace;
                 let direct = sub(prey, z.pos);
                 let lure = lure_at(&self.decoys, z.pos);
                 let spitting =
@@ -4435,7 +4437,8 @@ impl Harvest {
             } else {
                 z.kind.stats().speed
             } * t.roam_speed
-                * (1.0 - z.slow_k);
+                * (1.0 - z.slow_k)
+                * self.map.pace_at(z.pos);
             let v = [
                 z.dir[0] * speed + s[0] * 20.0 + z.push[0],
                 z.dir[1] * speed + s[1] * 20.0 + z.push[1],
@@ -6815,6 +6818,29 @@ mod tests {
             120.0,
         );
         assert!(h.me().pos[0] < h.map.width_px() - TILE);
+    }
+
+    #[test]
+    fn slow_ground_takes_its_share_of_a_players_and_a_zombies_walk() {
+        let went = |slow: f32| {
+            let mut h = Harvest::calm(9);
+            h.map.slow_everywhere(slow);
+            h.me_mut().view_yaw = 0.0;
+            let from = h.me().pos;
+            h.zombies
+                .push(standing("skinny", [from[0] - 60.0, from[1]], 100.0));
+            let z = h.zombies[0].pos;
+            let up = Input {
+                held: Buttons::UP,
+                ..Default::default()
+            };
+            run(&mut h, &up, 0.4);
+            (h.me().pos[0] - from[0], len(sub(h.zombies[0].pos, z)))
+        };
+        let (dry, wet) = (went(0.0), went(0.5));
+        assert!(dry.0 > 1.0 && dry.1 > 1.0, "{dry:?}");
+        assert!((wet.0 / dry.0 - 0.5).abs() < 0.02, "{dry:?} {wet:?}");
+        assert!((wet.1 / dry.1 - 0.5).abs() < 0.1, "{dry:?} {wet:?}");
     }
 
     #[test]

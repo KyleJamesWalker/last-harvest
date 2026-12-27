@@ -408,6 +408,7 @@ Each `[c]` section is one single-character ground code. The editors' paint butto
 | `name Text` | The paint button's label |
 | `art NAME` | The tile. A tile with several frames picks one by the cell's position. |
 | `joins across`, `joins down` | A run of cells takes the first, middle and last frames |
+| `slow N` | Optional. Players and zombies on foot lose this share of their speed on it, 0 to 0.9, such as 0.4 for mud. A tunneling zombie keeps its speed. Default: 0. |
 | `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, or a field the farm grows on |
 | `crop TOP MIDDLE BOTTOM` | A crop on the cell, with TOP at a run's north end. Each is a sprite from the game's art or a `PROP_<ID>`. |
 | `crop_3d TOP MIDDLE BOTTOM` | Optional. The pieces that stand in 3D instead of `crop`'s, for a piece drawn from above. The map always draws `crop`. Needs a `crop` line. |
@@ -438,7 +439,7 @@ To add a crop such as wheat in the card editor:
 4. Open any of the three pieces. A line over the canvas names its place, such as "Crop: north end of a Wheat run (ground w)", and says when it stands only on the map or only in 3D. The previews stand the crop in a small field, with the open piece as drawn: the map with `crop`, the 2.5D view with `crop_3d`, swaying.
 5. Paint Wheat on a map and Export it. The pack carries the map, the three props and the mod's `ground.txt`.
 
-The game's own `ground.txt` names only sprites in `art.txt`. A crop of props that a mod leaves out is left off its ground, and the title screen says so.
+The game's own `ground.txt` names only sprites in `art.txt`. A mod's tile or crop can be its own `PROP_<ID>`: 16 game pixels a side for a tile, standing as `ground`. One that a mod leaves out is left off, the tile showing dirt, and the title screen says so.
 
 ### farm.txt
 
