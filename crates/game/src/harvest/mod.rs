@@ -8804,6 +8804,8 @@ mod tests {
                     .hits(p[0], p[1], crate::tuning::tuning().zombie_half())
             })
             .unwrap();
+        let d = sub(at, h.me().pos);
+        h.me_mut().view_yaw = fm::atan2(d[1], d[0]);
         h.zombies
             .push(Zombie::new(Kind::named("skinny"), at, 5.0, 1.0, 0.0));
         let mut sounds = Vec::new();

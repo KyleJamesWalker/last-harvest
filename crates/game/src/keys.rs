@@ -14,7 +14,7 @@ pub fn key_button(code: &str) -> Option<Buttons> {
         "KeyQ" | "KeyU" => Buttons::Y,
         "KeyE" | "KeyO" | "KeyX" => Buttons::A,
         "KeyR" | "KeyP" | "KeyZ" | "Backspace" => Buttons::B,
-        "KeyF" | "Semicolon" | "ShiftLeft" | "ShiftRight" => Buttons::X,
+        "KeyF" | "KeyH" | "ShiftLeft" | "ShiftRight" => Buttons::X,
         "Space" => Buttons::R1,
         "KeyG" | "Quote" => Buttons::L2,
         "Tab" | "KeyM" | "Digit1" => Buttons::L1,
@@ -42,7 +42,7 @@ mod tests {
             ("KeyQ", "KeyU"),
             ("KeyE", "KeyO"),
             ("KeyR", "KeyP"),
-            ("KeyF", "Semicolon"),
+            ("KeyF", "KeyH"),
             ("KeyG", "Quote"),
         ] {
             assert_eq!(key_button(left), key_button(right), "{left} and {right}");

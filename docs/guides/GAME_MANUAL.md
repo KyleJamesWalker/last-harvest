@@ -16,7 +16,7 @@ The camera follows behind you. Zombies and other players who get between it and 
 | Strafe | Left and Right, or the stick | A and D (J and L), or Left and Right |
 | Turn | Y and A | Move the mouse, or Q and E (U and O) |
 | Turn around | B | R (P) |
-| Aim at barrels | Hold X | Hold F (;) or Shift |
+| Aim at barrels | Hold X | Hold F (H) or Shift |
 | Throw a grenade | Tap the map | Click the bottom screen, with two windows |
 | Throw a grenade straight ahead | Hold R1, then let go | Hold the left button or Space, then let go |
 | Pick an upgrade | Tap it, or Up, Down and X | Click it, or W, S and F |
@@ -190,7 +190,7 @@ Each weapon covers a zone, shown on its card:
 
 | Zone | Where it hits |
 |---|---|
-| Ahead | The view the top screen shows. The pistol also shoots anything within 30 pixels, whichever way you face. |
+| Ahead | The view the top screen shows. |
 | Ahead, then all round | A burst's first shot goes ahead. Each later shot goes to the nearest zombie the burst hasn't hit, on any side. |
 | Around | A ring centered on you |
 | Behind | Behind you |
@@ -429,7 +429,7 @@ If you fall while another player still stands, you rise as a gold-lit leader of 
 | Walk and strafe | The d-pad or the stick | WASD (IJKL) or the arrows |
 | Turn | Y and A | Move the mouse, or Q and E (U and O) |
 | Turn around | B | R (P) |
-| Call the dead near your leader into your swarm | X | F (;) |
+| Call the dead near your leader into your swarm | X | F (H) |
 
 - Hunt the living. Your swarm drops no hearts and counts no kills.
 - When your leader falls, your map shows a cross. Move it within 15 seconds to where the next leader rises, at least 10 tiles from every living player, and press A or tap there. Otherwise it rises where a horde's leader would.

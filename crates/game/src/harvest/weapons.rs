@@ -997,8 +997,7 @@ impl Harvest {
             None => self
                 .barrel_in_view(range)
                 .or_else(|| self.nearest_in(crate::tuning::tuning().point_blank.min(range), None))
-                .or_else(|| self.nearest_in(range, Some((self.actor().aim, self.ahead_half()))))
-                .or_else(|| self.nearest_in(range, None)),
+                .or_else(|| self.nearest_in(range, Some((self.actor().aim, self.ahead_half())))),
         };
         let Some(offset) = target else { return false };
         self.mark_shot(a, offset);
@@ -4022,7 +4021,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pistol_prefers_what_is_ahead() {
+    fn the_pistol_shoots_only_what_is_ahead() {
         let mut h = with("pistol", [120.0, 0.0]);
         h.zombies.push(Zombie::new(
             ZKind::named("big"),
@@ -4037,13 +4036,14 @@ mod tests {
             h.bullets[0].vel[0] > 0.0,
             "it shot ahead, not at the closer one behind"
         );
-        h.zombies[1].pos = [h.me().pos[0] - 20.0, h.me().pos[1]];
-        h.me_mut().kit.weapons[0].cd = 0.0;
-        h.fire(1.0 / 60.0, &mut Vec::new());
-        assert!(
-            h.bullets.last().unwrap().vel[0] < 0.0,
-            "but one at point blank comes first"
-        );
+        h.zombies.remove(0);
+        for behind in [90.0, 12.0] {
+            h.bullets.clear();
+            h.zombies[0].pos = [h.me().pos[0] - behind, h.me().pos[1]];
+            h.me_mut().kit.weapons[0].cd = 0.0;
+            h.fire(1.0 / 60.0, &mut Vec::new());
+            assert!(h.bullets.is_empty(), "never back, even {behind} away");
+        }
     }
 
     #[test]
