@@ -20,6 +20,8 @@ pub mod controllers;
 pub mod desktop;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod dropped;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod editor;
 pub mod links;
 pub mod log;
 mod loops;

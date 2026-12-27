@@ -179,6 +179,8 @@ const REPLAYS: [f32; 4] = [22.0, 660.0, 300.0, 76.0];
 enum ModAction {
     /// Opens the store's page of packs.
     More,
+    /// Opens the mod editor.
+    Edit,
     Publish,
     Restart,
 }
@@ -354,7 +356,10 @@ impl Game {
                 Setting::Enemies | Setting::Reset => !self.settings_in_run,
                 Setting::Mods => {
                     !self.settings_in_run
-                        && (!self.packs.is_empty() || self.items_offered || self.publishes)
+                        && (!self.packs.is_empty()
+                            || self.items_offered
+                            || self.edits_packs
+                            || self.publishes)
                 }
                 Setting::Folder => !self.settings_in_run && self.folder.is_some(),
                 Setting::Relay => !self.settings_in_run && self.online_available(),
@@ -964,7 +969,12 @@ impl Game {
         let more = self.items_offered.then_some(ModAction::More);
         let restart = (self.restarts && self.packs_pending()).then_some(ModAction::Restart);
         let publish = self.publishes.then_some(ModAction::Publish);
-        more.into_iter().chain(publish).chain(restart).collect()
+        let edit = self.edits_packs.then_some(ModAction::Edit);
+        more.into_iter()
+            .chain(edit)
+            .chain(publish)
+            .chain(restart)
+            .collect()
     }
 
     /// Up and Down choose a row. A, Left, Right or a tap turns a pack on or off from the next start, and A or a tap
@@ -1023,6 +1033,7 @@ impl Game {
             }
             match actions[i] {
                 ModAction::More => self.asks.push(crate::Ask::BrowseItems),
+                ModAction::Edit => self.asks.push(crate::Ask::EditPacks),
                 ModAction::Publish => self.open_publish(),
                 ModAction::Restart => self.drops.restart = true,
             }
@@ -1761,6 +1772,7 @@ impl Game {
                 board::draw(c, [x, y, w, h], Board::on(sel));
                 let text = match actions[i - self.packs.len()] {
                     ModAction::More => tr("mods.more"),
+                    ModAction::Edit => tr("mods.edit"),
                     ModAction::Publish => tr("mods.publish"),
                     ModAction::Restart => tr("mods.restart_now"),
                 };
