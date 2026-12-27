@@ -16,7 +16,7 @@ The camera follows behind you. Zombies and other players who get between it and 
 | Strafe | Left and Right, or the stick | A and D (J and L), or Left and Right |
 | Turn | Y and A | Move the mouse, or Q and E (U and O) |
 | Turn around | B | R (P) |
-| Aim at barrels | Hold X | Hold F (;) or Shift |
+| Aim at barrels | Hold X | Hold F (H) or Shift |
 | Throw a grenade | Tap the map | Click the bottom screen, with two windows |
 | Throw a grenade straight ahead | Hold R1, then let go | Hold the left button or Space, then let go |
 | Pick an upgrade | Tap it, or Up, Down and X | Click it, or W, S and F |
@@ -190,7 +190,7 @@ Each weapon covers a zone, shown on its card:
 
 | Zone | Where it hits |
 |---|---|
-| Ahead | The view the top screen shows. The pistol also shoots anything within 30 pixels, whichever way you face. |
+| Ahead | The view the top screen shows. |
 | Ahead, then all round | A burst's first shot goes ahead. Each later shot goes to the nearest zombie the burst hasn't hit, on any side. |
 | Around | A ring centered on you |
 | Behind | Behind you |
@@ -430,7 +430,7 @@ If you fall while another player still stands, you rise as a gold-lit leader of 
 | Walk and strafe | The d-pad or the stick | WASD (IJKL) or the arrows |
 | Turn | Y and A | Move the mouse, or Q and E (U and O) |
 | Turn around | B | R (P) |
-| Call the dead near your leader into your swarm | X | F (;) |
+| Call the dead near your leader into your swarm | X | F (H) |
 
 - Hunt the living. Your swarm drops no hearts and counts no kills.
 - When your leader falls, your map shows a cross. Move it within 15 seconds to where the next leader rises, at least 10 tiles from every living player, and press A or tap there. Otherwise it rises where a horde's leader would.
@@ -535,7 +535,7 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 Other tools:
 
 - **Compare** shows the parts side by side.
-- **Hurt** and **Kill** play a hit or a death on the figure in the previews.
+- **Hurt** and **Kill** play a hit or a death on the figure in the previews. The button beside them picks what kills it: a shot, a cut, a blast or fire.
 - **Detail** - and + redraw a card or prop 2x finer or coarser at the same size in the game. New ones start at 1x, which is 2 pixels to a game pixel. Cards and props from before that open at 0.5x and look the same as ever.
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
 - **Depth**, in the 2.5D view, colors the depth of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, tops or tops+sides. The last two open the **Top** strip to paint: as wide as a frame, with a row for each pixel of depth, the front first.
@@ -553,6 +553,8 @@ Rename and About set the name and the one-sentence about line; **EN** switches t
 - Arrives after (minutes), Arrival roll and Arrival roll added a minute. Each zombie rolls a number from 0 to 1 and becomes the first kind in the list whose arrival roll is above it, so a kind's share is only what the kinds above it leave. The chart shows the shares.
 - Charge: its speed near you, as a multiple.
 - Spits from (pixels) and Burrows after (seconds). 0 turns either off.
+- Shot speed and Seconds between shots, for a zombie that spits. 0 keeps the game's own.
+- Shot: < and > step what it shoots through the effects, your mod's own included.
 - Heavy, Leads hordes and Harvester toggles.
 - Blood: < and > step its blood color through the palette.
 - Drop own: removes the card's own death sound.
@@ -594,7 +596,7 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Control | What it does |
 |---|---|
 | - and + | Step a number |
-| < and > | Step a color through the palette, a powerup's `zone` or `unlock` condition through the ones the game reads, or its `player` through the player cards |
+| < and > | Step a color through the palette, a powerup's `zone` or `unlock` condition through the ones the game reads, its `player` through the player cards, or how a zombie goes down in Data > effects > deaths |
 | Edit | Type any value |
 | x, Add line | Remove a line, or add one |
 | Up, Down | Page through a long section |

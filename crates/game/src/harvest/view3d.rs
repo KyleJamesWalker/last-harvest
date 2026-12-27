@@ -62,6 +62,31 @@ pub(super) struct Face {
 }
 
 impl Face {
+    /// The part of it inside these columns and rows of its sprite, if any.
+    fn within(&self, cols: [f32; 2], rows: [f32; 2]) -> Option<Face> {
+        let mut out = *self;
+        for (axis, [from, to]) in [cols, rows].into_iter().enumerate() {
+            let at = self.corners.map(|c| c[axis]);
+            let lo = at.into_iter().fold(f32::INFINITY, f32::min);
+            let hi = at.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            // An outline runs past its picture, so the outermost cuts take it in.
+            let from = if from <= 0.0 { lo } else { from };
+            if hi < from || lo > to || (lo < hi && (hi == from || lo == to)) {
+                return None;
+            }
+            for c in &mut out.corners {
+                c[axis] = c[axis].clamp(from, to);
+            }
+            // Only a picture's own faces run across the texture; a side takes one column or row of it.
+            if self.normal[2] != 0.0 {
+                let (a, b) = (self.uv[axis], self.uv[axis + 2]);
+                let uv = |v: f32| a + (b - a) * ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+                (out.uv[axis], out.uv[axis + 2]) = (uv(from), uv(to));
+            }
+        }
+        Some(out)
+    }
+
     /// Makes room for a line `by` texture pixels wide around a front or back face. None goes under the feet.
     fn widen(&mut self, by: f32) {
         self.line = by;
@@ -1097,6 +1122,39 @@ fn stretched(out: &mut Vec<Card>, eye: Vec3, from: Vec3, to: Vec3, width: f32, a
     });
 }
 
+/// The least of its length a pointed sprite shows, flying straight at the eye or away.
+const POINTED_LEAST: f32 = 0.5;
+
+/// A sprite centered on `at` and facing `eye`, its right edge pointing the way it flies as the eye sees it.
+fn pointed(out: &mut Vec<Card>, eye: Vec3, at: Vec3, way: Vec3, art: Art, tint: [f32; 3]) {
+    let normal = (eye - at).normalize_or_zero();
+    let seen = |v: Vec3| v - normal * v.dot(normal);
+    let flat = seen(way);
+    let along = if flat.length() > 1e-3 {
+        flat.normalize()
+    } else {
+        seen(Vec3::NEG_Y).normalize_or(Vec3::X)
+    };
+    let half = along * (art.w() / 2.0 * PX * flat.length().max(POINTED_LEAST));
+    let up = normal.cross(along) * (art.h() / 2.0 * PX);
+    let [rx, ry, w, h] = art.rect().map(f32::from);
+    let (aw, ah) = (ATLAS_W as f32, ATLAS_H as f32);
+    let uv = [rx / aw, ry / ah, (rx + w) / aw, (ry + h) / ah];
+    out.push(Card {
+        tint,
+        ..Card::new(
+            [
+                at - half + up,
+                at + half + up,
+                at + half - up,
+                at - half - up,
+            ],
+            uv,
+            normal,
+        )
+    });
+}
+
 /// A sprite standing up and facing the camera, `size` across, centered on `at`.
 fn sprite_speck(out: &mut Vec<Card>, at: Vec3, size: f32, right: Vec3, art: Art, glow: f32) {
     let (r, u) = (
@@ -1934,35 +1992,43 @@ pub fn scene(h: &Harvest) -> CardScene {
         };
         let fall = Vec3::new(c.fall[0], 0.0, c.fall[1]).normalize_or(forward);
         let side = fall.cross(Vec3::Y);
-        // Slumped short of flat, or the low camera would see the body edge-on.
-        let tip = if c.z > 0.0 { c.spin } else { c.tipped() * 1.2 };
-        let up = Vec3::Y * tip.cos() + fall * tip.sin();
-        let back = up.cross(side);
-        let lift = c.z * PX + 0.04 - c.sunk() * PX;
-        let origin = q - side * (art.w() * PX / 2.0) + Vec3::Y * lift;
-        faded(&mut cards, art.alpha(), |cards| {
-            stand(
-                cards,
-                eye,
-                art,
-                flip,
-                Pose {
-                    origin,
-                    right: side,
-                    up,
-                    back,
-                    depth: PX,
-                    tint: [0.8; 3],
-                    reach: Reach::Thin,
-                    top: None,
-                    style: Style {
-                        depth: Some(Depth::Black),
-                        ..c.style
-                    },
-                },
-                false,
-            )
-        });
+        let style = Style {
+            depth: Some(Depth::Black),
+            ..c.style
+        };
+        let faces = figure_faces(art, Reach::Thin, None, style);
+        let faces = &faces[..faces.partition_point(|f| f.normal[2] != 0.0)];
+        for part in super::death::parts(c, art.h()) {
+            let up = Vec3::Y * part.tip.cos() + fall * part.tip.sin();
+            let back = up.cross(side);
+            let origin = q - side * (art.w() * PX / 2.0)
+                + fall * (part.at[0] * PX)
+                + Vec3::Y * (part.at[1] * PX + 0.04)
+                - up * (part.pivot * art.h() * PX);
+            let [_, _, w, h] = art.rect().map(f32::from);
+            let pose = Pose {
+                origin,
+                right: side,
+                up,
+                back,
+                depth: PX,
+                tint: [part.shade; 3],
+                reach: Reach::Thin,
+                top: None,
+                style,
+            };
+            let k = 1.0 / art.texels() as f32;
+            faded(&mut cards, art.alpha(), |cards| {
+                if (part.rows, part.cols) == ([0.0, 1.0], [0.0, 1.0]) {
+                    return place(cards, eye, faces, [w, h], k, flip, pose);
+                }
+                let cut: Vec<Face> = faces
+                    .iter()
+                    .filter_map(|f| f.within(part.cols.map(|v| v * w), part.rows.map(|v| v * h)))
+                    .collect();
+                place(cards, eye, &cut, [w, h], k, flip, pose)
+            });
+        }
     }
     for b in &h.birds {
         let mut board_b = Board::new(b.art(), b.flip, b.pos, b.z * PX, 0.0);
@@ -1984,7 +2050,21 @@ pub fn scene(h: &Harvest) -> CardScene {
                 Board {
                     tint: f.tint,
                     alpha: f.alpha(),
-                    ..Board::new(a, false, [f.pos[0], f.pos[1] + 6.0], 0.25, 0.0)
+                    shift: [
+                        0.0,
+                        if f.ground {
+                            CHARACTER_DEPTH / 2.0 + PX
+                        } else {
+                            0.0
+                        },
+                    ],
+                    ..Board::new(
+                        a,
+                        false,
+                        [f.pos[0], f.pos[1] + 6.0],
+                        if f.ground { 0.0 } else { 0.25 },
+                        0.0,
+                    )
                 },
             ),
         }
@@ -2050,12 +2130,23 @@ pub fn scene(h: &Harvest) -> CardScene {
         }
     }
     for s in &h.spits {
-        let a = super::effects::effects().spit.looping(s.age);
+        let a = s.art();
+        let ground = [s.pos[0], s.pos[1] + 6.0];
+        if a.w() > a.h() {
+            let q = world(ground) + Vec3::Y * (0.35 + a.h() / 2.0 * PX);
+            if near(q) && (q - p).dot(forward) > -0.8 && (q - eye).length() > 1.4 {
+                let way = Vec3::new(s.vel[0], 0.0, s.vel[1]).normalize_or_zero();
+                faded(&mut cards, a.alpha(), |cards| {
+                    pointed(cards, eye, q, way, a, s.tint())
+                });
+            }
+            continue;
+        }
         board(
             &mut cards,
             Board {
                 tint: s.tint(),
-                ..Board::new(a, false, [s.pos[0], s.pos[1] + 6.0], 0.35, 0.0)
+                ..Board::new(a, false, ground, 0.35, 0.0)
             },
         );
     }
@@ -2238,6 +2329,72 @@ mod tests {
             [0.0, 0.0],
             "a tile fills its cell"
         );
+    }
+
+    #[test]
+    fn a_pointed_sprite_leads_with_its_right_edge_from_any_side() {
+        let at = Vec3::new(4.0, 0.5, 4.0);
+        let art = art::BULLET;
+        assert!(art.w() > art.h());
+        for turn in 0..16 {
+            let a = turn as f32 / 16.0 * std::f32::consts::TAU;
+            let eye = at + Vec3::new(a.cos() * 5.0, 2.0, a.sin() * 5.0);
+            let forward = (at - eye).normalize();
+            let right = forward.cross(Vec3::Y).normalize();
+            let up = right.cross(forward);
+            let flat = |v: Vec3| glam::Vec2::new(v.dot(right), v.dot(up));
+            for fly in 0..16 {
+                let b = fly as f32 / 16.0 * std::f32::consts::TAU;
+                let way = Vec3::new(b.cos(), 0.0, b.sin());
+                let mut out = Vec::new();
+                pointed(&mut out, eye, at, way, art, [1.0; 3]);
+                let [tl, tr, br, bl] = out[0].corners.map(|c| flat(c - at));
+                let seen = flat(way);
+                let along = (tr + br) / 2.0 - (tl + bl) / 2.0;
+                assert!(
+                    along.normalize().dot(seen.normalize()) > 0.999,
+                    "eye {turn}, flight {fly}"
+                );
+                assert!(along.length() >= art.w() * PX * POINTED_LEAST - 1e-4);
+                assert!((tl - bl).length() >= art.h() * PX - 1e-4, "never edge-on");
+            }
+        }
+        let mut out = Vec::new();
+        pointed(&mut out, at + Vec3::X * 5.0, at, Vec3::X, art, [1.0; 3]);
+        assert!(out[0].corners.iter().all(|c| c.is_finite()), "dead ahead");
+    }
+
+    #[test]
+    fn only_a_shot_wider_than_tall_points_along_its_flight() {
+        use crate::harvest::{Kind, Spit};
+        let drawn = |shot: &str, vel: [f32; 2]| {
+            let mut h = Harvest::calm(1);
+            let kind = crate::harvest::tests::skinny_but(|e| e.shot = shot.into());
+            let yaw = h.eye().view_yaw;
+            let me = h.me().pos;
+            let spit = |kind: Kind| Spit {
+                kind,
+                pos: [me[0] + yaw.cos() * 40.0, me[1] + yaw.sin() * 40.0 - 6.0],
+                vel,
+                damage: 1.0,
+                life: 1.0,
+                age: 0.0,
+            };
+            h.spits = vec![spit(kind)];
+            let art = h.spits[0].art();
+            let [x, y, ..] = art.rect().map(f32::from);
+            let corner = [x / ATLAS_W as f32, y / ATLAS_H as f32];
+            let scene = scene(&h);
+            let of = |c: &&Card| [c.uv[0], c.uv[1]] == corner;
+            let all: Vec<_> = scene.cards.iter().filter(of).map(|c| c.corners).collect();
+            assert!(!all.is_empty(), "{shot} draws");
+            all
+        };
+        let ways = [[30.0, 0.0], [0.0, 30.0], [-30.0, 10.0]];
+        let [a, b, c] = ways.map(|v| drawn("spit", v));
+        assert!(a == b && b == c, "a blob faces the camera however it flies");
+        let [a, b, c] = ways.map(|v| drawn("bullet", v));
+        assert!(a != b && b != c && a != c);
     }
 
     #[test]
@@ -2932,8 +3089,8 @@ mod tests {
 
     #[test]
     fn a_zombie_and_its_corpse_draw_in_their_style_and_the_default_changes_nothing() {
-        use crate::harvest::juice::Corpse;
         use crate::harvest::{Zombie, tests::skinny_but};
+        use crate::harvest::{death::Death, juice::Corpse};
         let mut h = Harvest::calm(7);
         h.me_mut().view_yaw = 0.0;
         let at = [h.me().pos[0] + 3.0 * TILE, h.me().pos[1] + 4.0];
@@ -2953,6 +3110,8 @@ mod tests {
                     fall: [1.0, 0.0],
                     age: 1.0,
                     spin: 0.0,
+                    death: Death::Topple,
+                    air: 0.0,
                 });
             } else {
                 h.zombies.push(Zombie::new(kind, at, 10.0, 1.0, 0.0));
@@ -3116,7 +3275,7 @@ mod tests {
         let kind = Kind::named("skinny");
         h.zombies.push(Zombie::new(kind, at, 10.0, 0.0, 0.0));
         let eruption = effects().zombie_rises;
-        h.fx.push(Fx::play(eruption, [at[0], at[1] - 3.0], 0.0));
+        h.fx.push(Fx::play(eruption, [at[0], at[1] - 6.0], 0.0));
         let life = eruption.frames.len() as f32 / eruption.fps;
         let shows = |c: &Card, arts: &[Art]| {
             let (u, v) = (
@@ -3130,7 +3289,7 @@ mod tests {
         };
         let walk: Vec<Art> = kind.stats().look.walk.iter().flatten().copied().collect();
         let mut last = f32::MAX;
-        for k in [0.2, 0.5, 0.75, 0.95] {
+        for k in [0.2, 0.8, 0.9, 0.97] {
             h.fx[0].t = k * life;
             h.zombies[0].rise = k;
             let s = scene(&h);
@@ -3139,17 +3298,72 @@ mod tests {
                 !zombie.is_empty() && zombie.iter().all(|c| c.alpha == 1.0),
                 "the zombie is solid at {k}"
             );
-            let clear: Vec<&Card> = s.cards.iter().filter(|c| c.alpha < 1.0).collect();
+            let mut clear = s.cards.iter().filter(|c| c.alpha < 1.0);
             assert!(
-                !clear.is_empty() && clear.iter().all(|c| shows(c, eruption.frames)),
+                clear.all(|c| shows(c, eruption.frames)),
                 "only the eruption is see-through at {k}"
             );
-            let alpha = clear.iter().map(|c| c.alpha).fold(0.0, f32::max);
+            let soil = s.cards.iter().filter(|c| shows(c, eruption.frames));
+            let alpha = soil.map(|c| c.alpha).fold(0.0, f32::max);
             assert!(
-                alpha < last,
+                0.0 < alpha && alpha < last,
                 "the eruption fades as it plays: {alpha} at {k}, {last} before"
             );
             last = alpha;
+        }
+    }
+
+    #[test]
+    fn soil_stands_on_the_ground_between_a_climbing_zombie_and_each_viewer() {
+        use crate::harvest::{Fx, Kind, Zombie, effects::effects};
+        let mut h = Harvest::calm(7).with_players(2).with_views(2);
+        h.map.props.clear();
+        let kind = Kind::named("skinny");
+        let soil = effects().mound_breaks;
+        let walk: Vec<Art> = kind.stats().look.walk.iter().flatten().copied().collect();
+        let shows = |c: &Card, arts: &[Art]| {
+            let (u, v) = (
+                (c.uv[0] + c.uv[2]) / 2.0 * ATLAS_W as f32,
+                (c.uv[1] + c.uv[3]) / 2.0 * ATLAS_H as f32,
+            );
+            arts.iter().any(|a| {
+                let [x, y, w, hh] = a.rect().map(f32::from);
+                (x..x + w).contains(&u) && (y..y + hh).contains(&v)
+            })
+        };
+        for v in 0..2 {
+            for turn in 0..8 {
+                let yaw = turn as f32 * std::f32::consts::FRAC_PI_4 + 0.2;
+                h.players[v].view_yaw = yaw;
+                let (at, toward) = (h.players[v].pos, [yaw.cos(), yaw.sin()]);
+                let at = [at[0] + toward[0] * 40.0, at[1] + toward[1] * 40.0];
+                h.zombies = vec![Zombie::new(kind, at, 10.0, 0.5, 0.0)];
+                h.fx = vec![Fx::play(soil, [at[0], at[1] - 6.0], 0.0)];
+                let s = h.as_view(v, |h| scene(h));
+                let away = |c: &Card| {
+                    let far = c
+                        .corners
+                        .map(|q| (q.x - at[0] * PX) * toward[0] + (q.z - at[1] * PX) * toward[1]);
+                    far.into_iter().fold(f32::MAX, f32::min)
+                };
+                let nearest = |arts: &[Art]| {
+                    let own = s.cards.iter().filter(|c| shows(c, arts));
+                    own.map(away).fold(f32::MAX, f32::min)
+                };
+                let (pile, body) = (nearest(soil.frames), nearest(&walk));
+                assert!(
+                    pile < body && body - pile < 3.0 * PX,
+                    "view {v} at {yaw}: soil {pile}, body {body}"
+                );
+                let foot = s.cards.iter().filter(|c| shows(c, soil.frames));
+                let foot = foot
+                    .flat_map(|c| c.corners.map(|q| q.y))
+                    .fold(f32::MAX, f32::min);
+                assert!(
+                    foot.abs() < 0.01,
+                    "view {v} at {yaw}: its foot is at {foot}"
+                );
+            }
         }
     }
 
@@ -3169,8 +3383,11 @@ mod tests {
 
     #[test]
     fn a_swarm_with_every_effect_going_stays_within_budget() {
-        use crate::harvest::juice::{Corpse, blood};
         use crate::harvest::{Kind, Zombie};
+        use crate::harvest::{
+            death::Death,
+            juice::{Corpse, blood},
+        };
         let mut h = Harvest::calm(7);
         for i in 0..300 {
             let a = i as f32 * 0.37;
@@ -3199,8 +3416,10 @@ mod tests {
                 vel: [0.0; 2],
                 vz: 0.0,
                 fall: [1.0, 0.0],
-                age: 1.0,
+                age: 0.3,
                 spin: 0.0,
+                death: Death::ALL[i % Death::ALL.len()],
+                air: 0.0,
             });
             h.juice.burst(
                 at,

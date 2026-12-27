@@ -66,7 +66,7 @@ fn is_color(d: &DataEdit, key: &str) -> bool {
 }
 
 /// The words a line's value steps through, for a line that is one of a few: a powerup's `zone`, the condition
-/// its `unlock` starts with, or the player card whose own it is.
+/// its `unlock` starts with, or the player card whose own it is, or how a zombie goes down.
 fn choices(d: &DataEdit, key: &str, players: &[String]) -> Option<Vec<String>> {
     let words = |w: &[&str]| Some(w.iter().map(|w| w.to_string()).collect());
     match (d.file.as_str(), key) {
@@ -78,6 +78,9 @@ fn choices(d: &DataEdit, key: &str, players: &[String]) -> Option<Vec<String>> {
         }
         ("powerups.txt", "player") if d.section != table::TOP && !players.is_empty() => {
             Some(players.to_vec())
+        }
+        ("effects.txt", _) if d.section == "deaths" => {
+            words(&last_harvest_game::Death::ALL.map(last_harvest_game::Death::name))
         }
         ("tuning.txt", "kit") if is_difficulty(d) => words(&["easy", "normal", "hard"]),
         _ => None,
@@ -317,7 +320,8 @@ impl Editor {
 
     /// Whether the page's section can be copied to a new id.
     pub(super) fn copyable(d: &DataEdit) -> bool {
-        (COPYABLE.contains(&kind(&d.file)) && d.section != table::TOP) || is_difficulty(d)
+        (COPYABLE.contains(&kind(&d.file)) && ![table::TOP, "deaths"].contains(&&*d.section))
+            || is_difficulty(d)
     }
 
     /// Hands the game the store's `farm.txt` for Randomize to lay out, where it isn't the game's own, or always

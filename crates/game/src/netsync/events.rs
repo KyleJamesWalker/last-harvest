@@ -18,6 +18,8 @@ pub enum Event {
         kind: u8,
         pos: [u16; 2],
         by: u8,
+        /// What did it, as `harvest::Cause` counts them.
+        cause: u8,
     },
     /// The level-up cards appear for this level, and close again.
     LevelUp {
@@ -60,13 +62,20 @@ impl Event {
                 w.u8(0);
                 write_sfx(s, w);
             }
-            Event::Kill { id, kind, pos, by } => {
+            Event::Kill {
+                id,
+                kind,
+                pos,
+                by,
+                cause,
+            } => {
                 w.u8(1);
                 w.var(id);
                 w.u8(kind);
                 w.u16(pos[0]);
                 w.u16(pos[1]);
                 w.u8(by);
+                w.u8(cause);
             }
             Event::LevelUp { level } => {
                 w.u8(2);
@@ -109,6 +118,7 @@ impl Event {
                 kind: r.u8()?,
                 pos: [r.u16()?, r.u16()?],
                 by: r.u8()?,
+                cause: r.u8()?,
             },
             2 => Event::LevelUp { level: r.u8()? },
             3 => Event::LevelDone,
@@ -384,6 +394,7 @@ mod tests {
                 kind: 4,
                 pos: [123, 4567],
                 by: 1,
+                cause: 3,
             },
             Event::LevelUp { level: 9 },
             Event::LevelDone,

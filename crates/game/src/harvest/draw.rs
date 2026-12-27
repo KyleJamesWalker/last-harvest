@@ -520,7 +520,11 @@ impl Harvest {
             }
         }
         for corpse in self.juice.corpses.iter().filter(|_| !fog) {
-            let fade = 1.0 - corpse.sunk() / 8.0;
+            let fade = match super::death::gone_after(corpse.death) {
+                Some(end) => 1.0 - corpse.age / end,
+                None => 1.0 - corpse.sunk() / 8.0,
+            }
+            .max(0.0);
             let a = corpse
                 .dead
                 .map_or(corpse.art, |(dead, dir)| dead[Facing::of(dir).0.index()]);
@@ -838,7 +842,7 @@ impl Harvest {
             let (sx, sy) = at(s.pos[0], s.pos[1]);
             let [r, g, b] = s.tint();
             c.art_rotated(
-                super::effects::effects().spit.looping(s.age),
+                s.art(),
                 sx,
                 sy,
                 scale,
@@ -847,7 +851,13 @@ impl Harvest {
             );
         }
         for fx in &self.fx {
-            let (sx, sy) = at(fx.pos[0], fx.pos[1]);
+            // Placed by its middle; one on the ground has its foot 6 pixels below its spot, as in the 3D view.
+            let up = if fx.ground {
+                fx.frame().h() / 2.0 - 6.0
+            } else {
+                0.0
+            };
+            let (sx, sy) = at(fx.pos[0], fx.pos[1] - up);
             let [r, g, b] = fx.tint;
             c.art_rotated(
                 fx.frame(),

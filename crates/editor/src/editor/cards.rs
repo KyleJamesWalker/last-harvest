@@ -6,9 +6,9 @@ use last_harvest_pack::card;
 /// The spawn mix chart under the stats: its plot, then the legend beside it.
 const MIX: Rect = Rect {
     x: CANVAS.x + 20.0,
-    y: CANVAS.y + 420.0,
+    y: CANVAS.y + 450.0,
     w: 370.0,
-    h: 104.0,
+    h: 88.0,
 };
 const MIX_STEPS: usize = 40;
 /// Kinds' colors in the spawn mix chart, in roster order; the open card's is `HOT`.
@@ -981,18 +981,28 @@ impl Editor {
         self.draw_lines(c);
         for (i, ((_, v), (label, _))) in f.numbers.iter().zip(STAT_ROWS).enumerate() {
             let y = STAT_TOP + i as f32 * STAT_ROW;
-            c.label(label, x, y + 3.0, 16.0, DIM, Align::Left);
+            c.label(label, x, y + 1.0, 16.0, DIM, Align::Left);
             c.label(
                 format!("{}", (v * 1000.0).round() / 1000.0),
                 CANVAS.x + 380.0,
-                y + 3.0,
+                y + 1.0,
                 16.0,
                 TEXT,
                 Align::Right,
             );
         }
         let y = STAT_TOP + STAT_ROWS.len() as f32 * STAT_ROW;
-        c.label("Death sound", x, y + 3.0, 16.0, DIM, Align::Left);
+        c.label("Shot", x, y + 1.0, 16.0, DIM, Align::Left);
+        c.label(
+            f.shot.clone(),
+            CANVAS.x + 380.0,
+            y + 1.0,
+            16.0,
+            TEXT,
+            Align::Right,
+        );
+        let y = y + STAT_ROW;
+        c.label("Death sound", x, y + 1.0, 16.0, DIM, Align::Left);
         let own = self
             .own_sound
             .as_deref()
@@ -1000,26 +1010,26 @@ impl Editor {
         c.label(
             own.map_or(f.sound.clone(), |file| format!("{file}, its own")),
             CANVAS.x + 380.0,
-            y + 3.0,
+            y + 1.0,
             16.0,
             if own.is_some() { HOT } else { TEXT },
             Align::Right,
         );
         let y = y + STAT_ROW;
-        c.label("Blood", x, y + 3.0, 16.0, DIM, Align::Left);
+        c.label("Blood", x, y + 1.0, 16.0, DIM, Align::Left);
         match f.blood {
             Some([r, g, b]) => {
                 c.rect(
                     CANVAS.x + 290.0,
-                    y + 2.0,
-                    16.0,
-                    16.0,
+                    y + 1.0,
+                    14.0,
+                    14.0,
                     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0],
                 );
                 c.label(
                     format!("{r:02X}{g:02X}{b:02X}"),
                     CANVAS.x + 380.0,
-                    y + 3.0,
+                    y + 1.0,
                     16.0,
                     HOT,
                     Align::Right,
@@ -1028,7 +1038,7 @@ impl Editor {
             None => c.label(
                 "the game's",
                 CANVAS.x + 380.0,
-                y + 3.0,
+                y + 1.0,
                 16.0,
                 TEXT,
                 Align::Right,
@@ -1103,8 +1113,9 @@ impl Editor {
             );
         }
         let lx = m.x + m.w + 12.0;
+        let pitch = ((CANVAS.y + CANVAS.h - m.y) / mix.kinds.len() as f32).min(18.0);
         for (i, (id, name)) in mix.kinds.iter().enumerate() {
-            let y = m.y + i as f32 * 18.0;
+            let y = m.y + i as f32 * pitch;
             let total = mix.shares.iter().map(|s| s[i]).sum::<f32>() / mix.shares.len() as f32;
             c.rect(lx, y + 3.0, 10.0, 10.0, color(i));
             let label: String = name.chars().take(13).collect();

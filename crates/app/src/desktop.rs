@@ -702,7 +702,13 @@ impl ApplicationHandler for App {
                 self.wheel += steps;
             }
             // A left press on the game's window is a touch, which throws, so only the right button drags the orbit there.
-            WindowEvent::Focused(on) => self.focused = on,
+            WindowEvent::Focused(on) => {
+                self.focused = on;
+                // macOS never sends the release of a key let go in another app.
+                if !on {
+                    (self.keys, self.mouse_held) = (Buttons::NONE, Buttons::NONE);
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } if self.mouse_look => {
                 let down = state == ElementState::Pressed;
                 // Gaming Mode sends the touchscreen's taps as clicks, which must not name keys to a player on the pad.

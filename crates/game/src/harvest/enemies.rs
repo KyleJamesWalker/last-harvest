@@ -30,6 +30,11 @@ pub struct Enemy {
     pub charge: f32,
     /// How near it stops to spit at the player, in pixels; 0 for a biter that closes in.
     pub ranged: f32,
+    /// The effects.txt section its shot plays.
+    pub shot: String,
+    /// How fast its shot flies, in pixels a second, and the seconds between two; 0 for tuning.txt's.
+    pub shot_speed: f32,
+    pub shot_every: f32,
     /// Seconds above ground before it digs back under; 0 for one that never burrows.
     pub burrow: f32,
     /// The share of its bite it lands while still climbing out of the ground; 0 for harmless until it's out.
@@ -90,6 +95,16 @@ const PAD: u16 = 1;
 /// The farthest a ranged kind spits from, in pixels, and the longest a burrower stays up, in seconds.
 pub const RANGED_MAX: f32 = 160.0;
 pub const BURROW_MAX: f32 = 60.0;
+/// The effects.txt section a ranged kind's shot plays when it names none.
+pub const SPIT: &str = "spit";
+/// The slowest and fastest a kind's own shot flies, in pixels a second, and the least and most seconds between two.
+pub const SHOT_SPEED: [f32; 2] = [20.0, 300.0];
+pub const SHOT_EVERY: [f32; 2] = [0.5, 30.0];
+
+/// `v` held to `range`, or 0 for the game's own.
+fn bounded(v: f32, [least, most]: [f32; 2]) -> f32 {
+    if v == 0.0 { 0.0 } else { v.clamp(least, most) }
+}
 /// The longest `about` can be, so it fits the menus in a few lines.
 pub const ABOUT_MAX: usize = 80;
 
@@ -368,6 +383,9 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 per_minute: 0.0,
                 charge: 1.0,
                 ranged: 0.0,
+                shot: SPIT.into(),
+                shot_speed: 0.0,
+                shot_every: 0.0,
                 burrow: 0.0,
                 rise_bite: 1.0,
                 blood: None,
@@ -420,6 +438,14 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             "per_minute" => e.per_minute = number()?,
             "charge" => e.charge = number()?.clamp(0.1, 10.0),
             "ranged" => e.ranged = number()?.min(RANGED_MAX),
+            "shot" if super::effects::is_name(rest) => e.shot = rest.to_string(),
+            "shot" => {
+                return Err(format!(
+                    "{n}: shot names an effects.txt section, such as {SPIT}"
+                ));
+            }
+            "shot_speed" => e.shot_speed = bounded(number()?, SHOT_SPEED),
+            "shot_every" => e.shot_every = bounded(number()?, SHOT_EVERY),
             "burrow" => e.burrow = number()?.min(BURROW_MAX),
             "rise_bite" => e.rise_bite = number()?,
             "depth" | "outline" => {
@@ -542,6 +568,8 @@ pub struct CardFields {
     /// Every number a card sets, by key, in `NUMBERS` order.
     pub numbers: Vec<(&'static str, f32)>,
     pub sound: String,
+    /// The effects.txt section its shot plays.
+    pub shot: String,
     /// Its own blood color, or None for effects.txt's.
     pub blood: Option<[u8; 3]>,
     /// Its style in the 3D view.
@@ -561,7 +589,7 @@ impl CardFields {
     }
 }
 
-pub const NUMBERS: [&str; 13] = [
+pub const NUMBERS: [&str; 15] = [
     "hp",
     "speed",
     "damage",
@@ -575,6 +603,8 @@ pub const NUMBERS: [&str; 13] = [
     "ranged",
     "burrow",
     "rise_bite",
+    "shot_speed",
+    "shot_every",
 ];
 pub const FLAGS: [&str; 3] = ["heavy", "leader", "harvester"];
 
@@ -596,6 +626,8 @@ pub fn card_fields(text: &str) -> Result<CardFields, String> {
         e.ranged,
         e.burrow,
         e.rise_bite,
+        e.shot_speed,
+        e.shot_every,
     ];
     Ok(CardFields {
         id: e.id.clone(),
@@ -603,6 +635,7 @@ pub fn card_fields(text: &str) -> Result<CardFields, String> {
         about: e.about.clone(),
         numbers: NUMBERS.into_iter().zip(numbers).collect(),
         sound: e.sound.clone(),
+        shot: e.shot.clone(),
         blood: e.blood,
         style: e.look.style,
         flags: FLAGS
@@ -662,19 +695,19 @@ pub(super) fn place(cursor: &mut [u16; 3], [w, h]: [u16; 2]) -> Option<[u16; 2]>
 }
 
 /// Draws each enemy and player card's frames into the free rows of `atlas` and keeps its kind for the roster and
-/// its look for the player; `base` is the enemy file the enemy cards join, and `built_in` names the ones that come with
-/// the game. Returns a line for each card left out.
+/// its look for the player; `base` is the enemy file the enemy cards join, `effects` the effects.txt their shots are
+/// in, and `built_in` names the ones that come with the game. Returns a line for each card left out.
 pub(crate) fn install_cards(
     cards: &[Card],
     players: &[Card],
     props: &[Card],
     sprites: &[crate::data::SpriteFiles],
-    (base, built_in): (&str, &[String]),
+    (base, effects, built_in): (&str, &str, &[String]),
     atlas: &mut [u8],
 ) -> Vec<String> {
     let mut cursor = start();
     let (mut notes, mut rects, mut details, mut kept, mut tops) =
-        pack(cards, base, atlas, &mut cursor);
+        pack(cards, base, effects, atlas, &mut cursor);
     let packed = super::players::pack(players, atlas, &mut cursor, art::RECTS.len() + rects.len());
     notes.extend(packed.notes);
     rects.extend(packed.rects);
@@ -866,14 +899,25 @@ type Kinds = (
 );
 
 /// The cards' kinds with their sprites drawn into `atlas` from `cursor` on.
-fn pack(cards: &[Card], base: &str, atlas: &mut [u8], cursor: &mut [u16; 3]) -> Kinds {
+fn pack(
+    cards: &[Card],
+    base: &str,
+    effects: &str,
+    atlas: &mut [u8],
+    cursor: &mut [u16; 3],
+) -> Kinds {
     let mut ids: Vec<String> = entries(base)
         .map(|es| es.into_iter().map(|e| e.enemy.id).collect())
         .unwrap_or_default();
     let (mut notes, mut rects, mut details, mut kept, mut tops) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for card in cards {
-        let mut entry = match card_entry(&card.text) {
+        let whole = card_entry(&card.text).and_then(|e| {
+            super::effects::has(effects, &e.enemy.shot)
+                .map_err(|why| format!("shot {}: {why}", e.enemy.shot))?;
+            Ok(e)
+        });
+        let mut entry = match whole {
             Ok(e) => e,
             Err(e) => {
                 notes.push(format!("{}: {e}", card.name));
@@ -1145,7 +1189,7 @@ mod tests {
             let base = include_str!("../../enemies.txt");
             let packed = |c: &Card| {
                 let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-                let all = pack(std::slice::from_ref(c), base, &mut atlas, &mut start());
+                let all = pack(std::slice::from_ref(c), base, "", &mut atlas, &mut start());
                 (all, atlas)
             };
             let ((notes, _, _, _, tops), _) = packed(&c);
@@ -1184,6 +1228,7 @@ mod tests {
         let (notes, rects, _, kept, _) = pack(
             &[card("[ghoul]\nname Ghoul\nhp 40\nleader", [12, 20])],
             base,
+            "",
             &mut atlas,
             &mut start(),
         );
@@ -1226,7 +1271,7 @@ mod tests {
         c.sheet[3 * row_bytes..].fill(0);
         c.sheet[..4].copy_from_slice(&[0, 0, 0, 255]);
         c.sheet[4..8].copy_from_slice(&[255, 255, 255, 255]);
-        let (_, rects, _, _, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, "", &mut atlas, &mut start());
         let px = |r: [u16; 4], dx: u32| {
             let i = (((r[1] as u32) * ATLAS_W + r[0] as u32 + dx) * 4) as usize;
             <[u8; 4]>::try_from(&atlas[i..i + 4]).unwrap()
@@ -1250,7 +1295,7 @@ mod tests {
         let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(255, 3 * 4 * 4 * 4));
-        let (notes, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&[c], base, "", &mut atlas, &mut start());
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 18);
         assert_eq!(
@@ -1259,7 +1304,7 @@ mod tests {
         );
         let mut c = card("[ghoul]\nname Ghoul", [4, 4]);
         c.sheet.extend(std::iter::repeat_n(0, 3 * 4 * 4 * 4));
-        let (_, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, kept, _) = pack(&[c], base, "", &mut atlas, &mut start());
         assert_eq!(
             (rects.len(), kept[0].enemy.look.dead),
             (15, None),
@@ -1274,7 +1319,7 @@ mod tests {
         let c = card("[ghoul]\nname Ghoul", [4, 4]);
         let first = (4 * 4 * 3 * 4 * 4) as usize;
         let want: [u8; 4] = c.sheet[first..first + 4].try_into().unwrap();
-        let (_, rects, _, _, _) = pack(&[c], base, &mut atlas, &mut start());
+        let (_, rects, _, _, _) = pack(&[c], base, "", &mut atlas, &mut start());
         let i = (((rects[12][1] as u32) * ATLAS_W + rects[12][0] as u32) * 4) as usize;
         assert_eq!(atlas[i..i + 4], want);
     }
@@ -1293,7 +1338,7 @@ mod tests {
             frame: [w, h],
             sheet,
         };
-        let (notes, rects, _, kept, _) = pack(&[card], base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&[card], base, "", &mut atlas, &mut start());
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(rects.len(), 5 * 3 + 6);
         let look = &kept[0].enemy.look;
@@ -1328,7 +1373,7 @@ mod tests {
         };
         let packed = |c: Card| {
             let mut atlas = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
-            let (notes, rects, _, kept, _) = pack(&[c], base, &mut atlas, &mut start());
+            let (notes, rects, _, kept, _) = pack(&[c], base, "", &mut atlas, &mut start());
             (notes, rects, kept, atlas)
         };
         let (notes, rects, kept, atlas) = packed(card("[x]\nattack 5", 9));
@@ -1372,6 +1417,7 @@ mod tests {
         let (_, _, _, kept, _) = pack(
             &[card("[kid]\nname Imp\nspeed 50", [16, 16])],
             base,
+            "",
             &mut atlas,
             &mut start(),
         );
@@ -1396,7 +1442,7 @@ mod tests {
             short,
             card("[a]", [64, 64]),
         ];
-        let (notes, rects, _, kept, _) = pack(&cards, base, &mut atlas, &mut start());
+        let (notes, rects, _, kept, _) = pack(&cards, base, "", &mut atlas, &mut start());
         assert_eq!(kept.len(), 1, "{notes:?}");
         assert_eq!(
             rects.len(),
@@ -1415,7 +1461,7 @@ mod tests {
         let many: Vec<Card> = (0..120)
             .map(|i| card(&format!("[c{i}]"), [64, 64]))
             .collect();
-        let (notes, ..) = pack(&many, base, &mut atlas, &mut start());
+        let (notes, ..) = pack(&many, base, "", &mut atlas, &mut start());
         assert!(
             notes.last().unwrap().contains("no room"),
             "a full texture turns cards away"
@@ -1477,6 +1523,32 @@ mod tests {
         );
         let text = set_card_field("[spitter]\n", "ranged", Some("60"));
         assert_eq!(text, "[spitter]\nranged      60\n");
+    }
+
+    #[test]
+    fn a_shots_name_speed_and_time_read_bounded_and_default_to_the_games() {
+        let f = card_fields("[spitter]\n").unwrap();
+        assert_eq!(f.shot, SPIT);
+        assert_eq!(f.numbers[13..], [("shot_speed", 0.0), ("shot_every", 0.0)]);
+        let f = card_fields("[spitter]\nshot thorn_2\nshot_speed 90\nshot_every 1.5\n").unwrap();
+        assert_eq!(f.shot, "thorn_2");
+        assert_eq!(f.numbers[13..], [("shot_speed", 90.0), ("shot_every", 1.5)]);
+        for (text, held) in [("0.01", 0), ("9999", 1)] {
+            let f = card_fields(&format!("[a]\nshot_speed {text}\nshot_every {text}\n")).unwrap();
+            assert_eq!(
+                [f.numbers[13].1, f.numbers[14].1],
+                [SHOT_SPEED[held], SHOT_EVERY[held]]
+            );
+        }
+        for bad in [
+            "shot",
+            "shot Thorn",
+            "shot a b",
+            "shot_speed -1",
+            "shot_every x",
+        ] {
+            assert!(card_fields(&format!("[a]\n{bad}\n")).is_err(), "{bad}");
+        }
     }
 
     #[test]

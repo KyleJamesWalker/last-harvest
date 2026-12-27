@@ -431,12 +431,17 @@ fn lay(mut data: Data) -> Result<Vec<String>, String> {
                     .as_deref()
                     .or(built_in::ENEMIES)
                     .unwrap_or_else(|| missing("enemies.txt"));
+                let effects = data
+                    .effects
+                    .as_deref()
+                    .or(built_in::EFFECTS)
+                    .unwrap_or_else(|| missing("effects.txt"));
                 notes = crate::harvest::install_cards(
                     &cards,
                     &players,
                     &props,
                     &sprites,
-                    (base, &data.built_in_cards),
+                    (base, effects, &data.built_in_cards),
                     atlas,
                 );
                 data.atlas = Some(shared);

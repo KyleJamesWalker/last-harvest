@@ -70,22 +70,24 @@ pub use harvest::replay;
 pub use harvest::showcase::{CropShow, Figure, Showcase};
 pub use harvest::{
     ABOUT_MAX, CARD_FLAGS, CARD_MAX_FRAME, CARD_NUMBERS, CardFields, MAX_PLAYER_WALK, MAX_WALK,
-    PLAYER_BASE_KEYS, PLAYER_ID_MAX, PlayerFields, PlayerLook, SpawnMix, card_fields,
-    card_frame_most, card_takes, check_tables, default_start, flash_pixel, frame_limits,
-    hurt_pixel, kill_sound, kill_sounds, kill_weight, night_minutes, player_fields, player_looks,
-    player_powerups, player_sheet, set_card_field, set_player_farm, set_player_start, spawn_mix,
-    step_fps, use_player_farm, weapon_slots, weapons,
+    PLAYER_BASE_KEYS, PLAYER_ID_MAX, PlayerFields, PlayerLook, SHOT_EVERY, SHOT_SPEED, SPIT,
+    SpawnMix, card_fields, card_frame_most, card_takes, check_tables, default_start, flash_pixel,
+    frame_limits, hurt_pixel, kill_sound, kill_sounds, kill_weight, night_minutes, player_fields,
+    player_looks, player_powerups, player_sheet, set_card_field, set_player_farm, set_player_start,
+    spawn_mix, step_fps, use_player_farm, weapon_slots, weapons,
 };
 pub use harvest::{
     ADDABLE, Progress, RangeSetup, Run, Unlock, effects_with, powerups_with, sandbox, table_with,
     teammate,
 };
+pub use harvest::{CAUSES, Cause, Death, death_in};
 pub use harvest::{
     CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource,
     PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table, check_effect_names,
-    check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_table,
-    default_prop_depth, farm_file, farm_ids, farm_of_file, map_ground, map_props, parse_props,
-    set_farm, set_map_ground, table_kind, use_farm, use_farm_text, valid_farm_id, valid_map_id,
+    check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_shot_names,
+    check_table, default_prop_depth, farm_file, farm_ids, farm_of_file, map_ground, map_props,
+    parse_props, set_farm, set_map_ground, table_kind, use_farm, use_farm_text, valid_farm_id,
+    valid_map_id,
 };
 pub use harvest::{
     DEFAULT_ARM, DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups,

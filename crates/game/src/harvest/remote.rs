@@ -14,6 +14,9 @@ use super::*;
 use crate::netsync::snapshot::*;
 use crate::netsync::{Event, Mirror, Spawn, Spawned};
 
+/// How far from a zombie's feet a shot may have begun and still be its own, in pixels.
+const SHOT_FROM: f32 = 4.0;
+
 /// What a client keeps between frames besides the mirror.
 #[derive(Default)]
 pub(super) struct Client {
@@ -233,7 +236,13 @@ impl Harvest {
                     other => other,
                 });
             }
-            Event::Kill { kind, pos, by, .. } => {
+            Event::Kill {
+                kind,
+                pos,
+                by,
+                cause,
+                ..
+            } => {
                 let pos = unq_pos(pos);
                 let Some(s) = roster().enemies.get(kind as usize) else {
                     return;
@@ -245,7 +254,16 @@ impl Harvest {
                 });
                 let killer = by.unwrap_or(ME);
                 let fall = norm(sub(pos, self.players[killer].pos));
-                self.gore(pos, fall, 0.0, fall, &s.look, s.gibs as usize, s.blood);
+                self.gore(
+                    pos,
+                    fall,
+                    0.0,
+                    super::death::of(super::Cause::from_wire(cause)),
+                    fall,
+                    &s.look,
+                    s.gibs as usize,
+                    s.blood,
+                );
                 self.kill_bump = 0.0;
             }
             Event::Blast { pos, radius } => self.blast_juice(unq_pos(pos), radius as f32),
@@ -293,6 +311,7 @@ impl Harvest {
         self.lay_things(&mut c, mirror, dt);
         self.lay_pets(&c, mirror);
         self.lay_shots(&c, mirror);
+        self.lay_aims(dt);
         self.lay_run(&mut c, mirror, dt);
         self.net.client = Some(c);
         self.juice.tick_real(dt);
@@ -761,6 +780,38 @@ impl Harvest {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Works out each ranged zombie's raise and swing from where it stands and the shots that left it, as the host does.
+    pub(super) fn lay_aims(&mut self, dt: f32) {
+        if self.zombies.iter().all(|z| z.kind.stats().ranged <= 0.0) {
+            return;
+        }
+        let targets = self.targets();
+        for z in &mut self.zombies {
+            if z.kind.stats().ranged <= 0.0 {
+                continue;
+            }
+            z.cd = (z.cd - dt).max(0.0);
+            for s in self.spits.iter().filter(|s| s.kind == z.kind) {
+                let from = [
+                    s.pos[0] - s.vel[0] * s.age,
+                    s.pos[1] - s.vel[1] * s.age + 6.0,
+                ];
+                if len(sub(from, z.pos)) < SHOT_FROM {
+                    z.cd = z.cd.max(z.kind.shot_every() - s.age);
+                }
+            }
+            let prey = targets
+                .iter()
+                .copied()
+                .min_by(|a, b| len(sub(*a, z.pos)).total_cmp(&len(sub(*b, z.pos))))
+                .unwrap_or(z.pos);
+            let spitting = z.rise >= 1.0
+                && lure_at(&self.decoys, z.pos).is_none()
+                && z.has_shot(&self.map, prey);
+            z.takes_aim(spitting, dt);
         }
     }
 

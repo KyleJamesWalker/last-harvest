@@ -210,7 +210,8 @@ impl Studio {
             && let Some(figure) = self.editor.figure()
         {
             if kill {
-                self.showcase.kill(figure)
+                self.showcase
+                    .kill(figure, self.editor.cause, self.editor.death())
             } else {
                 self.showcase.hurt(figure)
             }

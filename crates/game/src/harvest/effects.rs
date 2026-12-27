@@ -15,6 +15,8 @@ pub struct Effect {
     pub life: f32,
     pub reach: f32,
     pub fade: Fade,
+    /// Stands on the ground just in front of what it plays on, so it hides a body climbing out.
+    pub ground: bool,
     /// A bullet that flies as this effect is a streak of particles in this style, not its sprite.
     pub shot: Option<Shot>,
 }
@@ -192,6 +194,7 @@ pub struct Written {
     pub life: f32,
     pub reach: f32,
     pub fade: Fade,
+    pub ground: bool,
     pub color: Option<[u8; 3]>,
     pub length: Option<f32>,
     pub size: Option<f32>,
@@ -358,7 +361,8 @@ pub fn parse(text: &str) -> Result<(Vec<Written>, Extra), String> {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            colors = name == "colors";
+            // `parse_colors` and `death::parse` read these.
+            colors = matches!(name, "colors" | "deaths");
             if colors {
                 continue;
             }
@@ -376,6 +380,7 @@ pub fn parse(text: &str) -> Result<(Vec<Written>, Extra), String> {
                 core: None,
                 sprites: Default::default(),
                 fade: Fade::OPAQUE,
+                ground: false,
             };
             if !name
                 .chars()
@@ -461,6 +466,8 @@ pub fn parse(text: &str) -> Result<(Vec<Written>, Extra), String> {
                     &mut e.fade.fade_out
                 } = v;
             }
+            "ground" if value.is_empty() => e.ground = true,
+            "ground" => return Err(format!("{n}: ground takes nothing after it")),
             "length" => e.length = Some(number()?.min(MAX_LENGTH)),
             "size" => e.size = Some(number()?.min(MAX_SIZE)),
             "sparks" | "impact" => {
@@ -581,6 +588,27 @@ fn section<'a>(own: &'a [Written], extra: &'a Extra, name: Option<&str>) -> Opti
     }
 }
 
+/// Whether `name` can head a section a weapon or a zombie names.
+pub fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Checks that `text`, as effects.txt, has a section called `name`.
+pub fn has(text: &str, name: &str) -> Result<(), String> {
+    if NAMES.contains(&name) {
+        return Ok(());
+    }
+    let (_, extra) = parse(text).map_err(|e| format!("effects.txt:{e}"))?;
+    if extra.iter().any(|(k, _)| k == name) {
+        Ok(())
+    } else {
+        Err(format!("no [{name}] in effects.txt"))
+    }
+}
+
 /// A sprite's frames by name: the catalog's, else a player's prop's.
 fn frames_of(name: &str) -> Option<&'static [Art]> {
     if name.is_empty() {
@@ -612,7 +640,7 @@ pub fn effects() -> &'static Effects {
         let extra = extra
             .into_iter()
             .filter_map(|(name, w)| match frames_of(&w.art) {
-                Some(frames) => Some((name, Effect { frames, fps: w.fps, life: w.life, reach: w.reach, shot: w.shot(shot, &sprite), fade: w.fade })),
+                Some(frames) => Some((name, Effect { frames, fps: w.fps, life: w.life, reach: w.reach, shot: w.shot(shot, &sprite), fade: w.fade, ground: w.ground })),
                 None => {
                     crate::data::note(format!("effects.txt: [{name}] plays {}, which isn't a sprite", w.art));
                     None
@@ -630,7 +658,7 @@ pub fn effects() -> &'static Effects {
                     frames_of(&o.art).unwrap_or_else(|| panic!("effects.txt: [{name}] plays {}, which isn't a sprite", o.art))
                 });
                 let own_shot = if k == at { shot } else { w.shot(shot, &sprite) };
-                Effect { frames, fps: w.fps, life: w.life, reach: w.reach, shot: own_shot, fade: w.fade }
+                Effect { frames, fps: w.fps, life: w.life, reach: w.reach, shot: own_shot, fade: w.fade, ground: w.ground }
             })
             .collect();
         Effects::from_list(&list, extra)
@@ -743,6 +771,21 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn an_effect_stands_on_the_ground_only_when_it_says_so() {
+        let own = include_str!("../../effects.txt");
+        let (_, extra) = parse(&format!(
+            "{own}\n[heap]\nart SMOKE\nground\n[puff]\nart SMOKE"
+        ))
+        .unwrap();
+        let ground = |name: &str| extra.iter().find(|(n, _)| n == name).unwrap().1.ground;
+        assert!(ground("heap") && !ground("puff"));
+        let e = parse(&format!("{own}\n[heap]\nart SMOKE\nground 1")).unwrap_err();
+        assert!(e.ends_with("ground takes nothing after it"), "{e}");
+        let e = effects();
+        assert!(e.zombie_rises.ground && e.mound_breaks.ground && !e.explosion.ground);
     }
 
     #[test]
@@ -914,7 +957,7 @@ mod tests {
             ("zombie_rises", e.zombie_rises),
             ("mound_breaks", e.mound_breaks),
         ] {
-            let a: Vec<f32> = [0.5, 0.7, 0.9, 1.0]
+            let a: Vec<f32> = [0.75, 0.85, 0.95, 1.0]
                 .iter()
                 .map(|&k| fx.fade.at(k))
                 .collect();

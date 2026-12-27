@@ -4,6 +4,7 @@
 use crate::fmath as fm;
 use std::f32::consts::TAU;
 
+use super::death::{self, Death, Shed};
 use super::effects::{FLARE, Fade, SMOKE as SMOKE_ART, SPARK, Shot};
 use crate::art::Art;
 use crate::rng::Rng;
@@ -14,7 +15,7 @@ const MAX_PARTICLES: usize = 400;
 const MUZZLE_CORE: f32 = 0.04;
 const MAX_FLARES: usize = 8;
 const SMOKE_PUFFS: usize = 3;
-/// palette.txt's white, for a flash's core, and its grey, for gun smoke.
+/// palette.txt's white, for a flash's core, and its grey, for gun smoke and ash.
 const HOT: [f32; 3] = [1.0, 1.0, 1.0];
 const SMOKE: [f32; 3] = [
     0x58 as f32 / 255.0,
@@ -23,6 +24,8 @@ const SMOKE: [f32; 3] = [
 ];
 /// Clods of dirt a burrower throws each second while it climbs out.
 const CLODS_A_SECOND: f32 = 30.0;
+/// Specks a body sheds each second while it crumbles, sinks or bleeds.
+const SHED_A_SECOND: f32 = 40.0;
 const MAX_POPUPS: usize = 40;
 const MAX_CORPSES: usize = 60;
 const MAX_FLASHES: usize = 4;
@@ -30,6 +33,8 @@ const POPUP_TIME: f32 = 0.7;
 pub(super) const CORPSE_FALL: f32 = 0.22;
 /// Numbers rise from no higher than this, in map pixels, or one over the Harvester would leave the screen.
 const POPUP_MOST: f32 = 40.0;
+/// How fast a body in the air falls, in map pixels a second each second.
+pub(super) const CORPSE_WEIGHT: f32 = 400.0;
 const CORPSE_STAY: f32 = 7.0;
 const CORPSE_SINK: f32 = 1.2;
 /// Trauma lost per second; shake is trauma squared, so small knocks fade fast.
@@ -209,6 +214,9 @@ pub struct Corpse {
     pub fall: [f32; 2],
     pub age: f32,
     pub spin: f32,
+    pub death: Death,
+    /// Seconds a flung body's first flight takes.
+    pub air: f32,
 }
 
 impl Corpse {
@@ -427,12 +435,13 @@ impl Juice {
         for c in &mut self.corpses {
             c.age += dt;
             if c.z > 0.0 || c.vz > 0.0 {
-                c.vz -= 400.0 * dt;
+                c.vz -= CORPSE_WEIGHT * dt;
                 c.z = (c.z + c.vz * dt).max(0.0);
                 c.pos = [c.pos[0] + c.vel[0] * dt, c.pos[1] + c.vel[1] * dt];
                 c.spin += dt * 12.0;
                 if c.z == 0.0 {
-                    c.vz = 0.0;
+                    let bounces = c.death == Death::Flung && c.vz < -60.0;
+                    c.vz = if bounces { -c.vz * 0.3 } else { 0.0 };
                 }
             } else {
                 let drag = (1.0 - 10.0 * dt).max(0.0);
@@ -440,7 +449,9 @@ impl Juice {
                 c.pos = [c.pos[0] + c.vel[0] * dt, c.pos[1] + c.vel[1] * dt];
             }
         }
-        self.corpses.retain(|c| c.age < CORPSE_STAY + CORPSE_SINK);
+        self.shed(dt);
+        self.corpses
+            .retain(|c| c.age < death::gone_after(c.death).unwrap_or(CORPSE_STAY + CORPSE_SINK));
         for r in &mut self.rings {
             r.age += dt;
         }
@@ -546,10 +557,58 @@ impl Juice {
                 grow: 0.0,
                 art: None,
             };
-            if self.flung.len() >= MAX_PARTICLES {
-                self.flung.swap_remove(0);
+            self.fling(p);
+        }
+    }
+
+    fn fling(&mut self, p: Particle) {
+        if self.flung.len() >= MAX_PARTICLES {
+            self.flung.swap_remove(0);
+        }
+        self.flung.push(p);
+    }
+
+    /// What the bodies going down lose over `dt` seconds: ash, clods or blood.
+    fn shed(&mut self, dt: f32) {
+        for i in 0..self.corpses.len() {
+            let c = &self.corpses[i];
+            let Some(what) = death::shed(c.death, c.age) else {
+                continue;
+            };
+            let (pos, w, h) = (c.pos, c.art.w(), c.art.h());
+            if self.soil.range(0.0, 1.0) >= dt * SHED_A_SECOND {
+                continue;
             }
-            self.flung.push(p);
+            let (height, color, size, life, gravity) = match what {
+                Shed::Clods => (1.0, dirt(), 2.0, 0.6, 260.0),
+                Shed::Ash(up) => (up * h, SMOKE, 1.8, 1.3, 70.0),
+                Shed::Blood => (h * 0.5, dark_blood(), 1.5, 0.6, 260.0),
+            };
+            let shade = self.soil.range(0.45, 1.0);
+            let a = self.soil.range(0.0, TAU);
+            let v = self.soil.range(3.0, 14.0);
+            let p = Particle {
+                fade: Fade::OPAQUE,
+                pos: [
+                    pos[0] + self.soil.range(-0.3, 0.3) * w,
+                    pos[1] + self.soil.range(-1.0, 1.0),
+                ],
+                z: height,
+                vel: [fm::cos(a) * v, fm::sin(a) * v],
+                vz: self.soil.range(4.0, 28.0) * if what == Shed::Clods { 2.2 } else { 1.0 },
+                age: 0.0,
+                life: life * self.soil.range(0.7, 1.3),
+                color: color.map(|c| c * shade),
+                size: size * self.soil.range(0.7, 1.3),
+                shrink: false,
+                gravity,
+                drag: 1.5,
+                glow: 0.0,
+                wander: false,
+                grow: 0.0,
+                art: None,
+            };
+            self.fling(p);
         }
     }
 
@@ -1052,6 +1111,8 @@ mod tests {
             fall: [1.0, 0.0],
             age: 0.0,
             spin: 0.0,
+            death: Death::Topple,
+            air: 0.0,
         });
         j.tick(CORPSE_FALL);
         assert_eq!(j.corpses[0].tipped(), 1.0);
