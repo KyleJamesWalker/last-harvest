@@ -363,6 +363,8 @@ impl App {
         raw.pitch = std::mem::take(&mut self.mouse_dy) * self.game.mouse_turn();
         raw.wheel = std::mem::take(&mut self.wheel);
         raw.hover = self.cursor.filter(|_| !self.mouse_down && !self.mouse_look);
+        // Gaming Mode sends the touchscreen's taps as clicks.
+        raw.mouse = self.touches.is_empty() && !gfx::gaming_mode();
         self.orbit = [0.0; 2];
         #[cfg(not(pads))]
         let others = Vec::new();

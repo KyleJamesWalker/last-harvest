@@ -75,7 +75,7 @@ On a phone, in a browser window, and in a desktop window, a run plays on one scr
 Two settings change the touch controls:
 
 - **Grenades:** Touch, the default, makes Map flip the map up so a tap throws there. Pad makes Map, and L2 on a gamepad, aim a cursor in slowed time, as on one screen. Grenade always throws straight ahead on release.
-- **Touch controls:** Auto, the default, hides the controls when you use a gamepad or keyboard and shows them at your next touch. On keeps them up. Off removes them, for a touch screen with buttons. Until you press a button, a touch turns Off back to Auto.
+- **Touch controls:** Auto, the default, hides the controls when you use a gamepad, keyboard or mouse, and the picture then fills the window. Your next touch beside the picture shows them. On keeps them up. Off removes them, for a touch screen with buttons. Until you press a button, a touch turns Off back to Auto.
 
 ### Gamepads
 

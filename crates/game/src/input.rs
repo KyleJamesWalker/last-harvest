@@ -96,6 +96,8 @@ pub struct RawInput {
     pub hover: Option<[f32; 2]>,
     /// Wheel steps, positive away from the player.
     pub wheel: f32,
+    /// A mouse gives `touch` and `hover`, not a finger.
+    pub mouse: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -114,6 +116,8 @@ pub struct Input {
     /// Where a mouse points, in screen pixels, on the frames it moved.
     pub hover: Option<[f32; 2]>,
     pub wheel: f32,
+    /// A mouse gives `touch` and `hover`, not a finger.
+    pub mouse: bool,
 }
 
 impl Input {
@@ -151,6 +155,7 @@ impl InputTracker {
             pitch: raw.pitch,
             hover: raw.hover,
             wheel: raw.wheel,
+            mouse: raw.mouse,
         };
         self.prev = raw;
         input

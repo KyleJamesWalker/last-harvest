@@ -2198,6 +2198,7 @@ mod tests {
             pitch: -0.003,
             hover: Some([5.0, 6.0]),
             wheel: 0.0,
+            mouse: false,
         };
         let b = Input {
             held: Buttons::B,

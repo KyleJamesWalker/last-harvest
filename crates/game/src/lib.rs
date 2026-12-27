@@ -1041,15 +1041,23 @@ impl Game {
     fn phone_layout(&self, size: [f32; 2]) -> touch::Layout {
         if matches!(self.state, State::Watch(_)) {
             let photo = self.in_photo() && self.has_touch();
-            return touch::layout(size, true, photo, photo);
+            return self.fill(touch::layout(size, true, photo, photo));
         }
         let title = self.title_on_one();
-        touch::layout(
+        self.fill(touch::layout(
             size,
             matches!(self.state, State::Harvest(_)) || title,
             self.has_touch() && !title,
             self.in_photo(),
-        )
+        ))
+    }
+
+    fn fill(&self, layout: touch::Layout) -> touch::Layout {
+        if self.touchpad.hidden && self.has_touch() {
+            layout.filled()
+        } else {
+            layout
+        }
     }
 
     /// The input with the on-screen controls' buttons, stick and screen touch in place of raw fingers.
@@ -1080,10 +1088,15 @@ impl Game {
         }
         let layout = self.phone_layout(size);
         let hides = self.save.touch.hide_at_other_input();
-        let other =
-            hides && (input.held != Buttons::NONE || input.stick != [0.0; 2] || input.look != 0.0);
+        let other = hides
+            && (input.held != Buttons::NONE
+                || input.stick != [0.0; 2]
+                || input.look != 0.0
+                || input.mouse && input.hover.is_some());
         self.touchpad.hidden &= hides;
-        let mut pad = self.touchpad.update(&input.touches, &layout, other);
+        let mut pad = self
+            .touchpad
+            .update(&input.touches, &layout, other, input.mouse);
         // The Grenade key is R1, which rerolls the level-up cards; there only the Reroll key rerolls.
         if matches!(&self.state, State::Harvest(h) if h.choosing()) {
             pad.held.set(Buttons::R1, false);
@@ -2588,6 +2601,60 @@ mod tests {
         assert!(
             !game.settings_list().contains(&menu::Setting::Touch),
             "nor the row"
+        );
+    }
+
+    #[test]
+    fn a_run_fills_the_window_while_the_touch_controls_are_hidden() {
+        for size in [[2560.0, 720.0], [1280.0, 720.0], [720.0, 1280.0]] {
+            let whole = Some([0.0, 0.0, size[0], size[1]]);
+            let mut game = Game::new(1);
+            game.set_phone(Some(size));
+            press(&mut game, Buttons::A);
+            press(&mut game, Buttons::A);
+            assert!(matches!(game.state, State::Harvest(_)));
+            let top = |g: &Game| g.draw().phone.unwrap().top;
+            let walk = Input {
+                held: Buttons::UP,
+                ..Default::default()
+            };
+            game.update(&walk, 0.016);
+            assert_eq!(top(&game), whole, "{size:?}: played by buttons");
+
+            let corner = [4.0, size[1] - 4.0];
+            let mut click = Input {
+                mouse: true,
+                ..Default::default()
+            };
+            click.touches[0] = Some(corner);
+            game.update(&click, 0.016);
+            assert_eq!(top(&game), whole, "{size:?}: a click leaves them hidden");
+            game.update(&Input::default(), 0.016);
+
+            finger(&mut game, corner);
+            assert_ne!(top(&game), whole, "{size:?}: a finger makes room for them");
+            game.update(&Input::default(), 0.016);
+            game.update(
+                &Input {
+                    mouse: true,
+                    hover: Some([5.0, 5.0]),
+                    ..Default::default()
+                },
+                0.016,
+            );
+            assert_eq!(top(&game), whole, "{size:?}: a mouse moving hides them");
+        }
+    }
+
+    #[test]
+    fn a_tap_on_the_middle_of_a_filled_window_is_the_pictures_and_lands_where_it_shows() {
+        let size = [720.0, 1280.0];
+        let l = touch::layout(size, true, true, false).filled();
+        let at = touch::screen_point(&l, [360.0, 640.0]).expect("on the picture");
+        assert!((at[0] - SCREEN_W / 2.0).abs() < 1.0 && (at[1] - SCREEN_H / 2.0).abs() < 1.0);
+        assert!(
+            touch::screen_point(&l, l.stick_at()).is_none(),
+            "a thumb still finds the stick"
         );
     }
 
