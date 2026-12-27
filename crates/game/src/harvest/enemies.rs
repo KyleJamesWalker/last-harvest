@@ -700,11 +700,12 @@ pub(crate) fn install_cards(
     details.extend(packed.detail);
     art::set_added_worn(packed.worn);
     tops.extend(packed.tops);
-    let (more, prop_rects, prop_details, named, solids, prop_tops) =
+    let (more, prop_rects, prop_details, named, solids, prop_tops, backs) =
         super::props::pack(props, atlas, &mut cursor, art::RECTS.len() + rects.len());
     art::set_added_solids(solids);
     tops.extend(prop_tops);
     art::set_added_tops(&tops);
+    art::set_added_backs(&backs);
     notes.extend(more);
     details.extend(prop_details);
     rects.extend(prop_rects);

@@ -482,6 +482,7 @@ pub mod props {
             by_views: None,
             views: 0,
             top: 0,
+            back: false,
             footprint: false,
             roof: false,
             north: false,

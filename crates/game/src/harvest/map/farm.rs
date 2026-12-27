@@ -866,7 +866,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             (f.station.truck, f.station.truck_fps, f.station.driver_fps),
-            (&[art::CAR_V][..], 12.0, today.station.driver_fps),
+            (&art::CAR_V[..], 12.0, today.station.driver_fps),
             "a sprite with no rate keeps today's"
         );
         assert_eq!((f.station.parked, f.windmill.fan_fps), (9, 0.0));

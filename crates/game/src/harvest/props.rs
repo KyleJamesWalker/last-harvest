@@ -18,13 +18,15 @@
 //! alpha 1 0.6     # how opaque each frame draws, 0.1 to 1, the last carrying on; opaque when left out
 //! top 8           # rows of its Top strip, drawn under its frames and any views, which colors a prop's or figure's depth in 3D
 //! depth_color tops  # what colors that depth: edge, black, tops or tops+sides; edge when left out
+//! back yes        # what each frame shows from behind, in a row of its own at the bottom; its front mirrored when left out
 //! outline thin    # a line around a prop or figure in 3D: none, thin or full; none when left out
 //! paint 91765F    # colors that are paint, light to dark, and a coat line for each coat they come in,
 //! coat 4A6FA5     # as `crate::paint` says
 //! ```
 //!
 //! The sheet holds its frames side by side along the top, then the footprint and the roof, and under them the south,
-//! east, north and west views, then the Top strip.
+//! east, north and west views, then the Top strip, then a back under each frame, drawn as `crate::back` says and all
+//! clear for a frame without one.
 
 use std::sync::RwLock;
 
@@ -55,6 +57,8 @@ pub struct PropFields {
     pub views: u32,
     /// How many rows its Top strip has, in the sheet's pixels; 0 for none.
     pub top: u32,
+    /// Whether a row of backs, a frame's size each, is the last in its sheet.
+    pub back: bool,
     pub footprint: bool,
     pub roof: bool,
     pub north: bool,
@@ -111,7 +115,9 @@ impl PropFields {
 
     /// Each frame's size in a sheet `w` by `h`, laid out as the module says, or None when it can't be.
     pub fn frame_in(&self, w: u32, h: u32) -> Option<[u32; 2]> {
-        let fh = h.checked_sub(self.views + self.top).filter(|&v| v > 0)?;
+        let rows = 1 + self.back as u32;
+        let fh = h.checked_sub(self.views + self.top)?;
+        let fh = Some(fh / rows).filter(|&v| v > 0 && fh.is_multiple_of(rows))?;
         if self.views == 0 {
             return w.is_multiple_of(self.frames).then(|| [w / self.frames, fh]);
         }
@@ -121,6 +127,11 @@ impl PropFields {
             .into_iter()
             .find(|&fw| fw > 0 && w == self.sheet_w(fw, fh))
             .map(|fw| [fw, fh])
+    }
+
+    /// How tall the sheet is for frames `fh` tall.
+    pub fn sheet_h(&self, fh: u32) -> u32 {
+        fh * (1 + self.back as u32) + self.views + self.top
     }
 
     /// How wide the sheet is for frames `fw` by `fh`.
@@ -145,6 +156,7 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
         by_views: None,
         views: 0,
         top: 0,
+        back: false,
         footprint: false,
         roof: false,
         north: false,
@@ -195,6 +207,7 @@ pub fn prop_fields(text: &str) -> Result<PropFields, String> {
             "stand" => f.stand = Some(parse_stand(value).ok_or_else(|| format!("{n}: a stand is prop N, fold N, slab N, slab N float N, figure, ground, carve or turned"))?),
             "views" => f.views = Some(number()? as u32).filter(|v| *v <= MAX_FRAME).ok_or_else(|| format!("{n}: views is 0 to {MAX_FRAME} pixels"))?,
             "top" => f.top = Some(number()? as u32).filter(|v| *v <= MAX_FRAME).ok_or_else(|| format!("{n}: top is 0 to {MAX_FRAME} rows"))?,
+            "back" => f.back = yes_no(value).ok_or_else(|| format!("{n}: back is yes or no"))?,
             "footprint" => f.footprint = yes_no(value).ok_or_else(|| format!("{n}: footprint is yes or no"))?,
             "roof" => f.roof = yes_no(value).ok_or_else(|| format!("{n}: roof is yes or no"))?,
             "north" => f.north = yes_no(value).ok_or_else(|| format!("{n}: north is yes or no"))?,
@@ -251,6 +264,9 @@ pub fn prop_text(f: &PropFields) -> String {
     }
     if f.top > 0 {
         s += &format!("top {}\n", f.top);
+    }
+    if f.back {
+        s += "back yes\n";
     }
     if f.views > 0 && f.footprint {
         s += "footprint yes\n";
@@ -515,7 +531,7 @@ pub(crate) fn named_of(art: Art) -> Option<Named> {
 /// packer does; returns a line for each left out. Once a run: the sprites it adds can't be added again.
 pub fn load_for_checks(props: &[Card]) -> Vec<String> {
     let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
-    let (notes, rects, detail, named, _, tops) = pack(
+    let (notes, rects, detail, named, _, tops, backs) = pack(
         props,
         &mut atlas,
         &mut Room::below(&crate::art::RECTS),
@@ -523,17 +539,19 @@ pub fn load_for_checks(props: &[Card]) -> Vec<String> {
     );
     crate::art::set_added(rects, detail);
     crate::art::set_added_tops(&tops);
+    crate::art::set_added_backs(&backs);
     set_props(named);
     notes
 }
 
 /// A line for each prop left out, the rects drawn with their details, the props drawn with their coats, each
-/// frame with its copy for the 3D view, and with its Top strip.
+/// frame with its copy for the 3D view, with its Top strip and with its back.
 type Packed = (
     Vec<String>,
     Vec<[u16; 4]>,
     Vec<crate::detail::Detail>,
     Vec<(PropFields, Vec<Coat>)>,
+    Vec<(Art, Art)>,
     Vec<(Art, Art)>,
     Vec<(Art, Art)>,
 );
@@ -542,7 +560,7 @@ type Packed = (
 pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: usize) -> Packed {
     let (mut notes, mut rects, mut details, mut kept, mut solids) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut tops = Vec::new();
+    let (mut tops, mut backs) = (Vec::new(), Vec::new());
     for card in cards {
         let fields = match prop_fields(&card.text) {
             Ok(f) => f,
@@ -557,7 +575,7 @@ pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: u
         if !(1..=most).contains(&fw)
             || !(1..=most).contains(&fh)
             || vh.max(fields.top) > most
-            || card.sheet.len() != (sw * (fh + vh + fields.top) * 4) as usize
+            || card.sheet.len() != (sw * fields.sheet_h(fh) * 4) as usize
         {
             notes.push(format!(
                 "{}: frames are 1 to {most} pixels, {} across",
@@ -575,8 +593,8 @@ pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: u
             ));
             continue;
         }
-        // Each picture as its top-left in the sheet and its size: the frames, footprint and roof, then the views and
-        // the Top strip, then the frames again for the 3D view, without the colors it clears; all of them again for each coat.
+        // Each picture as its top-left in the sheet and its size: the frames, footprint and roof, then the views, the
+        // backs and the Top strip, then the frames again for the 3D view, without the colors it clears; all of them again for each coat.
         let mut pictures: Vec<[u32; 4]> =
             (0..fields.cells()).map(|k| [k * fw, 0, fw, fh]).collect();
         if vh > 0 {
@@ -589,6 +607,12 @@ pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: u
                     .then_some([x + fields.north as u32 * fw, fh, fh, vh]),
             );
         }
+        let first_back = pictures.len();
+        if fields.back {
+            let y = fh + vh + fields.top;
+            pictures.extend((0..fields.frames).map(|k| [k * fw, y, fw, fh]));
+        }
+        let after_backs = pictures.len();
         pictures.extend((fields.top > 0).then_some([0, fh + vh, fw, fields.top]));
         let copies = if fields.clear.is_empty() {
             0
@@ -613,19 +637,26 @@ pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: u
         *cursor = try_cursor;
         let mut arts = Vec::new();
         for (k, ([sx, sy, w, h], [x, y])) in pictures.into_iter().zip(spots).enumerate() {
-            let mut picture = vec![0u8; (w * h * 4) as usize];
-            for py in 0..h {
-                for px in 0..w {
-                    let s = (((sy + py) * sw + sx + px) * 4) as usize;
-                    let p = &card.sheet[s..s + 4];
-                    let cleared = k % group >= plain && fields.clear.contains(&[p[0], p[1], p[2]]);
-                    let d = ((py * w + px) * 4) as usize;
-                    picture[d..d + 4].copy_from_slice(&if p[3] >= 128 && !cleared {
-                        [p[0], p[1], p[2], 255]
-                    } else {
-                        [0; 4]
-                    });
+            let cut = |[sx, sy]: [u32; 2], in_3d: bool| {
+                let mut picture = vec![0u8; (w * h * 4) as usize];
+                for py in 0..h {
+                    for px in 0..w {
+                        let s = (((sy + py) * sw + sx + px) * 4) as usize;
+                        let p = &card.sheet[s..s + 4];
+                        let cleared = in_3d && fields.clear.contains(&[p[0], p[1], p[2]]);
+                        let d = ((py * w + px) * 4) as usize;
+                        picture[d..d + 4].copy_from_slice(&if p[3] >= 128 && !cleared {
+                            [p[0], p[1], p[2], 255]
+                        } else {
+                            [0; 4]
+                        });
+                    }
                 }
+                picture
+            };
+            let mut picture = cut([sx, sy], k % group >= plain);
+            if (first_back..after_backs).contains(&(k % group)) {
+                picture = crate::back::seen(&cut([sx, 0], true), &picture, w as usize);
             }
             fields.paint.repaint(k / group, &mut picture);
             for py in 0..h {
@@ -646,6 +677,10 @@ pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: u
                 if let Some(&strip) = views.last().filter(|_| fields.top > 0) {
                     tops.extend(frames.iter().map(|&a| (a, strip)));
                 }
+                if fields.back {
+                    let seen = &arts[first_back..after_backs];
+                    backs.extend(frames.iter().copied().zip(seen.iter().copied()));
+                }
                 let mut f = fields.clone();
                 f.stand_by(views);
                 (frames.to_vec(), f.stand)
@@ -653,7 +688,7 @@ pub(super) fn pack(cards: &[Card], atlas: &mut [u8], cursor: &mut Room, first: u
             .collect();
         kept.push((fields, coats));
     }
-    (notes, rects, details, kept, solids, tops)
+    (notes, rects, details, kept, solids, tops, backs)
 }
 
 #[cfg(test)]
@@ -781,7 +816,7 @@ mod tests {
         };
         let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
         let mut cursor = Room::below(&crate::art::RECTS);
-        let (notes, rects, _, kept, _, tops) =
+        let (notes, rects, _, kept, _, tops, _) =
             pack(std::slice::from_ref(&card), &mut atlas, &mut cursor, 0);
         assert!(notes.is_empty(), "{notes:?}");
         let coats = &kept[0].1;
@@ -797,6 +832,57 @@ mod tests {
         card.sheet.truncate(4 * 2 * 4);
         let (notes, ..) = pack(&[card], &mut atlas, &mut cursor, 0);
         assert_eq!(notes.len(), 1, "it says it has a strip");
+    }
+
+    #[test]
+    fn a_prop_packs_a_back_for_each_frame_in_each_coat() {
+        let text = "[sign]\nframes 2\nstand prop 2\ntop 1\nback yes\nclear FFFFFF\npaint 102030\ncoat 405060\ncoat 708090";
+        let fields = prop_fields(text).unwrap();
+        assert_eq!(prop_fields(&prop_text(&fields)).unwrap(), fields);
+        assert_eq!(fields.frame_in(4, 3), Some([2, 1]));
+        assert_eq!(fields.frame_in(4, 4), None, "the backs are a whole row");
+        let (paint, white, red, clear) =
+            ([0x10, 0x20, 0x30, 255], [255; 4], [200, 0, 0, 255], [0; 4]);
+        let rows = [
+            [paint, white, paint, red],
+            [red; 4],
+            [red, red, clear, paint],
+        ];
+        let card = Card {
+            detail: crate::detail::Detail::HALF,
+            worn: String::new(),
+            name: "sign.prop.png".into(),
+            text: text.into(),
+            frame: [2, 1],
+            sheet: rows.concat().concat(),
+        };
+        let mut atlas = vec![0u8; (ATLAS_W * crate::art::ATLAS_H * 4) as usize];
+        let mut cursor = Room::below(&crate::art::RECTS);
+        let (notes, rects, _, kept, _, tops, backs) = pack(&[card], &mut atlas, &mut cursor, 0);
+        assert!(notes.is_empty(), "{notes:?}");
+        let look = |a: Art| {
+            let [x, y, w, _] = rects[a.0 as usize].map(usize::from);
+            let i = (y * ATLAS_W as usize + x) * 4;
+            atlas[i..i + w * 4].as_chunks::<4>().0.to_vec()
+        };
+        let of = |pairs: &[(Art, Art)], a: Art| pairs.iter().find(|p| p.0 == a).unwrap().1;
+        for (coat, color) in [[0x40, 0x50, 0x60, 255], [0x70, 0x80, 0x90, 255]]
+            .into_iter()
+            .enumerate()
+        {
+            let frames = &kept[0].1[coat].0;
+            assert_eq!(
+                look(of(&backs, frames[0])),
+                [clear, red],
+                "cut to the outline of its copy without white"
+            );
+            assert_eq!(
+                look(of(&backs, frames[1])),
+                [red, color],
+                "the front's own shows mirrored where it is clear"
+            );
+            assert_eq!(look(of(&tops, frames[0])), [red, red], "beside its strip");
+        }
     }
 
     #[test]
@@ -914,6 +1000,7 @@ mod tests {
                 by_views: None,
                 views: 0,
                 top: 0,
+                back: false,
                 footprint: false,
                 roof: false,
                 north: false,

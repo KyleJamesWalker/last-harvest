@@ -550,6 +550,8 @@ struct Pose {
     reach: Reach,
     top: Option<Art>,
     style: Style,
+    /// How far the picture its back shows is in the texture from the one its front does; None mirrors the front's.
+    behind: Option<[f32; 2]>,
 }
 
 impl Pose {
@@ -564,8 +566,16 @@ impl Pose {
             reach: Reach::Deep,
             top: None,
             style: Style::default(),
+            behind: None,
         }
     }
+}
+
+/// How far a sprite's back is from what it stands up in the texture, for `Pose::behind`.
+fn behind(a: Art) -> Option<[f32; 2]> {
+    let ([x, y, ..], [bx, by, ..]) = (a.solid().rect(), a.back()?.rect());
+    let by_side = |to: u16, from: u16, size: u32| (f32::from(to) - f32::from(from)) / size as f32;
+    Some([by_side(bx, x, ATLAS_W), by_side(by, y, ATLAS_H)])
 }
 
 /// Places a sprite standing on the ground; without its sides when `solid` is false.
@@ -604,6 +614,7 @@ fn place(
         back,
         depth,
         tint,
+        behind,
         ..
     } = pose;
     let (rn, un) = (right.normalize_or_zero(), up.normalize_or_zero());
@@ -614,13 +625,18 @@ fn place(
         };
         let n = f.normal;
         let normal = rn * if flip { -n[0] } else { n[0] } + un * n[1] + back * n[2];
-        let corners = f.corners.map(place);
+        let mut corners = f.corners.map(place);
         if normal.dot(eye - corners[0]) > 0.0 {
-            let (tint, uv) = if f.dark {
+            let (tint, mut uv) = if f.dark {
                 (LINE_COLOR, white())
             } else {
                 (tint, f.uv)
             };
+            if let Some([u, v]) = behind.filter(|_| n[2] > 0.0 && !f.dark) {
+                uv = [uv[0] + u, uv[1] + v, uv[2] + u, uv[3] + v];
+                // Turned about in place of its texture: a line's picture is looked up left to right.
+                corners = [corners[1], corners[0], corners[3], corners[2]];
+            }
             out.push(Card {
                 tint,
                 line: f.line,
@@ -643,6 +659,7 @@ fn fixed(out: &mut Vec<Card>, eye: Vec3, a: Art, how: Stand, left: f32, base: f3
                 tint,
                 style: a.style(),
                 top: a.top(),
+                behind: behind(a),
                 ..Pose::upright(
                     Vec3::new(left * PX, 0.0, base * PX),
                     Vec3::X,
@@ -820,6 +837,7 @@ fn folded(out: &mut Vec<Card>, eye: Vec3, a: Art, rows: f32, left: f32, base: f3
         false,
         Pose {
             tint,
+            behind: behind(a).filter(|_| a.solid() == a),
             ..Pose::upright(front, Vec3::X, -Vec3::Z, roof * PX)
         },
     );
@@ -833,6 +851,7 @@ fn folded(out: &mut Vec<Card>, eye: Vec3, a: Art, rows: f32, left: f32, base: f3
         reach: Reach::Deep,
         top: None,
         style: Style::default(),
+        behind: None,
     };
     place(
         out,
@@ -874,6 +893,7 @@ fn lying(
         reach: Reach::Deep,
         top: None,
         style: Style::default(),
+        behind: None,
     };
     stand(out, eye, a.solid(), false, pose, true);
 }
@@ -1530,6 +1550,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                         false,
                         Pose {
                             tint,
+                            behind: behind(a),
                             ..Pose::upright(origin, Vec3::X, -Vec3::Z, depth * PX)
                         },
                         true,
@@ -1618,6 +1639,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                         reach: Reach::Thin,
                         top: b.top,
                         style: b.style,
+                        behind: None,
                     },
                     b.depth > 0.0,
                 )
@@ -1828,6 +1850,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             reach: Reach::Thin,
             top: None,
             style: Style::default(),
+            behind: None,
         };
         faded(&mut cards, s.alpha() * s.art.alpha(), |cards| {
             stand(cards, eye, s.art, false, pose, false)
@@ -2016,6 +2039,7 @@ pub fn scene(h: &Harvest) -> CardScene {
                 reach: Reach::Thin,
                 top: None,
                 style,
+                behind: None,
             };
             let k = 1.0 / art.texels() as f32;
             faded(&mut cards, art.alpha(), |cards| {
@@ -2530,13 +2554,75 @@ mod tests {
     }
 
     #[test]
+    fn each_frames_back_shows_its_own_picture_from_behind_and_not_mirrored() {
+        let _held = art::test_lock();
+        const FRONT: [u8; 4] = [10, 200, 10, 255];
+        let rects: Vec<[u16; 4]> = (0..5).map(|k| [k * 5, art::free_top() + 1, 4, 3]).collect();
+        let mut px = art::pixels().to_vec();
+        let mut paint = |k: usize, x: u16, y: u16, c: [u8; 4]| {
+            let i =
+                ((rects[k][1] + y) as usize * ATLAS_W as usize + (rects[k][0] + x) as usize) * 4;
+            px[i..i + 4].copy_from_slice(&c);
+        };
+        // Two frames, a back for each with its left column marked, and a frame without one.
+        for (k, left) in [FRONT, FRONT, [200, 0, 0, 255], [0, 0, 200, 255], FRONT]
+            .into_iter()
+            .enumerate()
+        {
+            for (x, y) in (0..3).flat_map(|y| (0..4).map(move |x| (x, y))) {
+                paint(k, x, y, if x == 0 { left } else { [90, 90, 90, 255] });
+            }
+        }
+        let shows = |px: &[u8], c: &Card, x: f32| {
+            let [a, b, ..] = c.corners.map(|v| v.x / PX);
+            let k = (x - a) / (b - a);
+            let u = ((c.uv[0] + (c.uv[2] - c.uv[0]) * k) * ATLAS_W as f32) as usize;
+            let v = ((c.uv[1] + c.uv[3]) / 2.0 * ATLAS_H as f32) as usize;
+            px[(v * ATLAS_W as usize + u) * 4..][..3].to_vec()
+        };
+        let live = art::set_live(rects.clone(), px.clone());
+        art::set_live_detail(vec![Detail::HALF; 5]);
+        art::set_live_backs(vec![Some(live[2]), Some(live[3])]);
+        for outline in [Outline::None, Outline::Full] {
+            art::set_live_style(vec![
+                Style {
+                    outline: Some(outline),
+                    ..Style::default()
+                };
+                5
+            ]);
+            for how in [Stand::Prop { depth: 2.0 }, Stand::Fold { rows: 1.0 }] {
+                let face = |a: Art, z: f32| {
+                    let mut out = Vec::new();
+                    let eye = Vec3::new(2.0 * PX, PX, z);
+                    fixed(&mut out, eye, a, how, 0.0, 0.0, [1.0; 3]);
+                    out.into_iter()
+                        .find(|c| c.normal.z.abs() > 0.5 && c.normal.y.abs() < 0.1)
+                        .unwrap()
+                };
+                // From the north the west is on the right, so a back's left column is over the east edge.
+                let behind = |a, x| shows(&px, &face(a, -9.0), x);
+                assert_eq!(behind(live[0], 3.5), [200, 0, 0], "{how:?}");
+                assert_eq!(behind(live[0], 0.5), [90, 90, 90]);
+                assert_eq!(behind(live[1], 3.5), [0, 0, 200], "each its own");
+                assert_eq!(behind(live[4], 0.5), FRONT[..3], "none, so its front's");
+                assert_eq!(shows(&px, &face(live[0], 9.0), 0.5), FRONT[..3]);
+                assert!(
+                    face(live[0], -9.0).uv[0] < face(live[0], -9.0).uv[2],
+                    "a line's picture is looked up left to right"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_quads_counted_are_all_a_stand_draws_from_any_side() {
         let a = art::HAY_STACK;
         let carve = Stand::Carve {
             footprint: None,
             roof: None,
-            south: art::CAR_H,
-            east: art::CAR_V,
+            south: art::CAR_H[0],
+            east: art::CAR_V[0],
             north: None,
             west: None,
         };
@@ -2622,7 +2708,7 @@ mod tests {
 
     #[test]
     fn a_carving_takes_its_top_from_its_roof_when_it_has_one() {
-        let (a, roof) = (art::CAR_H, art::WRECK_H[0]);
+        let (a, roof) = (art::CAR_H[0], art::WRECK_H[0]);
         let from_roof = |r: Option<Art>| {
             let mut out = Vec::new();
             fixed(
@@ -2632,8 +2718,8 @@ mod tests {
                 Stand::Carve {
                     footprint: None,
                     roof: r,
-                    south: art::CAR_H,
-                    east: art::CAR_V,
+                    south: art::CAR_H[0],
+                    east: art::CAR_V[0],
                     north: None,
                     west: None,
                 },

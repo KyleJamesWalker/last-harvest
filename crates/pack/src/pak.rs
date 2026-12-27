@@ -35,13 +35,25 @@ pub const SOUNDS: &str = "sounds/";
 pub const ENEMY_CARDS: &str = "enemies/";
 pub const PLAYER_CARDS: &str = "players/";
 /// Changes to the game's own sprites: `sprites/<NAME>/0.png`, `1.png` and so on, `stand.txt`, `clear.txt`,
-/// `depth.txt`, `outline.txt`, `top.png` and `detail.txt`.
+/// `depth.txt`, `outline.txt`, `top.png`, `back0.png`, `back1.png` and so on, and `detail.txt`.
 pub const SPRITES: &str = "sprites/";
 pub const STAND_FILE: &str = "stand.txt";
 pub const DEPTH_FILE: &str = "depth.txt";
 pub const OUTLINE_FILE: &str = "outline.txt";
 /// A sprite's Top strip, which its `depth.txt` colors its depth from.
 pub const TOP_FILE: &str = "top.png";
+/// What a sprite's frame `k` shows from behind.
+pub fn back_file(k: usize) -> String {
+    format!("back{k}.png")
+}
+
+/// The frame a file is the back of, if it is one.
+pub fn back_of(file: &str) -> Option<usize> {
+    let k = file.strip_prefix("back")?.strip_suffix(".png")?;
+    let k = k.parse().ok()?;
+    (back_file(k) == file).then_some(k)
+}
+
 pub const CLEAR_FILE: &str = "clear.txt";
 /// How finely a sprite's pictures are drawn; a pack's folder without one is on the older grid.
 pub const DETAIL_FILE: &str = last_harvest_game::detail::FILE;
@@ -360,9 +372,9 @@ impl Pak {
 
     fn sprite(&self, name: &str) -> Result<last_harvest_game::data::SpriteFiles, String> {
         let dir = format!("{SPRITES}{name}/");
-        if !art::ALL.iter().any(|(n, _)| *n == name) {
+        let Some((_, arts)) = art::ALL.iter().find(|(n, _)| *n == name) else {
             return Err(format!("{dir}: the game has no sprite {name}"));
-        }
+        };
         let text = |file: &str| -> Result<Option<String>, String> {
             self.get(&format!("{dir}{file}"))
                 .map(|b| {
@@ -379,6 +391,21 @@ impl Pak {
                 last_harvest_game::SPRITE_MAX_FRAME,
             )?);
         }
+        let own = if frames.is_empty() {
+            arts.len()
+        } else {
+            frames.len()
+        };
+        let mut backs = Vec::new();
+        for k in 0..own {
+            let path = format!("{dir}{}", back_file(k));
+            let back = self
+                .get(&path)
+                .map(|b| crate::card::decode_plain(&path, b, last_harvest_game::SPRITE_MAX_FRAME));
+            backs.push(back.transpose()?);
+        }
+        let last = backs.iter().rposition(Option::is_some);
+        backs.truncate(last.map_or(0, |k| k + 1));
         let known = |file: &str| {
             [
                 TOP_FILE,
@@ -389,6 +416,7 @@ impl Pak {
                 DETAIL_FILE,
             ]
             .contains(&file)
+                || back_of(file).is_some_and(|k| k < own)
                 || file
                     .strip_suffix(".png")
                     .and_then(|n| n.parse::<usize>().ok())
@@ -399,7 +427,7 @@ impl Pak {
                 .is_some_and(|file| !known(file))
         }) {
             return Err(format!(
-                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, {TOP_FILE}, {STAND_FILE}, {CLEAR_FILE}, {DEPTH_FILE}, {OUTLINE_FILE} and {DETAIL_FILE}"
+                "{stray}: a sprite's folder holds 0.png, 1.png and so on with none missing, back0.png and so on for them, {TOP_FILE}, {STAND_FILE}, {CLEAR_FILE}, {DEPTH_FILE}, {OUTLINE_FILE} and {DETAIL_FILE}"
             ));
         }
         Ok(last_harvest_game::data::SpriteFiles {
@@ -410,6 +438,7 @@ impl Pak {
             depth: text(DEPTH_FILE)?,
             outline: text(OUTLINE_FILE)?,
             detail: text(DETAIL_FILE)?,
+            backs,
             top: Some(format!("{dir}{TOP_FILE}"))
                 .and_then(|path| Some((self.get(&path)?, path)))
                 .map(|(b, path)| {
@@ -659,6 +688,7 @@ mod tests {
             ("sprites/CAR_H/outline.txt", b"thin\n"),
             ("sprites/CAR_H/depth.txt", b"tops\n"),
             ("sprites/CAR_H/top.png", &strip),
+            ("sprites/CAR_H/back0.png", &strip),
         ]);
         base.overlay(Pak::read(Cursor::new(later)).unwrap())
             .unwrap();
@@ -674,6 +704,7 @@ mod tests {
         );
         assert_eq!(car.depth.as_deref(), Some("tops\n"));
         assert_eq!(car.top, Some(([2, 1], frame.to_vec())));
+        assert_eq!(car.backs, [Some(([2, 1], frame.to_vec()))]);
     }
 
     #[test]
@@ -717,6 +748,9 @@ mod tests {
             ("sprites/CAR_H/1.png", "none missing"),
             ("sprites/CAR_H/roof.png", "none missing"),
             ("sprites/CAR_H/top.png", "PNG"),
+            ("sprites/CAR_H/back0.png", "PNG"),
+            ("sprites/CAR_H/back99.png", "none missing"),
+            ("sprites/CAR_H/back00.png", "none missing"),
         ] {
             let bytes = pack(&[
                 (MANIFEST, mod_manifest("bad").as_bytes()),

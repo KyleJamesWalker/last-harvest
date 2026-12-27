@@ -220,6 +220,14 @@ impl PropLine {
         }
     }
 
+    /// How many coats its sprite comes in; 1 without any, and for a fence.
+    pub fn coat_count(&self) -> usize {
+        match self {
+            PropLine::Sprite { name, .. } => coat_count(name),
+            PropLine::Fence { .. } => 1,
+        }
+    }
+
     /// The tiles it covers, as x, y, width and height.
     pub fn rect(&self) -> [usize; 4] {
         match self {
@@ -320,6 +328,14 @@ enum Section {
 }
 
 /// A sprite's frames by name: the game's own, else a prop's.
+/// How many coats a sprite a map can place comes in. One placed without a frame wears the coat its tile picks.
+fn coat_count(name: &str) -> usize {
+    super::super::props::prop(name).map_or_else(|| art::coats(name), |p| p.coats())
+}
+
+/// Where in a tile's scramble its coat comes from.
+const COAT_BITS: u32 = 4;
+
 fn sprite(name: &str) -> Option<&'static [Art]> {
     art::ALL
         .iter()
@@ -834,7 +850,11 @@ impl Map {
                 let frames = sprite(name).ok_or_else(|| format!("no sprite called {name}"))?;
                 let frames = match frame {
                     Some(k) => &frames[(*k).min(frames.len() - 1)..][..1],
-                    None => super::super::props::prop(name).map_or(frames, |p| p.coat(0)),
+                    None => {
+                        let n = coat_count(name);
+                        let per = frames.len() / n;
+                        &frames[super::ground::pick([x, y], COAT_BITS, n) * per..][..per]
+                    }
                 };
                 let fps = if *fps == 0.0 && frame.is_none() {
                     super::super::props::prop(name).map_or(0.0, |p| p.fps)
@@ -1524,6 +1544,32 @@ mod tests {
                 .unwrap()
                 .contains("no sprite called PROP_NOT_LOADED")
         );
+    }
+
+    #[test]
+    fn a_prop_without_a_frame_wears_the_coat_its_tile_picks() {
+        let _props = test_props();
+        let fields = super::super::super::props::prop_fields(
+            "[coat_test]\npaint 102030\ncoat 405060\ncoat 708090\ncoat A0B0C0",
+        )
+        .unwrap();
+        let coats = art::LOG.iter().map(|&a| (vec![a], None)).collect();
+        super::super::super::props::set_props(vec![(fields, coats)]);
+        let line = |more: &str| -> String {
+            let at = |k: usize| format!("PROP_COAT_TEST {} {}{more}", 2 + 2 * k, 3);
+            (0..6).map(at).collect::<Vec<_>>().join("\n")
+        };
+        let worn = |more: &str| -> Vec<Vec<Art>> {
+            let map = read(&farm(&line(more))).unwrap();
+            let props = map.props.iter().filter(|p| art::LOG.contains(&p.frames[0]));
+            props.map(|p| p.frames.to_vec()).collect()
+        };
+        let free = worn("");
+        assert_eq!(free.len(), 6);
+        assert!(free.iter().all(|f| f.len() == 1), "one coat, not a cycle");
+        assert!(free.iter().any(|f| f != &free[0]), "{free:?}");
+        assert_eq!(free, worn(""), "the same each night");
+        assert!(worn(" frame 1").iter().all(|f| f[0] == art::LOG[1]));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 pub mod alpha;
 pub mod art;
+pub mod back;
 mod blocks;
 mod board;
 mod comfort;

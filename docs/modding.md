@@ -149,6 +149,10 @@ The line runs around the face nearest the camera and outside the frame, so a fig
 - A corpse lies flat, so it draws the line but has no depth.
 - A game from before these settings leaves out a card, prop or sprite folder that has one.
 
+### Backs
+
+From behind, a sprite that stands as a prop or a fold shows its front mirrored, so any words on it read backward. A back is a picture of one frame as seen from behind that shows there instead. It changes colors only: the outline stays the front's, and a clear pixel keeps the front's color. On a fold, only the rows below the roof show. A game from before backs leaves out a prop or sprite folder that has one.
+
 ## Props
 
 A prop, `<id>.prop.png`, is a sprite for maps. Its frames sit side by side in one row, each up to 256 game pixels a side. A map places it as `PROP_<ID>`, in upper case. A weapon's `icon`, an effect's `art`, a shot style's sprites and the random farm's scatter can also name it. The game draws props into the sprite texture after the cards.
@@ -171,6 +175,7 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `broken yes` | Its last frame shows once it breaks, and the rest animate | It vanishes |
 | `alpha N ...` | How opaque each frame draws. See [Alpha](#alpha). | Opaque |
 | `top N` | How many rows its [Top strip](#depth-and-outline) has, up to 512. The strip sits under the frames and any views, at the left. | None |
+| `back yes` | The sheet ends in a row of [backs](#backs), one under each frame and the same size. Leave a frame without one clear. | `no` |
 | `depth_color edge`, `black`, `tops` or `tops+sides` | What colors the depth of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
 | `outline none`, `thin` or `full` | A line around a standing prop or figure in 3D | `none` |
 
@@ -190,6 +195,7 @@ ground              # `size` rows of one code per tile
 ..........vvv...........,,,......ccccc..
 props
 HOUSE 6 9 open 1    # a sprite and its top-left tile, then optional `open`, `frame` and `fps`
+CAR_H 20 9          # without `frame`, a sprite with coats wears the one its tile picks
 SIGN 14 3 hp 60     # optional `hp` (0 to 1000, 0 for never breaks) and `cover yes` or `no`
 fence rail 25 4 10 8 gate 4 cover yes
 ```
@@ -237,6 +243,7 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 | `clear.txt` | The colors the 3D view leaves out, as [No 3D](sprite-editor.md#no-3d) sets them: one hex color a line, such as `#5A6E3C`. An empty file leaves out none. |
 | `depth.txt` | What colors its [depth](#depth-and-outline): `edge`, `black`, `tops` or `tops+sides` |
 | `top.png` | Its Top strip, as wide as a frame. Without frames of its own, as wide as the game's at this detail. |
+| `back0.png`, `back1.png` and so on | What each frame shows [from behind](#backs), the size of its frame. Without frames of its own, the size of the game's at this detail. |
 | `outline.txt` | Its [outline](#depth-and-outline): `none`, `thin` or `full` |
 
 - New frames keep the game's other colors out of 3D unless `clear.txt` says otherwise.
@@ -246,7 +253,7 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 - The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
 - A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
 
-The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames and the Top strip once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
+The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames, the Top strip and the backs once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
 
 ## Sounds
 
