@@ -1,5 +1,6 @@
 //! Finds `game_data.pak` and any enemy cards, hands their data to the game, and gathers the sound files.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -9,6 +10,7 @@ use last_harvest_game::data::{self, Card, Data, MapFile};
 use last_harvest_pack::{self as pack, Pak, card};
 
 use crate::log;
+use crate::platform::Item;
 use crate::samples::{self, Files};
 
 /// The game's data, beside the binary: the pack and the enemy cards. What the game writes stays out of it.
@@ -391,6 +393,66 @@ fn read_mods(problems: &mut Vec<String>) -> Vec<(String, Pak)> {
     mods
 }
 
+/// What the store has for this player, as the data was loaded.
+static ITEMS: Mutex<Vec<Item>> = Mutex::new(Vec::new());
+
+/// Gives the store's items to lay under the mods folder's packs; call it before loading.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_items(items: Vec<Item>) {
+    if let Ok(mut held) = ITEMS.lock() {
+        *held = items;
+    }
+}
+
+/// Whether the store's items, now `items`, would load otherwise at the next start.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn items_changed(items: &[Item]) -> bool {
+    let ready = |items: &[Item]| {
+        let ready = items.iter().filter(|i| i.folder.is_some());
+        let mut ready: Vec<_> = ready.map(|i| (i.number, i.updated)).collect();
+        ready.sort_unstable();
+        ready
+    };
+    ITEMS.lock().is_ok_and(|held| ready(&held) != ready(items))
+}
+
+/// An item's name among the packs and its key in the save; a pack's file name ends in `.pak`, so none has it.
+const ITEM: &str = "item-";
+
+fn item_number(file: &str) -> Option<u64> {
+    file.strip_prefix(ITEM)?.parse().ok()
+}
+
+/// The store's items and those in `LAST_HARVEST_ITEMS`, a folder of folders named by number, in number order. One
+/// that doesn't read is left out and noted.
+fn read_items(problems: &mut Vec<String>) -> Vec<(String, Pak)> {
+    let mut folders: BTreeMap<u64, PathBuf> = std::env::var_os("LAST_HARVEST_ITEMS")
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.file_name().to_str()?.parse().ok()?, e.path())))
+        .collect();
+    if let Ok(items) = ITEMS.lock() {
+        let ready = items
+            .iter()
+            .filter_map(|i| Some((i.number, i.folder.clone()?)));
+        folders.extend(ready);
+    }
+    let mut packs = Vec::new();
+    for (number, folder) in folders {
+        let file = format!("{ITEM}{number}");
+        match Pak::read_folder(&folder) {
+            Ok(p) if p.get(pack::ATLAS).is_some() => {
+                problems.push(format!("{file}: it holds the game's own art"));
+            }
+            Ok(p) => packs.push((file, p)),
+            Err(e) => problems.push(format!("{file}: {e}")),
+        }
+    }
+    packs
+}
+
 /// The id every card editor export had before packs had names, so it names no pack.
 const OLD_EDITOR_ID: &str = "my-cards";
 
@@ -404,10 +466,22 @@ pub(crate) fn pack_id(p: &Pak) -> Option<String> {
 
 /// Each pack's key for the save: its id, else its file name, and its file name where two share an id.
 fn mod_keys(packs: &[(String, Pak)]) -> Vec<String> {
-    let stem = |file: &str| last_harvest_game::pack_key(file.strip_suffix(".pak").unwrap_or(file));
+    let own = |key: String| match item_number(&key) {
+        Some(_) => last_harvest_game::pack_key(&format!("pak-{key}")),
+        None => key,
+    };
+    let stem = |file: &str| match item_number(file) {
+        Some(_) => file.to_string(),
+        None => own(last_harvest_game::pack_key(
+            file.strip_suffix(".pak").unwrap_or(file),
+        )),
+    };
     let first: Vec<String> = packs
         .iter()
-        .map(|(file, p)| pack_id(p).unwrap_or_else(|| stem(file)))
+        .map(|(file, p)| {
+            let id = pack_id(p).filter(|_| item_number(file).is_none());
+            id.map(own).unwrap_or_else(|| stem(file))
+        })
         .collect();
     first
         .iter()
@@ -453,6 +527,7 @@ fn choose_mods(
             continue;
         }
         all.push(data::FoundPack {
+            item: item_number(&file),
             file,
             key,
             name,
@@ -821,7 +896,11 @@ fn lay_out(
             return Err(e);
         }
     }
-    let mut found = read_mods(&mut problems);
+    let mut found = read_items(&mut problems);
+    let items: Vec<u64> = found.iter().map(|(_, p)| fingerprint(p)).collect();
+    // A pack someone also has as an item would lay its `add/` sections twice.
+    let mods = read_mods(&mut problems).into_iter();
+    found.extend(mods.filter(|(_, p)| items.is_empty() || !items.contains(&fingerprint(p))));
     found.extend(more);
     let (mods, packs) = choose_mods(found, off, &mut problems);
     let named = ["LAST_HARVEST_PAK", "LAST_HARVEST_CONTENT"];

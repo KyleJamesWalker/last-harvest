@@ -233,6 +233,18 @@ format = 1
 
 For a card with its own death sound as a separate file, put `enemies/ghoul.enemy.png` and `sounds/kill-ghoul.ogg` in a folder and run the packer's `mod` command.
 
+### Packs from a store
+
+A store build can also load the packs a player subscribed to. Each is a folder laid out as a mod pack, not zipped, under the number the store gives it.
+
+- They layer in number order, before the packs in `data/mods`, so a player's own packs win.
+- One with the same files as a pack in `data/mods` loads once.
+- The save keeps one turned off as `item-<number>`, whatever its `id`, so an update stays off. Online, a refusal names it by its title and number.
+- The game leaves out one with an atlas, a link, more than 4,096 files or folders more than four deep. Hidden files are passed over.
+- A new, updated or removed one applies at the next start, and Settings > Mod packs says so.
+
+To try one without a store, set `LAST_HARVEST_ITEMS` to a folder that holds it in a folder named by a number, such as `items/7/manifest.toml`.
+
 ## The game's own sprites
 
 A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite editor](sprite-editor.md) and the game's `art.txt` name it, such as `CAR_H`. The folder holds any of these, and each one left out keeps the game's:

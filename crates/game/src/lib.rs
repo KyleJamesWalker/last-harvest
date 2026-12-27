@@ -341,6 +341,9 @@ pub struct Game {
     asks: Vec<Ask>,
     /// The platform has somewhere to send play stats, so the game asks the player whether to share them.
     metrics_offered: bool,
+    items_offered: bool,
+    items_changed: bool,
+    restarts: bool,
     /// The account to copy progress to and the separate save it would come from, until the player answers.
     separate: Option<(String, Save)>,
     separate_answer: Option<bool>,
@@ -453,6 +456,9 @@ impl Game {
             looked_at: [None; SEATS],
             asks: Vec::new(),
             metrics_offered: false,
+            items_offered: false,
+            items_changed: false,
+            restarts: false,
             separate: None,
             separate_answer: None,
             metrics_on_by_default: false,
@@ -467,6 +473,21 @@ impl Game {
     /// The platform has a sink for play stats: the title asks once whether to share them, and Settings offers it.
     pub fn set_metrics_offered(&mut self, on: bool) {
         self.metrics_offered = on;
+    }
+
+    /// The store has a page of packs players made, which the Mod packs page opens.
+    pub fn set_items_offered(&mut self, on: bool) {
+        self.items_offered = on;
+    }
+
+    /// The packs the player gets from the store aren't the ones this start loaded.
+    pub fn set_items_changed(&mut self, on: bool) {
+        self.items_changed = on;
+    }
+
+    /// The platform starts the game again when `restart_asked`, so the Mod packs page offers it.
+    pub fn set_restarts(&mut self, on: bool) {
+        self.restarts = on;
     }
 
     /// Play stats are on until the player turns them off, as in the free builds: the first launch shows a notice that
@@ -4303,6 +4324,7 @@ mod tests {
             file: "a.pak".into(),
             key: "autumn".into(),
             name: "Autumn".into(),
+            item: None,
             on: true,
         }];
         settings_row(&mut game, 0);
@@ -4534,6 +4556,7 @@ mod tests {
             file: file.into(),
             key: key.into(),
             name: key.to_uppercase(),
+            item: None,
             on,
         };
         game.packs = vec![
@@ -4583,6 +4606,37 @@ mod tests {
         );
         press(&mut game, Buttons::B);
         assert_eq!(game.page, Page::Settings);
+    }
+
+    #[test]
+    fn the_stores_packs_open_its_page_and_offer_a_restart_once_they_change() {
+        let mut game = Game::new(1);
+        game.set_items_offered(true);
+        let row = game
+            .settings_list()
+            .iter()
+            .position(|s| *s == menu::Setting::Mods)
+            .expect("the row shows with no packs, to get some");
+        settings_row(&mut game, row);
+        press(&mut game, Buttons::A);
+        press(&mut game, Buttons::RIGHT);
+        assert!(game.take_asks().is_empty(), "only a press opens the page");
+        press(&mut game, Buttons::A);
+        assert_eq!(game.take_asks(), [Ask::BrowseItems]);
+        game.set_items_changed(true);
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::A);
+        assert_eq!(
+            game.take_asks(),
+            [Ask::BrowseItems],
+            "no restart where the platform has none"
+        );
+        game.set_restarts(true);
+        press(&mut game, Buttons::DOWN);
+        assert!(!game.restart_asked());
+        press(&mut game, Buttons::A);
+        assert!(game.restart_asked());
+        game.draw();
     }
 
     #[test]

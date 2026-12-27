@@ -19,6 +19,8 @@ const RELAY_KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789.:-/";
 const RELAY_MAX: usize = crate::save::RELAY_MAX;
 /// The Join page's line naming the relay or nearby host it joins through.
 const THROUGH: [f32; 4] = [40.0, 212.0, SCREEN_W - 80.0, 34.0];
+/// Most characters of a pack's title named in a refusal.
+const TITLE_MAX: usize = 32;
 const KEYS_TOP: f32 = 250.0;
 /// The lobby's buttons: Leave, Ready, Start.
 const BUTTONS: [[f32; 4]; 3] = [
@@ -392,11 +394,18 @@ impl Game {
             None if self.online.pak != 0 => pak,
             None => crate::data::own_fingerprint().unwrap_or_default(),
         };
-        let mods = crate::data::load_report()
+        let report = crate::data::load_report();
+        // A store's pack is named to people by its title: its file is only a number.
+        let titled = |file: &str| {
+            let pack = report.packs.iter().find(|p| p.file == file)?;
+            let title: String = pack.name.chars().take(TITLE_MAX).collect();
+            Some(format!("{title} (item {})", pack.item?))
+        };
+        let mods = report
             .mod_packs
             .iter()
-            .map(|(name, fingerprint)| ModPack {
-                name: name.clone(),
+            .map(|(file, fingerprint)| ModPack {
+                name: titled(file).unwrap_or_else(|| file.clone()),
                 fingerprint: *fingerprint,
             })
             .collect();

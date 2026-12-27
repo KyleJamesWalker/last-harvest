@@ -48,12 +48,14 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
             file: "a.pak".into(),
             key: "autumn".into(),
             name: "Autumn".into(),
+            item: None,
             on: true,
         },
         data::FoundPack {
             file: "b.pak".into(),
             key: "b".into(),
             name: "Bees".into(),
+            item: Some(u64::MAX),
             on: false,
         },
     ];
@@ -62,6 +64,14 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
     shot(&mut game, "mods");
     game.packs[1].on = true;
     shot(&mut game, "mods as they are");
+    game.set_items_offered(true);
+    game.set_items_changed(true);
+    game.set_restarts(true);
+    game.mod_row = 3;
+    shot(&mut game, "mods from a store");
+    game.set_items_offered(false);
+    game.set_items_changed(false);
+    game.mod_row = 0;
     game.page = Page::Settings;
     for row in 0..game.settings_list().len() {
         game.setting = row;

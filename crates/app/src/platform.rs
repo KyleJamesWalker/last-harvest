@@ -7,6 +7,9 @@ use crate::metrics::Telemetry;
 use last_harvest_game::{Ask, Buttons, Game};
 pub use last_harvest_platform::*;
 
+/// Frames between looks at what the player is subscribed to.
+#[cfg(not(target_arch = "wasm32"))]
+const ITEMS_EVERY: u32 = 300;
 /// Frames between asks for the button labels, which change only when the player's pad or bindings do.
 const GLYPH_EVERY: u32 = 30;
 
@@ -31,6 +34,7 @@ impl CloudSaves for Public {}
 impl StoreOverlay for Public {}
 impl InputGlyphs for Public {}
 impl Leaderboards for Public {}
+impl PlayerMade for Public {}
 impl Platform for Public {}
 
 impl Metrics for Public {
@@ -96,6 +100,11 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
     if frame.is_multiple_of(GLYPH_EVERY) {
         glyphs(game, platform);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if frame.is_multiple_of(ITEMS_EVERY) {
+        game.set_items_offered(platform.offers_items());
+        game.set_items_changed(crate::pak::items_changed(&platform.items()));
+    }
     game.set_opens_links(crate::links::can_open());
     game.set_metrics_offered(platform.collects());
     game.set_metrics_on_by_default(platform.on_by_default());
@@ -144,6 +153,7 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
             Ask::RunEnded(_) => {}
             Ask::DailyScore(day, score) => platform.submit_daily(&day.key(), score.packed()),
             Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
+            Ask::BrowseItems => platform.browse_items(),
             Ask::StorePage(app) => crate::links::open_steam_page(app),
         }
     }

@@ -323,7 +323,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits, Onl
 | Language | English or Spanish. Until you choose, the game follows the device's language where it knows it, else English. Mod packs can add languages. |
 | Controls | Moves a button's jobs to another button. See [Controls](#controls). |
 | Enemies | Each kind of zombie, walking, with its numbers. A turns a kind on or off. At least one stays on. |
-| Mod packs | Each mod pack found, by name, with its file under it. A, Left, Right or a tap turns one on or off. Packs load as the game starts, so a change applies at the next start; until then the page marks each pack it will change. Shown only when there are packs. |
+| Mod packs | Each mod pack found, by name, with its file under it. A, Left, Right or a tap turns one on or off. Packs load as the game starts, so a change applies at the next start; until then the page marks each pack it will change, and on a computer Restart now applies it. Where the game's store shares packs, Get more packs opens its page. Shown only when there are packs, or a store to get them from. |
 | Game folder | Android only. See [Where files go](#where-files-go). |
 | Online relay | The relay online play connects through. See [Online](#online). |
 | Share play stats | Only in builds that can send play stats. Sends play time, how runs end, the builds taken and crash reports, with nothing that names you or the device. The game asks once, at first launch; off deletes anything not yet sent. |
