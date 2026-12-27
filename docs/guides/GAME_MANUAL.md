@@ -492,6 +492,8 @@ Cards change zombies and your look. Props and maps add your own sprites and farm
 
 The game reads your files from its `data/` folder, beside `game_data.pak`, when it starts. A copy from Steam reads `data/` in your user data folder instead: `~/.local/share/last-harvest` on Linux, `%LOCALAPPDATA%\Last Harvest` on Windows and `~/Library/Application Support/Last Harvest` on macOS. Make the folders you need there.
 
+On a computer, drop a mod pack, card, prop or map on the game's window and the game does this for you: it checks the file, says what is in it, copies it where it goes once you say yes, and offers to restart. A file dropped during a night waits until you are back at the title. Under Wayland on Linux, copy the file yourself, as a drop doesn't reach the game.
+
 | Folder | Holds |
 |---|---|
 | `data/enemies/` | Enemy cards, `<id>.enemy.png`. Each adds a kind of zombie or replaces one. |

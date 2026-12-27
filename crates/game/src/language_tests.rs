@@ -6,7 +6,8 @@ use crate::tests::{
     text_outside, texts, watching,
 };
 use crate::{
-    Buttons, Canvas, Game, Input, Run, Save, Scene, Shape, State, data, hardware, harvest,
+    Buttons, Canvas, Dropped, Fate, Game, Input, Inside, Run, Save, Scene, Shape, State, data,
+    hardware, harvest,
 };
 
 const DT: f32 = 1.0 / 60.0;
@@ -95,6 +96,38 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
     game.page = Page::Separate;
     shot(&mut game, "separate save");
     game.separate = None;
+    game.page = Page::Main;
+    let every = [
+        Inside::Enemies,
+        Inside::Players,
+        Inside::Props,
+        Inside::Maps,
+        Inside::Farms,
+        Inside::Sprites,
+        Inside::Sounds,
+        Inside::Tables,
+    ];
+    for fate in [
+        Fate::New,
+        Fate::Replaces("WW ".repeat(12)),
+        Fate::Already,
+        Fate::Refused("WW ".repeat(60)),
+    ] {
+        let name = format!("dropped {fate:?}");
+        game.offer_dropped(Dropped {
+            file: "WW ".repeat(12),
+            name: "WW ".repeat(8),
+            inside: every.map(|i| (i, 88)).to_vec(),
+            fate,
+        });
+        shot(&mut game, &name);
+        game.drops = Default::default();
+        game.page = Page::Main;
+    }
+    game.dropped_added(&"WW ".repeat(8), None);
+    game.page = Page::Dropped;
+    shot(&mut game, "dropped added");
+    game.drops = Default::default();
     game.reset_shown = 2.0;
     game.page = Page::Main;
     game.save.one_screen = false;

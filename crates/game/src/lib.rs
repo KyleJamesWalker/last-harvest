@@ -16,6 +16,7 @@ pub mod data;
 pub mod detail;
 mod difficulty;
 mod draw;
+mod dropped;
 mod fit;
 pub mod fmath;
 mod font;
@@ -63,6 +64,7 @@ pub use credits::credit_crates;
 pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
 pub use draw::{Align, Canvas, Color, Face, Frame, SIGN_SCALE, Shape};
+pub use dropped::{Dropped, Fate, Inside};
 pub use fit::text_width;
 pub use font::drawable;
 pub use harvest::achievements;
@@ -348,6 +350,8 @@ pub struct Game {
     notice: menu::Notice,
     /// The platform's overlay covers the game.
     overlay: bool,
+    /// Files dropped on the window.
+    drops: dropped::Drops,
     /// The UTC day by the platform's clock; none until a shell sets it.
     today: Option<Day>,
     /// The day's board by its date, as the platform last fetched it.
@@ -400,6 +404,7 @@ impl Game {
             touch_ui: true,
             can_quit: false,
             quit_asked: false,
+            drops: Default::default(),
             touchpad: touch::Touchpad::default(),
             reset_armed: 0.0,
             reset_shown: 0.0,

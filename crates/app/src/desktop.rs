@@ -98,6 +98,7 @@ struct App {
     woke: Instant,
     debug: Option<std::sync::mpsc::Receiver<debug::Command>>,
     injector: debug::Injector,
+    drops: last_harvest::dropped::Drops,
     saver: persist::Saver,
     separate: Option<last_harvest::separate::Separate>,
     stats: Stats,
@@ -212,6 +213,7 @@ impl App {
             orbit: [0.0; 2],
             touches: Vec::new(),
             home_held: 0.0,
+            drops: Default::default(),
             last: Instant::now(),
             woke: Instant::now(),
             debug: debug::listen(),
@@ -393,7 +395,7 @@ impl App {
         } else {
             0.0
         };
-        if self.home_held >= QUIT_HOLD || self.game.quit_asked() {
+        if self.home_held >= QUIT_HOLD || self.game.quit_asked() || self.game.restart_asked() {
             return el.exit();
         }
         #[cfg(target_os = "linux")]
@@ -451,6 +453,7 @@ impl App {
                 separate.answered(copied);
             }
         }
+        self.drops.advance(&mut self.game);
         last_harvest::platform::serve(&mut self.game, &mut self.platform, dt);
         persist::keep_replays(self.game.take_replays());
         if self.game.take_replays_request() {
@@ -607,6 +610,18 @@ fn save_photo(path: &Path, img: &last_harvest::shot::Shot) {
     );
 }
 
+/// Starts the game again as this one was started.
+fn restart() {
+    let again = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+    });
+    if let Err(e) = again {
+        log!("restart: {e}");
+    }
+}
+
 fn key_button(code: KeyCode) -> Option<Buttons> {
     last_harvest_game::key_button(&format!("{code:?}"))
 }
@@ -629,6 +644,7 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::DroppedFile(path) => self.drops.take(path),
             WindowEvent::Resized(size) => {
                 if let Some(g) = &self.gfx {
                     g.resize(id, size);
@@ -776,6 +792,9 @@ impl ApplicationHandler for App {
         self.platform.exiting();
         #[cfg(target_os = "linux")]
         drop(self.device.take());
+        if self.game.restart_asked() {
+            restart();
+        }
         std::process::exit(if self.failed { 1 } else { 0 });
     }
 
