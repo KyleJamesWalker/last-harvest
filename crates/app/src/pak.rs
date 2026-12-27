@@ -241,7 +241,7 @@ fn pak_digest(json: &str) -> Option<String> {
 }
 
 /// `LAST_HARVEST_ENEMIES`, else `data/enemies` beside the binary.
-fn cards_folder() -> Option<PathBuf> {
+pub(crate) fn cards_folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("LAST_HARVEST_ENEMIES") {
         return Some(dir.into());
     }
@@ -249,7 +249,7 @@ fn cards_folder() -> Option<PathBuf> {
 }
 
 /// `LAST_HARVEST_PLAYERS`, else `data/players` beside the binary.
-fn players_folder() -> Option<PathBuf> {
+pub(crate) fn players_folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("LAST_HARVEST_PLAYERS") {
         return Some(dir.into());
     }
@@ -257,7 +257,7 @@ fn players_folder() -> Option<PathBuf> {
 }
 
 /// `LAST_HARVEST_MAPS`, else `data/maps` beside the binary.
-fn maps_folder() -> Option<PathBuf> {
+pub(crate) fn maps_folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("LAST_HARVEST_MAPS") {
         return Some(dir.into());
     }
@@ -287,7 +287,7 @@ fn read_farms(files: Vec<(String, Vec<u8>)>, problems: &mut Vec<String>) -> Vec<
 }
 
 /// `LAST_HARVEST_PROPS`, else `data/props` beside the binary.
-fn props_folder() -> Option<PathBuf> {
+pub(crate) fn props_folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("LAST_HARVEST_PROPS") {
         return Some(dir.into());
     }
@@ -361,7 +361,7 @@ fn read_cards(
 }
 
 /// `LAST_HARVEST_MODS`, else `data/mods` beside the binary.
-fn mods_folder() -> Option<PathBuf> {
+pub(crate) fn mods_folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("LAST_HARVEST_MODS") {
         return Some(dir.into());
     }
@@ -394,18 +394,20 @@ fn read_mods(problems: &mut Vec<String>) -> Vec<(String, Pak)> {
 /// The id every card editor export had before packs had names, so it names no pack.
 const OLD_EDITOR_ID: &str = "my-cards";
 
+/// The key a pack's own id gives it, if it has one.
+pub(crate) fn pack_id(p: &Pak) -> Option<String> {
+    p.id()
+        .filter(|id| *id != OLD_EDITOR_ID)
+        .map(last_harvest_game::pack_key)
+        .filter(|k| !k.is_empty())
+}
+
 /// Each pack's key for the save: its id, else its file name, and its file name where two share an id.
 fn mod_keys(packs: &[(String, Pak)]) -> Vec<String> {
     let stem = |file: &str| last_harvest_game::pack_key(file.strip_suffix(".pak").unwrap_or(file));
-    let id = |p: &Pak| {
-        p.id()
-            .filter(|id| *id != OLD_EDITOR_ID)
-            .map(last_harvest_game::pack_key)
-            .filter(|k| !k.is_empty())
-    };
     let first: Vec<String> = packs
         .iter()
-        .map(|(file, p)| id(p).unwrap_or_else(|| stem(file)))
+        .map(|(file, p)| pack_id(p).unwrap_or_else(|| stem(file)))
         .collect();
     first
         .iter()

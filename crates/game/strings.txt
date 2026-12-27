@@ -341,6 +341,46 @@ policy.es Política de privacidad: {0}
 ok.en OK
 ok.es Aceptar
 
+[dropped]
+ask.en Add this to the game?
+ask.es ¿Añadir esto al juego?
+already.en Already in the game
+already.es Ya está en el juego
+refused.en The game can't use this
+refused.es El juego no puede usar esto
+replaces.en It takes the place of {0}.
+replaces.es Ocupa el lugar de {0}.
+enemies.en Enemies: {0}
+enemies.es Enemigos: {0}
+players.en Players: {0}
+players.es Jugadores: {0}
+props.en Props: {0}
+props.es Objetos: {0}
+maps.en Maps: {0}
+maps.es Mapas: {0}
+farms.en Farms: {0}
+farms.es Granjas: {0}
+sprites.en Sprites: {0}
+sprites.es Sprites: {0}
+sounds.en Sounds: {0}
+sounds.es Sonidos: {0}
+tables.en Rules: {0}
+tables.es Reglas: {0}
+yes.en {A} Add
+yes.es {A} Añadir
+no.en {B} Don't add
+no.es {B} No añadir
+ok.en {A} OK
+ok.es {A} Aceptar
+added.en Added
+added.es Añadido
+restart_why.en It loads as the game starts. Your progress is saved.
+restart_why.es Se carga al iniciar el juego. Tu progreso está guardado.
+restart.en {A} Restart now
+restart.es {A} Reiniciar ya
+later.en {B} Later
+later.es {B} Más tarde
+
 [separate]
 title.en Copy your other progress?
 title.es ¿Copiar tu otro progreso?

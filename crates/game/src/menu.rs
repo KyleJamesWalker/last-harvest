@@ -37,6 +37,8 @@ pub(crate) enum Page {
     Separate,
     /// The daily night: its lock or its start, today's best and the day's board.
     Daily,
+    /// A file dropped on the window.
+    Dropped,
 }
 
 const MAIN: [(Page, &str); 8] = [
@@ -196,13 +198,14 @@ pub(crate) struct Notice {
 }
 
 /// The dark panel behind the first launch's words.
-const SHARE_PANEL: [f32; 4] = [72.0, 132.0, 880.0, 400.0];
+pub(crate) const SHARE_PANEL: [f32; 4] = [72.0, 132.0, 880.0, 400.0];
 /// The notice's checkbox row and OK button.
 pub(crate) const NOTICE_BOX: [f32; 4] = [292.0, 452.0, 440.0, 64.0];
 pub(crate) const NOTICE_OK: [f32; 4] = [352.0, 636.0, 320.0, 92.0];
 /// The first launch's Share and Don't share buttons.
-const SHARE_YES: [f32; 4] = [112.0, 636.0, 360.0, 92.0];
-const SHARE_NO: [f32; 4] = [552.0, 636.0, 360.0, 92.0];
+pub(crate) const SHARE_YES: [f32; 4] = [112.0, 636.0, 360.0, 92.0];
+pub(crate) const SHARE_NO: [f32; 4] = [552.0, 636.0, 360.0, 92.0];
+pub(crate) const OK: [f32; 4] = [332.0, 636.0, 360.0, 92.0];
 /// Where the privacy policy lives, shown under the notice.
 pub const PRIVACY_URL: &str = "github.com/KyleJamesWalker/last-harvest/blob/main/PRIVACY.md";
 
@@ -430,6 +433,7 @@ impl Game {
                 self.sounds.push(Sfx::MenuBack);
             }
             Page::Replays => self.replays_page(input, tapped),
+            Page::Dropped => self.dropped_page(input, tapped),
             Page::History if back => {
                 self.page = Page::Stats;
                 self.sounds.push(Sfx::MenuBack);
@@ -1024,6 +1028,7 @@ impl Game {
             Page::Share => self.draw_share(c),
             Page::Separate => self.draw_separate(c),
             Page::Daily => self.draw_daily(c),
+            Page::Dropped => self.draw_dropped(c),
         }
     }
 
@@ -2526,7 +2531,7 @@ pub(crate) fn wrap_label(
 }
 
 /// A question's or a notice's button, lit when it's the one in focus.
-fn button(c: &mut Canvas, [x, y, w, h]: [f32; 4], text: &str, on: bool) {
+pub(crate) fn button(c: &mut Canvas, [x, y, w, h]: [f32; 4], text: &str, on: bool) {
     board::draw(c, [x, y, w, h], Board::on(on));
     c.menu_hint(
         text,
