@@ -39,6 +39,7 @@ tuning! {
     merge_grow = "player" "merge_grow",
     crit = "player" "crit",
     pickup = "player" "pickup",
+    drift = "player" "drift",
     player_width = "player" "width",
     player_depth = "player" "depth",
     turn_speed = "player" "turn",

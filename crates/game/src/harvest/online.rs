@@ -656,10 +656,15 @@ impl Extract {
                 DropKind::Health => (T_HEALTH, 0),
                 DropKind::Chest => (T_CHEST, 0),
             };
+            // A thing that moves is sent anew, so one creeping off slow ground moves in steps.
+            let pos = match h.map.ashore(d.pos) {
+                Some(_) if d.pulled.is_none() => q_pos(d.pos.map(|v| (v / 4.0).round() * 4.0)),
+                _ => px(d.pos),
+            };
             things.push(Thing {
                 kind,
                 sub: 0,
-                pos: px(d.pos),
+                pos,
                 data: [value, d.hearts.min(u16::MAX as u32) as u16, 0],
             });
         }

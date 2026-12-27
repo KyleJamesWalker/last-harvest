@@ -1058,6 +1058,11 @@ struct Fetch {
     carried: bool,
 }
 
+/// How near normal ground a drop creeping off slow ground starts to slow, in pixels, and the least share of its speed
+/// it keeps.
+const DRIFT_EASE: f32 = 2.0 * TILE;
+const DRIFT_LEAST: f32 = 0.15;
+
 impl Fetch {
     fn same(self, o: Fetch) -> bool {
         (self.player, self.def, self.slot) == (o.player, o.def, o.slot)
@@ -5292,7 +5297,8 @@ impl Harvest {
             if d.pulled.is_none()
                 && let Some(p) = (0..self.players.len()).find(|&p| {
                     self.players[p].alive()
-                        && len(sub(self.players[p].pos, d.pos)) < self.players[p].kit.magnet()
+                        && len(sub(self.players[p].pos, d.pos))
+                            < self.players[p].kit.magnet() / self.map.pace_at(d.pos)
                 })
             {
                 let side = if self.juice.rng.below(2) == 0 {
@@ -5320,6 +5326,14 @@ impl Harvest {
                 None => {
                     let drag = (1.0 - 4.0 * dt).max(0.0);
                     d.vel = [d.vel[0] * drag, d.vel[1] * drag];
+                    if !matches!(d.kind, DropKind::Chest)
+                        && let Some(edge) = self.map.ashore(d.pos)
+                    {
+                        let to = sub(edge, d.pos);
+                        let (n, left) = (norm(to), (len(to) - TILE / 2.0) / DRIFT_EASE);
+                        let by = crate::tuning::tuning().drift * left.clamp(DRIFT_LEAST, 1.0) * dt;
+                        d.pos = [d.pos[0] + n[0] * by, d.pos[1] + n[1] * by];
+                    }
                 }
             }
             let step = [d.vel[0] * dt, d.vel[1] * dt];
@@ -9134,6 +9148,58 @@ mod tests {
         h.flock(0.016, &mut sounds);
         assert!(h.birds[0].flying);
         assert!(sounds.iter().any(|s| matches!(s, Sfx::Caw { .. })));
+    }
+
+    #[test]
+    fn a_heart_on_slow_ground_is_drawn_from_further_and_creeps_to_normal_ground() {
+        let heart = |pos| Drop {
+            kind: DropKind::Money(1),
+            pos,
+            z: 0.0,
+            vz: 0.0,
+            vel: [0.0; 2],
+            age: 0.0,
+            pulled: None,
+            to: ME,
+            dog: None,
+            hearts: 1,
+        };
+        let pulled = |slow: f32, share: f32| {
+            let mut h = Harvest::calm(5);
+            h.map.slow_everywhere(slow);
+            let [x, y] = h.me().pos;
+            let far = h.me().kit.magnet() * share;
+            h.drops.push(heart([x + far, y]));
+            h.collect(0.01, &mut Vec::new());
+            h.drops[0].pulled.is_some()
+        };
+        assert!(!pulled(0.0, 1.5) && pulled(0.5, 1.5) && !pulled(0.5, 2.5));
+
+        let mut h = Harvest::calm(5);
+        h.map = Map::blank(40, 30);
+        h.map.slow_from(20, 0.5);
+        h.me_mut().pos = [40.0, 40.0];
+        h.drops.push(heart([400.0, 200.0]));
+        h.drops.push(heart([250.0, 200.0]));
+        for _ in 0..60 * 5 {
+            h.collect(1.0 / 60.0, &mut Vec::new());
+        }
+        let crept = 400.0 - h.drops[0].pos[0];
+        let drift = crate::tuning::tuning().drift;
+        assert!((crept - 5.0 * drift).abs() < 1.0, "{crept}");
+        assert_eq!(h.drops[1].pos, [250.0, 200.0], "normal ground holds it");
+        h.drops[0].pos[0] = 330.0;
+        h.collect(1.0, &mut Vec::new());
+        let near = 330.0 - h.drops[0].pos[0];
+        assert!(near < 0.5 * drift, "it slows near the edge: {near}");
+        for _ in 0..60 * 30 {
+            h.collect(1.0 / 60.0, &mut Vec::new());
+        }
+        let at = h.drops[0].pos;
+        assert!(
+            (316.0..320.0).contains(&at[0]),
+            "it stops at the edge: {at:?}"
+        );
     }
 
     #[test]
