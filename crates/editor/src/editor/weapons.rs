@@ -255,7 +255,7 @@ pub(super) fn effect_sections(store: &dyn Store) -> Vec<String> {
     effects
         .sections()
         .into_iter()
-        .filter(|s| s != table::TOP && s != "colors")
+        .filter(|s| s != table::TOP && s != "colors" && s != "deaths")
         .collect()
 }
 

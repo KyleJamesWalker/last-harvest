@@ -62,6 +62,31 @@ pub(super) struct Face {
 }
 
 impl Face {
+    /// The part of it inside these columns and rows of its sprite, if any.
+    fn within(&self, cols: [f32; 2], rows: [f32; 2]) -> Option<Face> {
+        let mut out = *self;
+        for (axis, [from, to]) in [cols, rows].into_iter().enumerate() {
+            let at = self.corners.map(|c| c[axis]);
+            let lo = at.into_iter().fold(f32::INFINITY, f32::min);
+            let hi = at.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            // An outline runs past its picture, so the outermost cuts take it in.
+            let from = if from <= 0.0 { lo } else { from };
+            if hi < from || lo > to || (lo < hi && (hi == from || lo == to)) {
+                return None;
+            }
+            for c in &mut out.corners {
+                c[axis] = c[axis].clamp(from, to);
+            }
+            // Only a picture's own faces run across the texture; a side takes one column or row of it.
+            if self.normal[2] != 0.0 {
+                let (a, b) = (self.uv[axis], self.uv[axis + 2]);
+                let uv = |v: f32| a + (b - a) * ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+                (out.uv[axis], out.uv[axis + 2]) = (uv(from), uv(to));
+            }
+        }
+        Some(out)
+    }
+
     /// Makes room for a line `by` texture pixels wide around a front or back face. None goes under the feet.
     fn widen(&mut self, by: f32) {
         self.line = by;
@@ -1967,35 +1992,43 @@ pub fn scene(h: &Harvest) -> CardScene {
         };
         let fall = Vec3::new(c.fall[0], 0.0, c.fall[1]).normalize_or(forward);
         let side = fall.cross(Vec3::Y);
-        // Slumped short of flat, or the low camera would see the body edge-on.
-        let tip = if c.z > 0.0 { c.spin } else { c.tipped() * 1.2 };
-        let up = Vec3::Y * tip.cos() + fall * tip.sin();
-        let back = up.cross(side);
-        let lift = c.z * PX + 0.04 - c.sunk() * PX;
-        let origin = q - side * (art.w() * PX / 2.0) + Vec3::Y * lift;
-        faded(&mut cards, art.alpha(), |cards| {
-            stand(
-                cards,
-                eye,
-                art,
-                flip,
-                Pose {
-                    origin,
-                    right: side,
-                    up,
-                    back,
-                    depth: PX,
-                    tint: [0.8; 3],
-                    reach: Reach::Thin,
-                    top: None,
-                    style: Style {
-                        depth: Some(Depth::Black),
-                        ..c.style
-                    },
-                },
-                false,
-            )
-        });
+        let style = Style {
+            depth: Some(Depth::Black),
+            ..c.style
+        };
+        let faces = figure_faces(art, Reach::Thin, None, style);
+        let faces = &faces[..faces.partition_point(|f| f.normal[2] != 0.0)];
+        for part in super::death::parts(c, art.h()) {
+            let up = Vec3::Y * part.tip.cos() + fall * part.tip.sin();
+            let back = up.cross(side);
+            let origin = q - side * (art.w() * PX / 2.0)
+                + fall * (part.at[0] * PX)
+                + Vec3::Y * (part.at[1] * PX + 0.04)
+                - up * (part.pivot * art.h() * PX);
+            let [_, _, w, h] = art.rect().map(f32::from);
+            let pose = Pose {
+                origin,
+                right: side,
+                up,
+                back,
+                depth: PX,
+                tint: [part.shade; 3],
+                reach: Reach::Thin,
+                top: None,
+                style,
+            };
+            let k = 1.0 / art.texels() as f32;
+            faded(&mut cards, art.alpha(), |cards| {
+                if (part.rows, part.cols) == ([0.0, 1.0], [0.0, 1.0]) {
+                    return place(cards, eye, faces, [w, h], k, flip, pose);
+                }
+                let cut: Vec<Face> = faces
+                    .iter()
+                    .filter_map(|f| f.within(part.cols.map(|v| v * w), part.rows.map(|v| v * h)))
+                    .collect();
+                place(cards, eye, &cut, [w, h], k, flip, pose)
+            });
+        }
     }
     for b in &h.birds {
         let mut board_b = Board::new(b.art(), b.flip, b.pos, b.z * PX, 0.0);
@@ -3042,8 +3075,8 @@ mod tests {
 
     #[test]
     fn a_zombie_and_its_corpse_draw_in_their_style_and_the_default_changes_nothing() {
-        use crate::harvest::juice::Corpse;
         use crate::harvest::{Zombie, tests::skinny_but};
+        use crate::harvest::{death::Death, juice::Corpse};
         let mut h = Harvest::calm(7);
         h.me_mut().view_yaw = 0.0;
         let at = [h.me().pos[0] + 3.0 * TILE, h.me().pos[1] + 4.0];
@@ -3063,6 +3096,8 @@ mod tests {
                     fall: [1.0, 0.0],
                     age: 1.0,
                     spin: 0.0,
+                    death: Death::Topple,
+                    air: 0.0,
                 });
             } else {
                 h.zombies.push(Zombie::new(kind, at, 10.0, 1.0, 0.0));
@@ -3279,8 +3314,11 @@ mod tests {
 
     #[test]
     fn a_swarm_with_every_effect_going_stays_within_budget() {
-        use crate::harvest::juice::{Corpse, blood};
         use crate::harvest::{Kind, Zombie};
+        use crate::harvest::{
+            death::Death,
+            juice::{Corpse, blood},
+        };
         let mut h = Harvest::calm(7);
         for i in 0..300 {
             let a = i as f32 * 0.37;
@@ -3309,8 +3347,10 @@ mod tests {
                 vel: [0.0; 2],
                 vz: 0.0,
                 fall: [1.0, 0.0],
-                age: 1.0,
+                age: 0.3,
                 spin: 0.0,
+                death: Death::ALL[i % Death::ALL.len()],
+                air: 0.0,
             });
             h.juice.burst(
                 at,

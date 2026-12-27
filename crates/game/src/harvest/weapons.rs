@@ -7,8 +7,8 @@ use super::juice::{self, Tone};
 use super::player::PlayerId;
 use super::powerups::{Aim, Does, Kind, Lands, Pattern, Stat, Targets, book};
 use super::{
-    Barrel, Bullet, Drop, DropKind, FLASH_TIME, Fetch, Flow, Fx, Grenade, Harvest, ME, Rumble,
-    TILE, Thrown, Zombie, len, norm, strike, sub,
+    Barrel, Bullet, Cause, Drop, DropKind, FLASH_TIME, Fetch, Flow, Fx, Grenade, Harvest, ME,
+    Rumble, TILE, Thrown, Zombie, len, norm, strike, sub,
 };
 use crate::art::Art;
 use crate::{Sfx, Tier};
@@ -785,9 +785,14 @@ pub(super) fn ignite(z: &mut Zombie, dps: f32, secs: f32, owner: PlayerId, by: O
 }
 
 /// Damage with no shove, from fire or tacks.
-fn singe(z: &mut Zombie, juice: &mut juice::Juice, damage: f32) {
+pub(super) fn singe(z: &mut Zombie, juice: &mut juice::Juice, damage: f32) {
     juice.tally.land(damage, z.hp);
     z.hp -= damage;
+    z.cause = if z.burn > 0.0 {
+        Cause::Fire
+    } else {
+        Cause::Shot
+    };
     z.flash = FLASH_TIME;
     juice.popup(z.pos, z.tall(), damage, Tone::Hit);
 }

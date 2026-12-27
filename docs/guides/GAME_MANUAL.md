@@ -534,7 +534,7 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 Other tools:
 
 - **Compare** shows the parts side by side.
-- **Hurt** and **Kill** play a hit or a death on the figure in the previews.
+- **Hurt** and **Kill** play a hit or a death on the figure in the previews. The button beside them picks what kills it: a shot, a cut, a blast or fire.
 - **Detail** - and + redraw a card or prop 2x finer or coarser at the same size in the game. New ones start at 1x, which is 2 pixels to a game pixel. Cards and props from before that open at 0.5x and look the same as ever.
 - **Alpha** - and + make a prop's frame on show more or less see-through. Shift changes every frame.
 - **Depth**, in the 2.5D view, colors the depth of a card, or of a prop that stands as a Prop or Figure, in the 3D view: edge (its own colors), black, tops or tops+sides. The last two open the **Top** strip to paint: as wide as a frame, with a row for each pixel of depth, the front first.
@@ -595,7 +595,7 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Control | What it does |
 |---|---|
 | - and + | Step a number |
-| < and > | Step a color through the palette, a powerup's `zone` or `unlock` condition through the ones the game reads, or its `player` through the player cards |
+| < and > | Step a color through the palette, a powerup's `zone` or `unlock` condition through the ones the game reads, its `player` through the player cards, or how a zombie goes down in Data > effects > deaths |
 | Edit | Type any value |
 | x, Add line | Remove a line, or add one |
 | Up, Down | Page through a long section |

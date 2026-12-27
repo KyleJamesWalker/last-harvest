@@ -358,7 +358,8 @@ pub fn parse(text: &str) -> Result<(Vec<Written>, Extra), String> {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            colors = name == "colors";
+            // `parse_colors` and `death::parse` read these.
+            colors = matches!(name, "colors" | "deaths");
             if colors {
                 continue;
             }

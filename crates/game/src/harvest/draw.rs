@@ -523,7 +523,11 @@ impl Harvest {
             }
         }
         for corpse in self.juice.corpses.iter().filter(|_| !fog) {
-            let fade = 1.0 - corpse.sunk() / 8.0;
+            let fade = match super::death::gone_after(corpse.death) {
+                Some(end) => 1.0 - corpse.age / end,
+                None => 1.0 - corpse.sunk() / 8.0,
+            }
+            .max(0.0);
             let a = corpse
                 .dead
                 .map_or(corpse.art, |(dead, dir)| dead[Facing::of(dir).0.index()]);
