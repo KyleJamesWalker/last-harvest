@@ -611,6 +611,9 @@ mod tests {
 
     #[test]
     fn a_browser_and_a_disk_keep_work_by_the_same_rules() {
+        if !cfg!(feature = "tileset") {
+            crate::modpack::install_data(None).unwrap();
+        }
         follows_the_rules(&ModStore::new(Mem::default(), Kept::default(), games()));
         let dir = std::env::temp_dir().join(format!("lh-modstore-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
