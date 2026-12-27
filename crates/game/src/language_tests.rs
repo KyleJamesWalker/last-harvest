@@ -34,6 +34,7 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
     let mut game = Game::new(1);
     sized(&mut game);
     (game.backlights, game.frame_caps, game.can_quit) = (true, true, true);
+    game.set_windowed(true);
     game.set_mouse(true);
     game.set_keyboard(true);
     game.set_metrics_offered(true);

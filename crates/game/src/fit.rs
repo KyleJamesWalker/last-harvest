@@ -1,11 +1,13 @@
 //! Fits words to the room a layout has for them, by the widths of the font they draw in.
 
+use crate::draw::{Face, SIGN_SCALE};
 use crate::sets::PerSet;
 
 /// The characters the text texture may hold: ASCII and the accented Latin letters. Any other draws as a space.
 const KNOWN: usize = 0x180;
 
 static WIDTHS: PerSet<Vec<f32>> = PerSet::new();
+static SIGN_WIDTHS: PerSet<Vec<f32>> = PerSet::new();
 
 /// How far each known character moves the pen, per pixel of text size.
 fn widths(font: &[u8]) -> Option<Vec<f32>> {
@@ -25,20 +27,42 @@ fn widths(font: &[u8]) -> Option<Vec<f32>> {
     Some(known.collect())
 }
 
-/// How wide `text` draws in the game's font, per pixel of its size.
-pub(crate) fn em(text: &str) -> f32 {
+/// How wide `text` draws per pixel of its size, in the face that text of `size` takes.
+pub(crate) fn em(text: &str, size: f32) -> f32 {
+    em_in(Face::of(size), text)
+}
+
+/// How wide `text` draws in `face`, per pixel of its size.
+pub(crate) fn em_in(face: Face, text: &str) -> f32 {
+    if face == Face::Sign
+        && let Some(font) = crate::data::sign_font()
+    {
+        let widths = SIGN_WIDTHS.get_or_init(|| widths(font).expect("the signs' font reads"));
+        return sum(widths, text) * SIGN_SCALE;
+    }
     let widths = WIDTHS.get_or_init(|| {
         widths(crate::data::font())
             .or_else(|| widths(crate::data::built_in_font()))
             .expect("the game's own font reads")
     });
+    sum(widths, text)
+}
+
+fn sum(widths: &[f32], text: &str) -> f32 {
     let wide = |c: char| widths.get(c as usize).unwrap_or(&widths[' ' as usize]);
     text.chars().map(wide).sum()
 }
 
+/// The largest size up to `size` at which `text` fits `room`.
+pub(crate) fn largest(text: &str, size: f32, room: f32) -> f32 {
+    let fits = size.min(room / em(text, size).max(1e-3));
+    // Shrunk out of the signs' sizes, it draws in the reading face.
+    fits.min(room / em(text, fits).max(1e-3))
+}
+
 /// How wide `text` draws at `size`, in canvas pixels.
 pub fn text_width(text: &str, size: f32) -> f32 {
-    em(text) * size
+    em(text, size) * size
 }
 
 /// `text`, cut short with an ellipsis if it is wider than `room` at `size`.
@@ -60,7 +84,7 @@ pub(crate) fn cut(text: &str, size: f32, room: f32) -> String {
 
 /// `text` and a size, from `size` down to `least`, that fit `room`, cut short if even `least` doesn't.
 pub(crate) fn line(text: &str, size: f32, room: f32, least: f32) -> (String, f32) {
-    let fits = size.min(room / em(text).max(1e-3)).max(least.min(size));
+    let fits = largest(text, size, room).max(least.min(size));
     // A hair of slack, as the size that just fits rounds either way.
     (cut(text, fits, room + 0.01), fits)
 }

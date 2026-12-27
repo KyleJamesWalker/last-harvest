@@ -74,6 +74,8 @@ mouse.en Mouse speed
 mouse.es Velocidad del ratón
 rumble.en Rumble
 rumble.es Vibración
+fullscreen.en Fullscreen
+fullscreen.es Pantalla completa
 fps.en Show FPS
 fps.es Mostrar FPS
 frame_cap.en Frame rate
@@ -802,8 +804,6 @@ dawn_clock.en DAWN +{0}
 dawn_clock.es ALBA +{0}
 fury.en The dead +{0}%
 fury.es Los muertos +{0}%
-kills.en {0} kills
-kills.es {0} bajas
 harvester.en DAWN.  THE HARVESTER WAKES.  GET HOME.
 harvester.es AMANECE.  VIENE EL SEGADOR.  VE A CASA.
 harvesters.en MORE HARVESTERS RISE.

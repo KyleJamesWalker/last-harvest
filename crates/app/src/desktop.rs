@@ -84,6 +84,8 @@ struct App {
     mouse_dy: f32,
     mouse_held: Buttons,
     focused: bool,
+    /// The window fills the screen, as far as the game last set or saw.
+    full: bool,
     wheel: f32,
     /// The window and pixel the mouse last moved over, and whether a drag that orbits the range's camera is on.
     drag_cursor: Option<(WindowId, [f32; 2])>,
@@ -165,6 +167,7 @@ impl App {
         let on_device = false;
         let two = on_device || std::env::var("LAST_HARVEST_WINDOWS").is_ok_and(|v| v == "2");
         game.set_mouse(!on_device);
+        game.set_windowed(!two && !gfx::gaming_mode());
         game.set_quit(true);
         game.set_captures(true);
         game.set_keyboard(!on_device);
@@ -202,6 +205,7 @@ impl App {
             mouse_dy: 0.0,
             mouse_held: Buttons::NONE,
             focused: true,
+            full: false,
             wheel: 0.0,
             drag_cursor: None,
             orbit_drag: false,
@@ -351,6 +355,7 @@ impl App {
         }) {
             eprintln!("{line}");
         }
+        self.follow_fullscreen();
         self.capture_mouse();
         let mut raw = self.raw_input();
         raw.held |= self.mouse_held;
@@ -358,6 +363,8 @@ impl App {
         raw.pitch = std::mem::take(&mut self.mouse_dy) * self.game.mouse_turn();
         raw.wheel = std::mem::take(&mut self.wheel);
         raw.hover = self.cursor.filter(|_| !self.mouse_down && !self.mouse_look);
+        // Gaming Mode sends the touchscreen's taps as clicks.
+        raw.mouse = self.touches.is_empty() && !gfx::gaming_mode();
         self.orbit = [0.0; 2];
         #[cfg(not(pads))]
         let others = Vec::new();
@@ -511,6 +518,18 @@ impl App {
         }
     }
 
+    /// Switches the window as Settings asks.
+    fn follow_fullscreen(&mut self) {
+        let want = self.game.fullscreen();
+        let Some(g) = &self.gfx else { return };
+        if want == self.full || self.two || gfx::gaming_mode() {
+            return;
+        }
+        let full = winit::window::Fullscreen::Borderless(None);
+        g.top.window.set_fullscreen(want.then_some(full));
+        self.full = want;
+    }
+
     /// Captures the pointer while the run wants mouse-look and the one window has focus, and lets it go otherwise.
     fn capture_mouse(&mut self) {
         let want = !self.two && self.focused && self.game.mouse_look();
@@ -613,6 +632,12 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => {
                 if let Some(g) = &self.gfx {
                     g.resize(id, size);
+                    // The window's own buttons switch it too.
+                    let full = g.top.window.fullscreen().is_some();
+                    if full != self.full && !self.two && !gfx::gaming_mode() {
+                        self.full = full;
+                        self.game.set_fullscreen(full);
+                    }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {

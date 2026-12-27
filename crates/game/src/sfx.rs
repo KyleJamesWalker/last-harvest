@@ -29,6 +29,10 @@ pub const CUES: &[&str] = &[
     "bark",
     "spit",
     "splat",
+    "menu-move",
+    "menu-open",
+    "menu-back",
+    "title-moan",
 ];
 
 /// The sample rates a sound file may have, and the longest a sound effect may play.
@@ -51,6 +55,15 @@ pub const BEDS: [(&str, f32); 3] = [
 pub enum Sfx {
     /// Button tester blip; the value picks the pitch.
     Tick(u8),
+    /// A menu's focus or a setting moving, a page or choice opening, and one closing.
+    MenuMove,
+    MenuOpen,
+    MenuBack,
+    /// One of the dead walking behind the title.
+    Moan {
+        pan: i8,
+        gain: u8,
+    },
     /// Stereo test tones, one per speaker.
     Left,
     Right,

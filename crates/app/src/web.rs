@@ -58,6 +58,7 @@ struct Touch {
     /// A frame has seen it; a click can lift before the next frame, and must still count as a tap.
     seen: bool,
     lifted: bool,
+    mouse: bool,
 }
 
 struct Web {
@@ -356,6 +357,7 @@ impl Web {
                 at: p,
                 seen: false,
                 lifted: false,
+                mouse: e.pointer_type() == "mouse",
             });
             e.prevent_default();
         }
@@ -570,6 +572,7 @@ impl Web {
             stick,
             look,
             touch: self.touches.iter().flatten().next().map(|t| t.at),
+            mouse: self.touches.iter().flatten().all(|t| t.mouse),
             lid_closed: self.lid_key,
             ..Default::default()
         };

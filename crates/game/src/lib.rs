@@ -5,6 +5,7 @@
 pub mod alpha;
 pub mod art;
 mod blocks;
+mod board;
 mod comfort;
 mod controls;
 mod credit;
@@ -59,7 +60,7 @@ use controls::Scope;
 pub use credits::credit_crates;
 pub use daily::{Day, Score as DailyScore};
 pub use difficulty::{Difficulty, Tier};
-pub use draw::{Align, Canvas, Color, Frame, Shape};
+pub use draw::{Align, Canvas, Color, Face, Frame, SIGN_SCALE, Shape};
 pub use fit::text_width;
 pub use font::drawable;
 pub use harvest::achievements;
@@ -244,6 +245,8 @@ pub struct Game {
     backlights: bool,
     /// The platform holds its frame rate to `Save::frame_cap`, so Settings offers it.
     frame_caps: bool,
+    /// The platform can switch its window to the whole screen, so Settings offers it.
+    windowed: bool,
     /// The phone's screen takes touches, so Settings offers the on-screen controls and touch grenades.
     touch_ui: bool,
     /// The main menu offers Quit, where the platform can close the game.
@@ -390,6 +393,7 @@ impl Game {
             phone: None,
             backlights: true,
             frame_caps: false,
+            windowed: false,
             touch_ui: true,
             can_quit: false,
             quit_asked: false,
@@ -819,6 +823,20 @@ impl Game {
         self.frame_caps = on;
     }
 
+    /// Offers Fullscreen in Settings; the platform follows `fullscreen`.
+    pub fn set_windowed(&mut self, on: bool) {
+        self.windowed = on;
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.save.fullscreen
+    }
+
+    /// Keeps the setting true to a window the player switched by its own buttons.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.save.fullscreen = on;
+    }
+
     pub fn frame_cap(&self) -> FrameCap {
         self.save.frame_cap
     }
@@ -1025,15 +1043,23 @@ impl Game {
     fn phone_layout(&self, size: [f32; 2]) -> touch::Layout {
         if matches!(self.state, State::Watch(_)) {
             let photo = self.in_photo() && self.has_touch();
-            return touch::layout(size, true, photo, photo);
+            return self.fill(touch::layout(size, true, photo, photo));
         }
         let title = self.title_on_one();
-        touch::layout(
+        self.fill(touch::layout(
             size,
             matches!(self.state, State::Harvest(_)) || title,
             self.has_touch() && !title,
             self.in_photo(),
-        )
+        ))
+    }
+
+    fn fill(&self, layout: touch::Layout) -> touch::Layout {
+        if self.touchpad.hidden && self.has_touch() {
+            layout.filled()
+        } else {
+            layout
+        }
     }
 
     /// The input with the on-screen controls' buttons, stick and screen touch in place of raw fingers.
@@ -1064,10 +1090,15 @@ impl Game {
         }
         let layout = self.phone_layout(size);
         let hides = self.save.touch.hide_at_other_input();
-        let other =
-            hides && (input.held != Buttons::NONE || input.stick != [0.0; 2] || input.look != 0.0);
+        let other = hides
+            && (input.held != Buttons::NONE
+                || input.stick != [0.0; 2]
+                || input.look != 0.0
+                || input.mouse && input.hover.is_some());
         self.touchpad.hidden &= hides;
-        let mut pad = self.touchpad.update(&input.touches, &layout, other);
+        let mut pad = self
+            .touchpad
+            .update(&input.touches, &layout, other, input.mouse);
         // The Grenade key is R1, which rerolls the level-up cards; there only the Reroll key rerolls.
         if matches!(&self.state, State::Harvest(h) if h.choosing()) {
             pad.held.set(Buttons::R1, false);
@@ -1282,7 +1313,7 @@ impl Game {
                 *v = v.saturating_add_signed(step).min(LEVELS);
             }
             self.volume_shown = VOLUME_SHOWN;
-            self.sounds.push(Sfx::Tick(self.save.effects));
+            self.sounds.push(Sfx::MenuMove);
         }
         self.shot_flash = (self.shot_flash - dt).max(0.0);
         // The icon scene keeps R2 for its barricade, so its screenshot stays on R1.
@@ -1298,7 +1329,7 @@ impl Game {
             && !rebinding
         {
             self.shot = true;
-            self.sounds.push(Sfx::Tick(LEVELS));
+            self.sounds.push(Sfx::MenuMove);
         }
         if input.pressed.contains(Buttons::SELECT)
             && !matches!(self.state, State::Hardware(_))
@@ -1357,7 +1388,7 @@ impl Game {
                 };
                 if flow.capture && self.captures {
                     self.shot = true;
-                    self.sounds.push(Sfx::Tick(LEVELS));
+                    self.sounds.push(Sfx::MenuMove);
                 } else if flow.capture {
                     h.toggle_guides();
                 }
@@ -1443,7 +1474,7 @@ impl Game {
                 let capture = w.take_capture();
                 if capture && self.captures {
                     self.shot = true;
-                    self.sounds.push(Sfx::Tick(LEVELS));
+                    self.sounds.push(Sfx::MenuMove);
                 } else if capture {
                     w.toggle_guides();
                 }
@@ -1500,7 +1531,8 @@ impl Game {
         let one = self
             .phone
             .filter(|_| self.views() == 1)
-            .and_then(|size| self.phone_layout(size).top)
+            .map(|size| self.phone_layout(size))
+            .and_then(|l| l.top.or(l.bottom))
             .map(|[.., w, h]| fit([w, h]))
             .filter(|&s| s != [SCREEN_W, SCREEN_H]);
         if let (State::Harvest(h), Some(_)) = (&mut self.state, one) {
@@ -1511,8 +1543,14 @@ impl Game {
             if let State::Harvest(h) = &mut self.state {
                 h.set_canvas(None);
             }
-            if frame.top.size.is_none() {
-                frame.top.refit(size);
+            let menu = frame.phone.as_ref().is_some_and(|p| p.top.is_none());
+            let shown = if menu {
+                &mut frame.bottom
+            } else {
+                &mut frame.top
+            };
+            if shown.size.is_none() {
+                shown.refit(size);
             }
         }
         let clean = self.clean();
@@ -1635,18 +1673,16 @@ impl Game {
             };
             system::draw_perf(&mut f.top, &self.system, top, target);
         } else if matches!(self.state, State::Title) {
+            f.top.anchor([1.0, 0.0]);
             system::draw_battery(&mut f.top, &self.system, 16.0);
+            f.top.anchor([0.5, 0.5]);
         }
         if self.title_on_one() {
             let menu = std::mem::take(&mut f.bottom);
             let (at, k) = TITLE_MENU;
-            f.top.rect(
-                at[0] + 190.0 * k,
-                at[1],
-                (SCREEN_W - 380.0) * k,
-                SCREEN_H * k,
-                [0.08, 0.08, 0.1, 0.45],
-            );
+            for x in [at[0] + 262.0 * k, at[0] + 734.0 * k] {
+                board::post(&mut f.top, x, at[1] + 8.0 * k, 606.0 * k);
+            }
             f.top.place(&menu, at, k);
         }
         if let Some(size) = self.phone {
@@ -1692,6 +1728,7 @@ impl Game {
         self.draw_title_top(f);
         let report = data::load_report();
         if !report.version.is_empty() {
+            f.top.anchor([0.0, 0.0]);
             f.top.label(
                 trf("stats.version", &[&report.versions()]),
                 16.0,
@@ -1700,6 +1737,7 @@ impl Game {
                 DIM,
                 Align::Left,
             );
+            f.top.anchor([0.5, 0.5]);
         }
         if let Some(joined) = joined(self.players) {
             f.top.label(
@@ -1717,7 +1755,15 @@ impl Game {
         }
     }
 
-    /// The title's night: a moon `mk` times its usual size at (`mx`, `my`), the dead walking along `ground`, and
+    /// How large the canvas a menu fills is: its screen's, or its window's.
+    fn stage(&self) -> [f32; 2] {
+        self.phone
+            .map(|size| self.phone_layout(size))
+            .and_then(|l| l.top.or(l.bottom))
+            .map_or([SCREEN_W, SCREEN_H], |[.., w, h]| fit([w, h]))
+    }
+
+    /// The title's night, across the whole window: a moon `mk` times its usual size at (`mx`, `my`), the dead walking along `ground`, and
     /// fireflies. `dim` darkens the moon, so light letters stay readable over it.
     pub(crate) fn draw_night(
         &self,
@@ -1728,6 +1774,12 @@ impl Game {
         dim: bool,
     ) {
         let t = self.clock;
+        let [wide, tall] = self.stage();
+        let (mx, ground) = (
+            mx + (wide - SCREEN_W) * 0.7,
+            ground + (tall - SCREEN_H) / 2.0,
+        );
+        c.laid_out();
         let lit = |rgb: [f32; 3], a: f32| {
             if dim {
                 [rgb[0] * 0.5, rgb[1] * 0.5, rgb[2] * 0.55, a]
@@ -1749,17 +1801,13 @@ impl Game {
             7.0 * mk,
             lit([0.75, 0.75, 0.66], 1.0),
         );
-        c.rect(
-            0.0,
-            ground,
-            SCREEN_W,
-            SCREEN_H - ground,
-            [0.1, 0.08, 0.07, 1.0],
-        );
+        c.rect(0.0, ground, wide, tall - ground, [0.1, 0.08, 0.07, 1.0]);
         let walkers = self.title_walkers();
-        for (i, frames) in walkers.iter().enumerate() {
-            let span = SCREEN_W + 400.0;
-            let x = (i as f32 * span / walkers.len() as f32 + t * 22.0) % span - 200.0;
+        // As close together in a wide window as on a screen.
+        let line = (walkers.len() as f32 * (wide + 400.0) / (SCREEN_W + 400.0)).round() as usize;
+        for (i, frames) in walkers.iter().cycle().take(line).enumerate() {
+            let span = wide + 400.0;
+            let x = (i as f32 * span / line as f32 + t * 22.0) % span - 200.0;
             let a = frames[(t * 5.0 + i as f32) as usize % frames.len()];
             // Side frames face left, as in the 3D view: flipped, they walk the way they move.
             c.art(
@@ -1771,20 +1819,20 @@ impl Game {
                 [0.02, 0.02, 0.03, 1.0],
             );
         }
-        for i in 0..30 {
+        for i in 0..(30.0 * wide / SCREEN_W) as usize {
             let seed = i as f32 * 7.31;
-            let x =
-                (fm::sin(seed) * 9000.0).fract().abs() * SCREEN_W + fm::sin(t * 0.3 + seed) * 30.0;
+            let x = (fm::sin(seed) * 9000.0).fract().abs() * wide + fm::sin(t * 0.3 + seed) * 30.0;
             let y = (fm::cos(seed) * 7000.0).fract().abs() * 560.0
                 + fm::cos(t * 0.4 + seed * 2.0) * 20.0;
             let glow = fm::powi(fm::sin(t * 1.7 + seed) * 0.5 + 0.5, 3);
             c.circle(x, y, 3.0 + 3.0 * glow, [0.75, 1.0, 0.45, 0.2 + 0.7 * glow]);
         }
+        c.anchor([0.5, 0.5]);
     }
 
     fn draw_title_top(&self, f: &mut Frame) {
         let t = self.clock;
-        f.top.clear = [0.06, 0.07, 0.11, 1.0];
+        f.top.clear = menu::NIGHT;
         if self.page == Page::Enemies {
             self.draw_enemy(&mut f.top);
             self.draw_menu(f);
@@ -2558,6 +2606,60 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_run_fills_the_window_while_the_touch_controls_are_hidden() {
+        for size in [[2560.0, 720.0], [1280.0, 720.0], [720.0, 1280.0]] {
+            let whole = Some([0.0, 0.0, size[0], size[1]]);
+            let mut game = Game::new(1);
+            game.set_phone(Some(size));
+            press(&mut game, Buttons::A);
+            press(&mut game, Buttons::A);
+            assert!(matches!(game.state, State::Harvest(_)));
+            let top = |g: &Game| g.draw().phone.unwrap().top;
+            let walk = Input {
+                held: Buttons::UP,
+                ..Default::default()
+            };
+            game.update(&walk, 0.016);
+            assert_eq!(top(&game), whole, "{size:?}: played by buttons");
+
+            let corner = [4.0, size[1] - 4.0];
+            let mut click = Input {
+                mouse: true,
+                ..Default::default()
+            };
+            click.touches[0] = Some(corner);
+            game.update(&click, 0.016);
+            assert_eq!(top(&game), whole, "{size:?}: a click leaves them hidden");
+            game.update(&Input::default(), 0.016);
+
+            finger(&mut game, corner);
+            assert_ne!(top(&game), whole, "{size:?}: a finger makes room for them");
+            game.update(&Input::default(), 0.016);
+            game.update(
+                &Input {
+                    mouse: true,
+                    hover: Some([5.0, 5.0]),
+                    ..Default::default()
+                },
+                0.016,
+            );
+            assert_eq!(top(&game), whole, "{size:?}: a mouse moving hides them");
+        }
+    }
+
+    #[test]
+    fn a_tap_on_the_middle_of_a_filled_window_is_the_pictures_and_lands_where_it_shows() {
+        let size = [720.0, 1280.0];
+        let l = touch::layout(size, true, true, false).filled();
+        let at = touch::screen_point(&l, [360.0, 640.0]).expect("on the picture");
+        assert!((at[0] - SCREEN_W / 2.0).abs() < 1.0 && (at[1] - SCREEN_H / 2.0).abs() < 1.0);
+        assert!(
+            touch::screen_point(&l, l.stick_at()).is_none(),
+            "a thumb still finds the stick"
+        );
+    }
+
     fn finger(game: &mut Game, at: [f32; 2]) {
         let mut touches = [None; MAX_TOUCHES];
         touches[0] = Some(at);
@@ -3222,7 +3324,7 @@ mod tests {
     }
 
     #[test]
-    fn at_every_handheld_shape_one_screen_fills_the_window_or_is_the_largest_4_3() {
+    fn at_every_handheld_shape_one_screen_fills_the_window() {
         let handhelds = [
             [640.0, 480.0],
             [720.0, 720.0],
@@ -3235,7 +3337,7 @@ mod tests {
             let mut game = Game::new(1);
             game.set_phone(Some(size));
             game.set_touch(false);
-            let check = |game: &mut Game, held: Buttons, what: &str, fills: bool| {
+            let check = |game: &mut Game, held: Buttons, what: &str| {
                 game.update(
                     &Input {
                         held,
@@ -3246,27 +3348,11 @@ mod tests {
                 let phone = game.draw().phone.unwrap();
                 let shown: Vec<_> = [phone.top, phone.bottom].into_iter().flatten().collect();
                 assert_eq!(shown.len(), 1, "{size:?} {what}: one screen");
-                let [x, y, w, h] = shown[0];
-                if fills {
-                    assert_eq!(shown[0], [0.0, 0.0, size[0], size[1]], "{size:?} {what}");
-                    return;
-                }
-                assert!(
-                    (w / h - SCREEN_W / SCREEN_H).abs() < 1e-3,
-                    "{size:?} {what}: {w}x{h} is stretched"
-                );
-                assert!(
-                    x >= -0.01 && y >= -0.01 && x + w <= size[0] + 0.01 && y + h <= size[1] + 0.01,
-                    "{size:?} {what}: clipped"
-                );
-                assert!(
-                    (w - size[0]).abs() < 0.01 || (h - size[1]).abs() < 0.01,
-                    "{size:?} {what}: smaller than the window allows"
-                );
+                assert_eq!(shown[0], [0.0, 0.0, size[0], size[1]], "{size:?} {what}");
             };
-            check(&mut game, Buttons::NONE, "title", true);
+            check(&mut game, Buttons::NONE, "title");
             settings_row(&mut game, 0);
-            check(&mut game, Buttons::NONE, "settings", false);
+            check(&mut game, Buttons::NONE, "settings");
             press(&mut game, Buttons::B);
             for _ in 0..2 {
                 press(&mut game, Buttons::UP);
@@ -3274,17 +3360,40 @@ mod tests {
             press(&mut game, Buttons::A);
             press(&mut game, Buttons::A);
             assert!(matches!(game.state, State::Harvest(_)), "{size:?}: a run");
-            check(&mut game, Buttons::NONE, "run", true);
+            check(&mut game, Buttons::NONE, "run");
             for (held, what) in [
                 (Buttons::L1, "map"),
                 (Buttons::L2, "grenade aim"),
                 (Buttons::R1, "quick throw"),
             ] {
-                check(&mut game, held, what, true);
-                check(&mut game, Buttons::NONE, what, true);
+                check(&mut game, held, what);
+                check(&mut game, Buttons::NONE, what);
             }
             press(&mut game, Buttons::START);
-            check(&mut game, Buttons::NONE, "pause", true);
+            check(&mut game, Buttons::NONE, "pause");
+        }
+    }
+
+    #[test]
+    fn a_wide_windows_menus_have_the_night_from_edge_to_edge_and_their_rows_in_the_middle() {
+        for size in [[5120.0, 1440.0], [1920.0, 1080.0], [720.0, 1280.0]] {
+            let mut game = Game::new(1);
+            game.set_phone(Some(size));
+            game.set_touch(false);
+            settings_row(&mut game, 0);
+            let f = game.draw_at(1.0);
+            let [w, h] = fit(size);
+            assert_eq!(f.bottom.size, Some([w, h]), "{size:?}");
+            let covers = |s: &Shape| {
+                matches!(s, Shape::Rect { x, y, w: rw, h: rh, .. }
+                    if *x == 0.0 && *y == 0.0 && *rw == w && *rh == h)
+            };
+            assert!(f.bottom.shapes.iter().any(covers), "{size:?}");
+            let title = f.bottom.shapes.iter().find_map(|s| match s {
+                Shape::Text { text, x, .. } if text == "Settings" => Some(*x),
+                _ => None,
+            });
+            assert!(title.is_some_and(|x| (x - w / 2.0).abs() < 0.1), "{size:?}");
         }
     }
 
@@ -3498,7 +3607,11 @@ mod tests {
         }
         assert_eq!((game.outputs().music, game.outputs().effects), (1.0, 1.0));
         assert_eq!((game.save().music, game.save().effects), (LEVELS, LEVELS));
-        assert!(game.take_sounds().iter().all(|s| matches!(s, Sfx::Tick(_))));
+        assert!(
+            game.take_sounds()
+                .iter()
+                .all(|s| matches!(s, Sfx::MenuMove | Sfx::MenuOpen | Sfx::MenuBack))
+        );
     }
 
     #[test]
@@ -3759,6 +3872,26 @@ mod tests {
         press(&mut game, Buttons::B);
         assert_eq!(game.page, Page::Main);
         assert!(matches!(game.state, State::Title));
+    }
+
+    #[test]
+    fn fullscreen_shows_only_where_the_platform_has_a_window_to_switch() {
+        let mut game = Game::new(1);
+        let row = |g: &Game| {
+            let list = g.settings_list();
+            list.iter().position(|&s| s == menu::Setting::Fullscreen)
+        };
+        assert_eq!(row(&game), None);
+        game.set_windowed(true);
+        let at = row(&game).expect("the row shows");
+        settings_row(&mut game, at);
+        assert!(!game.fullscreen());
+        press(&mut game, Buttons::A);
+        assert!(game.fullscreen());
+        assert!(Save::parse(&game.save().to_text()).fullscreen, "kept");
+        press(&mut game, Buttons::LEFT);
+        assert!(!game.fullscreen());
+        assert!(!game.save().to_text().contains("fullscreen"));
     }
 
     #[test]
@@ -4026,9 +4159,10 @@ mod tests {
                     y,
                     size,
                     align,
+                    face,
                     ..
                 } if !text.trim().is_empty() => {
-                    let w = text_width(text, *size);
+                    let w = crate::fit::em_in(*face, text) * size;
                     let left = match align {
                         Align::Left => *x,
                         Align::Center => x - w / 2.0,
@@ -4069,12 +4203,13 @@ mod tests {
                     y,
                     size,
                     align,
+                    face,
                     ..
                 } = s
                 else {
                     continue;
                 };
-                let w = text_width(text, *size);
+                let w = crate::fit::em_in(*face, text) * size;
                 let left = match align {
                     Align::Left => *x,
                     Align::Center => x - w / 2.0,

@@ -559,12 +559,12 @@ impl Harvest {
             self.juice.corpses.truncate(p.corpses);
             self.photo = None;
             self.menu = Some(PAUSE_PHOTO);
-            sounds.push(Sfx::Tick(0));
+            sounds.push(Sfx::MenuBack);
             return;
         }
         if input.pressed.contains(Buttons::L2) {
             p.setting = p.setting.next();
-            sounds.push(Sfx::Tick(3));
+            sounds.push(Sfx::MenuMove);
         }
         let posing = p.setting == Setting::Pose;
         let propping = p.setting == Setting::Props;
@@ -572,15 +572,15 @@ impl Harvest {
         let walking = p.setting == Setting::Walk;
         if walking && input.pressed.contains(Buttons::X) {
             p.walk = None;
-            sounds.push(Sfx::Tick(0));
+            sounds.push(Sfx::MenuBack);
         }
         if (propping || placing) && input.pressed.contains(Buttons::Y) {
             p.props.pop();
-            sounds.push(Sfx::Tick(0));
+            sounds.push(Sfx::MenuBack);
         }
         if placing && input.pressed.contains(Buttons::X) {
             (p.spot, p.row) = (None, None);
-            sounds.push(Sfx::Tick(0));
+            sounds.push(Sfx::MenuBack);
         }
         if input.pressed.contains(Buttons::R2) {
             if propping || placing {
@@ -593,7 +593,7 @@ impl Harvest {
             } else {
                 p.change();
             }
-            sounds.push(Sfx::Tick(6));
+            sounds.push(Sfx::MenuMove);
         }
         let lifting = input.held.contains(Buttons::L1);
         let mut steer = *input;

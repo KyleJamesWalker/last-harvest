@@ -5,6 +5,7 @@ use last_harvest_lobby::{
     ALPHABET, CODE_LEN, CodeError, Identity, Layer, ModPack, RoomCode, Settings, Start,
 };
 
+use crate::board::{self, Board};
 use crate::draw::{Align, Canvas};
 use crate::harvest::{self, Harvest, replay};
 use crate::input::{Buttons, Input};
@@ -158,7 +159,7 @@ impl Entry {
         );
         if dx != 0 || dy != 0 {
             self.at = step_key(self.at.min(n - 1), dx, dy, chars.len(), cols);
-            sounds.push(Sfx::Tick(2));
+            sounds.push(Sfx::MenuMove);
             return Typed::Nothing;
         }
         let key = match tapped {
@@ -178,13 +179,13 @@ impl Entry {
         match key {
             Some(Key::Char(c)) if self.text.len() < max => {
                 self.text.push(c as char);
-                sounds.push(Sfx::Tick(6));
+                sounds.push(Sfx::MenuMove);
             }
             Some(Key::Char(_)) => sounds.push(Sfx::Miss),
             Some(Key::Back) => return Typed::Back,
             Some(Key::Delete) => {
                 self.text.pop();
-                sounds.push(Sfx::Tick(0));
+                sounds.push(Sfx::MenuMove);
             }
             Some(Key::Done) => return Typed::Done,
             None => {}
@@ -216,17 +217,7 @@ impl Entry {
     fn draw(&self, c: &mut Canvas, chars: &[u8], cols: usize) {
         for (i, (r, key)) in keys(chars, cols).into_iter().enumerate() {
             let on = i == self.at;
-            c.rect(
-                r[0],
-                r[1],
-                r[2],
-                r[3],
-                if on {
-                    [1.0, 0.85, 0.3, 0.3]
-                } else {
-                    [1.0, 1.0, 1.0, 0.08]
-                },
-            );
+            board::draw(c, r, Board::on(on));
             let (name, size) = match key {
                 Key::Char(ch) => ((ch as char).to_string(), if cols > 7 { 40.0 } else { 52.0 }),
                 Key::Back => (tr("online.back").to_string(), 40.0),
@@ -854,7 +845,7 @@ impl Game {
             - input.pressed.contains(Buttons::UP) as i32;
         if step != 0 {
             self.online.row = (self.online.row as i32 + step).rem_euclid(rows as i32) as usize;
-            self.sounds.push(Sfx::Tick(self.online.row as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
             return;
         }
         let chosen = match tapped {
@@ -871,11 +862,11 @@ impl Game {
                 self.sounds.push(Sfx::Miss);
             }
             Some(Row::Host) => {
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 self.host_online(None);
             }
             Some(Row::HostLan) => {
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 self.host_lan(None);
             }
             Some(Row::Join) => {
@@ -890,12 +881,12 @@ impl Game {
                 }
                 (self.online.through, self.online.through_picked) =
                     (self.online.nearby.first().cloned(), false);
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
             }
             Some(Row::Relay) => self.open_relay(Page::Online),
             Some(Row::Back) => {
                 self.page = Page::Main;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             None => {}
         }
@@ -908,7 +899,7 @@ impl Game {
         };
         self.online.relay_from = from;
         self.page = Page::Relay;
-        self.sounds.push(Sfx::Tick(9));
+        self.sounds.push(Sfx::MenuOpen);
     }
 
     fn close_relay(&mut self) {
@@ -918,7 +909,7 @@ impl Game {
                 .err()
                 .unwrap_or_default();
         self.page = self.online.relay_from;
-        self.sounds.push(Sfx::Tick(6));
+        self.sounds.push(Sfx::MenuMove);
     }
 
     pub(crate) fn join_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
@@ -943,7 +934,7 @@ impl Game {
             Typed::Back => {
                 self.page = Page::Online;
                 self.online.message.clear();
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Typed::Nothing => {}
         }
@@ -962,7 +953,7 @@ impl Game {
             None => nearby.first().cloned(),
         };
         self.online.through_picked = true;
-        self.sounds.push(Sfx::Tick(6));
+        self.sounds.push(Sfx::MenuMove);
     }
 
     pub(crate) fn relay_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
@@ -974,7 +965,7 @@ impl Game {
             Typed::Done => self.close_relay(),
             Typed::Back => {
                 self.page = self.online.relay_from;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Typed::Nothing => {}
         }
@@ -989,7 +980,7 @@ impl Game {
         let button = tapped.and_then(|p| BUTTONS.iter().position(|r| inside(p, *r)));
         if net.offered().is_some() && (input.pressed.contains(Buttons::A) || button == Some(1)) {
             self.accept_content();
-            self.sounds.push(Sfx::Tick(9));
+            self.sounds.push(Sfx::MenuOpen);
             return;
         }
         let (_, ready) = net.roster();
@@ -1005,16 +996,17 @@ impl Game {
             };
             if next != d {
                 self.save.difficulty = next;
-                self.sounds.push(Sfx::Tick(next.index() * 2));
+                self.sounds.push(Sfx::MenuMove);
             }
         } else if input.pressed.contains(Buttons::B) || button == Some(0) {
             net.leave();
             self.page = Page::Online;
             self.online.message.clear();
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
         } else if input.pressed.contains(Buttons::A) || button == Some(1) {
             net.set_ready(!ready);
-            self.sounds.push(Sfx::Tick(if ready { 0 } else { 9 }));
+            self.sounds
+                .push(if ready { Sfx::MenuBack } else { Sfx::MenuOpen });
         } else if net.is_host()
             && (input.pressed.any(Buttons::START | Buttons::X) || button == Some(2))
         {
@@ -1036,7 +1028,6 @@ impl Game {
     }
 
     pub(crate) fn draw_online(&self, c: &mut Canvas) {
-        c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
         c.label(
             tr("menu.online"),
             SCREEN_W / 2.0,
@@ -1050,17 +1041,7 @@ impl Game {
             let [x, y, w, h] = online_row(i, all.len());
             let on = i == self.online.row;
             let off = matches!(row, Row::Host | Row::HostLan | Row::Join) && !self.online.available;
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if on {
-                    [1.0, 0.85, 0.3, 0.25]
-                } else {
-                    [1.0, 1.0, 1.0, 0.06]
-                },
-            );
+            board::draw(c, [x, y, w, h], Board::on(on));
             let color = if off {
                 DIM
             } else if on {
@@ -1139,7 +1120,6 @@ impl Game {
     }
 
     pub(crate) fn draw_join(&self, c: &mut Canvas) {
-        c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
         c.label(
             tr("online.join"),
             SCREEN_W / 2.0,
@@ -1151,7 +1131,7 @@ impl Game {
         let n = last_harvest_lobby::CODE_LEN;
         for i in 0..n {
             let x = SCREEN_W / 2.0 + (i as f32 - n as f32 / 2.0) * 110.0 + 5.0;
-            c.rect(x, 90.0, 100.0, 120.0, [1.0, 1.0, 1.0, 0.1]);
+            board::draw(c, [x, 90.0, 100.0, 120.0], Board::Off);
             if let Some(ch) = self.online.code.text.chars().nth(i) {
                 c.label(ch.to_string(), x + 50.0, 110.0, 80.0, HOT, Align::Center);
             }
@@ -1202,7 +1182,6 @@ impl Game {
     }
 
     pub(crate) fn draw_relay(&self, c: &mut Canvas) {
-        c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
         c.label(
             tr("online.relay"),
             SCREEN_W / 2.0,
@@ -1212,7 +1191,7 @@ impl Game {
             Align::Center,
         );
         let text = &self.online.relay.text;
-        c.rect(40.0, 90.0, SCREEN_W - 80.0, 100.0, [1.0, 1.0, 1.0, 0.1]);
+        board::draw(c, [40.0, 90.0, SCREEN_W - 80.0, 100.0], Board::Off);
         let default = trf(
             "online.empty",
             &[&crate::netplay::DEFAULT_RELAY.trim_start_matches("wss://")],
@@ -1247,7 +1226,6 @@ impl Game {
     }
 
     pub(crate) fn draw_lobby(&self, c: &mut Canvas) {
-        c.rect(0.0, 0.0, SCREEN_W, 768.0, [0.12, 0.12, 0.15, 1.0]);
         let Some(net) = self.net.as_ref() else { return };
         c.label(
             trf("online.room", &[&net.code.as_str()]),
@@ -1351,17 +1329,7 @@ impl Game {
                 continue;
             }
             let lit = i == 1 || (i == 2 && all);
-            c.rect(
-                r[0],
-                r[1],
-                r[2],
-                r[3],
-                if lit {
-                    [1.0, 0.85, 0.3, 0.25]
-                } else {
-                    [1.0, 1.0, 1.0, 0.08]
-                },
-            );
+            board::draw(c, *r, Board::on(lit));
             c.label(
                 labels[i],
                 r[0] + r[2] / 2.0,
@@ -1404,11 +1372,11 @@ impl Game {
         for (i, name) in ["online.leave", "online.get"].into_iter().enumerate() {
             let [x, y, w, h] = BUTTONS[i];
             let (back, color) = if i == 1 {
-                ([1.0, 0.85, 0.3, 0.25], HOT)
+                (Board::Lit, HOT)
             } else {
-                ([1.0, 1.0, 1.0, 0.08], WHITE)
+                (Board::Plain, WHITE)
             };
-            c.rect(x, y, w, h, back);
+            board::draw(c, [x, y, w, h], back);
             fit_label(
                 c,
                 tr(name),
@@ -1834,7 +1802,11 @@ mod tests {
         let phone = g.draw().phone.expect("a phone frame");
         let [rx, ry, rw, rh] = phone.bottom.or(phone.top).expect("a screen");
         let mut touches = [None; crate::MAX_TOUCHES];
-        touches[0] = Some([rx + x / SCREEN_W * rw, ry + y / crate::SCREEN_H * rh]);
+        let [cw, ch] = crate::fit([rw, rh]);
+        touches[0] = Some([
+            rx + (x + (cw - SCREEN_W) / 2.0) / cw * rw,
+            ry + (y + (ch - crate::SCREEN_H) / 2.0) / ch * rh,
+        ]);
         assert!(touches[0].is_some_and(|[x, y]| x < size[0] && y < size[1]));
         g.update(
             &Input {

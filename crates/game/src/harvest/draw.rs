@@ -20,6 +20,7 @@ use super::{
 };
 use crate::art::Stand;
 use crate::art::{self, Art};
+use crate::board::{self, Board};
 use crate::{Align, Buttons, Canvas, Color, Frame, SCREEN_H, SCREEN_W, pad};
 
 /// Whether a sprite is drawn from above, lying on the ground.
@@ -166,12 +167,16 @@ impl Harvest {
                 continue;
             }
             let a = if left > 0 { fade } else { 0.4 * fade };
-            let fill = match key {
-                LevelKey::Banish if self.banishing => [RED[0], RED[1], RED[2], 0.6 * a],
-                LevelKey::Favor if self.favoring => [GOLD[0], GOLD[1], GOLD[2], 0.6 * a],
-                _ => [1.0, 1.0, 1.0, 0.1 * a],
+            let how = if left > 0 { Board::Plain } else { Board::Off };
+            board::draw_as(c, [x, y, w, h], how, key as u32, fade);
+            let armed = match key {
+                LevelKey::Banish if self.banishing => Some(RED),
+                LevelKey::Favor if self.favoring => Some(GOLD),
+                _ => None,
             };
-            c.rect(x, y, w, h, fill);
+            if let Some([r, g, b, _]) = armed {
+                c.rect(x, y, w, h, [r, g, b, 0.4 * a]);
+            }
             c.label(
                 &*pad,
                 x + 16.0,
@@ -212,21 +217,13 @@ impl Harvest {
             };
             let size = 30.0 * pop * (3.5 / dist).clamp(0.45, 1.6);
             let a = p.fade();
-            let (color, text) = match p.tone {
-                Tone::Hit => ([1.0, 1.0, 1.0, a], p.value.to_string()),
-                Tone::Crit => ([1.0, 0.55, 0.15, a], format!("{}!", p.value)),
-                Tone::Hurt => ([1.0, 0.25, 0.2, a], format!("-{}", p.value)),
-                Tone::Heal => ([0.45, 1.0, 0.5, a], format!("+{}", p.value)),
+            let (color, text, k) = match p.tone {
+                Tone::Hit => ([0.98, 0.94, 0.8, a], p.value.to_string(), 1.15),
+                Tone::Crit => ([1.0, 0.6, 0.16, a], format!("{}!", p.value), 1.55),
+                Tone::Hurt => ([1.0, 0.3, 0.22, a], format!("-{}", p.value), 1.25),
+                Tone::Heal => ([0.6, 0.95, 0.45, a], format!("+{}", p.value), 1.25),
             };
-            c.label(
-                text.clone(),
-                x + 2.0,
-                y + 2.0,
-                size,
-                [0.0, 0.0, 0.0, a * 0.8],
-                Align::Center,
-            );
-            c.label(text, x, y, size, color, Align::Center);
+            c.outlined(&text, x, y, size * k, color, Align::Center);
         }
     }
 
@@ -1547,17 +1544,7 @@ impl Harvest {
                 PAUSE_ROW - 20.0,
             );
             let on = i == at;
-            c.rect(
-                x,
-                y,
-                w,
-                h,
-                if on {
-                    [1.0, 0.85, 0.3, 0.35]
-                } else {
-                    [1.0, 1.0, 1.0, 0.1]
-                },
-            );
+            board::draw(c, [x, y, w, h], Board::on(on));
             c.label(
                 tr(name),
                 SCREEN_W / 2.0,
@@ -1615,23 +1602,25 @@ impl Harvest {
             [RED[0] + 0.15 * throb, RED[1] + 0.1 * throb, RED[2], 1.0],
         );
         if self.range.is_none() {
-            c.label(
-                trf("run.level", &[&self.level]),
-                bx,
+            c.outlined(
+                &trf("run.level", &[&self.level]),
+                bx - 2.0,
                 by + 30.0,
-                32.0,
-                WHITE,
+                38.0,
+                BONE,
                 Align::Left,
             );
         }
         c.anchor([0.5, 0.0]);
         if self.range.is_some() {
         } else if self.t >= super::dawn() {
-            c.text_centered(
-                30.0,
-                6.0,
-                HARVESTER,
+            c.outlined(
                 &trf("run.dawn_clock", &[&clock(self.t - super::dawn())]),
+                SCREEN_W / 2.0,
+                22.0,
+                56.0,
+                HARVESTER,
+                Align::Center,
             );
             c.label(
                 trf(
@@ -1645,18 +1634,23 @@ impl Harvest {
                 Align::Center,
             );
         } else {
-            c.text_centered(30.0, 6.0, WHITE, &clock(self.t));
+            c.outlined(
+                &clock(self.t),
+                SCREEN_W / 2.0,
+                22.0,
+                56.0,
+                BONE,
+                Align::Center,
+            );
         }
         c.anchor([1.0, 0.0]);
         let bump = 1.0 + 0.35 * (1.0 - self.kill_bump / 0.15).max(0.0);
-        c.label(
-            trf("run.kills", &[&self.kills]),
-            SCREEN_W - 24.0,
-            28.0 - 8.0 * (bump - 1.0),
-            32.0 * bump,
-            WHITE,
-            Align::Right,
-        );
+        let count = grouped(self.kills.into());
+        let size = 48.0 * bump;
+        let y = 22.0 - 12.0 * (bump - 1.0);
+        c.outlined(&count, SCREEN_W - 24.0, y, size, BONE, Align::Right);
+        let left = SCREEN_W - 40.0 - crate::fit::text_width(&count, crate::comfort::text(size));
+        skull(c, left - 9.0 * 4.0, 32.0, 4.0);
     }
 
     /// The upgrade cards: each slides in a beat after the last, the selected one breathes, rare ones shimmer gold,
@@ -1674,16 +1668,8 @@ impl Harvest {
         for (i, ch) in choices.iter().enumerate() {
             let k = back_out(((t - self.dealt[i] - i as f32 * 0.07) / 0.28).clamp(0.0, 1.0));
             let on = i == selected;
-            let grow = if on && picked.is_none() {
-                4.0 + 4.0 * (t * 6.0).sin()
-            } else {
-                0.0
-            };
-            let (x, y) = (
-                CARD_X + (1.0 - k) * 1000.0 - grow,
-                top + i as f32 * CHOICE_ROW - grow / 2.0,
-            );
-            let (w, h) = (CARD_W + grow * 2.0, CARD_H + grow);
+            let (x, y) = (CARD_X + (1.0 - k) * 1000.0, top + i as f32 * CHOICE_ROW);
+            let (w, h) = (CARD_W, CARD_H);
             let alpha = if on { 1.0 } else { fade };
             let doomed = self.banishing && book().defs[ch.up].kind != Kind::Filler;
             let blessed = self.favoring && book().defs[ch.up].kind != Kind::Filler;
@@ -1703,14 +1689,17 @@ impl Harvest {
                     h + 10.0,
                     [edge[0], edge[1], edge[2], glint * alpha],
                 );
-                let back = if doomed {
-                    [0.1, 0.03, 0.02]
-                } else if ch.found {
-                    [0.02, 0.08, 0.04]
-                } else {
-                    [0.1, 0.08, 0.02]
-                };
-                c.rect(x, y, w, h, [back[0], back[1], back[2], alpha]);
+            }
+            board::draw_as(
+                c,
+                [x, y, w, h],
+                Board::on(on && picked.is_none()),
+                300 + 40 * i as u32,
+                alpha,
+            );
+            if on && picked.is_none() {
+                let breath = 0.05 + 0.05 * (t * 6.0).sin();
+                c.rect(x, y, w, h, [1.0, 0.8, 0.4, breath]);
             }
             let def = &book().defs[ch.up];
             let (from, to) = match picked {
@@ -1720,14 +1709,9 @@ impl Harvest {
                     self.eye().kit.raised(ch.up, if ch.rare { 2 } else { 1 }),
                 ),
             };
-            let fill = match picked {
-                Some(p) if on && crate::comfort::get().flashes => {
-                    [1.0, 1.0, 1.0, 0.8 * (1.0 - p / PICK_TIME)]
-                }
-                _ if on => [1.0, 0.85, 0.3, 0.35],
-                _ => [1.0, 1.0, 1.0, 0.1 * alpha],
-            };
-            c.rect(x, y, w, h, fill);
+            if let Some(p) = picked.filter(|_| on && crate::comfort::get().flashes) {
+                c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.8 * (1.0 - p / PICK_TIME)]);
+            }
             if ch.rare {
                 let band = x + (t * 0.9).fract() * (w + 60.0) - 60.0;
                 let (b0, b1) = (band.max(x), (band + 60.0).min(x + w));
@@ -1780,6 +1764,8 @@ impl Harvest {
     }
 }
 
+const BONE: Color = [0.92, 0.88, 0.78, 1.0];
+const SHADED_BONE: Color = [0.79, 0.74, 0.65, 1.0];
 /// The edge and tag of a found powerup's card, apart from a rare one's gold.
 const FIND: Color = [0.45, 1.0, 0.6, 1.0];
 pub(super) const HARVESTER: Color = [1.0, 0.45, 0.3, 1.0];
@@ -1795,6 +1781,33 @@ fn zone_color(zone: Option<Zone>) -> Color {
 }
 
 /// Eases from 0 to 1, overshooting a little before settling.
+/// The kill count's skull, its top-left at (x, y), `px` canvas pixels to each of its own.
+fn skull(c: &mut Canvas, x: f32, y: f32, px: f32) {
+    // From the top, each row's runs of bone as (from, to).
+    const ROWS: [&[(u8, u8)]; 9] = [
+        &[(2, 7)],
+        &[(1, 8)],
+        &[(0, 9)],
+        &[(0, 1), (4, 5), (8, 9)],
+        &[(0, 1), (4, 5), (8, 9)],
+        &[(0, 4), (5, 9)],
+        &[(1, 8)],
+        &[(2, 3), (4, 5), (6, 7)],
+        &[(2, 3), (4, 5), (6, 7)],
+    ];
+    let dark = [0.05, 0.04, 0.06, 1.0];
+    c.rect(x - px, y + px, 11.0 * px, 6.0 * px, dark);
+    c.rect(x + px, y - px, 7.0 * px, 11.0 * px, dark);
+    c.rect(x, y, 9.0 * px, 7.5 * px, dark);
+    for (i, runs) in ROWS.iter().enumerate() {
+        for &(from, to) in *runs {
+            let wide = f32::from(to - from) * px;
+            let color = if i > 5 { SHADED_BONE } else { BONE };
+            c.rect(x + f32::from(from) * px, y + i as f32 * px, wide, px, color);
+        }
+    }
+}
+
 /// Powerup icons in a row from (x, y), `size` pixels square, each with its level in its corner, gold at its top level.
 pub(crate) fn powerup_icons(
     c: &mut Canvas,

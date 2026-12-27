@@ -58,6 +58,10 @@ pub fn cue(sfx: Sfx) -> (&'static str, f32) {
         Sfx::Caw { .. } => "caw",
         Sfx::Spit { .. } => "spit",
         Sfx::Splat { .. } => "splat",
+        Sfx::MenuMove => "menu-move",
+        Sfx::MenuOpen => "menu-open",
+        Sfx::MenuBack => "menu-back",
+        Sfx::Moan { .. } => "title-moan",
         Sfx::Zap => "zap",
         Sfx::Bark => "bark",
         Sfx::Bell => "bell",
@@ -453,6 +457,10 @@ mod tests {
             Sfx::Bark,
             Sfx::Spit { pan: 0, gain: 0 },
             Sfx::Splat { pan: 0, gain: 0 },
+            Sfx::MenuMove,
+            Sfx::MenuOpen,
+            Sfx::MenuBack,
+            Sfx::Moan { pan: 0, gain: 0 },
         ];
         for sfx in all {
             let name = cue(sfx).0;

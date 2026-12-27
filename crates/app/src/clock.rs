@@ -130,6 +130,7 @@ fn carry(before: Input, now: Input) -> Input {
         touch_started: now.touch_started || before.touch_started,
         touch: if lifted { before.touch } else { now.touch },
         touches: if lifted { before.touches } else { now.touches },
+        mouse: if lifted { before.mouse } else { now.mouse },
         orbit: [
             before.orbit[0] + now.orbit[0],
             before.orbit[1] + now.orbit[1],

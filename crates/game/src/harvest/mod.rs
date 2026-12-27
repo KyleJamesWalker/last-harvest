@@ -2492,7 +2492,7 @@ impl Harvest {
         }
         if input.pressed.contains(Buttons::START) && matches!(self.phase, Phase::Playing) {
             self.menu = Some(0);
-            sounds.push(Sfx::Tick(0));
+            sounds.push(Sfx::MenuOpen);
             return flow;
         }
         self.juice.tick_real(dt);
@@ -2581,11 +2581,11 @@ impl Harvest {
             let n = choices.len();
             if input.pressed.any(Buttons::DOWN | Buttons::RIGHT) {
                 selected = (selected + 1) % n;
-                sounds.push(Sfx::Tick(selected as u8 * 3));
+                sounds.push(Sfx::MenuMove);
             }
             if input.pressed.any(Buttons::UP | Buttons::LEFT) {
                 selected = (selected + n - 1) % n;
-                sounds.push(Sfx::Tick(selected as u8 * 3));
+                sounds.push(Sfx::MenuMove);
             }
             if let Some(i) = input
                 .hover
@@ -2593,7 +2593,7 @@ impl Harvest {
                 .filter(|&i| i < n && i != selected)
             {
                 selected = i;
-                sounds.push(Sfx::Tick(selected as u8 * 3));
+                sounds.push(Sfx::MenuMove);
             }
             let tap = input.touch.filter(|_| input.touch_started);
             let key = tap.and_then(|p| level_key(p, self.level));
@@ -2607,7 +2607,7 @@ impl Harvest {
                         .iter()
                         .any(|c| book().defs[c.up].kind != Card::Filler);
                 sounds.push(if armed || self.banishing {
-                    Sfx::Tick(6)
+                    Sfx::MenuMove
                 } else {
                     Sfx::Miss
                 });
@@ -2619,7 +2619,7 @@ impl Harvest {
                         .iter()
                         .any(|c| book().defs[c.up].kind != Card::Filler);
                 sounds.push(if armed || self.favoring {
-                    Sfx::Tick(9)
+                    Sfx::MenuOpen
                 } else {
                     Sfx::Miss
                 });
@@ -3179,11 +3179,11 @@ impl Harvest {
         let mut at = at;
         if input.pressed.any(Buttons::DOWN | Buttons::RIGHT) {
             at = (at + 1) % n;
-            sounds.push(Sfx::Tick(at as u8 * 3));
+            sounds.push(Sfx::MenuMove);
         }
         if input.pressed.any(Buttons::UP | Buttons::LEFT) {
             at = (at + n - 1) % n;
-            sounds.push(Sfx::Tick(at as u8 * 3));
+            sounds.push(Sfx::MenuMove);
         }
         if let Some(row) = input
             .hover
@@ -3191,7 +3191,7 @@ impl Harvest {
             .filter(|&r| r != at)
         {
             at = row;
-            sounds.push(Sfx::Tick(at as u8 * 3));
+            sounds.push(Sfx::MenuMove);
         }
         let tapped = input
             .touch

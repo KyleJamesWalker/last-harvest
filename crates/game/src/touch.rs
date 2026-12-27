@@ -31,6 +31,8 @@ pub struct Layout {
     /// Where a thumb puts the turn strip down; empty outside a run.
     turn: Rect,
     keys: [(Buttons, Face, Rect); 5],
+    /// Where the picture's cards and menus are, once `filled`: touches there are the picture's before the controls'.
+    middle: Option<Rect>,
 }
 
 impl Layout {
@@ -41,6 +43,17 @@ impl Layout {
 
     fn keys(&self) -> impl Iterator<Item = &(Buttons, Face, Rect)> {
         self.keys.iter().filter(|k| k.0 != Buttons::NONE)
+    }
+
+    /// The layout while its controls are hidden: a run fills the window, and a touch beside its middle still finds them.
+    pub fn filled(mut self) -> Self {
+        let [w, h] = self.size;
+        let whole = [0.0, 0.0, w, h];
+        if self.top.is_some_and(|r| r != whole) {
+            self.top = Some(whole);
+            self.middle = Some(fit(whole));
+        }
+        self
     }
 
     /// Where the stick sits with no thumb on it.
@@ -71,7 +84,7 @@ fn fit([x, y, w, h]: Rect) -> Rect {
 }
 
 /// A run shows one screen with the controls around it, or filling the window without `touch` or room beside it; menus
-/// show the bottom screen alone. A run in `photo` mode has the photo keys.
+/// show the bottom screen alone, filling the window. A run in `photo` mode has the photo keys.
 pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
     let [w, h] = size;
     let wide = w >= h;
@@ -80,7 +93,7 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
         let (top, bottom) = if run {
             (Some([0.0, 0.0, w, h]), None)
         } else {
-            (None, Some(fit([0.0, 0.0, w, h])))
+            (None, Some([0.0, 0.0, w, h]))
         };
         return Layout {
             size,
@@ -90,6 +103,7 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
             stick_r: 0.0,
             turn: [0.0; 4],
             keys: [none; 5],
+            middle: None,
         };
     }
     let u = w.min(h);
@@ -189,6 +203,7 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
         stick_r: cell * 0.8,
         turn,
         keys,
+        middle: None,
     }
 }
 
@@ -233,17 +248,23 @@ pub struct Touchpad {
 }
 
 impl Touchpad {
-    /// Reads the fingers, in window pixels by slot; `other` is any button or stick input from elsewhere.
+    /// Reads the fingers, in window pixels by slot; `other` is any button or stick input from elsewhere. With `mouse`
+    /// they are its clicks, which don't bring hidden controls back.
     pub fn update(
         &mut self,
         touches: &[Option<[f32; 2]>; MAX_TOUCHES],
         l: &Layout,
         other: bool,
+        mouse: bool,
     ) -> Pad {
         for (slot, &t) in self.fingers.iter_mut().zip(touches) {
             match (slot.as_mut(), t) {
                 (None, Some(p)) => {
-                    let claim = claim(l, p);
+                    let claim = if mouse && self.hidden && l.stick_r > 0.0 {
+                        Claim::Screen(true)
+                    } else {
+                        claim(l, p)
+                    };
                     self.hidden &= matches!(claim, Claim::Screen(_));
                     *slot = Some(Finger {
                         claim,
@@ -419,6 +440,9 @@ fn on_screen(l: &Layout, [px, py]: [f32; 2]) -> [f32; 2] {
 }
 
 fn claim(l: &Layout, p: [f32; 2]) -> Claim {
+    if l.middle.is_some_and(|r| inside(r, p)) {
+        return Claim::Screen(true);
+    }
     if let Some(&(b, ..)) = l.keys().find(|&&(_, _, r)| inside(r, p)) {
         return Claim::Key(b);
     }
@@ -470,16 +494,26 @@ mod tests {
         let down = [l.stick[0] + l.stick[2] / 2.0, l.stick[1] + l.stick[3] / 2.0];
         let grenade = l.keys[0].2;
         let key = [grenade[0] + 5.0, grenade[1] + 5.0];
-        pad.update(&fingers(&[down]), &l, false);
-        let out = pad.update(&fingers(&[[down[0], down[1] - l.stick_r], key]), &l, false);
+        pad.update(&fingers(&[down]), &l, false, false);
+        let out = pad.update(
+            &fingers(&[[down[0], down[1] - l.stick_r], key]),
+            &l,
+            false,
+            false,
+        );
         assert!(out.stick[1] < -0.9 && out.stick[0].abs() < 0.01);
         assert!(out.held.contains(Buttons::R1) && out.pressed.contains(Buttons::R1));
-        let again = pad.update(&fingers(&[[down[0], down[1] - l.stick_r], key]), &l, false);
+        let again = pad.update(
+            &fingers(&[[down[0], down[1] - l.stick_r], key]),
+            &l,
+            false,
+            false,
+        );
         assert!(again.held.contains(Buttons::R1) && !again.pressed.contains(Buttons::R1));
-        assert_eq!(pad.update(&fingers(&[]), &l, false), Pad::default());
+        assert_eq!(pad.update(&fingers(&[]), &l, false, false), Pad::default());
         let map = l.key(Buttons::L2).expect("a lower Map key for map throws");
         assert!(map[1] > grenade[1], "Map sits under Grenade");
-        let on_map = pad.update(&fingers(&[[map[0] + 5.0, map[1] + 5.0]]), &l, false);
+        let on_map = pad.update(&fingers(&[[map[0] + 5.0, map[1] + 5.0]]), &l, false, false);
         assert!(on_map.held.contains(Buttons::L2) && on_map.pressed.contains(Buttons::L2));
     }
 
@@ -488,19 +522,30 @@ mod tests {
         let l = layout([2400.0, 1080.0], true, true, false);
         let mut pad = Touchpad::default();
         let down = [l.turn[0] + l.turn[2] / 2.0, l.turn[1] + l.turn[3] / 2.0];
-        assert_eq!(pad.update(&fingers(&[down]), &l, false).look, 0.0);
+        assert_eq!(pad.update(&fingers(&[down]), &l, false, false).look, 0.0);
         let half = pad.update(
             &fingers(&[[down[0] + l.stick_r / 2.0, down[1] + l.stick_r]]),
             &l,
+            false,
             false,
         );
         assert!(
             (half.look - 0.5).abs() < 0.01 && half.stick == [0.0; 2],
             "sideways only, and not the walking stick"
         );
-        let left = pad.update(&fingers(&[[down[0] - 3.0 * l.stick_r, down[1]]]), &l, false);
+        let left = pad.update(
+            &fingers(&[[down[0] - 3.0 * l.stick_r, down[1]]]),
+            &l,
+            false,
+            false,
+        );
         assert!(left.look < -0.999);
-        let back = pad.update(&fingers(&[[down[0] - 2.0 * l.stick_r, down[1]]]), &l, false);
+        let back = pad.update(
+            &fingers(&[[down[0] - 2.0 * l.stick_r, down[1]]]),
+            &l,
+            false,
+            false,
+        );
         assert!(
             back.look.abs() < 0.01,
             "the strip followed the thumb, so a little back is straight ahead"
@@ -513,13 +558,13 @@ mod tests {
         assert_eq!(l.top, Some([0.0, 0.0, 1280.0, 800.0]), "no room beside it");
         let mut pad = Touchpad::default();
         let t = pad
-            .update(&fingers(&[[640.0, 400.0]]), &l, false)
+            .update(&fingers(&[[640.0, 400.0]]), &l, false, false)
             .touch
             .unwrap();
         assert!((t[0] - SCREEN_W / 2.0).abs() < 1.0 && (t[1] - SCREEN_H / 2.0).abs() < 1.0);
-        pad.update(&fingers(&[]), &l, false);
+        pad.update(&fingers(&[]), &l, false, false);
         let t = pad
-            .update(&fingers(&[[1.0, 100.0]]), &l, false)
+            .update(&fingers(&[[1.0, 100.0]]), &l, false, false)
             .touch
             .unwrap();
         assert!(t[0] < 0.0, "left of the 4:3 drawing: {t:?}");
@@ -534,6 +579,7 @@ mod tests {
             &fingers(&[[pic[0] + pic[2] / 2.0, pic[1] + pic[3] / 4.0]]),
             &l,
             false,
+            false,
         );
         let t = out.touch.unwrap();
         assert!(
@@ -542,7 +588,7 @@ mod tests {
                 && (t[1] - SCREEN_H / 4.0).abs() < 1.0
         );
         assert!(
-            !pad.update(&fingers(&[[pic[0] + 1.0, pic[1] + 1.0]]), &l, false)
+            !pad.update(&fingers(&[[pic[0] + 1.0, pic[1] + 1.0]]), &l, false, false)
                 .touch_started
         );
     }
@@ -551,20 +597,21 @@ mod tests {
     fn a_gamepad_hides_the_controls_until_the_next_touch() {
         let l = layout([2400.0, 1080.0], true, true, false);
         let mut pad = Touchpad::default();
-        pad.update(&fingers(&[]), &l, true);
+        pad.update(&fingers(&[]), &l, true, false);
         assert!(pad.draw(&l).shapes.is_empty());
         let pic = l.top.unwrap();
         pad.update(
             &fingers(&[[pic[0] + pic[2] / 2.0, pic[1] + pic[3] / 2.0]]),
             &l,
             false,
+            false,
         );
         assert!(
             pad.draw(&l).shapes.is_empty(),
             "a tap on the picture, as to throw, leaves them hidden"
         );
-        pad.update(&fingers(&[]), &l, false);
-        pad.update(&fingers(&[[10.0, 10.0]]), &l, false);
+        pad.update(&fingers(&[]), &l, false, false);
+        pad.update(&fingers(&[[10.0, 10.0]]), &l, false, false);
         assert!(!pad.draw(&l).shapes.is_empty());
     }
 
@@ -581,7 +628,7 @@ mod tests {
     }
 
     #[test]
-    fn at_every_shape_menus_show_the_bottom_screen_alone_as_large_as_fits_and_take_touches() {
+    fn at_every_shape_menus_show_the_bottom_screen_alone_over_the_whole_window_and_take_touches() {
         for size in (4..=25)
             .map(|tenths| [1000.0 * tenths as f32 / 10.0, 1000.0])
             .chain([
@@ -595,20 +642,15 @@ mod tests {
             for touch in [false, true] {
                 let l = layout(size, false, touch, false);
                 assert!(l.top.is_none(), "{size:?}: one screen");
-                let [x, y, bw, bh] = l.bottom.unwrap();
-                assert!(
-                    (bw / bh - SCREEN_W / SCREEN_H).abs() < 1e-3
-                        && ((bw - w).abs() < 0.01 || (bh - h).abs() < 0.01),
-                    "{size:?}: {bw}x{bh} is the largest 4:3 that fits"
-                );
+                assert_eq!(l.bottom, Some([0.0, 0.0, w, h]), "{size:?}: no bars");
                 assert_eq!(Touchpad::default().draw(&l).shapes.len(), 0);
                 let mut pad = Touchpad::default();
                 let t = pad
-                    .update(&fingers(&[[x + bw / 2.0, y + bh / 4.0]]), &l, false)
+                    .update(&fingers(&[[w / 2.0, h / 2.0]]), &l, false, false)
                     .touch
                     .unwrap();
                 assert!(
-                    (t[0] - SCREEN_W / 2.0).abs() < 1.0 && (t[1] - SCREEN_H / 4.0).abs() < 1.0,
+                    (t[0] - SCREEN_W / 2.0).abs() < 1.0 && (t[1] - SCREEN_H / 2.0).abs() < 1.0,
                     "{size:?}: {t:?}"
                 );
             }
@@ -639,6 +681,7 @@ mod tests {
         let out = pad.update(
             &fingers(&[[change[0] + change[2] / 2.0, change[1] + change[3] / 2.0]]),
             &l,
+            false,
             false,
         );
         assert!(
@@ -789,8 +832,13 @@ mod tests {
         let key = [height[0] + height[2] / 2.0, height[1] + height[3] / 2.0];
         let down = [l.stick[0] + l.stick[2] / 2.0, l.stick[1] + l.stick[3] / 2.0];
         let mut pad = Touchpad::default();
-        pad.update(&fingers(&[down, key]), &l, false);
-        let out = pad.update(&fingers(&[[down[0], down[1] - l.stick_r], key]), &l, false);
+        pad.update(&fingers(&[down, key]), &l, false, false);
+        let out = pad.update(
+            &fingers(&[[down[0], down[1] - l.stick_r], key]),
+            &l,
+            false,
+            false,
+        );
         assert!(out.held == Buttons::L1 && out.stick[1] < -0.9, "{out:?}");
         assert_eq!(
             l.key(Buttons::START),

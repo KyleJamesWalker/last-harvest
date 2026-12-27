@@ -242,7 +242,7 @@ impl Watching {
         let photo = self.viewer.in_photo() || self.jump.is_some_and(|j| j.1);
         self.viewer.close_photo();
         (self.jump, self.paused, self.owed, self.scrub) = (Some((to, photo)), true, 0.0, None);
-        sounds.push(Sfx::Tick(9));
+        sounds.push(Sfx::MenuOpen);
     }
 
     /// Plays on toward the highlight being jumped to; true while still on the way.
@@ -327,7 +327,7 @@ impl Watching {
             .and_then(|p| (0..CONTROLS.len()).find(|&i| inside(p, button(i, top))))
             .map(|i| CONTROLS[i]);
         if pressed(Buttons::B) || tapped == Some(Control::Leave) {
-            sounds.push(Sfx::Tick(0));
+            sounds.push(Sfx::MenuBack);
             return false;
         }
         let light = tap
@@ -348,7 +348,7 @@ impl Watching {
             (self.paused, self.owed, self.scrub) = (true, 0.0, None);
             self.viewer.open_photo(self.follow, self.device);
             self.viewer.hold();
-            sounds.push(Sfx::Tick(6));
+            sounds.push(Sfx::MenuMove);
             return true;
         }
         if pressed(Buttons::A) || pressed(Buttons::START) || tapped == Some(Control::Play) {
@@ -358,7 +358,7 @@ impl Watching {
             } else {
                 self.paused = !self.paused;
             }
-            sounds.push(Sfx::Tick(if self.paused { 0 } else { 6 }));
+            sounds.push(Sfx::MenuMove);
         }
         let stepping = self.stepping();
         let slower = pressed(Buttons::LEFT) || tapped == Some(Control::Slower);
@@ -371,14 +371,14 @@ impl Watching {
         let speed = (self.speed as i32 + by).clamp(0, SPEEDS.len() as i32 - 1) as usize;
         if speed != self.speed {
             self.speed = speed;
-            sounds.push(Sfx::Tick(speed as u8 * 2));
+            sounds.push(Sfx::MenuMove);
         }
         let n = self.viewer.players();
         let turn = (pressed(Buttons::R1) || tapped == Some(Control::Player)) as i32
             - pressed(Buttons::L1) as i32;
         if turn != 0 && n > 1 {
             self.follow = (self.follow as i32 + turn).rem_euclid(n as i32) as usize;
-            sounds.push(Sfx::Tick(self.follow as u8 * 3));
+            sounds.push(Sfx::MenuMove);
         }
         if stepping && (slower || faster) {
             self.scrub = (slower != faster).then(|| Scrub {
@@ -394,7 +394,7 @@ impl Watching {
         if stepping && slower {
             if self.viewer.step_back() {
                 self.paused = true;
-                sounds.push(Sfx::Tick(0));
+                sounds.push(Sfx::MenuBack);
             }
             self.owed = 0.0;
             self.viewer.hold();

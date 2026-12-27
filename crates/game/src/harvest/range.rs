@@ -422,7 +422,7 @@ impl Harvest {
         let r = self.range.as_mut()?;
         if asked(Buttons::SELECT, Key::Hand) {
             r.by_hand ^= true;
-            sounds.push(Sfx::Tick(if r.by_hand { 3 } else { 6 }));
+            sounds.push(Sfx::MenuMove);
             for a in &mut self.players[ME].kit.weapons {
                 a.cd = 0.0;
             }
@@ -463,7 +463,7 @@ impl Harvest {
             Some(i) if i + 1 < dogs + drones => Some(i + 1),
             _ => None,
         };
-        sounds.push(Sfx::Tick(r.follow.map_or(6, |i| i as u8 % 12)));
+        sounds.push(Sfx::MenuMove);
         let one = |i: usize, n: usize, what: &str| {
             if n > 1 {
                 format!("Watching {what} {} of {n}", i + 1)
@@ -502,7 +502,7 @@ impl Harvest {
         }
         a.level = level;
         r.dealt.clear();
-        sounds.push(Sfx::Tick(level.min(12) as u8));
+        sounds.push(Sfx::MenuMove);
         let name = book().defs[r.def].name.show();
         self.juice
             .banner(format!("{name}  level {level}"), WHITE, 1.2);
@@ -514,7 +514,7 @@ impl Harvest {
         let kinds = roster().enemies.len();
         r.kind = (r.kind as i32 + by).rem_euclid(kinds as i32) as usize;
         r.dealt.clear();
-        sounds.push(Sfx::Tick(r.kind as u8 % 12));
+        sounds.push(Sfx::MenuMove);
         for z in self.zombies.drain(..).chain(self.burrowed.drain(..)) {
             self.fx.push(Fx::play(
                 effects::effects().mound_breaks,

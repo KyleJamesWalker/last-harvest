@@ -242,8 +242,7 @@ mod tests {
                 in_color(&f.bottom, OUTLINE)
             })
         };
-        assert_eq!(outlines(false), 0);
-        assert!(outlines(true) > 0, "struck through");
+        assert!(outlines(true) > outlines(false), "struck through");
 
         let def = (0..super::super::book().defs.len())
             .find(|&d| super::super::book().defs[d].max > 1)

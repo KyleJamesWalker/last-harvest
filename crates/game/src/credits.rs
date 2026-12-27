@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use crate::board::{self, Board};
 use crate::sets::PerSet;
 
 use crate::draw::{Align, Canvas, Color};
@@ -194,7 +195,7 @@ impl Game {
         if by != 0 {
             self.credits_page =
                 (self.credits_page as i32 + by).rem_euclid(page_count() as i32) as usize;
-            self.sounds.push(Sfx::Tick(self.credits_page as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
         }
     }
 
@@ -216,6 +217,7 @@ impl Game {
             DIM,
             Align::Right,
         );
+        board::draw(c, [16.0, 80.0, crate::SCREEN_W - 32.0, 574.0], Board::Off);
         match page.checked_sub(1) {
             None => {
                 for (i, (role, name)) in PEOPLE.iter().enumerate() {
@@ -245,7 +247,7 @@ impl Game {
         }
         back_button(c);
         for ([x, y, w, h], text) in [(PREV, tr("credits.previous")), (NEXT, tr("credits.next"))] {
-            c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.08]);
+            board::draw(c, [x, y, w, h], Board::Plain);
             c.label(
                 text,
                 x + w / 2.0,
