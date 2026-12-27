@@ -60,6 +60,7 @@ pub(crate) enum Setting {
     Mouse,
     Rumble,
     Fps,
+    Fullscreen,
     FrameCap,
     Screens,
     CornerMap,
@@ -80,13 +81,14 @@ pub(crate) enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 24] = [
+    const ALL: [Setting; 25] = [
         Setting::TopBrightness,
         Setting::BottomBrightness,
         Setting::Music,
         Setting::Effects,
         Setting::Mouse,
         Setting::Rumble,
+        Setting::Fullscreen,
         Setting::Fps,
         Setting::FrameCap,
         Setting::Screens,
@@ -116,6 +118,7 @@ impl Setting {
             Setting::Mouse => tr("settings.mouse"),
             Setting::Rumble => tr("settings.rumble"),
             Setting::Fps => tr("settings.fps"),
+            Setting::Fullscreen => tr("settings.fullscreen"),
             Setting::FrameCap => tr("settings.frame_cap"),
             Setting::Screens => tr("settings.screens"),
             Setting::CornerMap => tr("settings.corner_map"),
@@ -340,6 +343,7 @@ impl Game {
                 Setting::TopBrightness | Setting::BottomBrightness => self.has_backlights(),
                 Setting::Mouse => self.mouse,
                 Setting::FrameCap => self.has_frame_caps(),
+                Setting::Fullscreen => self.windowed,
                 Setting::Screens => !phone,
                 Setting::CornerMap => self.one_screen(),
                 Setting::Touch => phone && self.touch_screen(),
@@ -718,6 +722,7 @@ impl Game {
                 }
             }
             Setting::Fps if by != 0 || press => self.save.fps = !self.save.fps,
+            Setting::Fullscreen if by != 0 || press => self.save.fullscreen = !self.save.fullscreen,
             Setting::FrameCap if by != 0 || press => {
                 self.save.frame_cap = self.save.frame_cap.step(if by == 0 { 1 } else { by })
             }
@@ -1290,6 +1295,7 @@ impl Game {
                 Setting::Mouse => (self.save.mouse, 1),
                 Setting::Rumble
                 | Setting::Fps
+                | Setting::Fullscreen
                 | Setting::CornerMap
                 | Setting::Share
                 | Setting::Shake
@@ -1298,6 +1304,7 @@ impl Game {
                     let v = match s {
                         Setting::Rumble => self.save.rumble,
                         Setting::Fps => self.save.fps,
+                        Setting::Fullscreen => self.save.fullscreen,
                         Setting::Share => self.save.metrics == Consent::Yes,
                         Setting::Shake => self.save.shake,
                         Setting::Flashes => self.save.flashes,

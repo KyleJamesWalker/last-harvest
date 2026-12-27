@@ -310,6 +310,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits, Onl
 | Music, Effects | Each sound's level, 0 to 10. Music covers the soundtrack, the ambience and the drone; Effects covers everything else. The volume keys step both. |
 | Rumble | The motor on and off |
 | Mouse speed | How far a mouse movement turns you in a run. Shown on a computer, and in a browser with a mouse. |
+| Fullscreen | The game over the whole screen, or in its window. Shown on a computer. |
 | Show FPS | The frame-rate overlay |
 | Frame rate | 60 or 30 frames a second. 30 saves battery; the game runs at the same speed either way. Android only. |
 | Screens | One or two screens for a run. Not shown on a phone. |

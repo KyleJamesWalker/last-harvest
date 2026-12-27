@@ -74,6 +74,8 @@ mouse.en Mouse speed
 mouse.es Velocidad del ratón
 rumble.en Rumble
 rumble.es Vibración
+fullscreen.en Fullscreen
+fullscreen.es Pantalla completa
 fps.en Show FPS
 fps.es Mostrar FPS
 frame_cap.en Frame rate

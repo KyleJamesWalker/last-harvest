@@ -36,6 +36,8 @@ pub struct Save {
     pub rumble: bool,
     /// The frame-rate overlay, which Select also toggles.
     pub fps: bool,
+    /// The game fills the screen, on a computer.
+    pub fullscreen: bool,
     /// Runs play on the top screen alone.
     pub one_screen: bool,
     /// On one screen, the small map in the corner of the view ahead.
@@ -581,6 +583,7 @@ impl Default for Save {
             brightness: [4, 4],
             rumble: true,
             fps: false,
+            fullscreen: false,
             one_screen: false,
             corner_map: true,
             touch_grenades: true,
@@ -619,6 +622,9 @@ impl Save {
         } else {
             format!("controls={}\n", self.controls.key())
         };
+        if self.fullscreen {
+            controls += "fullscreen=on\n";
+        }
         if self.frame_cap != FrameCap::default() {
             controls += &format!("frame_cap={}\n", self.frame_cap.fps());
         }
@@ -852,6 +858,7 @@ impl Save {
                 "mouse" => save.mouse = value.parse().unwrap_or(save.mouse).clamp(1, LEVELS),
                 "rumble" => save.rumble = value == "on",
                 "fps" => save.fps = value == "on",
+                "fullscreen" => save.fullscreen = value == "on",
                 "layout" => save.one_screen = value == "one",
                 "corner_map" => save.corner_map = value != "off",
                 "grenades" => save.touch_grenades = value != "pad",
@@ -1046,6 +1053,7 @@ mod tests {
             brightness: [7, 2],
             rumble: false,
             fps: true,
+            fullscreen: true,
             one_screen: true,
             corner_map: false,
             touch_grenades: false,

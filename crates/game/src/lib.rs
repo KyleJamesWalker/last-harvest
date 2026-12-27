@@ -242,6 +242,8 @@ pub struct Game {
     backlights: bool,
     /// The platform holds its frame rate to `Save::frame_cap`, so Settings offers it.
     frame_caps: bool,
+    /// The platform can switch its window to the whole screen, so Settings offers it.
+    windowed: bool,
     /// The phone's screen takes touches, so Settings offers the on-screen controls and touch grenades.
     touch_ui: bool,
     /// The main menu offers Quit, where the platform can close the game.
@@ -388,6 +390,7 @@ impl Game {
             phone: None,
             backlights: true,
             frame_caps: false,
+            windowed: false,
             touch_ui: true,
             can_quit: false,
             quit_asked: false,
@@ -815,6 +818,20 @@ impl Game {
 
     pub fn set_frame_caps(&mut self, on: bool) {
         self.frame_caps = on;
+    }
+
+    /// Offers Fullscreen in Settings; the platform follows `fullscreen`.
+    pub fn set_windowed(&mut self, on: bool) {
+        self.windowed = on;
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.save.fullscreen
+    }
+
+    /// Keeps the setting true to a window the player switched by its own buttons.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.save.fullscreen = on;
     }
 
     pub fn frame_cap(&self) -> FrameCap {
@@ -3761,6 +3778,26 @@ mod tests {
         press(&mut game, Buttons::B);
         assert_eq!(game.page, Page::Main);
         assert!(matches!(game.state, State::Title));
+    }
+
+    #[test]
+    fn fullscreen_shows_only_where_the_platform_has_a_window_to_switch() {
+        let mut game = Game::new(1);
+        let row = |g: &Game| {
+            let list = g.settings_list();
+            list.iter().position(|&s| s == menu::Setting::Fullscreen)
+        };
+        assert_eq!(row(&game), None);
+        game.set_windowed(true);
+        let at = row(&game).expect("the row shows");
+        settings_row(&mut game, at);
+        assert!(!game.fullscreen());
+        press(&mut game, Buttons::A);
+        assert!(game.fullscreen());
+        assert!(Save::parse(&game.save().to_text()).fullscreen, "kept");
+        press(&mut game, Buttons::LEFT);
+        assert!(!game.fullscreen());
+        assert!(!game.save().to_text().contains("fullscreen"));
     }
 
     #[test]
