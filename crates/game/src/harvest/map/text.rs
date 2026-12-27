@@ -767,7 +767,7 @@ impl Map {
         Ok(())
     }
 
-    pub(super) fn blank(w: usize, h: usize) -> Map {
+    pub(in crate::harvest) fn blank(w: usize, h: usize) -> Map {
         Map {
             w,
             h,
@@ -775,6 +775,7 @@ impl Map {
             overlay: vec![None; w * h],
             standing: vec![None; w * h],
             slow: vec![0.0; w * h],
+            ashore: Default::default(),
             solid: vec![false; w * h],
             shape: vec![[super::WHOLE, super::NO_BOX]; w * h],
             cover: vec![false; w * h],

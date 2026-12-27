@@ -300,6 +300,9 @@ pub struct Map {
     standing: Vec<Option<Stalk>>,
     /// The share of a walker's speed each cell's ground takes.
     slow: Vec<f32>,
+    /// For each cell of slow ground, the nearest cell of normal ground a way through leads to, else itself; found when
+    /// first asked for.
+    ashore: std::sync::OnceLock<Vec<u32>>,
     /// Cells nobody walks through.
     solid: Vec<bool>,
     /// Within each solid cell, the box its props fill in half pixels, which is all the player bumps into there, and a second box
@@ -416,6 +419,7 @@ impl Map {
             overlay: vec![None; w * h],
             standing: vec![None; w * h],
             slow,
+            ashore: Default::default(),
             solid: vec![false; w * h],
             shape: vec![[WHOLE, NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -545,9 +549,54 @@ impl Map {
         1.0 - self.slow[self.i(tx, ty)]
     }
 
+    /// The middle of the nearest normal ground to a point on slow ground; none on normal ground or with no way out.
+    pub fn ashore(&self, at: [f32; 2]) -> Option<[f32; 2]> {
+        if self.pace_at(at) >= 1.0 {
+            return None;
+        }
+        let i = self.i((at[0] / TILE) as usize, (at[1] / TILE) as usize);
+        let to = self.ashore.get_or_init(|| self.find_ashore())[i] as usize;
+        let middle = |v: usize| (v as f32 + 0.5) * TILE;
+        (to != i).then(|| [middle(to % self.w), middle(to / self.w)])
+    }
+
+    fn find_ashore(&self) -> Vec<u32> {
+        let mut out: Vec<u32> = (0..self.slow.len() as u32).collect();
+        let open = |i: usize| !self.solid[i];
+        let mut queue: std::collections::VecDeque<usize> = (0..self.slow.len())
+            .filter(|&i| open(i) && self.slow[i] == 0.0)
+            .collect();
+        while let Some(i) = queue.pop_front() {
+            let (x, y) = (i % self.w, i / self.w);
+            let next = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < self.w).then(|| i + 1),
+                (y > 0).then(|| i - self.w),
+                (y + 1 < self.h).then(|| i + self.w),
+            ];
+            for n in next.into_iter().flatten() {
+                if open(n) && self.slow[n] > 0.0 && out[n] as usize == n {
+                    out[n] = out[i];
+                    queue.push_back(n);
+                }
+            }
+        }
+        out
+    }
+
     #[cfg(test)]
     pub fn slow_everywhere(&mut self, k: f32) {
         self.slow.fill(k);
+    }
+
+    /// Slows the cells from column `x` on.
+    #[cfg(test)]
+    pub fn slow_from(&mut self, x: usize, k: f32) {
+        let w = self.w;
+        self.slow
+            .iter_mut()
+            .enumerate()
+            .for_each(|(i, s)| *s = if i % w >= x { k } else { 0.0 });
     }
 
     /// Whether a shot at a world point stops there: on cover, or off the map.
