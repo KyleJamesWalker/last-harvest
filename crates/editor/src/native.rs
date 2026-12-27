@@ -354,7 +354,8 @@ impl App {
         let was = self.hand.active;
         // Pads report to every window: the game's play must not draw here.
         let ours = self.gl.as_ref().is_some_and(|g| g.window.has_focus());
-        let now = ours.then_some(self.pads.read()).unwrap_or_default();
+        let read = self.pads.read();
+        let now = if ours { read } else { Default::default() };
         for does in self.hand.step(now, dt, self.size) {
             match does {
                 Does::Move(at) => self.point_at(at),
