@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use last_harvest_game::{Audience, Game, OwnPack, PackWords, PublishAsk, Sending};
+use last_harvest_game::{Audience, Game, License, OwnPack, PackWords, PublishAsk, Sending};
 use last_harvest_pack::{self as pack, Pak, card::Kind};
 use last_harvest_platform::{self as platform, Draft, Ledger, Platform};
 
@@ -277,7 +277,8 @@ fn prepare(dir: PathBuf, file: &str, words: PackWords) -> Result<Ready, String> 
     let old = was.words.clone().unwrap_or_default();
     let draft = Draft {
         title: new(old.title == words.title).then(|| words.title.clone()),
-        about: new(old.about == words.about).then(|| words.about.clone()),
+        about: new((&old.about, old.license) == (&words.about, words.license))
+            .then(|| about(&words)),
         audience: new(old.audience == words.audience).then_some(match words.audience {
             Audience::Everyone => platform::Audience::Everyone,
             Audience::Friends => platform::Audience::Friends,
@@ -305,6 +306,12 @@ fn prepare(dir: PathBuf, file: &str, words: PackWords) -> Result<Ready, String> 
         key,
         entry,
     })
+}
+
+/// What the item's page says of a pack: the player's words, then its license.
+fn about(words: &PackWords) -> String {
+    let license = format!("License: {}", words.license.name());
+    format!("{}\n\n{license}", words.about).trim().into()
 }
 
 /// What a pack holds, as the store's tags.
@@ -511,6 +518,10 @@ fn parse(text: &str) -> Result<BTreeMap<String, Entry>, String> {
                         let found = AUDIENCES.iter().find(|(_, n)| *n == value);
                         words.audience = found.ok_or_else(bad)?.0;
                     }
+                    "license" => {
+                        let found = License::ALL.into_iter().find(|l| l.name() == value);
+                        words.license = found.ok_or_else(bad)?;
+                    }
                     "mature" => words.mature = value == "yes",
                     _ => return Err(bad()),
                 }
@@ -532,6 +543,7 @@ fn text_of(all: &BTreeMap<String, Entry>) -> String {
             lines.push(("title", w.title.clone()));
             lines.push(("about", w.about.clone()));
             lines.push(("audience", seen.map_or("only-me", |(_, n)| n).into()));
+            lines.push(("license", w.license.name().into()));
             lines.push(("mature", if w.mature { "yes" } else { "no" }.into()));
         }
         let _ = writeln!(out, "[{key}]");

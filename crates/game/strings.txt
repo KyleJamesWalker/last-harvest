@@ -368,6 +368,8 @@ only_me.en Only me
 only_me.es Solo yo
 mature.en Mature content
 mature.es Contenido para adultos
+license.en License
+license.es Licencia
 yes.en Yes
 yes.es Sí
 no.en No

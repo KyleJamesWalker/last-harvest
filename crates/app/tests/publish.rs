@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use last_harvest::platform::{Audience, Platform, Published, Recorder, Unpublished};
 use last_harvest::publish::Desk;
-use last_harvest_game::{Audience as Seen, PackWords, Sending};
+use last_harvest_game::{Audience as Seen, License, PackWords, Sending};
 use last_harvest_pack::{self as pack, Pak};
 
 /// Steps until the desk has nothing more to say by itself: the pack is with the store, or it failed.
@@ -104,7 +104,10 @@ fn a_pack_becomes_one_item_and_stays_it_and_the_games_own_files_stay_home() {
     };
     let draft = log.finish_draft(Ok(done.clone())).unwrap();
     assert_eq!(draft.title.as_deref(), Some("Oak"));
-    assert_eq!(draft.about.as_deref(), Some("Old trees."));
+    assert_eq!(
+        draft.about.as_deref(),
+        Some("Old trees.\n\nLicense: CC BY 4.0")
+    );
     assert_eq!(draft.audience, Some(Audience::Everyone));
     assert_eq!(draft.mature, Some(false));
     assert_eq!(draft.tags, ["Zombies", "Props", "Maps"]);
@@ -161,13 +164,31 @@ fn a_pack_becomes_one_item_and_stays_it_and_the_games_own_files_stay_home() {
     draft.ledger.keep(78).unwrap();
     settle(&mut desk, &mut store);
 
-    desk.send("oak.pak".into(), words);
+    desk.send("oak.pak".into(), words.clone());
     settle(&mut desk, &mut store);
     let draft = log.finish_draft(Ok(done)).unwrap();
     assert_eq!(
         draft.audience,
         Some(Audience::Everyone),
         "an item never filled in needs every word"
+    );
+    settle(&mut desk, &mut store);
+
+    let given = PackWords {
+        license: License::Cc0,
+        ..words.clone()
+    };
+    desk.send("oak.pak".into(), given);
+    settle(&mut desk, &mut store);
+    let done = Published {
+        number: 77,
+        unsigned: false,
+    };
+    let draft = log.finish_draft(Ok(done)).unwrap();
+    assert_eq!(
+        (draft.title, draft.about.as_deref()),
+        (None, Some("Old trees.\n\nLicense: CC0")),
+        "a new license alone changes what the page says"
     );
     settle(&mut desk, &mut store);
 

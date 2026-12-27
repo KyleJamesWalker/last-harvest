@@ -111,7 +111,7 @@ pub use harvest::{SwingShow, outlined, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
 pub use pad::PadFamily;
-pub use publish::{Audience, OwnPack, PackWords, PublishAsk, Sending};
+pub use publish::{Audience, License, OwnPack, PackWords, PublishAsk, Sending};
 pub use save::{
     Consent, FrameCap, Kept, ModsOff, PastRun, Records, Save, TextSize, TouchControls, mods_off_in,
     pack_key,
@@ -4680,6 +4680,8 @@ mod tests {
         }
         press(&mut game, Buttons::A);
         press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::RIGHT);
+        press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         assert_eq!(game.take_publish_ask(), Some(PublishAsk::Terms));
         press(&mut game, Buttons::DOWN);
@@ -4688,6 +4690,7 @@ mod tests {
             title: "Oaks of Ola".into(),
             audience: Audience::Friends,
             mature: true,
+            license: License::Cc0,
             ..PackWords::default()
         };
         assert_eq!(

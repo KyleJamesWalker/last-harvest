@@ -38,6 +38,35 @@ impl Audience {
     }
 }
 
+/// What others may do with a pack.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum License {
+    /// Anything, naming its maker.
+    #[default]
+    CcBy,
+    /// Anything.
+    Cc0,
+}
+
+impl License {
+    pub const ALL: [License; 2] = [License::CcBy, License::Cc0];
+
+    /// Its own name, the same in every language.
+    pub fn name(self) -> &'static str {
+        match self {
+            License::CcBy => "CC BY 4.0",
+            License::Cc0 => "CC0",
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            License::CcBy => License::Cc0,
+            License::Cc0 => License::CcBy,
+        }
+    }
+}
+
 /// What the player says of a pack.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PackWords {
@@ -45,6 +74,7 @@ pub struct PackWords {
     pub about: String,
     pub audience: Audience,
     pub mature: bool,
+    pub license: License,
 }
 
 /// A pack of the player's own that can be published.
@@ -88,16 +118,18 @@ enum Row {
     About,
     Audience,
     Mature,
+    License,
     Terms,
     Send,
 }
 
-const ROWS: [Row; 7] = [
+const ROWS: [Row; 8] = [
     Row::Pack,
     Row::Title,
     Row::About,
     Row::Audience,
     Row::Mature,
+    Row::License,
     Row::Terms,
     Row::Send,
 ];
@@ -246,6 +278,10 @@ impl Game {
                 pack.words.mature ^= true;
                 Sfx::MenuMove
             }
+            Row::License if turn != 0 => {
+                pack.words.license = pack.words.license.other();
+                Sfx::MenuMove
+            }
             Row::Title | Row::About if press => {
                 let text = p.text().map(|(t, _)| t.clone()).unwrap_or_default();
                 p.typing = Some(Entry { text, at: 0 });
@@ -371,6 +407,7 @@ impl Game {
                 Row::Audience => (tr("publish.audience"), words.audience.name()),
                 Row::Mature if words.mature => (tr("publish.mature"), tr("publish.yes")),
                 Row::Mature => (tr("publish.mature"), tr("publish.no")),
+                Row::License => (tr("publish.license"), words.license.name()),
                 Row::Terms => {
                     let terms = tr("publish.terms");
                     let room = w - 48.0;

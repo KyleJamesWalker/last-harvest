@@ -153,7 +153,7 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
             },
             published,
         }]);
-        for row in 0..7 {
+        for row in 0..8 {
             shot(&mut game, &format!("publish {published} {row}"));
             press(&mut game, Buttons::DOWN);
         }
