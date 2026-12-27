@@ -295,7 +295,13 @@ pub(crate) fn live_copies(mut px: Vec<u8>, parts: Vec<([u16; 4], u16, Detail)>) 
     live
 }
 
-/// The packed texture, `ATLAS_W` by `ATLAS_H` RGBA.
+/// The most sheets of `ATLAS_W` by `ATLAS_H` the sprites take: the packed one, and one more for what players add that
+/// doesn't fit below it. A sprite on the second has rows from `ATLAS_H` on, so its v runs from 1 to 2.
+pub const SHEETS: usize = 2;
+/// A sheet's bytes.
+pub const SHEET: usize = (ATLAS_W * ATLAS_H * 4) as usize;
+
+/// The sprites' RGBA, sheet after sheet.
 pub fn pixels() -> Held<u8> {
     crate::data::atlas()
 }

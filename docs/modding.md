@@ -155,7 +155,7 @@ From behind, a sprite that stands as a prop or a fold shows its front mirrored, 
 
 ## Props
 
-A prop, `<id>.prop.png`, is a sprite for maps. Its frames sit side by side in one row, each up to 256 game pixels a side. A map places it as `PROP_<ID>`, in upper case. A weapon's `icon`, an effect's `art`, a shot style's sprites and the random farm's scatter can also name it. The game draws props into the sprite texture after the cards.
+A prop, `<id>.prop.png`, is a sprite for maps. Its frames sit side by side in one row, each up to 256 game pixels a side. A map places it as `PROP_<ID>`, in upper case. A weapon's `icon`, an effect's `art`, a shot style's sprites and the random farm's scatter can also name it. The game draws props into the sprite texture after the cards. Together, a player's cards, props and changed sprites have room for about 6 million pixels: a 1024 by 4096 sheet of their own, and what the game's sprites leave free on the first. What doesn't fit is left out, and the log names it.
 
 Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these lines that differ from the default:
 

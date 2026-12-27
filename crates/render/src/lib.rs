@@ -179,7 +179,8 @@ const KIND_CIRCLE: f32 = 1.0;
 const KIND_TEXTURE: f32 = 2.0;
 const KIND_ART: f32 = 3.0;
 const UV_INSET: f32 = 0.01;
-/// The art texture is twice the packed one's width: the right half holds the pictures with a line around them.
+/// A sheet of the art texture is twice the packed one's width: the right half holds the pictures with a line around
+/// them. The texture's sheets are side by side, as devices take no taller one.
 const ART_W: u32 = 2 * art::ATLAS_W;
 
 pub struct Renderer {
@@ -200,6 +201,8 @@ pub struct Renderer {
     lines: lines::Lines,
     /// Whether the pictures the data outlines are in `lines` yet.
     lined: bool,
+    /// How many sheets the art texture has.
+    sheets: usize,
     /// The card shader by [tinted][flash]: most cards are neither, and the device's GPU is short on fill rate,
     /// so the plain variant skips the per-pixel tint and the flash lighting.
     card_programs: [[CardProgram; 2]; 2],
@@ -225,6 +228,8 @@ pub struct CardBatch {
     pub clear: Vec<f32>,
     /// How many see-through cards, at the end of `clear`, are veiled figures'.
     pub veiled: usize,
+    /// How many sheets the art texture has past the first.
+    pub more_sheets: usize,
     order: Vec<(bool, f32, u32)>,
 }
 
@@ -245,6 +250,7 @@ impl CardBatch {
         eye: last_harvest_game::scene3d::Vec3,
         mut lined: impl FnMut(&Card) -> Placed,
     ) {
+        let sheets = 1 + self.more_sheets;
         let mut push_card = |out: &mut Vec<f32>, card: &Card, alpha: Option<f32>| {
             if card.line > 0.0 {
                 let (corners, uv) = lined(card);
@@ -256,11 +262,12 @@ impl CardBatch {
                         ..*card
                     },
                     alpha,
+                    sheets,
                 );
             } else {
                 let [u0, v0, u1, v1] = card.uv;
                 let uv = [u0 * 0.5, v0, u1 * 0.5, v1];
-                push_card(out, &Card { uv, ..*card }, alpha);
+                push_card(out, &Card { uv, ..*card }, alpha, sheets);
             }
         };
         self.opaque.clear();
@@ -331,8 +338,19 @@ fn inside([u0, v0, u1, v1]: [f32; 4]) -> [f32; 4] {
     [u0, v0, u1, v1]
 }
 
-fn push_card(out: &mut Vec<f32>, card: &Card, alpha: Option<f32>) {
-    let [u0, v0, u1, v1] = inside(card.uv);
+/// `uv` on sheets one above the other, as part of the texture that has `sheets` side by side.
+fn beside([u0, v0, u1, v1]: [f32; 4], sheets: usize) -> [f32; 4] {
+    let (sheet, all) = (((v0 + v1) / 2.0).floor(), sheets as f32);
+    [
+        (u0 + sheet) / all,
+        v0 - sheet,
+        (u1 + sheet) / all,
+        v1 - sheet,
+    ]
+}
+
+fn push_card(out: &mut Vec<f32>, card: &Card, alpha: Option<f32>, sheets: usize) {
+    let [u0, v0, u1, v1] = beside(inside(card.uv), sheets);
     let uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
     let n = card.normal.to_array();
     let [r, g, b] = card.tint;
@@ -455,7 +473,7 @@ unsafe fn link(
 
 /// Whether the art texture fits a device that draws textures up to `most` pixels a side.
 fn check_size(most: i32) -> Result<(), String> {
-    let need = [ART_W, art::ATLAS_H];
+    let need = [ART_W * art::SHEETS as u32, art::ATLAS_H];
     if need.iter().all(|&side| side as i32 <= most) {
         return Ok(());
     }
@@ -580,19 +598,10 @@ impl Renderer {
             );
             let art = gl.create_texture()?;
             gl.bind_texture(glow::TEXTURE_2D, Some(art));
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA8 as i32,
-                ART_W as i32,
-                art::ATLAS_H as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(None),
-            );
-            let all = [art::ATLAS_W, art::ATLAS_H].map(|v| v as usize);
-            load(gl, [0, 0], all, &art::pixels());
+            let pixels = art::pixels();
+            let sheets = pixels.len() / art::SHEET;
+            allocate(gl, sheets);
+            load_sheets(gl, &pixels);
             for (param, value) in [
                 (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
                 (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
@@ -628,7 +637,11 @@ impl Renderer {
                 clear_programs,
                 clear_vao,
                 clear_vbo,
-                batch: CardBatch::default(),
+                sheets,
+                batch: CardBatch {
+                    more_sheets: sheets - 1,
+                    ..CardBatch::default()
+                },
             })
         }
     }
@@ -643,10 +656,14 @@ impl Renderer {
     fn load_art(&mut self, gl: &glow::Context, pixels: &[u8]) {
         self.lines.clear();
         self.lined = false;
-        let all = [art::ATLAS_W, art::ATLAS_H].map(|v| v as usize);
+        let sheets = pixels.len() / art::SHEET;
         unsafe {
             gl.bind_texture(glow::TEXTURE_2D, Some(self.art));
-            load(gl, [0, 0], all, pixels);
+            if sheets != self.sheets {
+                allocate(gl, sheets);
+                (self.sheets, self.batch.more_sheets) = (sheets, sheets - 1);
+            }
+            load_sheets(gl, pixels);
         }
     }
 
@@ -719,6 +736,7 @@ impl Renderer {
                         if flip { u0 } else { u1 },
                         (ay + ah - UV_INSET) / sh,
                     ];
+                    let uv = beside(uv, self.sheets);
                     let k = scale / art.texels() as f32;
                     let (hw, hh) = (aw * k / 2.0, ah * k / 2.0);
                     let (cx, cy, s, c) = (x + hw, y + hh, angle.sin(), angle.cos());
@@ -842,9 +860,13 @@ impl Renderer {
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.art));
             for b in self.lines.new.drain(..) {
+                let ([x, y], tall) = (b.at, art::ATLAS_H as usize);
                 load(
                     gl,
-                    [art::ATLAS_W as usize + b.at[0], b.at[1]],
+                    [
+                        y / tall * ART_W as usize + art::ATLAS_W as usize + x,
+                        y % tall,
+                    ],
                     b.size,
                     &b.rgba,
                 );
@@ -958,6 +980,31 @@ impl Renderer {
     }
 }
 
+/// Gives the bound texture room for `sheets` of art, their lined halves among them.
+unsafe fn allocate(gl: &glow::Context, sheets: usize) {
+    unsafe {
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            sheets as i32 * ART_W as i32,
+            art::ATLAS_H as i32,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(None),
+        );
+    }
+}
+
+/// Loads `pixels`, sheet after sheet, into the bound texture's left halves.
+unsafe fn load_sheets(gl: &glow::Context, pixels: &[u8]) {
+    let all = [art::ATLAS_W, art::ATLAS_H].map(|v| v as usize);
+    for (i, sheet) in pixels.as_chunks::<{ art::SHEET }>().0.iter().enumerate() {
+        unsafe { load(gl, [i * ART_W as usize, 0], all, sheet) };
+    }
+}
+
 /// Loads `size` RGBA pixels into the bound texture at `at`.
 unsafe fn load(gl: &glow::Context, at: [usize; 2], size: [usize; 2], rgba: &[u8]) {
     let ([x, y], [w, h]) = (at.map(|v| v as i32), size.map(|v| v as i32));
@@ -1057,9 +1104,29 @@ mod tests {
 
     #[test]
     fn a_device_too_small_for_the_art_says_so() {
-        assert_eq!(check_size(ART_W.max(art::ATLAS_H) as i32), Ok(()));
+        let need = (ART_W * art::SHEETS as u32).max(art::ATLAS_H) as i32;
+        assert_eq!(check_size(need), Ok(()));
         let e = check_size(1024).unwrap_err();
         assert!(e.contains("at most 1024x1024"), "{e}");
+    }
+
+    #[test]
+    fn a_second_sheets_pictures_are_beside_the_firsts() {
+        let uv = [0.25, 0.5, 0.5, 1.0];
+        assert_eq!(beside(uv, 1), uv);
+        assert_eq!(beside(uv, 2), [0.125, 0.5, 0.25, 1.0]);
+        assert_eq!(beside([0.5, 1.75, 0.25, 1.5], 2), [0.75, 0.75, 0.625, 0.5]);
+        let card = Card {
+            uv: [0.0, 1.25, 1.0, 1.5],
+            ..card_at(-1.0, 1.0)
+        };
+        let mut batch = CardBatch {
+            more_sheets: 1,
+            ..CardBatch::default()
+        };
+        batch.build(&[card], Vec3::ZERO, |_| unreachable!("it has no line"));
+        let [u, v] = [batch.opaque[3], batch.opaque[4]];
+        assert!((u - 0.5).abs() < 1e-3 && (v - 0.25).abs() < 1e-3, "{u} {v}");
     }
 
     #[test]
@@ -1099,6 +1166,7 @@ mod tests {
                 ..card_at(0.0, 1.0)
             },
             None,
+            1,
         );
         for v in out.chunks(CARD_FLOATS) {
             assert!(v[3] > uv[2] && v[3] < uv[0], "u {} is on the edge", v[3]);

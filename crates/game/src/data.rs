@@ -432,8 +432,10 @@ fn lay(mut data: Data) -> Result<Vec<String>, String> {
     let sprites = std::mem::take(&mut data.sprites);
     if !cards.is_empty() || !players.is_empty() || !props.is_empty() || !sprites.is_empty() {
         match data.atlas.take().or(built_in::ATLAS.map(Arc::from)) {
-            Some(mut shared) => {
-                let atlas = Arc::make_mut(&mut shared);
+            Some(packed) => {
+                let mut atlas = vec![0; art::SHEETS * art::SHEET];
+                atlas[..art::SHEET].copy_from_slice(&packed);
+                drop(packed);
                 let base = data
                     .enemies
                     .as_deref()
@@ -450,9 +452,9 @@ fn lay(mut data: Data) -> Result<Vec<String>, String> {
                     &props,
                     &sprites,
                     (base, effects, &data.built_in_cards),
-                    atlas,
+                    &mut atlas,
                 );
-                data.atlas = Some(shared);
+                data.atlas = Some(atlas.into());
             }
             None => {
                 notes = cards
@@ -546,7 +548,7 @@ fn missing(what: &str) -> ! {
     panic!("no {what}: this build reads its data from game_data.pak beside the binary")
 }
 
-/// The sprite texture, `ATLAS_W` by `ATLAS_H` RGBA.
+/// The sprites' sheets, as `art::pixels` says.
 pub fn atlas() -> Held<u8> {
     if let Some(atlas) = SHARED.get().and_then(|d| d.atlas.clone()) {
         return Held::Shared(atlas);
