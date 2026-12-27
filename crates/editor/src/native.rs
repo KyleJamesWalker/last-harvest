@@ -1,4 +1,4 @@
-//! The editor in a window on macOS.
+//! The editor in a window.
 
 use std::error::Error;
 use std::num::NonZeroU32;
@@ -15,6 +15,7 @@ use glutin_winit::{DisplayBuilder, GlWindow};
 use last_harvest_render::{Profile, Renderer};
 use raw_window_handle::HasWindowHandle;
 use sprite_editor::editor::Key;
+#[cfg(not(feature = "modding"))]
 use sprite_editor::store::FsStore;
 use sprite_editor::studio::Studio;
 use winit::application::ApplicationHandler;
@@ -28,10 +29,11 @@ use crate::remote::{self, Call, Reply};
 use crate::sound_io::SoundIo;
 
 /// The window's size where the screen has room for it.
-const WINDOW: [f32; 2] = [1500.0, 750.0];
+const WINDOW: [f32; 2] = [1500.0, 750.0 + BAR];
 
 /// Builds the game beside this editor, so it packs the sprites as saved, then opens it on its weapon range trying
 /// `setup`; the build runs off the editor's thread and a failed one falls back to the last build.
+#[cfg(not(feature = "modding"))]
 fn try_in_game(setup: &str) -> Result<(), String> {
     let game = std::env::current_exe()
         .map_err(|e| e.to_string())?
@@ -70,6 +72,25 @@ fn try_in_game(setup: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens the game beside this editor on its weapon range trying `setup`.
+#[cfg(feature = "modding")]
+fn try_in_game(setup: &str) -> Result<(), String> {
+    let game = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name(format!("last-harvest{}", std::env::consts::EXE_SUFFIX));
+    if !game.exists() {
+        return Err("The game isn't beside the editor, so there's no range to try it on".into());
+    }
+    let file = std::env::temp_dir().join(format!("last-harvest-range-{}.txt", std::process::id()));
+    std::fs::write(&file, setup).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::process::Command::new(&game)
+        .env("LAST_HARVEST_START", "range")
+        .env("LAST_HARVEST_RANGE", &file)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("{}: {e}", game.display()))
+}
+
 struct Gl {
     window: Window,
     surface: Surface<WindowSurface>,
@@ -77,6 +98,12 @@ struct Gl {
     gl: glow::Context,
     renderer: Renderer,
 }
+
+/// The toolbar's height above the panes.
+#[cfg(feature = "modding")]
+const BAR: f32 = crate::desk::HEIGHT;
+#[cfg(not(feature = "modding"))]
+const BAR: f32 = 0.0;
 
 struct App {
     gl: Option<Gl>,
@@ -94,12 +121,18 @@ struct App {
     /// Remote requests for a picture of the window, answered at the end of the next frame.
     shots: Vec<std::sync::mpsc::Sender<Reply>>,
     sound: SoundIo,
+    #[cfg(feature = "modding")]
+    desk: crate::desk::Desk,
 }
 
 impl App {
-    fn new() -> Self {
+    fn new() -> Result<Self, String> {
+        #[cfg(not(feature = "modding"))]
         let store = FsStore::default();
+        #[cfg(not(feature = "modding"))]
         eprintln!("sprites: {}", store.dir.display());
+        #[cfg(feature = "modding")]
+        let (mut desk, store, note) = crate::desk::open()?;
         let remote = std::env::var("SPRITE_EDITOR_REMOTE").ok().and_then(|p| {
             match p
                 .parse()
@@ -116,12 +149,20 @@ impl App {
                 }
             }
         });
-        Self {
+        let open = std::env::var("SPRITE_EDITOR_OPEN").unwrap_or_default();
+        #[cfg_attr(not(feature = "modding"), expect(unused_mut))]
+        let mut studio = Studio::new(Box::new(store), &open);
+        #[cfg(feature = "modding")]
+        {
+            studio.editor.set_modding();
+            desk.start(&studio.editor);
+            if let Some(note) = note {
+                studio.editor.say(note);
+            }
+        }
+        Ok(Self {
             gl: None,
-            studio: Studio::new(
-                Box::new(store),
-                &std::env::var("SPRITE_EDITOR_OPEN").unwrap_or_default(),
-            ),
+            studio,
             cursor: [0.0; 2],
             modifiers: ModifiersState::empty(),
             last: Instant::now(),
@@ -132,12 +173,24 @@ impl App {
             remote,
             shots: Vec::new(),
             sound: SoundIo::default(),
-        }
+            #[cfg(feature = "modding")]
+            desk,
+        })
+    }
+
+    /// The space the panes have, under the toolbar.
+    fn room(&self) -> [f32; 2] {
+        [self.size[0], (self.size[1] - BAR).max(1.0)]
+    }
+
+    fn in_room(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        [x, y - BAR]
     }
 
     fn frame(&mut self) {
         let dt = self.last.elapsed().as_secs_f32().min(0.05);
         self.last = Instant::now();
+        let room = self.room();
         let Some(g) = &mut self.gl else { return };
         for call in self.remote.iter().flat_map(|rx| rx.try_iter()) {
             if call.method == "GET" && call.path == "/shot.png" {
@@ -169,6 +222,8 @@ impl App {
             }
         }
         self.sound.frame(&mut self.studio.editor);
+        #[cfg(feature = "modding")]
+        self.desk.frame(&mut self.studio.editor);
         if let Some(pixels) = self.studio.tick(dt) {
             g.renderer.set_art(&g.gl, pixels);
         }
@@ -186,13 +241,16 @@ impl App {
         };
         let whole = [0, 0, px(self.size[0]), px(self.size[1])];
         g.renderer.draw(&g.gl, &blank, whole);
-        for (canvas, [x, y, w, h]) in self.studio.canvases().iter().zip(Studio::panes(self.size)) {
-            g.renderer.draw(
-                &g.gl,
-                canvas,
-                [px(x), px(self.size[1] - y - h), px(w), px(h)],
-            );
+        for (canvas, [x, y, w, h]) in self.studio.canvases().iter().zip(Studio::panes(room)) {
+            g.renderer
+                .draw(&g.gl, canvas, [px(x), px(room[1] - y - h), px(w), px(h)]);
         }
+        #[cfg(feature = "modding")]
+        g.renderer.draw(
+            &g.gl,
+            &self.desk.canvas(self.size[0]),
+            [0, px(room[1]), px(self.size[0]), px(BAR)],
+        );
         self.frames += 1;
         // SPRITE_EDITOR_SHOT saves the window once the previews have settled, then quits: for checking the editor from scripts.
         let scripted = std::env::var_os("SPRITE_EDITOR_SHOT").filter(|_| self.frames == 40);
@@ -221,6 +279,22 @@ impl App {
         }
     }
 
+    /// Gives typed `text` as it is to a line that takes any letters; false when none is open.
+    fn typed(&mut self, text: &str) -> bool {
+        #[cfg(feature = "modding")]
+        if self.desk.typing() {
+            self.desk.type_text(text);
+            return true;
+        }
+        let editor = &mut self.studio.editor;
+        let Some(so_far) = editor.text().filter(|_| editor.free_text()) else {
+            return false;
+        };
+        let line = format!("{so_far}{text}");
+        editor.set_text(&line);
+        true
+    }
+
     fn key(&mut self, key: &WKey) {
         let cmd = self.modifiers.super_key() || self.modifiers.control_key();
         let k = match key {
@@ -246,6 +320,7 @@ impl App {
             WKey::Named(NamedKey::ArrowDown) => Key::Down,
             WKey::Named(NamedKey::ArrowLeft) => Key::Left,
             WKey::Named(NamedKey::ArrowRight) => Key::Right,
+            #[cfg(not(feature = "modding"))]
             WKey::Named(NamedKey::F12) => {
                 self.shot = Some(
                     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -255,13 +330,17 @@ impl App {
             }
             _ => return,
         };
+        #[cfg(feature = "modding")]
+        if self.desk.typing() {
+            return self.desk.type_key(&mut self.studio.editor, k);
+        }
         self.studio.editor.nudge = if self.modifiers.shift_key() { 8 } else { 1 };
         self.studio.editor.key(k);
     }
 }
 
 /// Puts the editor's icon in the Dock; winit can't set a window icon on macOS.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "modding")))]
 fn dock_icon() {
     use objc2::{AllocAnyThread, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSImage};
@@ -292,7 +371,7 @@ impl ApplicationHandler for App {
                 self.size = logical(&g.window, g.window.inner_size());
                 self.gl = Some(g);
                 self.studio.editor.changed = true;
-                #[cfg(target_os = "macos")]
+                #[cfg(all(target_os = "macos", not(feature = "modding")))]
                 dock_icon();
             }
             Err(e) => {
@@ -304,6 +383,8 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
+            #[cfg(feature = "modding")]
+            WindowEvent::CloseRequested if !self.desk.may_close(&mut self.studio.editor) => {}
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => {
                 if let (Some(g), Some(w), Some(h)) = (
@@ -334,18 +415,45 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                #[cfg(feature = "modding")]
+                self.desk.stay();
+                let command = self.modifiers.super_key() || self.modifiers.control_key();
+                if let Some(text) = event
+                    .text
+                    .as_deref()
+                    .filter(|t| !command && !t.is_empty() && !t.chars().any(char::is_control))
+                    && self.typed(text)
+                {
+                    return;
+                }
                 self.key(&event.logical_key)
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let s = self.gl.as_ref().map_or(1.0, |g| g.window.scale_factor()) as f32;
                 let now = [position.x as f32 / s, position.y as f32 / s];
-                let (pane, p) = self.studio.locate_move(self.size, now);
-                let (_, before) = self.studio.locate_move(self.size, self.cursor);
+                let (pane, p) = self.studio.locate_move(self.room(), self.in_room(now));
+                let (_, before) = self
+                    .studio
+                    .locate_move(self.room(), self.in_room(self.cursor));
                 self.cursor = now;
                 self.studio.motion(pane, p, p[0] - before[0]);
             }
+            #[cfg(feature = "modding")]
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if self.cursor[1] < BAR => {
+                self.desk
+                    .press(&mut self.studio.editor, self.size[0], self.cursor[0]);
+            }
             WindowEvent::MouseInput { state, button, .. } => {
-                let (pane, p) = Studio::locate(self.size, self.cursor);
+                #[cfg(feature = "modding")]
+                if state == ElementState::Pressed {
+                    self.desk.stay();
+                    self.desk.stop_typing(&mut self.studio.editor);
+                }
+                let (pane, p) = Studio::locate(self.room(), self.in_room(self.cursor));
                 match state {
                     ElementState::Pressed
                         if matches!(button, MouseButton::Left | MouseButton::Right) =>
@@ -366,10 +474,13 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 20.0,
                 };
-                let (pane, p) = Studio::locate(self.size, self.cursor);
+                let (pane, p) = Studio::locate(self.room(), self.in_room(self.cursor));
                 self.studio.wheel(pane, p, dy);
             }
             WindowEvent::RedrawRequested => self.frame(),
+            #[cfg(feature = "modding")]
+            WindowEvent::DroppedFile(path) => self.desk.bring(&mut self.studio.editor, &path),
+            #[cfg(not(feature = "modding"))]
             WindowEvent::DroppedFile(path) => {
                 let name = path
                     .file_name()
@@ -387,10 +498,17 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
-        if let Some(g) = &self.gl {
+        if scripted() {
+            self.frame();
+        } else if let Some(g) = &self.gl {
             g.window.request_redraw();
         }
     }
+}
+
+/// Whether the window only draws a picture for a script, so it stays out of sight.
+fn scripted() -> bool {
+    std::env::var_os("SPRITE_EDITOR_SHOT").is_some()
 }
 
 fn logical(window: &Window, size: PhysicalSize<u32>) -> [f32; 2] {
@@ -417,7 +535,12 @@ fn fit(el: &ActiveEventLoop) -> [f32; 2] {
 fn open(el: &ActiveEventLoop) -> Result<Gl, Box<dyn Error>> {
     let [w, h] = fit(el);
     let attrs = Window::default_attributes()
-        .with_title("LastHarvest sprite editor")
+        .with_title(if cfg!(feature = "modding") {
+            "LastHarvest card editor"
+        } else {
+            "LastHarvest sprite editor"
+        })
+        .with_visible(!scripted())
         .with_inner_size(LogicalSize::new(w, h))
         .with_resizable(true);
     let template = ConfigTemplateBuilder::new().with_depth_size(24);
@@ -490,7 +613,23 @@ fn save_shot(
 }
 
 pub fn main() -> Result<(), Box<dyn Error>> {
-    let event_loop = EventLoop::new()?;
-    event_loop.run_app(&mut App::new())?;
+    let mut event_loop = EventLoop::builder();
+    #[cfg(target_os = "macos")]
+    if scripted() {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        event_loop.with_activation_policy(ActivationPolicy::Prohibited);
+    }
+    let event_loop = event_loop.build()?;
+    let mut app = match App::new() {
+        Ok(app) => app,
+        Err(why) => {
+            #[cfg(feature = "modding")]
+            if !scripted() {
+                crate::desk::refuse(&why);
+            }
+            return Err(why.into());
+        }
+    };
+    event_loop.run_app(&mut app)?;
     Ok(())
 }

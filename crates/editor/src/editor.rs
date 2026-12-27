@@ -1389,7 +1389,7 @@ impl Editor {
         )
     }
 
-    fn unsaved(&self) -> bool {
+    pub fn unsaved(&self) -> bool {
         self.dirty
             || self.stand_touched
             || self.map.as_ref().is_some_and(|m| m.dirty)
@@ -5640,7 +5640,11 @@ impl Editor {
             );
             for (i, line) in [
                 "Clearing removes every card and its parts, prop, map, sound,",
-                "edited data file and farm, and the pack name, from this browser.",
+                if cfg!(target_arch = "wasm32") {
+                    "edited data file and farm, and the pack name, from this browser."
+                } else {
+                    "edited data file and farm, and the pack name, from this computer."
+                },
                 "It can't be undone: Export all first keeps a copy.",
             ]
             .into_iter()
@@ -10545,8 +10549,9 @@ mod tests {
             self.0.borrow_mut().insert(key.into(), value.into());
             Ok(())
         }
-        fn remove(&self, key: &str) {
+        fn remove(&self, key: &str) -> Result<(), String> {
             self.0.borrow_mut().remove(key);
+            Ok(())
         }
         fn keys(&self) -> Vec<String> {
             self.0.borrow().keys().cloned().collect()
@@ -10582,8 +10587,7 @@ mod tests {
             crate::store::own::files(self)
         }
         fn delete_change(&self, name: &str) -> Result<(), String> {
-            crate::store::own::delete(self, name);
-            Ok(())
+            crate::store::own::delete(self, name)
         }
     }
 

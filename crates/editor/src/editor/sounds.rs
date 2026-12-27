@@ -639,6 +639,11 @@ impl Editor {
         ));
     }
 
+    /// Swaps a saved sound for the Ogg the page made of it, as `Store::swap_ogg`.
+    pub fn swap_ogg(&mut self, name: &str, save: u32, ogg: &[u8]) -> bool {
+        self.store.swap_ogg(name, save, ogg)
+    }
+
     /// Keeps a sound file from elsewhere as a new take, named after it, and opens it unless the open page has
     /// work in hand.
     pub fn import_sound(&mut self, file: &str, bytes: &[u8]) {

@@ -1,0 +1,410 @@
+//! The mod editor's window around the panes: its toolbar, the game's folders and the files it opens and saves.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use last_harvest_game::{Align, Canvas, text_width};
+use sprite_editor::editor::{Editor, Key};
+use sprite_editor::modstore::ModStore;
+use sprite_editor::{disk, modpack};
+
+pub const HEIGHT: f32 = 44.0;
+
+const TEXT: [f32; 4] = [0.92, 0.92, 0.95, 1.0];
+const DIM: [f32; 4] = [0.6, 0.6, 0.66, 1.0];
+const HOT: [f32; 4] = [0.95, 0.75, 0.3, 1.0];
+const BACK: [f32; 4] = [0.07, 0.07, 0.09, 1.0];
+const FIELD: [f32; 4] = [0.04, 0.04, 0.05, 1.0];
+const BUTTON: [f32; 4] = [0.24, 0.24, 0.29, 1.0];
+const NAME_MAX: usize = 32;
+const EXPORTED: &str = "exported.txt";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Act {
+    Import,
+    Export,
+    Name,
+    ExportAll,
+    Sound,
+    Delete,
+    NewPack,
+    Palette,
+    Search,
+}
+
+const BAR: [(Act, &str); 9] = [
+    (Act::Search, "Search"),
+    (Act::Import, "Import"),
+    (Act::Export, "Export"),
+    (Act::Sound, "Death sound"),
+    (Act::Delete, "Delete"),
+    (Act::Palette, "Palette"),
+    (Act::NewPack, "New pack"),
+    (Act::Name, ""),
+    (Act::ExportAll, "Export all"),
+];
+
+pub struct Desk {
+    /// Where the game looks for mod packs.
+    mods: PathBuf,
+    work: PathBuf,
+    name: String,
+    typing: bool,
+    /// The window was asked to close over unsaved changes; asking again closes it.
+    closing: bool,
+}
+
+/// The folder holding the program, or its app bundle on macOS.
+fn home() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    let bundle = dir
+        .ancestors()
+        .nth(2)
+        .filter(|_| dir.ends_with("Contents/MacOS"));
+    bundle.and_then(Path::parent).unwrap_or(dir).to_path_buf()
+}
+
+fn folder(var: &str, beside: &str) -> PathBuf {
+    std::env::var_os(var).map_or_else(|| home().join(beside), PathBuf::from)
+}
+
+/// Opens the player's work and installs the game's data for the previews; also returns a word on how that went.
+pub fn open() -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
+    let pak = folder("LAST_HARVEST_PAK", "data/game_data.pak");
+    let found = std::fs::read(&pak).ok();
+    let missing = found.is_none().then(|| {
+        format!(
+            "No game data at {}: previews show a plain floor",
+            pak.display()
+        )
+    });
+    let (note, sounds) = modpack::install_data(found)?;
+    let work = folder("LAST_HARVEST_EDITOR", "editor");
+    let store = disk::open(&work, sounds)?;
+    let desk = Desk {
+        mods: folder("LAST_HARVEST_MODS", "data/mods"),
+        work,
+        name: String::new(),
+        typing: false,
+        closing: false,
+    };
+    Ok((desk, store, note.or(missing)))
+}
+
+/// Shows why the editor can't start, as a program without a terminal has nowhere else to say it.
+pub fn refuse(why: &str) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Last Harvest mod editor")
+        .set_description(why)
+        .show();
+}
+
+/// Each button with its left edge and width in a bar `w` wide.
+fn layout(w: f32) -> (f32, Vec<(Act, &'static str, f32, f32)>) {
+    let field = 190.0;
+    let gaps = 8.0 * (BAR.len() + 1) as f32;
+    let wide = |size: f32| -> f32 {
+        BAR.iter()
+            .map(|(a, l)| {
+                if *a == Act::Name {
+                    field
+                } else {
+                    text_width(l, size) + size
+                }
+            })
+            .sum::<f32>()
+            + gaps
+    };
+    let mut size = 18.0;
+    while size > 9.0 && wide(size) > w {
+        size -= 0.5;
+    }
+    let mut x = 8.0;
+    let places = BAR
+        .iter()
+        .map(|&(act, label)| {
+            let wide = if act == Act::Name {
+                field
+            } else {
+                text_width(label, size) + size
+            };
+            x += wide + 8.0;
+            (act, label, x - wide - 8.0, wide)
+        })
+        .collect();
+    (size, places)
+}
+
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let part = path.with_extension("part");
+    let mut f = std::fs::File::create(&part)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&part, path)
+}
+
+impl Desk {
+    pub fn start(&mut self, editor: &Editor) {
+        self.name = editor.pack_name();
+    }
+
+    pub fn canvas(&self, w: f32) -> Canvas {
+        let mut c = Canvas {
+            clear: BACK,
+            size: Some([w, HEIGHT]),
+            ..Default::default()
+        };
+        let (size, places) = layout(w);
+        let y = (HEIGHT - size) / 2.0 - 1.0;
+        for (act, label, x, wide) in places {
+            if act == Act::Name {
+                c.rect(
+                    x,
+                    6.0,
+                    wide,
+                    HEIGHT - 12.0,
+                    if self.typing { HOT } else { BUTTON },
+                );
+                c.rect(x + 2.0, 8.0, wide - 4.0, HEIGHT - 16.0, FIELD);
+                let (text, color) = match (&self.name[..], self.typing) {
+                    ("", false) => ("Pack name".into(), DIM),
+                    (name, true) => (format!("{name}_"), TEXT),
+                    (name, false) => (name.to_string(), TEXT),
+                };
+                let fit = (size * (wide - 16.0) / text_width(&text, size)).min(size);
+                c.label(
+                    text,
+                    x + 8.0,
+                    (HEIGHT - fit) / 2.0 - 1.0,
+                    fit,
+                    color,
+                    Align::Left,
+                );
+            } else {
+                c.rect(x, 6.0, wide, HEIGHT - 12.0, BUTTON);
+                let color = if act == Act::ExportAll { HOT } else { TEXT };
+                c.label(label, x + wide / 2.0, y, size, color, Align::Center);
+            }
+        }
+        c
+    }
+
+    /// A press at `x` in a bar `w` wide.
+    pub fn press(&mut self, editor: &mut Editor, w: f32, x: f32) {
+        self.stop_typing(editor);
+        let hit = layout(w)
+            .1
+            .into_iter()
+            .find(|&(_, _, at, wide)| (at..at + wide).contains(&x));
+        match hit.map(|h| h.0) {
+            Some(Act::Name) => self.typing = true,
+            Some(Act::Search) => editor.key(Key::Char('/')),
+            Some(Act::Delete) => editor.delete_card(),
+            Some(Act::NewPack) => editor.new_pack(),
+            Some(Act::ExportAll) => self.export_all(editor),
+            Some(Act::Export) => {
+                if let Some((file, bytes)) = modpack::export(editor)
+                    && let Some(to) = rfd::FileDialog::new().set_file_name(&file).save_file()
+                {
+                    let said = match write_whole(&to, &bytes) {
+                        Ok(()) => format!("Saved {}", to.display()),
+                        Err(e) => format!("{}: {e}", to.display()),
+                    };
+                    editor.say(said);
+                }
+            }
+            Some(Act::Import) => {
+                let asked = rfd::FileDialog::new()
+                    .add_filter("Packs, cards, props, maps", &["pak", "png", "txt"])
+                    .pick_files();
+                for path in asked.into_iter().flatten() {
+                    self.bring(editor, &path);
+                }
+            }
+            Some(Act::Sound) => {
+                let asked = rfd::FileDialog::new().add_filter("Sounds", &["ogg", "wav"]);
+                with_file(editor, asked.pick_file(), |editor, name, bytes| {
+                    editor.attach_sound(name, bytes);
+                });
+            }
+            Some(Act::Palette) => {
+                let asked = rfd::FileDialog::new().add_filter("Palettes", &["hex", "txt"]);
+                with_file(editor, asked.pick_file(), |editor, name, bytes| {
+                    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+                    editor.use_palette(stem, &String::from_utf8_lossy(bytes));
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// Takes in a file dropped on the window or picked with Import.
+    pub fn bring(&mut self, editor: &mut Editor, path: &Path) {
+        with_file(editor, Some(path.to_path_buf()), |editor, name, bytes| {
+            let ext = name
+                .rsplit_once('.')
+                .map_or("", |(_, e)| e)
+                .to_ascii_lowercase();
+            if ["ogg", "wav", "flac"].contains(&&ext[..]) {
+                editor.import_sound(name, bytes);
+            } else {
+                modpack::import(editor, name, bytes);
+            }
+        });
+    }
+
+    /// Whether the pack's name is being typed, which takes every key.
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        let more = text.chars().filter(|c| !c.is_control());
+        let room = NAME_MAX.saturating_sub(self.name.chars().count());
+        self.name.extend(more.take(room));
+    }
+
+    pub fn type_key(&mut self, editor: &mut Editor, key: Key) {
+        match key {
+            Key::Backspace => {
+                self.name.pop();
+            }
+            Key::Enter | Key::Escape => self.stop_typing(editor),
+            _ => {}
+        }
+    }
+
+    pub fn stop_typing(&mut self, editor: &mut Editor) {
+        if std::mem::take(&mut self.typing) {
+            editor.keep_pack_name(&self.name);
+            self.name = editor.pack_name();
+        }
+    }
+
+    /// Carries out what New pack's dialog asked.
+    pub fn frame(&mut self, editor: &mut Editor) {
+        if std::mem::take(&mut editor.export_all_asked) {
+            self.export_all(editor);
+        }
+        if std::mem::take(&mut editor.cleared) {
+            self.name.clear();
+            let _ = std::fs::remove_file(self.work.join(EXPORTED));
+        }
+    }
+
+    /// Whether the window may close: over unsaved changes only when asked twice.
+    pub fn may_close(&mut self, editor: &mut Editor) -> bool {
+        self.stop_typing(editor);
+        if !editor.unsaved() || std::mem::replace(&mut self.closing, true) {
+            return true;
+        }
+        editor.say("Not saved yet: Save first, or close again to drop the changes");
+        false
+    }
+
+    /// The player went on editing, so the next close asks again.
+    pub fn stay(&mut self) {
+        self.closing = false;
+    }
+
+    /// Puts everything in the game's mods folder, over an earlier export but never over another pack.
+    fn export_all(&mut self, editor: &mut Editor) {
+        let Some(pack) = modpack::export_all(editor) else {
+            return;
+        };
+        let list = self.work.join(EXPORTED);
+        let mut ours = std::fs::read_to_string(&list).unwrap_or_default();
+        let to = self.mods.join(&pack.file);
+        let known = ours.lines().any(|l| l == pack.file);
+        if to.exists() && !known {
+            return editor.say(format!(
+                "The game already has another pack in {}: give this one its own name",
+                pack.file
+            ));
+        }
+        let mut put = || {
+            std::fs::create_dir_all(&self.mods)?;
+            if !known {
+                ours += &format!("{}\n", pack.file);
+                write_whole(&list, ours.as_bytes())?;
+            }
+            write_whole(&to, &pack.bytes)
+        };
+        let said = match put() {
+            Ok(()) => format!(
+                "Exported {} as {}: turn it on in the game's Settings > Mod packs",
+                pack.holds, pack.file
+            ),
+            Err(e) => format!("{}: {e}", to.display()),
+        };
+        editor.say(said);
+    }
+}
+
+fn with_file(editor: &mut Editor, path: Option<PathBuf>, f: impl FnOnce(&mut Editor, &str, &[u8])) {
+    let Some(path) = path else { return };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match std::fs::read(&path) {
+        Ok(bytes) => f(editor, &name, &bytes),
+        Err(e) => editor.say(format!("{name}: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_button_fits_the_bar_on_a_small_and_a_large_window() {
+        for w in [900.0, 1280.0, 2560.0] {
+            let (size, places) = layout(w);
+            let end = places.last().map(|p| p.2 + p.3).unwrap();
+            assert!(end <= w, "{end} of {w}");
+            assert!(size >= 13.0, "{size} at {w}");
+            assert!(places.windows(2).all(|p| p[0].2 + p[0].3 < p[1].2));
+        }
+    }
+
+    #[test]
+    fn export_all_goes_to_the_mods_folder_over_its_own_pack_but_not_anothers() {
+        let dir = std::env::temp_dir().join(format!("lh-desk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut desk = Desk {
+            mods: dir.join("mods"),
+            work: dir.join("work"),
+            name: String::new(),
+            typing: true,
+            closing: false,
+        };
+        let store = disk::open(&desk.work, Vec::new()).unwrap();
+        let mut e = Editor::new(Box::new(store), "");
+        e.set_modding();
+        desk.type_text("Old Yard");
+        desk.type_key(&mut e, Key::Enter);
+        assert_eq!(e.pack_name(), "Old Yard");
+        let to = desk
+            .mods
+            .join(last_harvest_pack::browser::pack_file("Old Yard").1);
+        desk.export_all(&mut e);
+        assert!(!to.exists(), "nothing to export");
+
+        let own = last_harvest_game::built_in_table("tuning.txt").unwrap();
+        let mine = format!("{own}\n# mine\n");
+        let text = |t: &str| vec![("tuning.txt".to_string(), t.as_bytes().to_vec())];
+        e.import_all("x", vec![], vec![], text(&mine), vec![]);
+        std::fs::create_dir_all(&desk.mods).unwrap();
+        std::fs::write(&to, "another's").unwrap();
+        desk.export_all(&mut e);
+        assert_eq!(std::fs::read(&to).unwrap(), b"another's");
+        std::fs::remove_file(&to).unwrap();
+        for _ in 0..2 {
+            desk.export_all(&mut e);
+            let bytes = std::fs::read(&to).unwrap();
+            let (_, _, tables, _, _) = modpack::cards_in(&bytes).unwrap();
+            assert_eq!(tables, text(&mine));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
