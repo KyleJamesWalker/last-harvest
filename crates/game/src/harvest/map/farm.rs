@@ -22,6 +22,7 @@ pub struct Farm {
     pub border: Vec<&'static [Art]>,
     /// The frames that go around the horizon of every map that names no sky; none for bare fog.
     pub sky: &'static [Art],
+    pub light: Light,
     /// The frames a corpse on the ground picks from.
     pub corpse: &'static [Art],
     pub field: Fields,
@@ -33,6 +34,21 @@ pub struct Farm {
     pub scatter: Vec<(&'static [Art], usize)>,
     /// The buildings near the middle, in the order they go down.
     pub buildings: Vec<Building>,
+}
+
+/// The light the 3D view and the map are drawn in, each color at night and at dawn, 1 for full.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Light {
+    /// What everything fades into with distance.
+    pub fog: [[f32; 3]; 2],
+    /// What falls on everything, near or far.
+    pub ambient: [[f32; 3]; 2],
+    /// What the player's lantern adds around them.
+    pub lantern: [[f32; 3]; 2],
+    /// Laid over the map, with how much of it.
+    pub wash: [[f32; 4]; 2],
+    /// Tiles from the eye to where the fog starts.
+    pub fog_from: f32,
 }
 
 /// What a field is and how it lies.
@@ -158,10 +174,14 @@ const MAX_SIGNS: usize = 64;
 const MAX_WEIGHT: usize = 1000;
 const MAX_FPS: usize = 60;
 const MAX_PARKED: usize = 16;
+/// The brightest an ambient or lantern color gets, and the farthest off the fog starts: it is solid at the view's end.
+const MAX_LIGHT: f32 = 2.0;
+const MAX_FOG_FROM: f32 = 15.0;
 
 /// The sections that aren't buildings.
-const SECTIONS: [&str; 7] = [
+const SECTIONS: [&str; 8] = [
     "farm",
+    "light",
     "scatter",
     "fields",
     "road",
@@ -205,6 +225,13 @@ impl Default for Farm {
             patch: b'g',
             border: vec![own("DEAD_TREE"), own("BUSH"), own("BUSH")],
             sky: own("SKY_HARVEST"),
+            light: Light {
+                fog: [[0.07, 0.08, 0.12], [0.45, 0.32, 0.3]],
+                ambient: [[0.18, 0.19, 0.27], [0.62, 0.52, 0.48]],
+                lantern: [[1.0, 0.86, 0.66], [0.6, 0.5, 0.4]],
+                wash: [[0.05, 0.07, 0.2, 0.22], [0.95, 0.57, 0.3, 0.1]],
+                fog_from: 6.0,
+            },
             corpse: own("CORPSE"),
             field: Fields {
                 soil: b's',
@@ -320,6 +347,23 @@ fn numbers<const K: usize>(
     got.try_into().map_err(|_| bad())
 }
 
+/// `K` numbers from 0 to `most`.
+fn shades<const K: usize>(
+    n: usize,
+    key: &str,
+    words: &[&str],
+    most: f32,
+    what: &str,
+) -> Result<[f32; K], String> {
+    let bad = || format!("{n}: {key} is {what}, each 0 to {most}");
+    let got: Vec<f32> = words
+        .iter()
+        .map(|w| w.parse::<f32>().ok().filter(|v| (0.0..=most).contains(v)))
+        .collect::<Option<_>>()
+        .ok_or_else(bad)?;
+    got.try_into().map_err(|_| bad())
+}
+
 /// A least and most, from `least` up.
 fn range(
     n: usize,
@@ -357,7 +401,7 @@ pub fn parse(text: &str) -> Result<Farm, String> {
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') =>
                 {
                     return Err(format!(
-                        "{n}: [{s}] isn't [farm], [scatter], [fields], [road], [gas_station], [windmill], [graveyard] or a building named in lowercase letters, digits and _"
+                        "{n}: [{s}] isn't [farm], [light], [scatter], [fields], [road], [gas_station], [windmill], [graveyard] or a building named in lowercase letters, digits and _"
                     ));
                 }
                 None if f.buildings.iter().any(|b| b.name == s) => {
@@ -488,6 +532,33 @@ pub fn parse(text: &str) -> Result<Farm, String> {
                     &mut f.more_fields,
                 ][at] = v;
                 seen[at] = true;
+            }
+            "light" => {
+                let l = &mut f.light;
+                let (at, color) = match key.strip_prefix("dawn_") {
+                    Some(color) => (1, color),
+                    None => (0, key),
+                };
+                match (at, color) {
+                    (_, "fog") => l.fog[at] = shades(n, key, &words, 1.0, "RED GREEN BLUE")?,
+                    (_, "ambient") => {
+                        l.ambient[at] = shades(n, key, &words, MAX_LIGHT, "RED GREEN BLUE")?;
+                    }
+                    (_, "lantern") => {
+                        l.lantern[at] = shades(n, key, &words, MAX_LIGHT, "RED GREEN BLUE")?;
+                    }
+                    (_, "wash") => {
+                        l.wash[at] = shades(n, key, &words, 1.0, "RED GREEN BLUE and how much")?;
+                    }
+                    (0, "fog_from") => {
+                        [l.fog_from] = shades(n, key, &words, MAX_FOG_FROM, "how many tiles")?;
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{n}: {key} isn't something [light] sets; there's fog, ambient, lantern and wash, each with a dawn_ of its own, and fog_from"
+                        ));
+                    }
+                }
             }
             "fields" => {
                 match key {
@@ -878,7 +949,40 @@ mod tests {
             "a sprite with no rate keeps today's"
         );
         assert_eq!((f.station.parked, f.windmill.fan_fps), (9, 0.0));
+        let f = parse(&format!(
+            "{base}[light]\nfog 0.7 0.9 1\ndawn_ambient 2 1 0\nfog_from 9.5"
+        ))
+        .unwrap();
+        assert_eq!(
+            f.light,
+            Light {
+                fog: [[0.7, 0.9, 1.0], today.light.fog[1]],
+                ambient: [today.light.ambient[0], [2.0, 1.0, 0.0]],
+                fog_from: 9.5,
+                ..today.light.clone()
+            },
+            "a night's color leaves its dawn's alone"
+        );
         for (text, error) in [
+            ("[light]\nfog 1 1", "8: fog is RED GREEN BLUE, each 0 to 1"),
+            (
+                "[light]\nfog 1 1 1.1",
+                "8: fog is RED GREEN BLUE, each 0 to 1",
+            ),
+            ("[light]\nambient 0 0 -1", "8: ambient is RED GREEN BLUE"),
+            ("[light]\ndawn_lantern 0 0 NaN", "8: dawn_lantern is RED"),
+            (
+                "[light]\nwash 0 0 0",
+                "8: wash is RED GREEN BLUE and how much",
+            ),
+            (
+                "[light]\nfog_from 16",
+                "8: fog_from is how many tiles, each 0 to 15",
+            ),
+            (
+                "[light]\ndawn_fog_from 6",
+                "8: dawn_fog_from isn't something",
+            ),
             ("[fields]\ncrops c", "8: crops is ground codes"),
             ("[fields]\ncrops cc 1", "8: crops is a ground code"),
             ("[fields]\ncrops c 0", "8: crops is ground codes"),

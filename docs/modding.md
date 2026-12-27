@@ -457,6 +457,11 @@ The game's own `ground.txt` names only sprites in `art.txt`. A mod's tile or cro
 Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with several frames puts down one at random. Any line but `[farm]`'s five counts can be left out, which keeps the game's own value; the game's `farm.txt` states each.
 
 - `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, `corpse` a corpse's sprite, and `sky` the [sky](#maps) of every map that names none.
+- `[light]` sets the light a night is seen in, on every map: a sunny day, a dusk, a colored night.
+    - `fog`, `ambient` and `lantern` are `RED GREEN BLUE`: what everything fades into with distance, what falls on everything, and what the lantern adds around the player. A color goes from 0 to 1, or to 2 for `ambient` and `lantern`.
+    - `wash` is `RED GREEN BLUE AMOUNT`, laid over the map.
+    - `dawn_fog`, `dawn_ambient`, `dawn_lantern` and `dawn_wash` are what each turns into over the last three minutes. For a day that stays a day, set them too.
+    - `fog_from` is how many tiles from the eye the fog starts, 0 to 15. It is solid at 16, where the view ends, so match `fog` to the sky's horizon. For example: `fog 0.75 0.9 0.96`, `ambient 0.95 0.95 0.9`, `lantern 0.1 0.09 0.06`, `wash 1 1 1 0` and `fog_from 10`.
 - `[fields]` shapes each field: `soil` is the code under it, `plain` and `crops` list `CODE WEIGHT` pairs it picks its kind from (a crop code is a `cell field` with a `crop` line, such as `crops c 2 k 1`), `width` and `height` are `LEAST MOST` tiles, `fenced N` fences one in N, `fence TOP SIDE BOTTOM [GATE]` is its fence (TOP and BOTTOM have 3 frames, the left end, the middle and the right end, or more threes that the cells pick between; SIDE has 2), and `scarecrow NAME N` stands in one plain field in N.
 - `[road]` sets the road's `ground` code, `signs N NAME ...` on its shoulders, its `barrier`, and `wrecks LEAST MOST NAME` on it.
 - `[gas_station]` sets its `station`, `pump`, `car`, `truck NAME [FPS]` and the truck's `driver NAME [FPS]`, each playing its frames at FPS a second, and `parked N`, the most tiles from the forecourt the truck and car park.

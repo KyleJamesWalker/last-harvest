@@ -282,6 +282,11 @@ impl Toughness {
     }
 }
 
+/// The light the farm in use is seen in.
+pub(super) fn light() -> &'static farm::Light {
+    &farm::farm().light
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cell {
     Open,
