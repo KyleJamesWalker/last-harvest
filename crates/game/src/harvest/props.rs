@@ -530,7 +530,7 @@ pub(crate) fn named_of(art: Art) -> Option<Named> {
 /// Loads props into a texture of their own, so maps that place them can be checked away from the game, as the
 /// packer does; returns a line for each left out. Once a run: the sprites it adds can't be added again.
 pub fn load_for_checks(props: &[Card]) -> Vec<String> {
-    let mut atlas = vec![0u8; crate::art::SHEETS * crate::art::SHEET];
+    let mut atlas = crate::data::sheets_for_checks();
     let (notes, rects, detail, named, _, tops, backs) = pack(
         props,
         &mut atlas,
@@ -541,6 +541,7 @@ pub fn load_for_checks(props: &[Card]) -> Vec<String> {
     crate::art::set_added_tops(&tops);
     crate::art::set_added_backs(&backs);
     set_props(named);
+    crate::data::keep_for_checks(atlas);
     notes
 }
 

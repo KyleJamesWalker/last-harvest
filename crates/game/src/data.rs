@@ -548,6 +548,23 @@ fn missing(what: &str) -> ! {
     panic!("no {what}: this build reads its data from game_data.pak beside the binary")
 }
 
+/// The sheets of a program that only checks packs, its props drawn in.
+static CHECKED: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// Room for every sheet with the built-in sprites on the first, to draw a pack's props into for checks.
+pub(crate) fn sheets_for_checks() -> Vec<u8> {
+    let mut atlas = vec![0; art::SHEETS * art::SHEET];
+    if let Some(packed) = built_in::ATLAS {
+        atlas[..art::SHEET].copy_from_slice(packed);
+    }
+    atlas
+}
+
+/// Has `atlas` read the sheets a pack's props were drawn into.
+pub(crate) fn keep_for_checks(sheets: Vec<u8>) {
+    CHECKED.set(sheets).ok();
+}
+
 /// The sprites' sheets, as `art::pixels` says.
 pub fn atlas() -> Held<u8> {
     if let Some(atlas) = SHARED.get().and_then(|d| d.atlas.clone()) {
@@ -557,6 +574,7 @@ pub fn atlas() -> Held<u8> {
         data_of_own()
             .atlas
             .as_deref()
+            .or(CHECKED.get().map(Vec::as_slice))
             .or(built_in::ATLAS)
             .unwrap_or_else(|| missing("sprite atlas")),
     )
