@@ -1407,6 +1407,7 @@ struct Fx {
     t: f32,
     tint: [f32; 3],
     fade: effects::Fade,
+    ground: bool,
 }
 
 impl Fx {
@@ -1419,6 +1420,7 @@ impl Fx {
             t: 0.0,
             tint: [1.0; 3],
             fade: e.fade,
+            ground: e.ground,
         }
     }
 
@@ -3852,7 +3854,7 @@ impl Harvest {
             } else {
                 effects::effects().zombie_rises
             };
-            self.fx.push(Fx::play(puff, [pos[0], pos[1] - 3.0], 0.0));
+            self.fx.push(Fx::play(puff, [pos[0], pos[1] - 6.0], 0.0));
             self.juice.burst(
                 pos,
                 0.0,
@@ -4054,7 +4056,7 @@ impl Harvest {
             z.rise = 0.0;
             self.fx.push(Fx::play(
                 effects::effects().mound_breaks,
-                [z.pos[0], z.pos[1] - 3.0],
+                [z.pos[0], z.pos[1] - 6.0],
                 0.0,
             ));
             self.juice.burst(
@@ -4174,7 +4176,7 @@ impl Harvest {
             self.juice.clods(pos, CLODS_OUT);
             self.fx.push(Fx::play(
                 effects::effects().mound_breaks,
-                [pos[0], pos[1] - 3.0],
+                [pos[0], pos[1] - 6.0],
                 0.0,
             ));
             self.juice.burst(

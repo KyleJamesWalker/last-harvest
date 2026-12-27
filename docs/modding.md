@@ -490,8 +490,9 @@ Each section names what an effect, swing, bullet, thrown item, pickup or animal 
 | `alpha N` | How opaque it draws, 0.1 to 1. Default: 1. |
 | `fade_in N` | The fraction of its play, 0 to 1, it takes to come in from clear |
 | `fade_out N` | The fraction of its play, 0 to 1, it takes to fade to clear at the end |
+| `ground` | Stands it on the ground just in front of what it plays on, from every camera angle, so it hides a zombie climbing out. Without it, it floats a little above the ground. |
 
-Alpha and fades apply to an effect that plays once where it happens, such as a blast or a puff, and to a swing. The game's blasts, smoke and the eruption around a rising zombie fade out. The zombie stays solid. In a shot style, alpha and fades apply to its smoke puffs over their life, and its sparks and tracer stay opaque. A shot style without them takes `[bullet]`'s.
+Alpha and fades apply to an effect that plays once where it happens, such as a blast or a puff, and to a swing. `ground` applies only to the first kind, and not to a slab sprite. The game's blasts, smoke and the soil a rising zombie breaks through fade out. The zombie stays solid. In a shot style, alpha and fades apply to its smoke puffs over their life, and its sparks and tracer stay opaque. A shot style without them takes `[bullet]`'s.
 
 A slab sprite lies flat and turns with the swing. Any other sprite faces the camera. Draw a swing's sprite pointing up: its top leads the thrust or sweep. A mod's file may leave out `[dog_attack]`, `[spit]`, `[mound]`, `[mound_breaks]`, `[maul]`, `[ground_crack]` and `[drone]` and keep the game's. `[ground_crack]` is drawn pointing right and laid end to end along a maul's crack.
 

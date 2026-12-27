@@ -1670,12 +1670,10 @@ impl Harvest {
                 self.juice.ring(end, ring, 0.3, [0.85, 0.75, 0.6]);
             }
         }
-        self.fx.push(Fx::play(
-            fx.mound_breaks,
-            polar(self.actor().pos, base, 10.0),
-            0.0,
-        ));
-        self.attack_feel(a, polar(self.actor().pos, base, 10.0), 4.0);
+        let head = polar(self.actor().pos, base, 10.0);
+        self.fx
+            .push(Fx::play(fx.mound_breaks, [head[0], head[1] - 6.0], 0.0));
+        self.attack_feel(a, head, 4.0);
         self.weapon_sound(a, Sfx::Slash, sounds);
         self.thud(hits, sounds);
         true

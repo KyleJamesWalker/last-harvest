@@ -9322,6 +9322,42 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_can_be_set_on_the_ground_and_off_it_in_both_editors() {
+        for modding in [false, true] {
+            let dir = tmp().join(if modding {
+                "ground-fx-mod"
+            } else {
+                "ground-fx"
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            let row = |e: &Editor| {
+                let d = e.data.as_ref().unwrap();
+                let lines = d.table.entries(&d.section);
+                lines.iter().position(|l| l.key == "ground")
+            };
+            e.switch_to("DATA_EFFECTS_PLAYER_RISES".into());
+            assert_eq!(row(&e), None, "modding {modding}");
+            e.act(Action::DataAdd, false);
+            e.set_text("ground");
+            e.key(Key::Enter);
+            assert!(row(&e).is_some(), "modding {modding}");
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "the game reads it");
+            e.switch_to("DATA_EFFECTS_ZOMBIE_RISES".into());
+            let at = row(&e).expect("the game's own stands on the ground");
+            e.act(Action::DataRemove(at), false);
+            assert_eq!(row(&e), None, "modding {modding}");
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "the game reads it without");
+        }
+    }
+
+    #[test]
     fn any_weapon_can_be_set_to_soak_in_both_editors() {
         for modding in [false, true] {
             let dir = tmp().join(if modding { "soak-mod" } else { "soak" });
