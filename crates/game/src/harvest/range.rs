@@ -301,8 +301,6 @@ pub(super) struct Range {
     by_hand: bool,
     /// The dog or drone the camera follows, by its place among the dogs then the drones.
     follow: Option<usize>,
-    /// The next ring spot a zombie rises at.
-    slot: usize,
     /// Real seconds the range has run, and the damage dealt by each of the last `WINDOW` seconds' frames.
     clock: f32,
     dealt: VecDeque<(f32, f32)>,
@@ -354,7 +352,6 @@ impl Harvest {
             kind: roster().common(),
             by_hand: false,
             follow: None,
-            slot: 0,
             clock: 0.0,
             dealt: VecDeque::new(),
         });
@@ -537,12 +534,25 @@ impl Harvest {
         let Some(r) = &mut self.range else { return };
         let kind = Kind(r.kind as u8);
         while self.zombies.len() + self.tells.len() + self.burrowed.len() < RING {
-            let a = r.slot as f32 * TAU / RING as f32 + (r.slot / RING) as f32 * 0.37;
-            r.slot += 1;
-            let pos = [
-                self.players[ME].pos[0] + fm::cos(a) * radius,
-                self.players[ME].pos[1] + fm::sin(a) * radius,
-            ];
+            let at = self.players[ME].pos;
+            let spot = |i: usize| {
+                let a = i as f32 * TAU / RING as f32;
+                [at[0] + fm::cos(a) * radius, at[1] + fm::sin(a) * radius]
+            };
+            // The widest gap, so a weapon that only fires ahead always has a target there.
+            let room = |p: [f32; 2]| {
+                let up = self.zombies.iter().chain(&self.burrowed).map(|z| z.pos);
+                up.chain(self.tells.iter().map(|t| t.pos))
+                    .map(|q| len(sub(p, q)))
+                    .fold(f32::INFINITY, f32::min)
+            };
+            let pos =
+                (1..RING).map(spot).fold(
+                    spot(0),
+                    |best, p| {
+                        if room(p) > room(best) { p } else { best }
+                    },
+                );
             self.tells.push(Tell {
                 kind,
                 pos,
