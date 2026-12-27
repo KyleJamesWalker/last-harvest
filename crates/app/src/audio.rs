@@ -116,6 +116,16 @@ fn notes(sfx: Sfx, out: &mut Vec<Note>) {
             let f = 440.0 * 2f32.powf(n as f32 / 12.0);
             out.push(note(0.0, 0.06, f, f, Square, 0.6));
         }
+        Sfx::MenuMove => out.extend_from_slice(&[
+            hit(0.0, 0.05, 210.0, 120.0, Triangle, 0.5),
+            hit(0.0, 0.03, 1800.0, 900.0, Noise, 0.2),
+        ]),
+        Sfx::MenuOpen => notes(Sfx::Groan { pan: 0, gain: 160 }, out),
+        Sfx::MenuBack => out.extend_from_slice(&[
+            hit(0.0, 0.09, 130.0, 70.0, Triangle, 0.5),
+            hit(0.0, 0.06, 900.0, 400.0, Noise, 0.2),
+        ]),
+        Sfx::Moan { pan, gain } => notes(Sfx::Groan { pan, gain }, out),
         Sfx::Left => {
             arpeggio(out, &[523.0, 659.0, 523.0], 0.09, Square);
             pan_all(out, -1.0);
@@ -348,6 +358,7 @@ fn placement(sfx: Sfx) -> (f32, f32) {
         Sfx::Boom { pan, gain }
         | Sfx::Rise { pan, gain }
         | Sfx::Groan { pan, gain }
+        | Sfx::Moan { pan, gain }
         | Sfx::Caw { pan, gain }
         | Sfx::Spit { pan, gain }
         | Sfx::Splat { pan, gain } => (pan as f32 / 100.0, gain as f32 / 255.0),
@@ -912,6 +923,10 @@ mod tests {
             Sfx::GameOver,
             Sfx::Spit { pan: 0, gain: 255 },
             Sfx::Splat { pan: 0, gain: 255 },
+            Sfx::MenuMove,
+            Sfx::MenuOpen,
+            Sfx::MenuBack,
+            Sfx::Moan { pan: 0, gain: 255 },
         ];
         for cue in cues {
             let (mut s, tx) = synth();

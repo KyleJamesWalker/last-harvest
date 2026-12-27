@@ -349,10 +349,25 @@ impl Game {
             .collect()
     }
 
+    /// Now and then one of the dead behind the title moans, off to one side.
+    fn title_moan(&mut self, dt: f32) {
+        const EVERY: f32 = 11.0;
+        let nth = (self.clock / EVERY).floor();
+        let roll = |k: f32| (fm::sin((nth + k) * 12.9898) * 43758.547).fract().abs();
+        let at = nth * EVERY + 3.0 + roll(1.0) * 6.0;
+        if self.clock >= at && self.clock - dt < at {
+            self.sounds.push(Sfx::Moan {
+                pan: (roll(2.0) * 160.0 - 80.0) as i8,
+                gain: (70.0 + roll(3.0) * 60.0) as u8,
+            });
+        }
+    }
+
     /// The title screen: Up and Down choose a row, A or a tap opens.
     pub(crate) fn title(&mut self, input: &Input, dt: f32) {
         self.reset_armed = (self.reset_armed - dt).max(0.0);
         self.reset_shown = (self.reset_shown - dt).max(0.0);
+        self.title_moan(dt);
         let tapped = input.touch.filter(|_| input.touch_started);
         let back = input.pressed.contains(Buttons::B) || tapped.is_some_and(|p| inside(p, BACK));
         if self.page == Page::Main && self.metrics_offered && self.save.metrics == Consent::Unasked
@@ -384,7 +399,7 @@ impl Game {
             Page::Stats | Page::Credits if back => {
                 self.page = Page::Main;
                 self.credits_page = 0;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Page::Stats
                 if input.pressed.contains(Buttons::A)
@@ -392,7 +407,7 @@ impl Game {
             {
                 self.page = Page::History;
                 self.history_page = 0;
-                self.sounds.push(Sfx::Tick(3));
+                self.sounds.push(Sfx::MenuOpen);
             }
             Page::Stats
                 if input.pressed.contains(Buttons::X)
@@ -400,17 +415,17 @@ impl Game {
             {
                 self.page = Page::Replays;
                 self.replays_asked = true;
-                self.sounds.push(Sfx::Tick(6));
+                self.sounds.push(Sfx::MenuOpen);
             }
             Page::Replays if back => {
                 self.page = Page::Stats;
                 self.saved_replays.clear();
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Page::Replays => self.replays_page(input, tapped),
             Page::History if back => {
                 self.page = Page::Stats;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Page::History => {
                 let next = input.pressed.any(Buttons::RIGHT | Buttons::R1 | Buttons::A)
@@ -419,7 +434,7 @@ impl Game {
                 let pages = self.history_pages() as i32;
                 if by != 0 && pages > 1 {
                     self.history_page = (self.history_page as i32 + by).rem_euclid(pages) as usize;
-                    self.sounds.push(Sfx::Tick(self.history_page as u8 * 3));
+                    self.sounds.push(Sfx::MenuMove);
                 }
             }
             Page::Stats => {}
@@ -477,7 +492,8 @@ impl Game {
         }
         self.separate_answer = Some(copy);
         self.page = Page::Main;
-        self.sounds.push(Sfx::Tick(if copy { 9 } else { 0 }));
+        self.sounds
+            .push(if copy { Sfx::MenuOpen } else { Sfx::MenuBack });
     }
 
     /// The notice that stats are on: OK, in focus, keeps what the checkbox above it says, which starts checked. The
@@ -497,7 +513,7 @@ impl Game {
             }
         }
         if self.notice != was {
-            self.sounds.push(Sfx::Tick(4));
+            self.sounds.push(Sfx::MenuMove);
         }
         let picked = input.pressed.contains(Buttons::A)
             || tapped.is_some_and(|p| inside(p, NOTICE_BOX) || inside(p, NOTICE_OK));
@@ -506,7 +522,7 @@ impl Game {
         }
         if self.notice.on_box {
             self.notice.off = !self.notice.off;
-            self.sounds.push(Sfx::Tick(6));
+            self.sounds.push(Sfx::MenuMove);
         } else {
             self.share(!self.notice.off);
             self.notice = Notice::default();
@@ -516,7 +532,8 @@ impl Game {
     fn share(&mut self, on: bool) {
         self.save.metrics = if on { Consent::Yes } else { Consent::No };
         self.page = Page::Main;
-        self.sounds.push(Sfx::Tick(if on { 9 } else { 0 }));
+        self.sounds
+            .push(if on { Sfx::MenuOpen } else { Sfx::MenuBack });
     }
 
     /// Marks the how-to page seen; a first Start that opened it goes on into the run, or back to Play's page if B
@@ -533,7 +550,7 @@ impl Game {
         if then_play && !back {
             self.open(crate::Scene::Harvest);
         } else {
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
         }
     }
 
@@ -542,7 +559,7 @@ impl Game {
             - input.pressed.contains(Buttons::UP) as i32;
         if step != 0 {
             self.row = (self.row as i32 + step).rem_euclid(self.main_rows() as i32) as usize;
-            self.sounds.push(Sfx::Tick(self.row as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
             return;
         }
         if let Some(i) = input
@@ -551,7 +568,7 @@ impl Game {
             .filter(|&i| i != self.row)
         {
             self.row = i;
-            self.sounds.push(Sfx::Tick(self.row as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
         }
         let chosen = match tapped {
             Some(p) => (0..self.main_rows()).find(|&i| inside(p, main_row(i))),
@@ -570,7 +587,7 @@ impl Game {
             }
             Some(QUIT_ROW) => {
                 self.quit_asked = true;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Some(i) if MAIN[i].0 == Page::Daily => {
                 self.row = i;
@@ -583,7 +600,7 @@ impl Game {
                 if self.page == Page::Settings {
                     self.open_settings(false);
                 }
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
             }
             None => {}
         }
@@ -599,7 +616,7 @@ impl Game {
         let next = (at + by).rem_euclid(maps.len() as i32 + 1) as usize;
         self.save.map =
             crate::save::LookId::new(next.checked_sub(1).map_or("", |i| maps[i].id.as_str()));
-        self.sounds.push(Sfx::Tick(next as u8 * 3));
+        self.sounds.push(Sfx::MenuMove);
     }
 
     fn main_rows(&self) -> usize {
@@ -632,7 +649,7 @@ impl Game {
         if input.pressed.any(Buttons::B | Buttons::START) || tapped.is_some_and(|p| inside(p, BACK))
         {
             self.reset_armed = 0.0;
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
             return true;
         }
         let step = input.pressed.contains(Buttons::DOWN) as i32
@@ -642,7 +659,7 @@ impl Game {
             self.setting = (self.setting as i32 + step).rem_euclid(list.len() as i32) as usize;
             self.setting_top = top_row(self.setting_top, self.setting, n, SET_ROWS);
             self.reset_armed = 0.0;
-            self.sounds.push(Sfx::Tick(self.setting as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return false;
         }
         let first = top_row(self.setting_top, self.setting, n, SET_ROWS);
@@ -653,7 +670,7 @@ impl Game {
         if let Some(i) = input.hover.and_then(row_at).filter(|&i| i != self.setting) {
             self.setting = i;
             self.reset_armed = 0.0;
-            self.sounds.push(Sfx::Tick(self.setting as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
         }
         let mut by = input.pressed.contains(Buttons::RIGHT) as i32
             - input.pressed.contains(Buttons::LEFT) as i32;
@@ -662,7 +679,7 @@ impl Game {
             if let Some((i, top)) = paged(p, self.setting, first, n, SET_ROWS) {
                 (self.setting, self.setting_top) = (i, top);
                 self.reset_armed = 0.0;
-                self.sounds.push(Sfx::Tick(self.setting as u8 * 2));
+                self.sounds.push(Sfx::MenuMove);
                 return false;
             }
             let Some(i) = row_at(p) else {
@@ -685,12 +702,12 @@ impl Game {
             }
             Setting::Music if by != 0 => {
                 self.save.music = level(self.save.music, 0);
-                self.sounds.push(Sfx::Tick(self.save.music));
+                self.sounds.push(Sfx::MenuMove);
                 return false;
             }
             Setting::Effects if by != 0 => {
                 self.save.effects = level(self.save.effects, 0);
-                self.sounds.push(Sfx::Tick(self.save.effects));
+                self.sounds.push(Sfx::MenuMove);
                 return false;
             }
             Setting::Mouse if by != 0 => self.save.mouse = level(self.save.mouse, 1),
@@ -732,19 +749,19 @@ impl Game {
             }
             Setting::Controls if by > 0 || press => {
                 self.rebind = Some(Rebind::default());
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 return false;
             }
             Setting::Enemies if by > 0 || press => {
                 self.page = Page::Enemies;
                 (self.enemy, self.enemy_top) = (0, 0);
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 return false;
             }
             Setting::Mods if by > 0 || press => {
                 self.page = Page::Mods;
                 (self.mod_row, self.mod_top) = (0, 0);
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 return false;
             }
             Setting::Relay if press || by > 0 => {
@@ -753,7 +770,7 @@ impl Game {
             }
             Setting::Folder if press => {
                 self.folder_asked = true;
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 return false;
             }
             Setting::Reset if press && self.reset_armed > 0.0 => {
@@ -766,7 +783,7 @@ impl Game {
             Setting::Reset if press => self.reset_armed = RESET_CONFIRM,
             _ => return false,
         }
-        self.sounds.push(Sfx::Tick(6));
+        self.sounds.push(Sfx::MenuMove);
         false
     }
 
@@ -792,7 +809,7 @@ impl Game {
         if r.waiting() {
             if tapped.is_some() {
                 r.waiting = 0.0;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             } else if let Some(&pad) = BINDABLE
                 .iter()
                 .find(|&&b| self.raw_pressed[seat].contains(b))
@@ -803,13 +820,13 @@ impl Game {
                     None => r.say(trf("controls.no_change", &[&tr(name)])),
                 }
                 r.waiting = 0.0;
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
             }
             return false;
         }
         if input.pressed.any(Buttons::B | Buttons::START) || tapped.is_some_and(|p| inside(p, BACK))
         {
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
             return true;
         }
         let step = input.pressed.contains(Buttons::DOWN) as i32
@@ -817,14 +834,14 @@ impl Game {
         if step != 0 {
             r.row = (r.row as i32 + step).rem_euclid(rows as i32) as usize;
             r.top = top_row(r.top, r.row, rows, CONTROL_ROWS);
-            self.sounds.push(Sfx::Tick(r.row as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return false;
         }
         let first = top_row(r.top, r.row, rows, CONTROL_ROWS);
         r.top = first;
         if let Some((i, top)) = tapped.and_then(|p| paged(p, r.row, first, rows, CONTROL_ROWS)) {
             (r.row, r.top) = (i, top);
-            self.sounds.push(Sfx::Tick(r.row as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return false;
         }
         let chosen = match tapped {
@@ -837,13 +854,13 @@ impl Game {
                 r.row = i;
                 self.save.controls = Controls::default();
                 r.say(tr("controls.all_back"));
-                self.sounds.push(Sfx::Tick(6));
+                self.sounds.push(Sfx::MenuMove);
             }
             Some(i) => {
                 r.row = i;
                 r.waiting = REBIND_WAIT;
                 r.note_t = 0.0;
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
             }
             None => {}
         }
@@ -855,7 +872,7 @@ impl Game {
         let count = roster().enemies.len();
         if input.pressed.any(Buttons::B | Buttons::START) || tapped.is_some_and(|p| inside(p, BACK))
         {
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
             return true;
         }
         let step = input.pressed.contains(Buttons::DOWN) as i32
@@ -863,7 +880,7 @@ impl Game {
         if step != 0 {
             self.enemy = (self.enemy as i32 + step).rem_euclid(count as i32) as usize;
             self.enemy_top = top_row(self.enemy_top, self.enemy, count, ENEMY_ROWS);
-            self.sounds.push(Sfx::Tick(self.enemy as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return false;
         }
         let first = top_row(self.enemy_top, self.enemy, count, ENEMY_ROWS);
@@ -871,7 +888,7 @@ impl Game {
         if let Some((i, top)) = tapped.and_then(|p| paged(p, self.enemy, first, count, ENEMY_ROWS))
         {
             (self.enemy, self.enemy_top) = (i, top);
-            self.sounds.push(Sfx::Tick(self.enemy as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return false;
         }
         if let Some(i) = input
@@ -883,7 +900,7 @@ impl Game {
             .filter(|&i| i != self.enemy)
         {
             self.enemy = i;
-            self.sounds.push(Sfx::Tick(self.enemy as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
         }
         let toggle = match tapped {
             Some(p) => (first..count.min(first + ENEMY_ROWS))
@@ -900,7 +917,7 @@ impl Game {
                 self.sounds.push(Sfx::Miss);
             } else {
                 self.save.enemies_off = flipped;
-                self.sounds.push(Sfx::Tick(6));
+                self.sounds.push(Sfx::MenuMove);
             }
         }
         false
@@ -917,7 +934,7 @@ impl Game {
         let count = self.packs.len();
         if input.pressed.any(Buttons::B | Buttons::START) || tapped.is_some_and(|p| inside(p, BACK))
         {
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
             return true;
         }
         if count == 0 {
@@ -928,7 +945,7 @@ impl Game {
         if step != 0 {
             self.mod_row = (self.mod_row as i32 + step).rem_euclid(count as i32) as usize;
             self.mod_top = top_row(self.mod_top, self.mod_row, count, MOD_ROWS);
-            self.sounds.push(Sfx::Tick(self.mod_row as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return false;
         }
         let first = top_row(self.mod_top, self.mod_row, count, MOD_ROWS);
@@ -936,7 +953,7 @@ impl Game {
         if let Some((i, top)) = tapped.and_then(|p| paged(p, self.mod_row, first, count, MOD_ROWS))
         {
             (self.mod_row, self.mod_top) = (i, top);
-            self.sounds.push(Sfx::Tick(self.mod_row as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return false;
         }
         if let Some(i) = input
@@ -948,7 +965,7 @@ impl Game {
             .filter(|&i| i != self.mod_row)
         {
             self.mod_row = i;
-            self.sounds.push(Sfx::Tick(self.mod_row as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
         }
         let toggle = match tapped {
             Some(p) => (first..count.min(first + MOD_ROWS))
@@ -968,7 +985,7 @@ impl Game {
                 .mods_off
                 .set(&pack.key, off, |k| !packs.iter().any(|p| p.key == k))
             {
-                self.sounds.push(Sfx::Tick(6));
+                self.sounds.push(Sfx::MenuMove);
             } else {
                 self.sounds.push(Sfx::Miss);
             }
@@ -2256,7 +2273,7 @@ impl Game {
             - input.pressed.contains(Buttons::UP) as i32;
         if step != 0 && n > 0 {
             self.replay_row = (self.replay_row as i32 + step).rem_euclid(n as i32) as usize;
-            self.sounds.push(Sfx::Tick(self.replay_row as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
             return;
         }
         if let Some(i) = input
@@ -2265,7 +2282,7 @@ impl Game {
             .filter(|&i| i != self.replay_row)
         {
             self.replay_row = i;
-            self.sounds.push(Sfx::Tick(self.replay_row as u8 * 2));
+            self.sounds.push(Sfx::MenuMove);
         }
         let chosen = match tapped {
             Some(p) => (0..n)

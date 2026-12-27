@@ -482,7 +482,7 @@ impl Harvest {
                 DIP,
                 HOLD,
             );
-            sounds.push(Sfx::Tick(r.at as u8 * 2));
+            sounds.push(Sfx::MenuMove);
         } else if save {
             r.held = HOLD;
             flow.capture = true;

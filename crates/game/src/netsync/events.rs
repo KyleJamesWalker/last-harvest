@@ -140,11 +140,16 @@ fn write_sfx(s: Sfx, w: &mut Writer) {
         w.i8(pan);
         w.u8(gain);
     };
+    let tick = |w: &mut Writer, v: u8| {
+        w.u8(0);
+        w.u8(v);
+    };
     match s {
-        Sfx::Tick(v) => {
-            w.u8(0);
-            w.u8(v);
-        }
+        Sfx::Tick(v) => tick(w, v),
+        // Code 0 with these pitches, which older versions read as blips.
+        Sfx::MenuMove => tick(w, 3),
+        Sfx::MenuOpen => tick(w, 9),
+        Sfx::MenuBack => tick(w, 0),
         Sfx::Left => w.u8(1),
         Sfx::Right => w.u8(2),
         Sfx::Start => w.u8(3),
@@ -177,7 +182,7 @@ fn write_sfx(s: Sfx, w: &mut Writer) {
             w.u8(r as u8);
         }
         Sfx::Rise { pan, gain } => placed(w, 20, pan, gain),
-        Sfx::Groan { pan, gain } => placed(w, 21, pan, gain),
+        Sfx::Groan { pan, gain } | Sfx::Moan { pan, gain } => placed(w, 21, pan, gain),
         Sfx::Caw { pan, gain } => placed(w, 22, pan, gain),
         Sfx::Spit { pan, gain } => placed(w, 23, pan, gain),
         Sfx::Splat { pan, gain } => placed(w, 24, pan, gain),
@@ -196,7 +201,11 @@ fn write_sfx(s: Sfx, w: &mut Writer) {
 
 fn read_sfx(r: &mut Reader) -> Option<Sfx> {
     Some(match r.u8()? {
-        0 => Sfx::Tick(r.u8()?),
+        0 => match r.u8()? {
+            0 => Sfx::MenuBack,
+            9 => Sfx::MenuOpen,
+            _ => Sfx::MenuMove,
+        },
         1 => Sfx::Left,
         2 => Sfx::Right,
         3 => Sfx::Start,
@@ -361,7 +370,9 @@ mod tests {
     #[test]
     fn every_event_reads_back() {
         let all = [
-            Event::Sound(Sfx::Tick(3)),
+            Event::Sound(Sfx::MenuMove),
+            Event::Sound(Sfx::MenuOpen),
+            Event::Sound(Sfx::MenuBack),
             Event::Sound(Sfx::Boom {
                 pan: -40,
                 gain: 200,

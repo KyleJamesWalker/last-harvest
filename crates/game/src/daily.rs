@@ -188,7 +188,7 @@ impl Game {
         if let Some(today) = self.today {
             self.asks.push(crate::Ask::DailyBoard(today));
         }
-        self.sounds.push(Sfx::Tick(9));
+        self.sounds.push(Sfx::MenuOpen);
     }
 
     /// A daily run ended: keeps it if it's the best on its day, and posts it to its day's board unless the player's own
@@ -211,7 +211,7 @@ impl Game {
     pub(crate) fn daily_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
         if input.pressed.contains(Buttons::B) || tapped.is_some_and(|p| inside(p, BACK)) {
             self.page = Page::Main;
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
             return;
         }
         let start = input.pressed.any(Buttons::A | Buttons::START)

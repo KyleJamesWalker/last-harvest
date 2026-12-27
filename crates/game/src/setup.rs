@@ -134,14 +134,14 @@ impl Game {
                 _ => self.seat_looks[seat] = Some(id),
             }
         }
-        self.sounds.push(Sfx::Tick(next as u8 * 3));
+        self.sounds.push(Sfx::MenuMove);
     }
 
     fn step_difficulty(&mut self, by: i32) {
         let next = self.save.difficulty.step(by);
         if next != self.save.difficulty {
             self.save.difficulty = next;
-            self.sounds.push(Sfx::Tick(next.index() * 2));
+            self.sounds.push(Sfx::MenuMove);
         }
     }
 
@@ -150,7 +150,7 @@ impl Game {
         self.page = Page::Setup;
         self.setup_row = START_ROW;
         self.looked_at = Default::default();
-        self.sounds.push(Sfx::Tick(9));
+        self.sounds.push(Sfx::MenuOpen);
     }
 
     /// Starts the night, after the how-to page on a save that hasn't seen it; not with a locked card on show.
@@ -165,7 +165,7 @@ impl Game {
         if self.how_to_due {
             self.page = Page::HowTo;
             self.how_to_then_play = true;
-            self.sounds.push(Sfx::Tick(9));
+            self.sounds.push(Sfx::MenuOpen);
             return;
         }
         self.page = Page::Main;
@@ -188,7 +188,7 @@ impl Game {
         }
         if input.pressed.contains(Buttons::B) || tapped.is_some_and(|p| inside(p, BACK)) {
             self.page = Page::Main;
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
             return;
         }
         if let Some(p) = tapped {
@@ -200,7 +200,7 @@ impl Game {
             .filter(|&r| r != self.setup_row)
         {
             self.setup_row = row;
-            self.sounds.push(Sfx::Tick(self.setup_row as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
         }
         if input.pressed.contains(Buttons::START) {
             return self.begin_night();
@@ -209,7 +209,7 @@ impl Game {
             - input.pressed.contains(Buttons::UP) as i32;
         if step != 0 {
             self.setup_row = (self.setup_row as i32 + step).rem_euclid(ROWS as i32) as usize;
-            self.sounds.push(Sfx::Tick(self.setup_row as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
             return;
         }
         let by = input.pressed.contains(Buttons::RIGHT) as i32
@@ -258,7 +258,7 @@ impl Game {
         if inside(p, DIFFICULTY) {
             self.setup_row = DIFFICULTY_ROW;
             match arrow(p, DIFFICULTY) {
-                0 => self.sounds.push(Sfx::Tick(6)),
+                0 => self.sounds.push(Sfx::MenuMove),
                 by => self.step_difficulty(by),
             }
         }

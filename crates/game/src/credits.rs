@@ -194,7 +194,7 @@ impl Game {
         if by != 0 {
             self.credits_page =
                 (self.credits_page as i32 + by).rem_euclid(page_count() as i32) as usize;
-            self.sounds.push(Sfx::Tick(self.credits_page as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
         }
     }
 

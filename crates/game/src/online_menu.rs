@@ -158,7 +158,7 @@ impl Entry {
         );
         if dx != 0 || dy != 0 {
             self.at = step_key(self.at.min(n - 1), dx, dy, chars.len(), cols);
-            sounds.push(Sfx::Tick(2));
+            sounds.push(Sfx::MenuMove);
             return Typed::Nothing;
         }
         let key = match tapped {
@@ -178,13 +178,13 @@ impl Entry {
         match key {
             Some(Key::Char(c)) if self.text.len() < max => {
                 self.text.push(c as char);
-                sounds.push(Sfx::Tick(6));
+                sounds.push(Sfx::MenuMove);
             }
             Some(Key::Char(_)) => sounds.push(Sfx::Miss),
             Some(Key::Back) => return Typed::Back,
             Some(Key::Delete) => {
                 self.text.pop();
-                sounds.push(Sfx::Tick(0));
+                sounds.push(Sfx::MenuMove);
             }
             Some(Key::Done) => return Typed::Done,
             None => {}
@@ -854,7 +854,7 @@ impl Game {
             - input.pressed.contains(Buttons::UP) as i32;
         if step != 0 {
             self.online.row = (self.online.row as i32 + step).rem_euclid(rows as i32) as usize;
-            self.sounds.push(Sfx::Tick(self.online.row as u8 * 3));
+            self.sounds.push(Sfx::MenuMove);
             return;
         }
         let chosen = match tapped {
@@ -871,11 +871,11 @@ impl Game {
                 self.sounds.push(Sfx::Miss);
             }
             Some(Row::Host) => {
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 self.host_online(None);
             }
             Some(Row::HostLan) => {
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
                 self.host_lan(None);
             }
             Some(Row::Join) => {
@@ -890,12 +890,12 @@ impl Game {
                 }
                 (self.online.through, self.online.through_picked) =
                     (self.online.nearby.first().cloned(), false);
-                self.sounds.push(Sfx::Tick(9));
+                self.sounds.push(Sfx::MenuOpen);
             }
             Some(Row::Relay) => self.open_relay(Page::Online),
             Some(Row::Back) => {
                 self.page = Page::Main;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             None => {}
         }
@@ -908,7 +908,7 @@ impl Game {
         };
         self.online.relay_from = from;
         self.page = Page::Relay;
-        self.sounds.push(Sfx::Tick(9));
+        self.sounds.push(Sfx::MenuOpen);
     }
 
     fn close_relay(&mut self) {
@@ -918,7 +918,7 @@ impl Game {
                 .err()
                 .unwrap_or_default();
         self.page = self.online.relay_from;
-        self.sounds.push(Sfx::Tick(6));
+        self.sounds.push(Sfx::MenuMove);
     }
 
     pub(crate) fn join_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
@@ -943,7 +943,7 @@ impl Game {
             Typed::Back => {
                 self.page = Page::Online;
                 self.online.message.clear();
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Typed::Nothing => {}
         }
@@ -962,7 +962,7 @@ impl Game {
             None => nearby.first().cloned(),
         };
         self.online.through_picked = true;
-        self.sounds.push(Sfx::Tick(6));
+        self.sounds.push(Sfx::MenuMove);
     }
 
     pub(crate) fn relay_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
@@ -974,7 +974,7 @@ impl Game {
             Typed::Done => self.close_relay(),
             Typed::Back => {
                 self.page = self.online.relay_from;
-                self.sounds.push(Sfx::Tick(0));
+                self.sounds.push(Sfx::MenuBack);
             }
             Typed::Nothing => {}
         }
@@ -989,7 +989,7 @@ impl Game {
         let button = tapped.and_then(|p| BUTTONS.iter().position(|r| inside(p, *r)));
         if net.offered().is_some() && (input.pressed.contains(Buttons::A) || button == Some(1)) {
             self.accept_content();
-            self.sounds.push(Sfx::Tick(9));
+            self.sounds.push(Sfx::MenuOpen);
             return;
         }
         let (_, ready) = net.roster();
@@ -1005,16 +1005,17 @@ impl Game {
             };
             if next != d {
                 self.save.difficulty = next;
-                self.sounds.push(Sfx::Tick(next.index() * 2));
+                self.sounds.push(Sfx::MenuMove);
             }
         } else if input.pressed.contains(Buttons::B) || button == Some(0) {
             net.leave();
             self.page = Page::Online;
             self.online.message.clear();
-            self.sounds.push(Sfx::Tick(0));
+            self.sounds.push(Sfx::MenuBack);
         } else if input.pressed.contains(Buttons::A) || button == Some(1) {
             net.set_ready(!ready);
-            self.sounds.push(Sfx::Tick(if ready { 0 } else { 9 }));
+            self.sounds
+                .push(if ready { Sfx::MenuBack } else { Sfx::MenuOpen });
         } else if net.is_host()
             && (input.pressed.any(Buttons::START | Buttons::X) || button == Some(2))
         {

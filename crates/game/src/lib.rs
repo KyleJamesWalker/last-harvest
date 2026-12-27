@@ -1280,7 +1280,7 @@ impl Game {
                 *v = v.saturating_add_signed(step).min(LEVELS);
             }
             self.volume_shown = VOLUME_SHOWN;
-            self.sounds.push(Sfx::Tick(self.save.effects));
+            self.sounds.push(Sfx::MenuMove);
         }
         self.shot_flash = (self.shot_flash - dt).max(0.0);
         // The icon scene keeps R2 for its barricade, so its screenshot stays on R1.
@@ -1296,7 +1296,7 @@ impl Game {
             && !rebinding
         {
             self.shot = true;
-            self.sounds.push(Sfx::Tick(LEVELS));
+            self.sounds.push(Sfx::MenuMove);
         }
         if input.pressed.contains(Buttons::SELECT)
             && !matches!(self.state, State::Hardware(_))
@@ -1355,7 +1355,7 @@ impl Game {
                 };
                 if flow.capture && self.captures {
                     self.shot = true;
-                    self.sounds.push(Sfx::Tick(LEVELS));
+                    self.sounds.push(Sfx::MenuMove);
                 } else if flow.capture {
                     h.toggle_guides();
                 }
@@ -1441,7 +1441,7 @@ impl Game {
                 let capture = w.take_capture();
                 if capture && self.captures {
                     self.shot = true;
-                    self.sounds.push(Sfx::Tick(LEVELS));
+                    self.sounds.push(Sfx::MenuMove);
                 } else if capture {
                     w.toggle_guides();
                 }
@@ -3496,7 +3496,11 @@ mod tests {
         }
         assert_eq!((game.outputs().music, game.outputs().effects), (1.0, 1.0));
         assert_eq!((game.save().music, game.save().effects), (LEVELS, LEVELS));
-        assert!(game.take_sounds().iter().all(|s| matches!(s, Sfx::Tick(_))));
+        assert!(
+            game.take_sounds()
+                .iter()
+                .all(|s| matches!(s, Sfx::MenuMove | Sfx::MenuOpen | Sfx::MenuBack))
+        );
     }
 
     #[test]

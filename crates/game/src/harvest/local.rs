@@ -316,7 +316,7 @@ impl Harvest {
                 })
             {
                 (self.menu, self.paused_by) = (Some(0), v);
-                sounds.push(Sfx::Tick(0));
+                sounds.push(Sfx::MenuOpen);
                 return flow;
             }
             if remote && self.net.remote_pause > REMOTE_PAUSE_MOST {
@@ -339,7 +339,7 @@ impl Harvest {
         {
             self.menu = Some(0);
             self.paused_by = v;
-            sounds.push(Sfx::Tick(0));
+            sounds.push(Sfx::MenuOpen);
             return flow;
         }
         self.juice.tick_real(dt);
