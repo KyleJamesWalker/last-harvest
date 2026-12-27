@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// Achievements by the id `achievements.txt` gives them.
@@ -132,9 +133,34 @@ pub trait InputGlyphs {
     }
 }
 
+/// One thing players made and shared through the store, that this player subscribed to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    /// The store's number for it, which never changes.
+    pub number: u64,
+    /// Changes whenever its files do, such as the time the store last updated them.
+    pub updated: u64,
+    /// Its files, or none until the store has all of them in place.
+    pub folder: Option<PathBuf>,
+}
+
+/// What players make for each other: each item is a folder laid out as a mod pack.
+pub trait PlayerMade {
+    /// The player's subscriptions. Read before the game's data loads, before any `tick`, and again every few seconds.
+    fn items(&self) -> Vec<Item> {
+        Vec::new()
+    }
+    /// Whether `browse_items` has anything to open.
+    fn offers_items(&self) -> bool {
+        false
+    }
+    /// Shows the store's page of what players made.
+    fn browse_items(&mut self) {}
+}
+
 /// Every hook, behind the one handle the app holds.
 pub trait Platform:
-    Achievements + CloudSaves + Metrics + StoreOverlay + InputGlyphs + Leaderboards
+    Achievements + CloudSaves + Metrics + StoreOverlay + InputGlyphs + Leaderboards + PlayerMade
 {
     /// Called once a frame, for platforms that pump callbacks.
     fn tick(&mut self) {}
@@ -155,6 +181,7 @@ impl Metrics for NoOp {}
 impl StoreOverlay for NoOp {}
 impl InputGlyphs for NoOp {}
 impl Leaderboards for NoOp {}
+impl PlayerMade for NoOp {}
 impl Platform for NoOp {}
 
 /// One call a `Recorder` saw.
@@ -168,6 +195,7 @@ pub enum Call {
     OpenStore,
     SubmitDaily(String, u64),
     FetchDaily(String),
+    BrowseItems,
 }
 
 #[derive(Default)]
@@ -185,6 +213,7 @@ struct Log {
     boards: BTreeMap<String, Vec<(String, u64)>>,
     fetched_boards: VecDeque<Board>,
     account: Option<String>,
+    items: Option<Vec<Item>>,
 }
 
 /// A backend for tests: it keeps every call, and answers from what the test set up. Clones share one log, so a test
@@ -270,6 +299,11 @@ impl Recorder {
             day.into(),
             entries.iter().map(|&(n, s)| (n.into(), s)).collect(),
         );
+    }
+
+    /// The subscriptions it answers with, which also makes it offer the page of them.
+    pub fn set_items(&self, items: Vec<Item>) {
+        self.log.borrow_mut().items = Some(items);
     }
 
     fn push(&self, call: Call) {
@@ -375,6 +409,20 @@ impl Leaderboards for Recorder {
     }
 }
 
+impl PlayerMade for Recorder {
+    fn items(&self) -> Vec<Item> {
+        self.log.borrow().items.clone().unwrap_or_default()
+    }
+
+    fn offers_items(&self) -> bool {
+        self.log.borrow().items.is_some()
+    }
+
+    fn browse_items(&mut self) {
+        self.push(Call::BrowseItems);
+    }
+}
+
 impl Platform for Recorder {
     fn tick(&mut self) {
         self.log.borrow_mut().ticks += 1;
@@ -416,6 +464,8 @@ mod tests {
         p.submit_daily("2026-12-02", 9);
         p.fetch_daily("2026-12-02");
         assert_eq!(p.poll_board(), None);
+        p.browse_items();
+        assert!(p.items().is_empty() && !p.offers_items());
     }
 
     #[test]

@@ -173,6 +173,13 @@ pub(crate) const BACK: [f32; 4] = [362.0, 660.0, 300.0, 76.0];
 const HISTORY: [f32; 4] = [702.0, 660.0, 300.0, 76.0];
 /// Stats' button to the saved replays, left of Back.
 const REPLAYS: [f32; 4] = [22.0, 660.0, 300.0, 76.0];
+#[derive(Clone, Copy)]
+enum ModAction {
+    /// Opens the store's page of packs.
+    More,
+    Restart,
+}
+
 /// Beside Back on a list longer than its window: a page up and a page down, for touch.
 pub(crate) const PAGE_UP: [f32; 4] = REPLAYS;
 pub(crate) const PAGE_DOWN: [f32; 4] = HISTORY;
@@ -342,7 +349,9 @@ impl Game {
             .into_iter()
             .filter(|s| match s {
                 Setting::Enemies | Setting::Reset => !self.settings_in_run,
-                Setting::Mods => !self.settings_in_run && !self.packs.is_empty(),
+                Setting::Mods => {
+                    !self.settings_in_run && (!self.packs.is_empty() || self.items_offered)
+                }
                 Setting::Folder => !self.settings_in_run && self.folder.is_some(),
                 Setting::Relay => !self.settings_in_run && self.online_available(),
                 Setting::Share => self.metrics_offered,
@@ -940,10 +949,24 @@ impl Game {
         !self.save.mods_off.is_off(&p.key)
     }
 
-    /// Up and Down choose a pack, A, Left, Right or a tap turns it on or off from the next start; returns true once
-    /// B leaves.
+    /// Whether the next start would load other packs than this one did.
+    fn packs_pending(&self) -> bool {
+        self.items_changed || self.packs.iter().any(|p| self.pack_wanted(p) != p.on)
+    }
+
+    /// The Mod packs page's rows under the packs.
+    fn mod_actions(&self) -> Vec<ModAction> {
+        let more = self.items_offered.then_some(ModAction::More);
+        let restart = (self.restarts && self.packs_pending()).then_some(ModAction::Restart);
+        more.into_iter().chain(restart).collect()
+    }
+
+    /// Up and Down choose a row. A, Left, Right or a tap turns a pack on or off from the next start, and A or a tap
+    /// does what a row under the packs says; returns true once B leaves.
     fn mods_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) -> bool {
-        let count = self.packs.len();
+        let actions = self.mod_actions();
+        let count = self.packs.len() + actions.len();
+        self.mod_row = self.mod_row.min(count.saturating_sub(1));
         if input.pressed.any(Buttons::B | Buttons::START) || tapped.is_some_and(|p| inside(p, BACK))
         {
             self.sounds.push(Sfx::MenuBack);
@@ -988,7 +1011,16 @@ impl Game {
                 .pressed
                 .any(Buttons::A | Buttons::LEFT | Buttons::RIGHT),
         };
-        if toggle {
+        if toggle && let Some(i) = self.mod_row.checked_sub(self.packs.len()) {
+            if tapped.is_none() && !input.pressed.contains(Buttons::A) {
+                return false;
+            }
+            match actions[i] {
+                ModAction::More => self.asks.push(crate::Ask::BrowseItems),
+                ModAction::Restart => self.drops.restart = true,
+            }
+            self.sounds.push(Sfx::MenuOpen);
+        } else if toggle {
             let pack = &self.packs[self.mod_row];
             let off = self.pack_wanted(pack);
             let packs = &self.packs;
@@ -1392,7 +1424,7 @@ impl Game {
                     continue;
                 }
                 Setting::Mods => {
-                    let pending = self.packs.iter().any(|p| self.pack_wanted(p) != p.on);
+                    let pending = self.packs_pending();
                     let on = self.packs.iter().filter(|p| self.pack_wanted(p)).count();
                     let text = if pending {
                         tr("settings.restart").to_string()
@@ -1709,12 +1741,34 @@ impl Game {
             WHITE,
             Align::Center,
         );
-        let first = top_row(self.mod_top, self.mod_row, self.packs.len(), MOD_ROWS);
-        draw_paging(c, first, self.packs.len(), MOD_ROWS);
-        for (row, i) in (first..self.packs.len().min(first + MOD_ROWS)).enumerate() {
+        let actions = self.mod_actions();
+        let count = self.packs.len() + actions.len();
+        let chosen = self.mod_row.min(count.saturating_sub(1));
+        let first = top_row(self.mod_top, chosen, count, MOD_ROWS);
+        draw_paging(c, first, count, MOD_ROWS);
+        for (row, i) in (first..count.min(first + MOD_ROWS)).enumerate() {
             let [x, y, w, h] = setting_row(row, MOD_ROWS);
-            let p = &self.packs[i];
-            let (sel, on) = (i == self.mod_row, self.pack_wanted(p));
+            let Some(p) = self.packs.get(i) else {
+                let sel = i == chosen;
+                board::draw(c, [x, y, w, h], Board::on(sel));
+                let text = match actions[i - self.packs.len()] {
+                    ModAction::More => tr("mods.more"),
+                    ModAction::Restart => tr("mods.restart_now"),
+                };
+                let color = if sel { HOT } else { WHITE };
+                fit_label(
+                    c,
+                    text,
+                    SCREEN_W / 2.0,
+                    y + h / 2.0 - 18.0,
+                    32.0,
+                    w - 48.0,
+                    color,
+                    Align::Center,
+                );
+                continue;
+            };
+            let (sel, on) = (i == chosen, self.pack_wanted(p));
             board::draw(c, [x, y, w, h], Board::on(sel));
             let room = w - 260.0;
             fit_label(
@@ -1734,7 +1788,9 @@ impl Game {
                 Align::Left,
             );
             let stem = p.file.strip_suffix(".pak").unwrap_or(&p.file);
-            let under = if crate::save::pack_key(stem) == p.key {
+            let under = if let Some(number) = p.item {
+                trf("mods.item", &[&number])
+            } else if crate::save::pack_key(stem) == p.key {
                 p.file.clone()
             } else {
                 trf("mods.id", &[&p.file, &p.key])
@@ -1767,9 +1823,11 @@ impl Game {
                 );
             }
         }
-        let [_, y, _, h] = setting_row(self.packs.len().min(MOD_ROWS), MOD_ROWS);
-        let pending = self.packs.iter().any(|p| self.pack_wanted(p) != p.on);
-        let note = if pending {
+        let [_, y, _, h] = setting_row(count.min(MOD_ROWS), MOD_ROWS);
+        let pending = self.packs_pending();
+        let note = if self.items_changed {
+            tr("mods.arrived")
+        } else if pending {
             tr("mods.restart")
         } else {
             tr("mods.applies")

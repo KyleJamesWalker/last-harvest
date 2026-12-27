@@ -175,6 +175,8 @@ pub struct FoundPack {
     /// Its key in the save's `mods_off`.
     pub key: String,
     pub name: String,
+    /// Its number, when it came from the store and not from the mods folder.
+    pub item: Option<u64>,
     /// Laid over the data at this start.
     pub on: bool,
 }

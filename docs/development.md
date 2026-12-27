@@ -207,7 +207,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `crates/sound` | Decodes, edits, measures and encodes sounds for the editors' Sounds pages: recipes, takes and auditions. |
 | `crates/net` | WebRTC peers in a matchbox signaling room, each with a reliable and an unreliable channel. Native and browser builds. Nothing uses it yet. |
 | `crates/lobby` | The online co-op lobby: room codes, the join handshake, ready-up, start and drop-in. No transport of its own. See [online](online.md). |
-| `crates/platform` | The hooks a store or console plugs into: achievements, cloud saves, metrics, the store overlay, input glyphs and the daily leaderboard. The public build's backend does nothing but send play stats when the build names a metrics Worker (`crates/app/src/sink.rs`, with the channel from `crates/app/src/channel.rs`); a recording backend lets tests check the calls. The metrics events, their outbox and the crash reports are in `crates/app/src/metrics.rs`. Another crate runs the desktop game with its own backend through `last_harvest::desktop::run`. |
+| `crates/platform` | The hooks a store or console plugs into: achievements, cloud saves, metrics, the store overlay, input glyphs, the daily leaderboard and the packs players share. The public build's backend does nothing but send play stats when the build names a metrics Worker (`crates/app/src/sink.rs`, with the channel from `crates/app/src/channel.rs`); a recording backend lets tests check the calls. The metrics events, their outbox and the crash reports are in `crates/app/src/metrics.rs`. Another crate runs the desktop game with its own backend through `last_harvest::desktop::run`. |
 | `crates/relay` | `last-harvest-relay`: signaling and TURN credentials for online co-op. Native only. See [online](online.md). |
 | `deploy` | The relay's Dockerfile and a compose file with Caddy and coturn. Not deployed. |
 | `scripts` | Build, deploy, install, debug, capture, web and Pages scripts. |
@@ -242,6 +242,7 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `LAST_HARVEST_MAPS` | Maps. Default: `data/maps`. |
 | `LAST_HARVEST_FARMS` | Farms a player card picks: `<id>.txt` and `<id>.ground.txt`. Default: `data/farms`. |
 | `LAST_HARVEST_MODS` | Mod packs. Default: `data/mods`. |
+| `LAST_HARVEST_ITEMS` | A folder of [packs left unzipped](modding.md#packs-from-a-store), each in a folder named by a number, as a store keeps the ones a player subscribed to. |
 | `LAST_HARVEST_UNLOCK_ALL` | Offers every powerup and opens every player, whatever the save has unlocked. |
 | `LAST_HARVEST_KIT` | Starts every run with these powerups, as comma-separated `id` or `id:level`, such as `scythe:3,crows,dog`. |
 | `LAST_HARVEST_CLOCK` | Starts every night this many seconds in, such as `590` to try dawn. |

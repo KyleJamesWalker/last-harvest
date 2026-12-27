@@ -66,7 +66,7 @@ pub(crate) struct Drops {
     answer: Option<bool>,
     /// The names of those copied since the page opened.
     added: Vec<String>,
-    restart: bool,
+    pub(crate) restart: bool,
 }
 
 fn shown(text: &str) -> String {

@@ -216,6 +216,14 @@ off_after.en Off after restart
 off_after.es Inactivo al reiniciar
 restart.en Restart the game to apply the changes
 restart.es Reinicia el juego para aplicar los cambios
+more.en Get more packs
+more.es Conseguir más mods
+restart_now.en Restart now
+restart_now.es Reiniciar ahora
+item.en Item {0}
+item.es Artículo {0}
+arrived.en Your packs changed: restart the game to load them
+arrived.es Tus mods han cambiado: reinicia el juego para cargarlos
 applies.en Packs load as the game starts: a change applies after a restart
 applies.es Los mods se cargan al iniciar: los cambios se aplican al reiniciar
 

@@ -118,6 +118,7 @@ impl App {
             .map_or(1, |d| d.as_nanos() as u64);
         last_harvest::use_device_language();
         let mut game = Game::new(seed);
+        game.set_restarts(true);
         let (mut saver, save) = persist::Saver::load();
         let mut platform =
             last_harvest::platform::Hooks::new(platform, last_harvest::player_home());
@@ -829,6 +830,7 @@ Environment:
   LAST_HARVEST_MAPS        the folder of maps (data/maps)
   LAST_HARVEST_PROPS       the folder of players' props (data/props)
   LAST_HARVEST_SOUNDS      a folder of recorded sounds, over the pack's
+  LAST_HARVEST_ITEMS       a folder of packs left unzipped, each in a folder named by a number
   LAST_HARVEST_SAVE        the save file (save.txt beside the binary); replays/ and screenshots/ go in its folder
   LAST_HARVEST_TOP         the output for the top screen, such as DSI-2
   LAST_HARVEST_START       a scene to open at launch, by debug scene name
@@ -846,6 +848,7 @@ A store build keeps its data/, save and the rest in your user data folder, not b
 
 /// Runs the desktop and device game with `platform` as its backend, from the command line to exit.
 pub fn run(platform: Box<dyn Platform>) {
+    pak::set_items(platform.items());
     match std::env::args().nth(1).as_deref() {
         Some("--version") => return println!("{VERSION}"),
         Some("--help" | "-h") => return print!("{USAGE}"),

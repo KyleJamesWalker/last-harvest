@@ -16,6 +16,9 @@ pub const FORMAT: u32 = 1;
 /// The most a pack's file, and a whole pack, can hold once unpacked.
 const MAX_FILE: u64 = 32 << 20;
 const MAX_PACK: u64 = 128 << 20;
+/// The most files a pack read from a folder can hold, and the deepest they may lie.
+const MAX_FOLDER_FILES: usize = 4096;
+const MAX_FOLDER_DEPTH: usize = 4;
 /// Most characters in where content says it comes from.
 const FROM_MAX: usize = 40;
 pub const MANIFEST: &str = "manifest.toml";
@@ -121,6 +124,14 @@ pub fn write(out: impl Write + Seek, files: &[(String, Vec<u8>)]) -> zip::result
     Ok(())
 }
 
+fn too_big(name: &str, max_file: u64, max_all: u64) -> String {
+    format!(
+        "{name} makes the pack bigger than the game reads: {} MB a file, {} MB in all",
+        max_file >> 20,
+        max_all >> 20
+    )
+}
+
 /// Unpacks every file, none over `max_file` and no more than `max_all` together.
 pub(crate) fn unzip(
     r: impl Read + Seek,
@@ -138,11 +149,7 @@ pub(crate) fn unzip(
         let name = entry.name().map_err(|e| e.to_string())?.into_owned();
         total = total.saturating_add(entry.size());
         if entry.size() > max_file || total > max_all {
-            return Err(format!(
-                "{name} makes the pack bigger than the game reads: {} MB a file, {} MB in all",
-                max_file >> 20,
-                max_all >> 20
-            ));
+            return Err(too_big(&name, max_file, max_all));
         }
         let mut bytes = Vec::with_capacity(entry.size() as usize);
         // A pack may come from anyone: read no more than a file declares, whatever its data would unpack to.
@@ -170,6 +177,50 @@ impl Pak {
     /// Reads every file and checks the manifest: its format, and that an atlas was built for this binary's sprite layout.
     pub fn read(r: impl Read + Seek) -> Result<Self, String> {
         Self::of(unzip(r, MAX_FILE, MAX_PACK)?)
+    }
+
+    /// A mod pack left unzipped: `dir` holds what the pack would. Its hidden files are passed over, and a link is
+    /// refused, so nothing outside `dir` is read.
+    pub fn read_folder(dir: &Path) -> Result<Self, String> {
+        let mut files = HashMap::new();
+        let mut total = 0;
+        let mut dirs = vec![(dir.to_path_buf(), String::new(), 1)];
+        while let Some((dir, under, depth)) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let name = entry.file_name();
+                let name = name.to_str().ok_or("a file's name is not UTF-8")?;
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = format!("{under}{name}");
+                // Not following links, unlike `Path::metadata`.
+                let kind = entry.file_type().map_err(|e| format!("{path}: {e}"))?;
+                if kind.is_dir() {
+                    if depth >= MAX_FOLDER_DEPTH {
+                        return Err(format!("{path} lies deeper than a pack's folders go"));
+                    }
+                    dirs.push((entry.path(), format!("{path}/"), depth + 1));
+                    continue;
+                }
+                if !kind.is_file() {
+                    return Err(format!("{path} is not a plain file"));
+                }
+                if files.len() >= MAX_FOLDER_FILES {
+                    return Err(format!("it holds more than {MAX_FOLDER_FILES} files"));
+                }
+                let mut bytes = Vec::new();
+                std::fs::File::open(entry.path())
+                    .and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes))
+                    .map_err(|e| format!("{path}: {e}"))?;
+                total += bytes.len() as u64;
+                if bytes.len() as u64 > MAX_FILE || total > MAX_PACK {
+                    return Err(too_big(&path, MAX_FILE, MAX_PACK));
+                }
+                files.insert(path, bytes);
+            }
+        }
+        Self::of(files)
     }
 
     pub(crate) fn of(files: HashMap<String, Vec<u8>>) -> Result<Self, String> {
@@ -631,6 +682,36 @@ mod tests {
             .write_image_data(rgba)
             .unwrap();
         out
+    }
+
+    #[test]
+    fn a_folder_reads_as_its_pack_and_no_further_than_a_pack_may_go() {
+        let dir = std::env::temp_dir().join(format!("lh-folder-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let lay = |path: &str, bytes: &[u8]| {
+            let to = dir.join(path);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, bytes).unwrap();
+        };
+        let manifest = mod_manifest("oak");
+        lay(MANIFEST, manifest.as_bytes());
+        lay("sprites/CAR_H/0.png", b"x");
+        lay(".git/config", b"hidden");
+        let read = || Pak::read_folder(&dir);
+        assert_eq!(read().unwrap().paths(), [MANIFEST, "sprites/CAR_H/0.png"]);
+        lay("a/b/c/d/e.txt", b"deep");
+        assert!(read().err().unwrap().contains("deeper"));
+        std::fs::remove_dir_all(dir.join("a")).unwrap();
+        let big = std::fs::File::create(dir.join("big.ogg")).unwrap();
+        big.set_len(MAX_FILE + 1).unwrap();
+        assert!(read().err().unwrap().contains("bigger"));
+        std::fs::remove_file(dir.join("big.ogg")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hosts", dir.join("strings.txt")).unwrap();
+            assert!(read().err().unwrap().contains("not a plain file"));
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
