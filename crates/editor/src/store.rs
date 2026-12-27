@@ -67,6 +67,11 @@ pub trait Store {
         None
     }
 
+    /// Whether the sound `name` is the game's own, which can be heard here but not edited.
+    fn plays_only(&self, _name: &str) -> bool {
+        false
+    }
+
     /// Keeps the sound a recipe made as `<name>.ogg`, in place of any other file of that name, and the recipe
     /// beside its takes; returns the file name written.
     fn save_sound(&self, _name: &str, _recipe: &str, _pcm: &Pcm) -> Result<String, String> {
