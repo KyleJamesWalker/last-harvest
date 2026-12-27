@@ -1254,13 +1254,15 @@ fn facing_from(dir: [f32; 2], forward: Vec3, right: Vec3) -> (Facing, bool) {
     }
 }
 
-/// The colors of the night, warming toward dawn over the last three minutes, or at the time photo mode sets.
+/// The colors of the farm's `[light]`, turning to its dawn's over the last three minutes, or at the time photo mode sets.
 pub struct Sky {
     pub fog: [f32; 3],
     pub ambient: [f32; 3],
     pub lantern: [f32; 3],
     /// Laid over the bottom screen's map.
     pub wash: [f32; 4],
+    /// Tiles from the eye to where the fog starts.
+    pub fog_from: f32,
     /// How much of the night is left in it, 1 until dawn nears and 0 once it breaks.
     pub night: f32,
 }
@@ -1274,19 +1276,17 @@ pub fn sky(h: &Harvest) -> Sky {
         None => ((lit - (super::dawn() - 180.0)) / 180.0).clamp(0.0, 1.0),
     };
     let k = k * k * (3.0 - 2.0 * k);
-    let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
-    let night = 1.0 - k;
+    fn mix<const N: usize>([a, b]: [[f32; N]; 2], k: f32) -> [f32; N] {
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
+    }
+    let light = super::map::light();
     Sky {
-        fog: mix([0.07, 0.08, 0.12], [0.45, 0.32, 0.3]),
-        ambient: mix([0.18, 0.19, 0.27], [0.62, 0.52, 0.48]),
-        lantern: mix([1.0, 0.86, 0.66], [0.6, 0.5, 0.4]),
-        wash: [
-            0.05 + 0.9 * k,
-            0.07 + 0.5 * k,
-            0.2 + 0.1 * k,
-            0.22 * night + 0.1 * k,
-        ],
-        night,
+        fog: mix(light.fog, k),
+        ambient: mix(light.ambient, k),
+        lantern: mix(light.lantern, k),
+        wash: mix(light.wash, k),
+        fog_from: light.fog_from,
+        night: 1.0 - k,
     }
 }
 
@@ -2589,7 +2589,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             0.35 + 0.65 * (health / 0.3).min(1.0)
         },
         fog: sky.fog,
-        fog_range: [6.0, VIEW_RADIUS],
+        fog_range: [sky.fog_from, VIEW_RADIUS],
         cards,
     }
 }

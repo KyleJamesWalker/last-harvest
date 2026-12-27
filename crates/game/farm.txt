@@ -16,6 +16,19 @@ border DEAD_TREE BUSH BUSH   # the sprites ringing the map's edge in turn, each 
 corpse CORPSE   # the sprite a corpse is
 sky SKY_HARVEST # the sprite around the horizon of a map that names none, or none for bare fog
 
+# The light a night is seen in: RED GREEN BLUE, each from 0 to 1, or to 2 for ambient and lantern. A dawn_ line is what
+# its color turns into over the night's last three minutes.
+[light]
+fog 0.07 0.08 0.12             # what everything fades into with distance
+dawn_fog 0.45 0.32 0.3
+ambient 0.18 0.19 0.27         # what falls on everything, near or far
+dawn_ambient 0.62 0.52 0.48
+lantern 1 0.86 0.66            # what the player's lantern adds around them
+dawn_lantern 0.6 0.5 0.4
+wash 0.05 0.07 0.2 0.22        # laid over the map, and how much of it, 0 for none
+dawn_wash 0.95 0.57 0.3 0.1
+fog_from 6                     # tiles from the eye to where the fog starts, up to 15; it's solid at 16
+
 # Each field is one kind, picked by weight: a plain code lays its own ground, a crops code (a cell field with a
 # crop line) grows its crop in rows on the soil.
 [fields]
