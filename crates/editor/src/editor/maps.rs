@@ -599,7 +599,7 @@ impl Editor {
                 table
                     .entries(&code)
                     .into_iter()
-                    .filter(|e| ["art", "crop", "edge"].contains(&e.key.as_str()))
+                    .filter(|e| super::tables::sprites_in("ground.txt", &e.key) > 0)
             });
             placed.extend(crops.flat_map(|e| {
                 e.value
@@ -2285,6 +2285,51 @@ pub(super) mod prop_tests {
 
     /// Held by a test that sets the props every test shares.
     pub static SETS_PROPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_map_exports_every_sprite_its_ground_names_and_a_pack_keeps_the_lines() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("lh-ground-sprites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mod_editor = |dir: &std::path::Path| {
+            let mut e = Editor::new(Box::new(crate::disk::open(dir, Vec::new()).unwrap()), "");
+            e.set_modding();
+            e
+        };
+        let mut e = mod_editor(&dir);
+        for (id, n) in [("shore", 16), ("nook", 4), ("stalk", 1)] {
+            let text = format!("[{id}]\nframes {n}\n");
+            let png = last_harvest_pack::prop::write(&text, 4 * n as u32, 4, &vec![255; 64 * n]);
+            e.store.put_prop(id, &png.unwrap()).unwrap();
+        }
+        let sea = "[~]\nname Sea\nart SOIL\nedge PROP_SHORE w\ncorner PROP_NOOK\ncrop CORN CORN CORN\ncrop_3d CORN PROP_STALK CORN\n";
+        let own = last_harvest_game::built_in_table("ground.txt").unwrap();
+        e.store
+            .save_table("ground.txt", &format!("{own}\n{sea}"))
+            .unwrap();
+        new(&mut e, "map coast");
+        e.map.as_mut().unwrap().src.ground[5] = b'~';
+        let (name, files) = e.export_map().unwrap();
+        let bytes = crate::modpack::pack_of(&name, files).unwrap();
+
+        let mut fresh = mod_editor(&dir.join("elsewhere"));
+        crate::modpack::import(&mut fresh, &name, &bytes);
+        let live = 1..=fresh.surfaces().len() as u16;
+        fresh.set_live(live.map(Art).collect());
+        let again = crate::modpack::export_all(&mut fresh).unwrap();
+        for bytes in [bytes, again.bytes] {
+            let pak = last_harvest_pack::Pak::read(std::io::Cursor::new(bytes)).unwrap();
+            assert_eq!(pak.check_mod(), Ok(()));
+            for id in ["shore", "nook", "stalk"] {
+                assert!(pak.get(&format!("props/{id}.prop.png")).is_some(), "{id}");
+            }
+            let ground = std::str::from_utf8(pak.get("ground.txt").unwrap()).unwrap();
+            assert!(ground.contains("edge PROP_SHORE w\ncorner PROP_NOOK\n"));
+        }
+        last_harvest_game::set_props(Vec::new());
+        last_harvest_game::set_map_ground(own).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_map_with_a_players_prop_exports_and_imports_whole() {
