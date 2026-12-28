@@ -3,7 +3,8 @@
 
 use super::sounds::query;
 use super::{
-    Action, BEHIND, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST, Went,
+    Action, Answer, BEHIND, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST,
+    Went,
 };
 use crate::modpack;
 use crate::sprite::{self, Frame};
@@ -37,6 +38,12 @@ const VIEWS: [(&str, usize); 8] = [
     ("west", WEST),
     ("back", BEHIND),
 ];
+
+/// What a press by the remote door does.
+enum Press {
+    Act(Action),
+    Answer(Answer),
+}
 
 fn surface(name: &str) -> Option<Surface> {
     let name = name.strip_suffix(".png").unwrap_or(name);
@@ -222,50 +229,92 @@ impl Editor {
         text(200, format!("{changed} px changed"))
     }
 
-    /// Every button on show, one a line: its index, label, action and whether it's lit.
-    fn remote_buttons(&self) -> String {
-        self.all_buttons()
+    /// What the open question asks, and how to answer it.
+    fn waiting(&self) -> Option<String> {
+        let (what, answers) = self.question()?;
+        let labels: Vec<String> = answers
             .iter()
-            .enumerate()
-            .map(|(i, b)| format!("{i}\t{}\t{:?}\t{}\n", b.label, b.action, b.on as u8))
+            .filter_map(|(l, _)| l.split_once("  "))
+            .map(|(l, key)| match key {
+                "Esc" => format!("{l} (escape)"),
+                key => format!("{l} ({})", key.to_ascii_lowercase()),
+            })
+            .collect();
+        Some(format!(
+            "a question waits for an answer first: {what} Press one of these, or send its key: {}",
+            labels.join(", ")
+        ))
+    }
+
+    /// What `/press` can press: every button on show, or only the open question's answers while one is up.
+    fn pressable(&self) -> Vec<(String, String, bool, Press)> {
+        if let Some((_, answers)) = self.question() {
+            let answer = |(l, a): (String, Answer)| (l, format!("{a:?}"), false, Press::Answer(a));
+            return answers.into_iter().map(answer).collect();
+        }
+        self.all_buttons()
+            .into_iter()
+            .map(|b| {
+                (
+                    b.label,
+                    format!("{:?}", b.action),
+                    b.on,
+                    Press::Act(b.action),
+                )
+            })
             .collect()
     }
 
-    /// Presses the button named by its index, its action as `GET /buttons` writes it, or its label when only one has it.
+    /// Everything `/press` can press, one a line: its index, label, action and whether it's lit.
+    fn remote_buttons(&self) -> String {
+        self.pressable()
+            .iter()
+            .enumerate()
+            .map(|(i, (label, action, on, _))| format!("{i}\t{label}\t{action}\t{}\n", *on as u8))
+            .collect()
+    }
+
+    /// Presses the button named by its index, its action as `GET /buttons` writes it, or its label when only one has
+    /// it; a question's answer goes by its label with or without its key.
     fn remote_press(&mut self, which: &str, shift: bool) -> Reply {
-        let buttons = self.all_buttons();
+        let buttons = self.pressable();
         let which = which.trim();
         let found: Vec<_> = match which.parse::<usize>() {
             Ok(i) => buttons.get(i).into_iter().collect(),
             Err(_) => {
-                let by_action: Vec<_> = buttons
-                    .iter()
-                    .filter(|b| format!("{:?}", b.action) == which)
-                    .collect();
+                let by_action: Vec<_> = buttons.iter().filter(|b| b.1 == which).collect();
                 if by_action.is_empty() {
-                    buttons
-                        .iter()
-                        .filter(|b| b.label.eq_ignore_ascii_case(which))
-                        .collect()
+                    let named = |label: &str| {
+                        label.eq_ignore_ascii_case(which)
+                            || label
+                                .split_once("  ")
+                                .is_some_and(|(l, _)| l.eq_ignore_ascii_case(which))
+                    };
+                    buttons.iter().filter(|b| named(&b.0)).collect()
                 } else {
                     by_action
                 }
             }
         };
         match found.as_slice() {
-            [b] => {
-                let label = b.label.clone();
-                self.act(b.action, shift);
+            [(label, _, _, press)] => {
+                match *press {
+                    Press::Act(a) => self.act(a, shift),
+                    Press::Answer(a) => self.answer(a),
+                }
                 text(200, format!("pressed {label}\n{}", self.remote_state()))
             }
-            [] => text(404, "no such button on show; GET /buttons lists them"),
+            [] => match self.waiting() {
+                Some(why) => text(409, why),
+                None => text(404, "no such button on show; GET /buttons lists them"),
+            },
             many => text(
                 409,
                 format!(
                     "{} buttons match; name one by index or action:\n{}",
                     many.len(),
                     many.iter()
-                        .map(|b| format!("{:?}", b.action))
+                        .map(|b| b.1.as_str())
                         .collect::<Vec<_>>()
                         .join("\n")
                 ),
@@ -557,6 +606,9 @@ impl Editor {
                 ),
                 Err(_) => text(400, "not text"),
             },
+            ("POST", ["open", _] | ["sound", "open", _]) if self.question().is_some() => {
+                text(409, self.waiting().unwrap_or_default())
+            }
             ("POST", ["open", _]) if self.picturing() => {
                 text(409, "a page of pictures is open; keep or cancel it first")
             }
@@ -717,6 +769,78 @@ mod tests {
             409,
             "a label more than one button has is named by action instead"
         );
+    }
+
+    #[test]
+    fn a_question_keeps_the_page_under_it_from_presses_and_takes_its_own_answers() {
+        for (answer, stays) in [("Stay", true), ("d", false), ("Decide(Discard)", false)] {
+            let mut e = editor();
+            let mut f = e.sprite.frames[0].clone();
+            f.px[0] = [0, 0, 0, 255];
+            e.remote("PUT", "/surface/0", &png_of(&f));
+            e.switch_to("GRASS".into());
+            let (tool, playing) = (e.tool, e.playing);
+            for r in [
+                e.remote("POST", "/press", b"Play"),
+                e.remote("POST", "/press", b"9"),
+                e.remote("POST", "/open/CORN", b""),
+                e.remote("POST", "/sound/open/SOUNDS", b""),
+            ] {
+                assert!(
+                    r.0 == 409
+                        && said(&r).contains("BARREL has unsaved changes")
+                        && said(&r).contains("Discard (d), Stay (escape)"),
+                    "{}",
+                    said(&r)
+                );
+            }
+            assert!(e.pending.is_some() && (e.tool, e.playing) == (tool, playing));
+            let list = said(&e.remote("GET", "/buttons", b""));
+            assert_eq!(list.lines().count(), 3, "only its answers: {list}");
+            let r = if answer.len() == 1 {
+                e.remote("POST", &format!("/key/{answer}"), b"")
+            } else {
+                e.remote("POST", "/press", answer.as_bytes())
+            };
+            assert_eq!(r.0, 200, "{}", said(&r));
+            assert!(e.pending.is_none());
+            assert_eq!(e.sprite.name == "BARREL", stays, "{answer}");
+            assert_eq!(e.remote("POST", "/press", b"Play").0, 200);
+        }
+    }
+
+    #[test]
+    fn every_kind_of_question_says_what_it_waits_for() {
+        let mut e = editor();
+        e.key(Key::Char('n'));
+        let r = e.remote("POST", "/press", b"Play");
+        assert!(r.0 == 409 && said(&r).contains("Name the new sprite"));
+        assert_eq!(e.remote("POST", "/open/GRASS", b"").0, 409);
+        e.remote("POST", "/text", b"PROP_POND");
+        assert_eq!(e.remote("POST", "/press", b"Create").0, 200);
+        assert_eq!(e.sprite.name, "PROP_POND");
+        e.key(Key::Char('n'));
+        assert_eq!(e.remote("POST", "/press", b"Create").0, 200);
+        assert!(e.ask.is_some(), "a name it can't take keeps the box up");
+        assert_eq!(e.remote("POST", "/press", b"Cancel").0, 200);
+        assert!(e.ask.is_none());
+
+        e.warning = Some(super::super::Warning {
+            name: e.sprite.name.clone(),
+            frame: 0,
+            lines: vec!["a block is part filled".into()],
+            view: None,
+        });
+        let r = e.remote("POST", "/press", b"Play");
+        assert!(r.0 == 409 && said(&r).contains("a block is part filled"));
+        assert_eq!(e.remote("POST", "/press", b"Leave it").0, 200);
+        assert!(e.warning.is_none());
+
+        e.new_pack();
+        let r = e.remote("POST", "/press", b"Play");
+        assert!(r.0 == 409 && said(&r).contains("Start a new pack?"));
+        assert_eq!(e.remote("POST", "/press", b"Cancel").0, 200);
+        assert!(!e.clearing);
     }
 
     #[test]

@@ -134,6 +134,8 @@ It also lists the ones in `assets/private/steam/`, which holds what only the sto
 
 A sprite that a `ground.txt` crop line names shows its place in the crop over the canvas, such as "Crop: north end of a Corn run (ground c)". Data opens that ground code. The line says when the sprite stands only on the map or only in 3D, by the code's `crop_3d` line. The 2.5D view and the map stand the crop in a field 3 tiles wide and 4 deep, in place of the sprite: its top, two middles and its bottom, picked as a map picks them. The map draws `crop`, and the 2.5D view `crop_3d`, `tall` cards high, swaying by `sway`. The open piece shows as drawn, and the other two as saved. See [Making a crop](modding.md#making-a-crop).
 
+A sprite that a `ground.txt` or a farm's ground names as an `edge` or `corner` says over the canvas which sides the frame on show is for, such as "Edge of Sea (ground ~): joins N, E; other ground S, W".
+
 Play and the 2.5D view run each sprite at the game's speed: a zombie's walk by its `speed`, the player's by its steps, a crow's peck, and the `fps` in `effects.txt`, `farm.txt` or a prop. They read `enemies.txt`, `tuning.txt` and the rest as last saved, so a speed changed on a Data page shows the next time the sprite opens. An attack plays at the speed of its swing after a bite; in the game the first half follows how close the zombie is. The fps buttons change only the preview, except on a prop.
 
 The game's own sprites follow the card rules where the game needs them. A zombie's walk and attack take 1 to 8 frames, its flash, hurt and dead parts take 3.
@@ -142,7 +144,7 @@ The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cyc
 
 ## Data pages
 
-The Data pages work as in the card editor. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
+The Data pages work as in the card editor. A ground code's page shows a patch of it, as edited, in the previews. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
 
 ## Sounds
 
@@ -200,14 +202,14 @@ The build embeds the private art. The server answers only loopback, private-LAN 
 SPRITE_EDITOR_REMOTE=8792 SPRITE_EDITOR_OPEN=TRUCK cargo run -p sprite-editor
 ```
 
-Each redraw is one undo step and nothing saves until a save is asked for, so Cmd+Z takes any change back. A redraw waits while you're mid-stroke, have a pasted selection floating, browse history or have a page open, and opening another sprite waits for unsaved changes.
+Each redraw is one undo step and nothing saves until a save is asked for, so Cmd+Z takes any change back. A redraw waits while you're mid-stroke, have a pasted selection floating, browse history or have a page open, and opening another sprite waits for unsaved changes. While a question is up, `/press` on anything but its answers, and `/open`, answer 409 and say what waits; its keys still answer it.
 
 | Call | Does |
 |---|---|
 | `GET /state` | The open sprite, its pictures and sizes, the one on show, the status line and any text being typed |
 | `GET /surface/<pic>`, `PUT /surface/<pic>` | Read or redraw a picture as a PNG of the same size. A picture is a frame number, or `south`, `east`, `footprint`, `top`, `roof`, `north`, `west` or `back`, the back of the frame on show. |
 | `POST /show/<pic>`, `POST /add/<pic>`, `POST /open/<NAME>` | Show a picture, add a carving's optional picture as its + tile does, open another sprite |
-| `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. |
+| `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. While a question is up, such as the one over unsaved changes, both know only its answers. |
 | `GET /bar`, `POST /bar`, `POST /bar/name` | The desktop mod editor's top bar: read the pack's name, the buttons and what the editor last said; press the button the body names; name the pack |
 | `POST /import?name=<file name>` | Mod editor: take in the pack, card, prop, map or sky picture in the body, as Import does. A plain PNG goes to the page of pictures, one a call. |
 | `GET /pictures` | Mod editor: the [pictures waiting to be props](guides/GAME_MANUAL.md#turn-pictures-into-props), one a line: number, file, name, frames, detail, size, then `ready`, `replaces`, `fix` or `out`, and why. `GET /buttons` lists the buttons of the ones on show, such as `Picture(Frames(3, 1))`; `Picture(Name(3))` waits for `POST /text`, and `Keep all` keeps them. |

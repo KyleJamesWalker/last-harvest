@@ -257,10 +257,24 @@ impl Showcase {
     /// Shows a hand-made map instead of the quiet farm, or the farm again for None; says why a map can't be built.
     /// The sprite on show moves to the map's spawn.
     pub fn show_map(&mut self, src: Option<&super::map::MapSource>) -> Result<(), String> {
-        let mut harvest = match src {
+        self.stand_on(match src {
             Some(src) => Harvest::calm_on(SEED, src)?,
             None => Harvest::calm(SEED),
-        };
+        });
+        Ok(())
+    }
+
+    /// Shows a patch of the ground `code` as `text`, a `ground.txt` or a farm's, has it, without changing the ground in
+    /// use; says why one can't be read.
+    pub fn show_ground(&mut self, text: &str, code: u8) -> Result<(), String> {
+        let map = super::map::Map::patch(text, code)?;
+        let t = self.harvest.t;
+        self.stand_on(Harvest::calm_with(SEED, crate::rng::Rng::new(SEED), map));
+        self.harvest.t = t;
+        Ok(())
+    }
+
+    fn stand_on(&mut self, mut harvest: Harvest) {
         harvest.birds.clear();
         let shown = self.harvest.shown.take().map(|s| Shown {
             pos: harvest.map.spawn,
@@ -269,7 +283,6 @@ impl Showcase {
         harvest.shown = shown;
         self.harvest = harvest;
         self.under.clear();
-        Ok(())
     }
 
     /// Puts the sprite on show, and so the views, over the tile `at`.

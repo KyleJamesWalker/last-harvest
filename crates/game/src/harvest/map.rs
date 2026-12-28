@@ -7,15 +7,16 @@ use crate::rng::Rng;
 mod farm;
 mod farms;
 mod ground;
+mod patch;
 pub mod sky;
 mod text;
 pub use farm::parse as parse_farm;
 pub use farm::set as set_farm;
 use farms::with_every_ground;
 pub use farms::{
-    DIR as FARM_DIR, GROUND_END as FARM_GROUND_END, ID_MAX as FARM_ID_MAX, file as farm_file,
-    ids as farm_ids, install as install_farms, of_file as farm_of_file, use_farm, use_farm_text,
-    valid_id as valid_farm_id, with_ground_texts,
+    DIR as FARM_DIR, EveryGround, GROUND_END as FARM_GROUND_END, ID_MAX as FARM_ID_MAX,
+    file as farm_file, ids as farm_ids, install as install_farms, of_file as farm_of_file,
+    use_farm, use_farm_text, valid_id as valid_farm_id, with_ground,
 };
 
 /// Checks a hand-made map as the game loads it: against the ground of every farm installed.
@@ -600,7 +601,7 @@ impl Map {
         for &(b, (x, y, bw, bh)) in &stood {
             map.path_to_road(x + b.door.min(bw - 1), y + bh, road);
         }
-        map.autotile_paths();
+        map.autotile_paths(ground::ground());
         // The last building's props go down first.
         for &(b, (x, y, bw, bh)) in stood.iter().rev() {
             let (middle, step) = (
@@ -1491,8 +1492,8 @@ impl Map {
         }
     }
 
-    fn autotile_paths(&mut self) {
-        let (path_art, slow) = ground::ground()
+    fn autotile_paths(&mut self, kinds: &[ground::Ground]) {
+        let (path_art, slow) = kinds
             .iter()
             .find(|g| g.cell == Cell::Path)
             .map_or((&art::PATH[..], 0.0), |g| (g.art, g.slow));
