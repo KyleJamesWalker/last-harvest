@@ -200,14 +200,14 @@ The build embeds the private art. The server answers only loopback, private-LAN 
 SPRITE_EDITOR_REMOTE=8792 SPRITE_EDITOR_OPEN=TRUCK cargo run -p sprite-editor
 ```
 
-Each redraw is one undo step and nothing saves until a save is asked for, so Cmd+Z takes any change back. A redraw waits while you're mid-stroke, have a pasted selection floating, browse history or have a page open, and opening another sprite waits for unsaved changes.
+Each redraw is one undo step and nothing saves until a save is asked for, so Cmd+Z takes any change back. A redraw waits while you're mid-stroke, have a pasted selection floating, browse history or have a page open, and opening another sprite waits for unsaved changes. While a question is up, `/press` on anything but its answers, and `/open`, answer 409 and say what waits; its keys still answer it.
 
 | Call | Does |
 |---|---|
 | `GET /state` | The open sprite, its pictures and sizes, the one on show, the status line and any text being typed |
 | `GET /surface/<pic>`, `PUT /surface/<pic>` | Read or redraw a picture as a PNG of the same size. A picture is a frame number, or `south`, `east`, `footprint`, `top`, `roof`, `north`, `west` or `back`, the back of the frame on show. |
 | `POST /show/<pic>`, `POST /add/<pic>`, `POST /open/<NAME>` | Show a picture, add a carving's optional picture as its + tile does, open another sprite |
-| `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. |
+| `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. While a question is up, such as the one over unsaved changes, both know only its answers. |
 | `GET /bar`, `POST /bar`, `POST /bar/name` | The desktop mod editor's top bar: read the pack's name, the buttons and what the editor last said; press the button the body names; name the pack |
 | `POST /import?name=<file name>` | Mod editor: take in the pack, card, prop, map or sky picture in the body, as Import does. A plain PNG goes to the page of pictures, one a call. |
 | `GET /pictures` | Mod editor: the [pictures waiting to be props](guides/GAME_MANUAL.md#turn-pictures-into-props), one a line: number, file, name, frames, detail, size, then `ready`, `replaces`, `fix` or `out`, and why. `GET /buttons` lists the buttons of the ones on show, such as `Picture(Frames(3, 1))`; `Picture(Name(3))` waits for `POST /text`, and `Keep all` keeps them. |

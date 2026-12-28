@@ -165,6 +165,17 @@ enum Choice {
     Stay,
 }
 
+/// An answer to the question over the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Clear(ClearChoice),
+    Decide(Choice),
+    /// Show what the last save found wrong, or leave it.
+    Warned(bool),
+    /// Take what the box asked for, or close it.
+    Ask(bool),
+}
+
 const TEXT: Color = [0.92, 0.92, 0.95, 1.0];
 const DIM: Color = [0.6, 0.6, 0.66, 1.0];
 const PANEL: Color = [0.16, 0.16, 0.19, 1.0];
@@ -904,6 +915,15 @@ pub struct Editor {
 /// `size`, or smaller where a button `w` wide wouldn't hold `label` at it.
 fn label_size(label: &str, w: f32, size: f32) -> f32 {
     size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
+}
+
+/// The label of the button that takes what a box asks for.
+fn ask_done(kind: Ask) -> &'static str {
+    match kind {
+        Ask::Palette => "Load",
+        Ask::Blocks => "Set",
+        _ => "Create",
+    }
 }
 
 impl Button {
@@ -4419,6 +4439,87 @@ impl Editor {
         holds
     }
 
+    /// What comes once the unsaved changes are answered for.
+    fn pending_then(&self, name: &str) -> String {
+        match &self.held_import {
+            Some(held) => format!("importing {}", held.source),
+            None if self.held_new => format!("making {name}"),
+            None => format!("opening {name}"),
+        }
+    }
+
+    fn choice_label(&self, choice: Choice, label: &'static str) -> &'static str {
+        if choice == Choice::Save && self.held_import.is_some() {
+            "Save and import  S"
+        } else {
+            label
+        }
+    }
+
+    /// What the naming box asks.
+    fn ask_title(&self, kind: Ask) -> String {
+        match (kind, self.modding, &self.data) {
+            (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
+            (Ask::New, true, _) => "Name the new enemy card".into(),
+            (Ask::New, false, _) => "Name the new sprite".into(),
+            (Ask::Copy, _, None) => "Name the copy".into(),
+            (Ask::Farm, _, _) => "Name the new farm".into(),
+            (Ask::FarmGround, _, d) => format!(
+                "Which farm paints [{}] its own way?",
+                d.as_ref().map_or("", |d| d.section.as_str())
+            ),
+            (Ask::Palette, _, _) => "Draw from a Lospec palette".into(),
+            (Ask::Blocks, _, _) => "What does it block?".into(),
+        }
+    }
+
+    /// The question over the editor, if one is up, and its answers by their buttons' labels, each with its key after two
+    /// spaces.
+    fn question(&self) -> Option<(String, Vec<(String, Answer)>)> {
+        if self.clearing {
+            let answers = CLEAR_CHOICES.map(|(l, c)| (l.to_string(), Answer::Clear(c)));
+            return Some(("Start a new pack?".into(), answers.into()));
+        }
+        if let Some(name) = &self.pending {
+            let answers =
+                CHOICES.map(|(l, c)| (self.choice_label(c, l).to_string(), Answer::Decide(c)));
+            let what = format!(
+                "{} has unsaved changes. Save them before {}?",
+                self.sprite.name,
+                self.pending_then(name)
+            );
+            return Some((what, answers.into()));
+        }
+        if let Some(w) = &self.warning {
+            let answers = vec![
+                ("Show me  Enter".to_string(), Answer::Warned(true)),
+                ("Leave it  Esc".to_string(), Answer::Warned(false)),
+            ];
+            let what = format!(
+                "Saved, but it won't look right in 3D: {}.",
+                w.lines.join(" ")
+            );
+            return Some((what, answers));
+        }
+        let (kind, _) = self.ask.as_ref()?;
+        let answers = vec![
+            (format!("{}  Enter", ask_done(*kind)), Answer::Ask(true)),
+            ("Cancel  Esc".to_string(), Answer::Ask(false)),
+        ];
+        Some((format!("{}.", self.ask_title(*kind)), answers))
+    }
+
+    fn answer(&mut self, a: Answer) {
+        match a {
+            Answer::Clear(c) => self.decide_clear(c),
+            Answer::Decide(c) => self.decide(c),
+            Answer::Warned(true) => self.show_warned(),
+            Answer::Warned(false) => self.warning = None,
+            Answer::Ask(true) => self.confirm_ask(),
+            Answer::Ask(false) => self.ask = None,
+        }
+    }
+
     fn decide(&mut self, choice: Choice) {
         let Some(name) = self.pending.take() else {
             return;
@@ -6230,13 +6331,8 @@ impl Editor {
             let title = format!("{} has unsaved changes", self.sprite.name);
             let size = label_size(&title, d.w - 24.0, 28.0);
             c.label(title, d.x + d.w / 2.0, d.y + 24.0, size, HOT, Align::Center);
-            let then = match &self.held_import {
-                Some(held) => format!("importing {}", held.source),
-                None if self.held_new => format!("making {name}"),
-                None => format!("opening {name}"),
-            };
             c.label(
-                format!("Save them before {then}?"),
+                format!("Save them before {}?", self.pending_then(name)),
                 d.x + d.w / 2.0,
                 d.y + 70.0,
                 22.0,
@@ -6257,13 +6353,8 @@ impl Editor {
                 } else {
                     TEXT
                 };
-                let label = if *choice == Choice::Save && self.held_import.is_some() {
-                    "Save and import  S"
-                } else {
-                    label
-                };
                 c.label(
-                    label,
+                    self.choice_label(*choice, label),
                     r.x + r.w / 2.0,
                     r.y + (r.h - 20.0) / 2.0,
                     20.0,
@@ -6306,20 +6397,14 @@ impl Editor {
             c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.6]);
             let d = ASK_BOX;
             c.rect(d.x, d.y, d.w, d.h, PANEL);
-            let what = match (*kind, self.modding, &self.data) {
-                (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
-                (Ask::New, true, _) => "Name the new enemy card".into(),
-                (Ask::New, false, _) => "Name the new sprite".into(),
-                (Ask::Copy, _, None) => "Name the copy".into(),
-                (Ask::Farm, _, _) => "Name the new farm".into(),
-                (Ask::FarmGround, _, d) => format!(
-                    "Which farm paints [{}] its own way?",
-                    d.as_ref().map_or("", |d| d.section.as_str())
-                ),
-                (Ask::Palette, _, _) => "Draw from a Lospec palette".into(),
-                (Ask::Blocks, _, _) => "What does it block?".into(),
-            };
-            c.label(what, 512.0, 300.0, 24.0, TEXT, Align::Center);
+            c.label(
+                self.ask_title(*kind),
+                512.0,
+                300.0,
+                24.0,
+                TEXT,
+                Align::Center,
+            );
             let hint = if let Some(d) = self.data.as_ref().filter(|_| *kind == Ask::Copy) {
                 if d.file.ends_with("ground.txt") {
                     format!("Its code in {}: one character", d.file)
@@ -6363,12 +6448,10 @@ impl Editor {
                 HOT,
                 Align::Center,
             );
-            let (done, keys) = if *kind == Ask::Palette {
-                ("Load", "Enter to load, Esc or a tap outside to cancel")
-            } else if *kind == Ask::Blocks {
-                ("Set", "Enter to set, Esc or a tap outside to cancel")
-            } else {
-                ("Create", "Enter to create, Esc or a tap outside to cancel")
+            let (done, keys) = match ask_done(*kind) {
+                "Load" => ("Load", "Enter to load, Esc or a tap outside to cancel"),
+                "Set" => ("Set", "Enter to set, Esc or a tap outside to cancel"),
+                done => (done, "Enter to create, Esc or a tap outside to cancel"),
             };
             let (line, ink) = match &self.status {
                 Some((why, age)) if *age < 4.0 => (why.as_str(), WARN),
