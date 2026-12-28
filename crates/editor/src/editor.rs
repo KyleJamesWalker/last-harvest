@@ -1890,7 +1890,10 @@ impl Editor {
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
-        self.status = Some((text.into(), 0.0));
+        let text = text.into();
+        // Shown from age 0 to 4, so a long one starts before 0.
+        let more = (text.chars().count() as f32 / 18.0 - 4.0).max(0.0);
+        self.status = Some((text, -more));
     }
 
     fn remember(&mut self) {
@@ -12676,6 +12679,17 @@ mod tests {
         assert_eq!(lines.join(" "), long);
         let sizes = lines.iter().map(|l| label_size(l, CANVAS.w, 18.0));
         assert!(sizes.fold(18.0, f32::min) >= 14.0, "{lines:?}");
+
+        let mut e = editor();
+        e.say(long);
+        (0..60).for_each(|_| e.tick(0.1));
+        assert_eq!(
+            e.said(),
+            Some(long),
+            "six seconds are too few to read it in"
+        );
+        (0..60).for_each(|_| e.tick(0.1));
+        assert_eq!(e.said(), None);
     }
 
     #[test]
