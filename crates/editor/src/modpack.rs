@@ -222,11 +222,32 @@ fn manifest_of(name: &str, kept: Option<String>) -> (String, String) {
     (text, file)
 }
 
-/// Takes in a file as Import does: a pack, a map, a prop, a card, or a picture for the open sky.
+/// Whether `bytes` is a picture with no card's or prop's words in it, under a name that doesn't promise them.
+fn is_plain(name: &str, bytes: &[u8]) -> bool {
+    let low = name.to_ascii_lowercase();
+    let finished = [prop::EXTENSION, ".enemy.png", ".player.png"];
+    low.ends_with(".png")
+        && !finished.iter().any(|end| low.ends_with(end))
+        && cards::identify(name, bytes).is_err()
+        && prop::read(name, bytes).is_err()
+}
+
+/// Adds a finished map, prop or card to `what`.
+fn sort_in(what: &mut Incoming, name: String, bytes: Vec<u8>) {
+    let list = if name.ends_with(last_harvest_game::MAP_EXTENSION) {
+        &mut what.maps
+    } else if name.ends_with(prop::EXTENSION) || prop::read(&name, &bytes).is_ok() {
+        &mut what.props
+    } else {
+        &mut what.cards
+    };
+    list.push((name, bytes));
+}
+
+/// Takes in a file as Import does: a pack, a map, a prop, a card, a picture for the open sky, or one to make a prop of.
 pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) -> Went {
-    let one = vec![(name.to_string(), bytes.to_vec())];
     if name.ends_with(".pak") {
-        match incoming(bytes, |file| editor.changed_table(file)) {
+        return match incoming(bytes, |file| editor.changed_table(file)) {
             Ok(what) if what.is_empty() => {
                 editor.say(format!("{name} holds nothing for a mod editor"));
                 Went::Refused(Vec::new())
@@ -236,27 +257,66 @@ pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) -> Went {
                 editor.say(format!("{name}: {e}"));
                 Went::Refused(Vec::new())
             }
+        };
+    }
+    if is_plain(name, bytes) {
+        if editor.is_sky() {
+            return editor.import_sky(name, bytes);
         }
-    } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
-        editor.import_all(
-            name,
-            Incoming {
-                maps: one,
-                ..Default::default()
-            },
-        )
-    } else if name.ends_with(prop::EXTENSION) {
-        editor.import_all(
-            name,
-            Incoming {
-                props: one,
-                ..Default::default()
-            },
-        )
-    } else if editor.is_sky() && cards::identify(name, bytes).is_err() {
-        editor.import_sky(name, bytes)
-    } else {
-        editor.import_card(name, bytes)
+        let unread = editor.add_pictures(vec![(name.to_string(), bytes.to_vec())]);
+        return match &unread[..] {
+            [] => Went::Page,
+            [(_, why), ..] => {
+                editor.say(format!("{name}: {why}"));
+                Went::Refused(unread)
+            }
+        };
+    }
+    let mut what = Incoming::default();
+    sort_in(&mut what, name.to_string(), bytes.to_vec());
+    editor.import_all(name, what)
+}
+
+/// Takes in files picked or dropped together: the finished ones as one import, each pack after them, and the plain
+/// pictures on the page that makes props of them.
+pub fn import_files(editor: &mut Editor, files: Files) {
+    if let [(name, bytes)] = &files[..] {
+        import(editor, name, bytes);
+        return;
+    }
+    let (mut what, mut plain, mut packs) = (Incoming::default(), Files::new(), Files::new());
+    for (name, bytes) in files {
+        if name.ends_with(".pak") {
+            packs.push((name, bytes));
+        } else if is_plain(&name, &bytes) {
+            plain.push((name, bytes));
+        } else {
+            sort_in(&mut what, name, bytes);
+        }
+    }
+    let finished = !what.is_empty() || !packs.is_empty();
+    let mut waits = !what.is_empty() && editor.import_all("the files", what) == Went::Waits;
+    let mut packs = packs.into_iter();
+    while !waits && let Some((name, bytes)) = packs.next() {
+        waits = import(editor, &name, &bytes) == Went::Waits;
+    }
+    if waits {
+        editor.after_held(packs.collect());
+    }
+    if plain.is_empty() {
+        return;
+    }
+    let before = editor.said().filter(|_| finished && !waits);
+    let before = before.map(str::to_string);
+    let unread = editor.add_pictures(plain);
+    if !editor.picturing()
+        && let Some((name, why)) = unread.first()
+    {
+        editor.say(format!("Left out {name}: {why}"));
+    }
+    if let Some(before) = before {
+        let now = editor.said().unwrap_or_default().to_string();
+        editor.say(format!("{before}. {now}"));
     }
 }
 

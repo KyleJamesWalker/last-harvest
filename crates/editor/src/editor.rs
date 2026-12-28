@@ -15,6 +15,7 @@ mod crops;
 mod maps;
 mod pace;
 mod palette;
+mod pictures;
 mod remote;
 mod skies;
 mod sounds;
@@ -25,6 +26,7 @@ pub use cards::{Files, Incoming, Went};
 use cards::{HeldImport, Took};
 use crops::Crop;
 use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_PALETTE_ROWS};
+use pictures::{PictureAct, Pictures};
 pub use sounds::Playback;
 use sounds::SoundEdit;
 use tables::DataEdit;
@@ -300,6 +302,8 @@ enum Line {
     TakeBase,
     /// An edit of the open sound's recipe, as its line.
     OpText,
+    /// A name for a picture about to be a prop.
+    Picture,
 }
 
 impl Line {
@@ -317,6 +321,7 @@ impl Line {
             Line::Name | Line::Value | Line::Added | Line::OpText => !c.is_control() && c != '#',
             Line::About => last_harvest_game::drawable(c) && c != '#',
             Line::SoundName | Line::TakeBase => c.is_ascii_alphanumeric() || c == '-' || c == '_',
+            Line::Picture => c.is_ascii_alphanumeric() || c == '_' || c == ' ',
             Line::Tags | Line::Credit | Line::License | Line::Note => !c.is_control(),
         }
     }
@@ -326,6 +331,7 @@ impl Line {
             Line::Name => NAME_MAX,
             Line::About => last_harvest_game::ABOUT_MAX,
             Line::SoundName | Line::TakeBase => 40,
+            Line::Picture => last_harvest_game::PLAYER_ID_MAX,
             _ => 300,
         }
     }
@@ -333,6 +339,7 @@ impl Line {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
+    Picture(PictureAct),
     Ask(Ask),
     Save,
     Delete,
@@ -816,6 +823,8 @@ pub struct Editor {
     warning: Option<Warning>,
     /// A sprite to switch to once the current one's unsaved changes are saved or dropped.
     pending: Option<String>,
+    /// The page of plain PNGs to make props of, while it covers the editor.
+    pictures: Option<Pictures>,
     /// An import over the open card, held with `pending` until its unsaved changes are saved or dropped.
     held_import: Option<HeldImport>,
     selection: Option<Selection>,
@@ -989,6 +998,7 @@ impl Editor {
             warning: None,
             pending: None,
             held_import: None,
+            pictures: None,
             selection: None,
             grab: None,
             trimmed: Default::default(),
@@ -1142,6 +1152,9 @@ impl Editor {
 
     /// How the sprite should stand in the previews.
     pub fn stand(&self) -> Stand {
+        if self.picturing() {
+            return self.picture_stand();
+        }
         if let Some(s) = self.game_stand.filter(|_| self.settings_only()) {
             return s;
         }
@@ -1222,6 +1235,11 @@ impl Editor {
     pub fn surfaces(&mut self) -> Vec<Frame> {
         self.tops_at.clear();
         self.backs_at.clear();
+        if self.picturing() {
+            (self.figure_at, self.solids_at) = (None, None);
+            (self.coats_at, self.crop_at) = (None, None);
+            return self.picture_surfaces();
+        }
         if self.shows_props() {
             self.figure_at = None;
             self.solids_at = None;
@@ -1446,6 +1464,9 @@ impl Editor {
     /// The frames to show in the previews: all of them while playing, else the one being edited.
     /// A still part's frames show as the game draws them: blank ones from the walk.
     pub fn shown(&self) -> Vec<Art> {
+        if self.picturing() {
+            return self.picture_shown();
+        }
         if self.map.is_some()
             || self.data.is_some()
             || self.sound.is_some()
@@ -1997,13 +2018,17 @@ impl Editor {
         CANVAS.contains(p)
             && self.pending.is_none()
             && self.ask.is_none()
+            && !self.picturing()
             && !self.stats
             && !self.coats_page
             && !self.none_open()
     }
 
-    /// Whether `p` is on a row of the sprite list.
+    /// Whether `p` is on a row of the sprite list, or on the cards of the page of pictures.
     pub fn on_list(&self, p: [f32; 2]) -> bool {
+        if self.picturing() {
+            return self.on_pictures(p);
+        }
         LIST.contains(p)
             && p[1] >= self.list_top()
             && self.browse.is_none()
@@ -2013,6 +2038,9 @@ impl Editor {
 
     /// Scrolls the sprite list `dy` pane units, the way a finger drags it.
     pub fn drag_list(&mut self, dy: f32) {
+        if self.picturing() {
+            return self.drag_pictures(dy);
+        }
         self.wheel([LIST.x + 1.0, LIST.y + LIST.h - 1.0], dy / (LIST_ROW * 3.0));
     }
 
@@ -2099,6 +2127,10 @@ impl Editor {
                 on,
             });
         };
+        if self.picturing() {
+            self.picture_buttons(&mut push);
+            return b;
+        }
         if let Some(m) = &self.map {
             self.map_buttons(m, &mut push);
             return b;
@@ -2922,6 +2954,13 @@ impl Editor {
             }
             return;
         }
+        if self.picturing() {
+            match self.buttons().into_iter().find(|b| b.rect.contains(p)) {
+                Some(b) => self.act(b.action, shift),
+                None => self.settle_name(),
+            }
+            return;
+        }
         if self.browse.is_some() {
             let allowed = |a: &Action| {
                 matches!(
@@ -3084,6 +3123,9 @@ impl Editor {
 
     pub fn drag(&mut self, p: [f32; 2]) {
         self.hover = Some(p);
+        if self.picturing() {
+            return;
+        }
         if self.map.is_some() {
             return self.map_drag(p);
         }
@@ -3330,6 +3372,11 @@ impl Editor {
     }
 
     pub fn wheel(&mut self, p: [f32; 2], dy: f32) {
+        if self.picturing() {
+            // A wheel's notch is a whole row; a trackpad's many small steps add up to one.
+            let rows = if dy.abs() < 1.0 { dy * 0.3 } else { dy.round() };
+            return self.scroll_pictures(-rows);
+        }
         if self.map.is_some() && !LIST.contains(p) {
             return self.map_wheel(p, dy);
         }
@@ -3454,6 +3501,9 @@ impl Editor {
     }
 
     fn act(&mut self, a: Action, shift: bool) {
+        if let Action::Picture(a) = a {
+            return self.picture_act(a);
+        }
         let step = if shift { 8 } else { 1 };
         // A stand's numbers move by a pixel of the sprite's own grid.
         let nudge = step as f32 / f32::from(self.sprite.detail.grid);
@@ -3579,6 +3629,7 @@ impl Editor {
                 let value = (next != own).then(|| next.to_string());
                 self.set_card(last_harvest_game::PLAYER_BASE_KEYS[i], value.as_deref());
             }
+            Action::Picture(_) => {}
             Action::Data => {
                 if let Some(name) = self.data_link.clone() {
                     self.switch_to(name);
@@ -4371,8 +4422,14 @@ impl Editor {
             Choice::Stay => return,
         }
         match held {
-            Some(HeldImport { source, what }) => {
-                self.import_all(&source, what);
+            Some(HeldImport { source, what, then }) => {
+                match what {
+                    Some(what) => _ = self.import_all(&source, what),
+                    None => self.keep_pictures(),
+                }
+                if !then.is_empty() {
+                    crate::modpack::import_files(self, then);
+                }
             }
             None => {
                 self.open(&name);
@@ -4630,6 +4687,7 @@ impl Editor {
     fn commit_line(&mut self, line: Line, text: String) {
         let text = text.trim();
         match line {
+            Line::Picture => self.name_picture(text),
             Line::Value | Line::Added => self.commit_data(line, text),
             Line::Tags
             | Line::Credit
@@ -4797,6 +4855,9 @@ impl Editor {
 
     /// The live sprites' alphas, by place, for the previews: the open sprite's frames, or a map's props' frames.
     pub fn live_alpha(&self) -> Vec<f32> {
+        if self.picturing() {
+            return Vec::new();
+        }
         if self.shows_props() {
             return self
                 .map_props
@@ -4835,7 +4896,8 @@ impl Editor {
 
     /// The 2.5D view's switches for how the open sprite draws there, at `rect` in that pane, or none if it takes no style.
     pub(crate) fn style_switches(&self) -> Vec<Button> {
-        if self.none_open() || self.map.is_some() || self.data.is_some() || !self.stands_whole() {
+        let paged = self.picturing() || self.map.is_some() || self.data.is_some();
+        if self.none_open() || paged || !self.stands_whole() {
             return Vec::new();
         }
         let shown = self.style_shown();
@@ -5035,6 +5097,9 @@ impl Editor {
 
     /// The live sprites' styles, by place, for the previews: the open sprite's pictures, or a map's props'.
     pub fn live_style(&self) -> Vec<Style> {
+        if self.picturing() {
+            return Vec::new();
+        }
         if self.shows_props() {
             return self
                 .map_props
@@ -5053,6 +5118,9 @@ impl Editor {
     /// The live sprites' details, by place, for the previews: all of a sprite's pictures share its detail, and a map's
     /// props each their own.
     pub fn live_detail(&self) -> Vec<Detail> {
+        if self.picturing() {
+            return self.picture_details();
+        }
         if self.shows_props() {
             return self
                 .map_props
@@ -5081,6 +5149,9 @@ impl Editor {
 
     /// The live frames with where each wears the grenade, and whether the previews show it.
     pub fn live_worn(&self) -> (Vec<(Art, Worn)>, bool) {
+        if self.picturing() {
+            return (Vec::new(), false);
+        }
         let n = self.sprite.frames.len().min(self.live.len());
         let worn = (0..n)
             .filter_map(|i| Some((self.live[i], worn::frame(&self.sprite.worn, i)?)))
@@ -5198,6 +5269,9 @@ impl Editor {
                 _ => {}
             }
             return;
+        }
+        if self.picturing() {
+            return self.picture_key(key);
         }
         if self.typing {
             match key {
@@ -5403,6 +5477,9 @@ impl Editor {
 
     pub fn draw(&self, c: &mut Canvas) {
         c.clear = [0.1, 0.1, 0.12, 1.0];
+        if let Some(page) = &self.pictures {
+            return self.draw_pictures(c, page);
+        }
         if let Some(m) = &self.map {
             return self.draw_map(c, m);
         }
@@ -6036,18 +6113,21 @@ impl Editor {
     fn draw_overlays(&self, c: &mut Canvas) {
         if let Some((text, age)) = &self.status {
             let a = (4.0 - age).clamp(0.0, 1.0);
-            c.rect(
-                CANVAS.x,
-                CANVAS.y + CANVAS.h - 40.0,
-                CANVAS.w,
-                40.0,
-                [0.0, 0.0, 0.0, 0.7 * a],
-            );
-            let size = label_size(text, CANVAS.w, 18.0);
+            let (x, w, foot) = if self.picturing() {
+                (
+                    0.0,
+                    last_harvest_game::SCREEN_W,
+                    last_harvest_game::SCREEN_H,
+                )
+            } else {
+                (CANVAS.x, CANVAS.w, CANVAS.y + CANVAS.h)
+            };
+            c.rect(x, foot - 40.0, w, 40.0, [0.0, 0.0, 0.0, 0.7 * a]);
+            let size = label_size(text, w, 18.0);
             c.label(
                 text.clone(),
-                CANVAS.x + CANVAS.w / 2.0,
-                CANVAS.y + CANVAS.h - 21.0 - size / 2.0,
+                x + w / 2.0,
+                foot - 21.0 - size / 2.0,
                 size,
                 [1.0, 1.0, 1.0, a],
                 Align::Center,

@@ -209,7 +209,8 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | `POST /show/<pic>`, `POST /add/<pic>`, `POST /open/<NAME>` | Show a picture, add a carving's optional picture as its + tile does, open another sprite |
 | `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. |
 | `GET /bar`, `POST /bar`, `POST /bar/name` | The desktop mod editor's top bar: read the pack's name, the buttons and what the editor last said; press the button the body names; name the pack |
-| `POST /import?name=<file name>` | Mod editor: take in the pack, card, prop, map or sky picture in the body, as Import does |
+| `POST /import?name=<file name>` | Mod editor: take in the pack, card, prop, map or sky picture in the body, as Import does. A plain PNG goes to the page of pictures, one a call. |
+| `GET /pictures` | Mod editor: the [pictures waiting to be props](guides/GAME_MANUAL.md#turn-pictures-into-props), one a line: number, file, name, frames, detail, size, then `ready`, `replaces`, `fix` or `out`, and why. `GET /buttons` lists the buttons of the ones on show, such as `Picture(Frames(3, 1))`; `Picture(Name(3))` waits for `POST /text`, and `Keep all` keeps them. |
 | `GET /export`, `GET /export/all` | Mod editor: the file Export or Export all makes, as saved, its name in `Content-Disposition`. Nothing is written to disk or downloaded. |
 | `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |
 | `POST /click?x=&y=`, `POST /drag?x=&y=&x1=&y1=` | Click or drag on canvas pixels with the tool in hand. On an open map, x and y are tiles and the map tool in hand paints, places or erases; press `MapTool(...)` and `Ground(<code>)` to pick them. |
@@ -222,6 +223,7 @@ An import answers with a `result` line, what the editor says, and a `left out <f
 | 200 `in` | All of it came in |
 | 200 `part` | Some was left out |
 | 202 `waiting` | It is held behind the open page's unsaved changes: `POST /key/s` saves them, `/key/d` drops them and `/key/escape` leaves the file out; the answer's `status` line says how it went |
+| 202 `page` | A plain PNG waits on the page of pictures for Keep all |
 | 409 | Not taken: the artist is mid-stroke, or a question is open |
 | 422 `refused` | Nothing in it could be kept |
 
@@ -281,6 +283,6 @@ A gamepad works the whole window, with a keyboard on screen while something is t
 | Y held | Picks a color |
 | D-pad; right stick pressed | Arrow keys; play |
 
-Import, Death sound and Palette then pick from a list of files inside the window, and Export saves to the Downloads folder, never over a file there.
+Import, Death sound and Palette then pick from a list of files inside the window, where Import can take every picture in a folder, and Export saves to the Downloads folder, never over a file there.
 
 `SPRITE_EDITOR_SHOT` and `SPRITE_EDITOR_REMOTE` work as in the sprite editor.

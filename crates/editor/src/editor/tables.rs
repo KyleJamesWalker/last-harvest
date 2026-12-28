@@ -946,10 +946,10 @@ impl Editor {
 
     /// Whether the previews pack the players' props: on a map, and on a data page that can name one.
     pub(super) fn shows_props(&self) -> bool {
-        self.map.is_some()
-            || self.data.as_ref().is_some_and(|d| {
-                ["ground.txt", "powerups.txt", "effects.txt"].contains(&kind(&d.file))
-            })
+        let named = |d: &super::DataEdit| {
+            ["ground.txt", "powerups.txt", "effects.txt"].contains(&kind(&d.file))
+        };
+        !self.picturing() && (self.map.is_some() || self.data.as_ref().is_some_and(named))
     }
 
     /// Opens the sprites to pick from for the line's `slot`th: the player's props, then the game's ground, then the
@@ -1367,7 +1367,7 @@ impl Editor {
                     let art = value.split_whitespace().nth(slot).and_then(picture);
                     let square = Rect { w: r.h, ..r };
                     if let Some(a) = art {
-                        maps::thumbnail(c, square, a, 1.0);
+                        maps::thumbnail(c, square, a, 1.0, 3.0);
                     }
                     if r.w > r.h {
                         let rest = Rect {
@@ -1385,7 +1385,7 @@ impl Editor {
                         .and_then(|p| p.sprites.get(i))
                         .is_some_and(|(_, fits)| *fits);
                     match picture(&b.label) {
-                        Some(a) => maps::thumbnail(c, r, a, if fits { 1.0 } else { 0.3 }),
+                        Some(a) => maps::thumbnail(c, r, a, if fits { 1.0 } else { 0.3 }, 3.0),
                         None => b.write_label(c, 13.0),
                     }
                 }
