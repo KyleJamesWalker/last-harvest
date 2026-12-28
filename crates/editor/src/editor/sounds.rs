@@ -2126,7 +2126,7 @@ fn draw_wave(
 }
 
 /// A query's value, with %XX and + decoded.
-fn query(path: &str, key: &str) -> Option<String> {
+pub(super) fn query(path: &str, key: &str) -> Option<String> {
     let q = path.split_once('?')?.1;
     let raw = q
         .split('&')
@@ -2936,7 +2936,7 @@ mod tests {
         let d = dir("door");
         let mut e = editor(&d, sprite::RECORDER);
         let body =
-            |r: (u16, &'static str, Vec<u8>)| (r.0, String::from_utf8_lossy(&r.2).into_owned());
+            |r: super::super::remote::Reply| (r.0, String::from_utf8_lossy(&r.2).into_owned());
         let wav = d.join("growl.wav");
         std::fs::write(&wav, snd::wav(&Pcm::mono(8000, bursts(8000, 2)))).unwrap();
         let (status, state) = body(e.remote(

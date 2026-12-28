@@ -811,6 +811,7 @@ impl Map {
             mainland: Default::default(),
             playing: vec![None; w * h],
             edges: vec![None; w * h],
+            corners: Vec::new(),
             solid: vec![false; w * h],
             shape: vec![[super::WHOLE, super::NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -866,7 +867,16 @@ impl Map {
                     };
                     k == c || g.joined.contains(&k)
                 };
-                self.edges[i] = g.edge_at([same(0, -1), same(1, 0), same(0, 1), same(-1, 0)]);
+                let joins = [same(0, -1), same(1, 0), same(0, 1), same(-1, 0)];
+                self.edges[i] = g.edge_at(joins);
+                let corners = g.corners_at(joins, |k| {
+                    let (dx, dy) = [(1, -1), (1, 1), (-1, 1), (-1, -1)][k];
+                    same(dx, dy)
+                });
+                if corners.iter().any(Option::is_some) {
+                    self.corners.resize(w * h, [None; 4]);
+                    self.corners[i] = corners;
+                }
                 if let Some(crop) = g.crop {
                     let (up, down) = (code(x, y.wrapping_sub(1)) == c, code(x, y + 1) == c);
                     self.overlay[i] = Some(super::ground::crop_piece(crop, [x, y], up, down));

@@ -15,8 +15,10 @@ import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer, BaseHTTPRequestHandler
 
-MAX_BODY = 4 << 20
+MAX_BODY = 128 << 20
 ANSWER_WITHIN = 10.0
+# A large pack takes a while.
+FILE_WITHIN = 60.0
 POLL_FOR = 20.0
 
 calls: "queue.Queue[tuple[int, float, str, str, bytes]]" = queue.Queue()
@@ -30,9 +32,21 @@ def host_ok(handler: BaseHTTPRequestHandler, port: int) -> bool:
     return host is None or host in (f"127.0.0.1:{port}", f"localhost:{port}")
 
 
-def body_of(handler: BaseHTTPRequestHandler) -> bytes:
-    n = min(int(handler.headers.get("Content-Length") or 0), MAX_BODY)
-    return handler.rfile.read(n) if n else b""
+def body_of(handler: BaseHTTPRequestHandler) -> tuple[bytes, tuple[int, str] | None]:
+    """The request's body whole, or why not as a status and words."""
+    if handler.headers.get("Transfer-Encoding"):
+        return b"", (411, "send the body with its Content-Length")
+    size = handler.headers.get("Content-Length") or "0"
+    if not size.isdigit():
+        return b"", (400, "a bad Content-Length")
+    n = int(size)
+    if n > MAX_BODY:
+        # Read past what's refused, or the sender may miss the answer.
+        while n > 0 and (part := handler.rfile.read(min(n, 1 << 20))):
+            n -= len(part)
+        return b"", (413, f"at most {MAX_BODY >> 20} MB")
+    body = handler.rfile.read(n) if n else b""
+    return body, None if len(body) == n else (400, "the body was cut short")
 
 
 def respond(handler: BaseHTTPRequestHandler, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None):
@@ -63,14 +77,17 @@ class Door(BaseHTTPRequestHandler):
         # Browsers send Origin on writes, and a rebound DNS name shows in Host.
         if not host_ok(self, self.port) or self.headers.get("Origin"):
             return say(self, 403, "only local programs may drive the editor")
-        body = body_of(self)
+        body, wrong = body_of(self)
+        if wrong:
+            return say(self, *wrong)
         if time.monotonic() - last_poll > POLL_FOR + 5:
             return say(self, 503, f"no editor page is listening: open {self.page}")
         n = next(ids)
         done, slot = threading.Event(), []
+        within = FILE_WITHIN if self.path.startswith(("/import", "/export")) else ANSWER_WITHIN
         pending[n] = (done, slot)
-        calls.put((n, time.monotonic() + ANSWER_WITHIN, self.command, self.path, body))
-        answered = done.wait(ANSWER_WITHIN)
+        calls.put((n, time.monotonic() + within, self.command, self.path, body))
+        answered = done.wait(within)
         pending.pop(n, None)
         if not answered:
             return say(self, 503, "the editor didn't answer")
@@ -113,11 +130,17 @@ class Page(SimpleHTTPRequestHandler):
         n = self.path.removeprefix("/remote/reply/")
         if n == self.path or not n.isdigit() or not self.same_origin():
             return say(self, 403, "not this page")
-        body = body_of(self)
+        body, wrong = body_of(self)
         if waiting := pending.get(int(n)):
             done, slot = waiting
             status = int(self.headers.get("X-Status") or 500)
-            slot.append((status, self.headers.get("Content-Type") or "application/octet-stream", body))
+            kind = self.headers.get("Content-Type") or "application/octet-stream"
+            headers = {}
+            if file := self.headers.get("X-File"):
+                headers["Content-Disposition"] = f'attachment; filename="{file}"'
+            if wrong:
+                status, kind, headers, body = 500, "text/plain; charset=utf-8", {}, f"the editor's answer was lost: {wrong[1]}".encode()
+            slot.append((status, kind, body, headers))
             done.set()
         say(self, 200, "ok")
 

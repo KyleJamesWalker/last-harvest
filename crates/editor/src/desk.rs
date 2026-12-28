@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::files::{self, Files, For, Hit};
+use crate::play::Play;
 use crate::remote::Reply;
 use last_harvest_game::{Align, Canvas, text_width};
 use sprite_editor::editor::{Editor, Key};
@@ -27,6 +28,7 @@ enum Act {
     Export,
     Name,
     ExportAll,
+    PlayPack,
     Sound,
     Delete,
     NewPack,
@@ -34,7 +36,7 @@ enum Act {
     Search,
 }
 
-const BAR: [(Act, &str); 9] = [
+const BAR: [(Act, &str); 10] = [
     (Act::Search, "Search"),
     (Act::Import, "Import"),
     (Act::Export, "Export"),
@@ -44,6 +46,7 @@ const BAR: [(Act, &str); 9] = [
     (Act::NewPack, "New pack"),
     (Act::Name, ""),
     (Act::ExportAll, "Export all"),
+    (Act::PlayPack, "Play pack"),
 ];
 
 pub struct Desk {
@@ -58,6 +61,7 @@ pub struct Desk {
     files: Option<Files>,
     /// The folder a pad last picked from.
     last: Option<PathBuf>,
+    play: Play,
 }
 
 /// The folder holding the program, or its app bundle on macOS.
@@ -90,6 +94,7 @@ pub fn open() -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
     let store = disk::open(&work, sounds)?;
     let desk = Desk {
         mods: folder("LAST_HARVEST_MODS", "data/mods"),
+        play: Play::new(&work),
         work,
         name: String::new(),
         typing: false,
@@ -146,7 +151,7 @@ fn layout(w: f32) -> (f32, Vec<(Act, &'static str, f32, f32)>) {
 }
 
 fn reply(status: u16, text: String) -> Reply {
-    (status, "text/plain; charset=utf-8", text.into_bytes())
+    (status, "text/plain; charset=utf-8", text.into_bytes(), None)
 }
 
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -196,7 +201,8 @@ impl Desk {
                 );
             } else {
                 c.rect(x, 6.0, wide, HEIGHT - 12.0, BUTTON);
-                let color = if act == Act::ExportAll { HOT } else { TEXT };
+                let hot = matches!(act, Act::ExportAll | Act::PlayPack);
+                let color = if hot { HOT } else { TEXT };
                 c.label(label, x + wide / 2.0, y, size, color, Align::Center);
             }
         }
@@ -215,9 +221,15 @@ impl Desk {
         }
     }
 
-    /// A local agent's requests to the toolbar: `GET /bar` lists it, `POST /bar` presses the button the body names and
-    /// `POST /bar/name` names the pack.
+    /// A local agent's requests, the toolbar's first: `GET /bar` lists it, `POST /bar` presses the button the body
+    /// names and `POST /bar/name` names the pack.
     pub fn remote(&mut self, editor: &mut Editor, method: &str, path: &str, body: &[u8]) -> Reply {
+        if !path.starts_with("/bar") {
+            if path.starts_with("/import") || path.starts_with("/export") {
+                self.stop_typing(editor);
+            }
+            return editor.remote(method, path, body);
+        }
         let body = std::str::from_utf8(body).unwrap_or_default().trim();
         match (method, path) {
             ("GET", "/bar") => {}
@@ -259,6 +271,7 @@ impl Desk {
             Act::Delete => editor.delete_card(),
             Act::NewPack => editor.new_pack(),
             Act::ExportAll => self.export_all(editor),
+            Act::PlayPack => self.play_pack(editor),
             Act::Export => {
                 if let Some((file, bytes)) = modpack::export(editor)
                     && let Some(to) = if pad {
@@ -393,8 +406,27 @@ impl Desk {
         }
     }
 
-    /// Carries out what New pack's dialog asked.
+    fn play_pack(&mut self, editor: &mut Editor) {
+        if let Some(why) = self.play.missing() {
+            return editor.say(why);
+        }
+        if let Some(night) = modpack::night(editor)
+            && let Err(e) = self.play.start(&night)
+        {
+            editor.say(e);
+        }
+    }
+
+    /// Closes the game Play pack started, as the window closes.
+    pub fn stop_playing(&mut self) {
+        self.play.stop();
+    }
+
+    /// Carries out what New pack's dialog asked, and passes on what the game says of the pack it plays.
     pub fn frame(&mut self, editor: &mut Editor) {
+        if let Some(word) = self.play.word() {
+            editor.say(word);
+        }
         if std::mem::take(&mut editor.export_all_asked) {
             self.export_all(editor);
         }
@@ -492,6 +524,7 @@ mod tests {
             closing: false,
             files: None,
             last: None,
+            play: Play::new(&dir.join("work")),
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");
@@ -539,6 +572,7 @@ mod tests {
             closing: false,
             files: None,
             last: None,
+            play: Play::new(&dir.join("work")),
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");
@@ -556,8 +590,42 @@ mod tests {
         let said = String::from_utf8(pressed.2).unwrap();
         assert!(pressed.0 == 200 && said.contains("Export"), "{said}");
         assert_eq!(std::fs::read_dir(&desk.mods).unwrap().count(), 1);
+        let bar = String::from_utf8(desk.remote(&mut e, "GET", "/bar", b"").2).unwrap();
+        assert!(bar.contains("Export all, Play pack\n"), "{bar}");
+        let pressed = desk.remote(&mut e, "POST", "/bar", b"Play pack");
+        let said = String::from_utf8(pressed.2).unwrap();
+        assert!(said.contains("The game isn't beside the editor"), "{said}");
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"").0, 404);
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"Quit").0, 404);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_agent_gets_the_pack_under_the_name_being_typed_and_nothing_is_written() {
+        let dir = std::env::temp_dir().join(format!("lh-desk-door-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut desk = Desk {
+            mods: dir.join("mods"),
+            work: dir.join("work"),
+            name: "Old Yard".into(),
+            typing: true,
+            closing: false,
+            files: None,
+            last: None,
+            play: Play::new(&dir.join("work")),
+        };
+        let store = disk::open(&desk.work, Vec::new()).unwrap();
+        let mut e = Editor::new(Box::new(store), "");
+        e.set_modding();
+        let own = last_harvest_game::built_in_table("tuning.txt").unwrap();
+        let files = vec![("tuning.txt".to_string(), format!("{own}\n#").into_bytes())];
+        let pack = modpack::pack_of("other.pak", files).unwrap();
+        let took = desk.remote(&mut e, "POST", "/import?name=other.pak", &pack);
+        assert_eq!(took.0, 200, "{}", String::from_utf8_lossy(&took.2));
+        let gave = desk.remote(&mut e, "GET", "/export/all", b"");
+        let file = last_harvest_pack::browser::pack_file("Old Yard").1;
+        assert_eq!((gave.0, gave.3), (200, Some(file)));
+        assert!(!desk.mods.exists() && !desk.work.join(EXPORTED).exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

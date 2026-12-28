@@ -79,7 +79,7 @@ pub struct Saver {
     cloud: CloudSave,
 }
 
-fn save_path() -> PathBuf {
+pub fn save_path() -> PathBuf {
     std::env::var_os("LAST_HARVEST_SAVE")
         .map_or_else(|| player_home().join("save.txt"), PathBuf::from)
 }
@@ -201,7 +201,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Appends each panic, with a backtrace, to `crash.log` before the default hook prints it.
 pub fn install_crash_log() {
-    let path = home().join("crash.log");
+    let path = last_harvest::trial::folder()
+        .map_or_else(home, PathBuf::from)
+        .join("crash.log");
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let words = last_harvest::pak::guarded_words(info);

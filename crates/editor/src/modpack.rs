@@ -5,7 +5,7 @@ use last_harvest_game::art::{self, ATLAS_H, ATLAS_W};
 use last_harvest_game::data::{self, Data};
 use last_harvest_pack::{ATLAS, Pak, prop};
 
-use crate::editor::{Editor, Incoming};
+use crate::editor::{Editor, Incoming, Went};
 use crate::modstore::Files;
 use crate::store::cards;
 
@@ -223,15 +223,19 @@ fn manifest_of(name: &str, kept: Option<String>) -> (String, String) {
 }
 
 /// Takes in a file as Import does: a pack, a map, a prop, a card, or a picture for the open sky.
-pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) {
+pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) -> Went {
     let one = vec![(name.to_string(), bytes.to_vec())];
     if name.ends_with(".pak") {
         match incoming(bytes, |file| editor.changed_table(file)) {
             Ok(what) if what.is_empty() => {
                 editor.say(format!("{name} holds nothing for a mod editor"));
+                Went::Refused(Vec::new())
             }
             Ok(what) => editor.import_all(name, what),
-            Err(e) => editor.say(format!("{name}: {e}")),
+            Err(e) => {
+                editor.say(format!("{name}: {e}"));
+                Went::Refused(Vec::new())
+            }
         }
     } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
         editor.import_all(
@@ -240,7 +244,7 @@ pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) {
                 maps: one,
                 ..Default::default()
             },
-        );
+        )
     } else if name.ends_with(prop::EXTENSION) {
         editor.import_all(
             name,
@@ -248,11 +252,11 @@ pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) {
                 props: one,
                 ..Default::default()
             },
-        );
+        )
     } else if editor.is_sky() && cards::identify(name, bytes).is_err() {
-        editor.import_sky(name, bytes);
+        editor.import_sky(name, bytes)
     } else {
-        editor.import_card(name, bytes);
+        editor.import_card(name, bytes)
     }
 }
 
@@ -291,7 +295,7 @@ pub fn export_all(editor: &mut Editor) -> Option<Pack> {
     }
     let sounds = editor.all_sounds();
     if cards.is_empty() && extra.is_empty() && sounds.is_empty() {
-        editor.say("Nothing is saved to export yet");
+        editor.say("Nothing is saved to make a pack of yet");
         return None;
     }
     let (manifest, file) = manifest_of(&editor.pack_name(), editor.pack_manifest());
@@ -311,4 +315,39 @@ pub fn export_all(editor: &mut Editor) -> Option<Pack> {
             None
         }
     }
+}
+
+/// A night on everything saved, for Play pack.
+pub struct Night {
+    pub pack: Pack,
+    /// A save's text naming the map and player to start with.
+    pub picks: String,
+}
+
+/// The night Play pack starts, on the open map or as the open player card. Says why when there's none: something
+/// unsaved, nothing kept, or a pack the game would refuse.
+pub fn night(editor: &mut Editor) -> Option<Night> {
+    if editor.unsaved() {
+        editor.say("Save first: Play pack plays what is saved");
+        return None;
+    }
+    let pack = export_all(editor)?;
+    let read = Pak::read(std::io::Cursor::new(&pack.bytes[..])).and_then(|p| p.check_mod());
+    if let Err(e) = read {
+        editor.say(format!("The game can't play it: {e}"));
+        return None;
+    }
+    let (map, player) = (editor.open_map_id(), editor.open_player_id());
+    let on = match (&map, &player) {
+        (Some(id), _) => format!(" on {id}"),
+        (_, Some(id)) => format!(" as {id}"),
+        _ => String::new(),
+    };
+    editor.say(format!("Starting a night{on} with {}", pack.holds));
+    let picks = format!(
+        "map={}\nplayer={}\n",
+        map.unwrap_or_default(),
+        player.unwrap_or_default()
+    );
+    Some(Night { pack, picks })
 }

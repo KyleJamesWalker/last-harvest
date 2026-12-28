@@ -10,13 +10,14 @@ use web_sys::{Blob, HtmlCanvasElement, XmlHttpRequest, XmlHttpRequestResponseTyp
 
 use super::Web;
 
-type Reply = (u16, &'static str, Vec<u8>);
+type Reply = (u16, &'static str, Vec<u8>, Option<String>);
 
 fn text(status: u16, body: impl Into<String>) -> Reply {
     (
         status,
         "text/plain; charset=utf-8",
         body.into().into_bytes(),
+        None,
     )
 }
 
@@ -87,6 +88,7 @@ fn send(
     id: &str,
     status: u16,
     kind: &str,
+    file: Option<String>,
     body: impl FnOnce(&XmlHttpRequest) -> Result<(), JsValue>,
 ) {
     let Ok(x) = XmlHttpRequest::new() else { return };
@@ -94,20 +96,28 @@ fn send(
         .open("POST", &format!("remote/reply/{id}"))
         .and_then(|()| x.set_request_header("X-Status", &status.to_string()))
         .and_then(|()| x.set_request_header("Content-Type", kind))
+        .and_then(|()| match &file {
+            Some(file) => x.set_request_header("X-File", file),
+            None => Ok(()),
+        })
         .and_then(|()| body(&x));
     if let Err(e) = sent {
         web_sys::console::warn_1(&e);
     }
 }
 
-fn reply(id: &str, (status, kind, bytes): Reply) {
-    send(id, status, kind, |x| x.send_with_opt_u8_array(Some(&bytes)));
+fn reply(id: &str, (status, kind, bytes, file): Reply) {
+    send(id, status, kind, file, |x| {
+        x.send_with_opt_u8_array(Some(&bytes))
+    });
 }
 
 /// Answers a request for a picture of the panes; called just after they're drawn, while the canvas still holds them.
 pub fn shoot(canvas: &HtmlCanvasElement, id: String) {
     let done = Closure::once_into_js(move |blob: JsValue| match blob.dyn_into::<Blob>() {
-        Ok(blob) => send(&id, 200, "image/png", |x| x.send_with_opt_blob(Some(&blob))),
+        Ok(blob) => send(&id, 200, "image/png", None, |x| {
+            x.send_with_opt_blob(Some(&blob))
+        }),
         Err(_) => reply(&id, text(500, "the canvas gave no picture")),
     });
     let _ = canvas.to_blob(done.unchecked_ref());

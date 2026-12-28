@@ -157,3 +157,48 @@ fn a_path_may_be_a_prop_of_sixteen_frames_and_no_fewer() {
         );
     }
 }
+
+#[test]
+fn an_edges_sprites_are_in_the_pack_and_have_a_frame_for_each_place() {
+    let ground = "[~]\nname Sea\nart SOIL\nedge PROP_SHORE\ncorner PROP_NOOK\n";
+    let prop = |id: &str, frames: u32| {
+        last_harvest_pack::prop::write(
+            &format!("[{id}]\nframes {frames}\n"),
+            4 * frames,
+            4,
+            &vec![255; (4 * frames * 4 * 4) as usize],
+        )
+        .unwrap()
+    };
+    for (nook, in_base, says) in [
+        (Some(4), false, None),
+        (Some(4), true, None),
+        (Some(3), false, Some("a corner has 4 frames")),
+        (None, false, Some("no prop called PROP_NOOK")),
+    ] {
+        let dir = folder("edges");
+        std::fs::create_dir_all(dir.join("mod/props")).unwrap();
+        std::fs::write(dir.join("mod/add/ground.txt"), ground).unwrap();
+        std::fs::remove_file(dir.join("mod/maps/cane.map.txt")).unwrap();
+        std::fs::write(dir.join("mod/props/shore.prop.png"), prop("shore", 16)).unwrap();
+        if let Some(bytes) = nook.map(|n| prop("nook", n)) {
+            if in_base {
+                let base = [
+                    (MANIFEST.to_string(), manifest().into_bytes()),
+                    (
+                        POWERUPS.to_string(),
+                        include_bytes!("../../game/powerups.txt").to_vec(),
+                    ),
+                    ("props/nook.prop.png".to_string(), bytes),
+                ];
+                write(std::fs::File::create(dir.join("base.pak")).unwrap(), &base).unwrap();
+            } else {
+                std::fs::write(dir.join("mod/props/nook.prop.png"), bytes).unwrap();
+            }
+        }
+        let out = lay(&dir);
+        let e = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), says.is_none(), "{nook:?}: {e}");
+        assert!(e.contains(says.unwrap_or_default()), "{nook:?}: {e}");
+    }
+}
