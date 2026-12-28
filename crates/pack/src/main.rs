@@ -222,7 +222,9 @@ fn mod_files(dir: &Path, base: &Pak) -> Result<Files, Box<dyn std::error::Error>
     let pak = Pak::from_files(files.clone());
     pak.check_mod()?;
     let farms = pak.farms().into_iter().collect::<Result<Vec<_>, _>>()?;
-    load_props(files.iter().map(|(p, b)| (p.as_str(), b.as_slice())))?;
+    let own = files.iter().map(|(p, b)| (p.as_str(), b.as_slice()));
+    let under = base.paths().into_iter().filter(|p| pak.get(p).is_none());
+    load_props(own.chain(under.filter_map(|p| Some((p, base.get(p)?)))))?;
     let mut laid = Pak::empty();
     for file in last_harvest_game::ADDABLE {
         if let Some(table) = base.get(file) {
@@ -231,6 +233,14 @@ fn mod_files(dir: &Path, base: &Pak) -> Result<Files, Box<dyn std::error::Error>
     }
     laid.overlay(Pak::from_files(files.clone()))?;
     install_tables(|name| laid.get(name), farms)?;
+    let ground = laid.get(GROUND).and_then(|b| std::str::from_utf8(b).ok());
+    if let Some(name) = ground.and_then(|t| {
+        last_harvest_game::unloaded_ground_props(t)
+            .into_iter()
+            .next()
+    }) {
+        return Err(format!("{GROUND}: no prop called {name} in the pack").into());
+    }
     for (path, bytes) in &files {
         if let Some(kind) = card::Kind::of(path) {
             card::read_as(kind, path, bytes)?;

@@ -1723,7 +1723,7 @@ pub fn scene(h: &Harvest) -> CardScene {
             if beyond && !h.map.barred_at([mx, my].map(|v| (v as f32 + 0.5) * TILE)) {
                 continue;
             }
-            let (ground, edge) = h.map.ground_at(mx, my, h.t);
+            let (ground, edges) = h.map.ground_at(mx, my, h.t);
             faded(&mut cards, ground.alpha(), |cards| {
                 flat(cards, ground, corner.x, corner.z, 0.0, [1.0; 3]);
                 if let Some(Stand::Slab { height, lift }) = ground.stand() {
@@ -1739,8 +1739,8 @@ pub fn scene(h: &Harvest) -> CardScene {
                     );
                 }
             });
-            if let Some(e) = edge.filter(|_| !beyond) {
-                // On the tile's own corners it wins the depth test by coming after it; any lift shows the tile under it.
+            for e in edges.filter(|_| !beyond) {
+                // On the tile's own corners each wins the depth test by coming after it; any lift shows the tile under it.
                 faded(&mut cards, e.alpha(), |cards| {
                     flat(cards, e, corner.x, corner.z, 0.0, [1.0; 3])
                 });

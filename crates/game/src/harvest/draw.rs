@@ -441,11 +441,11 @@ impl Harvest {
         );
         for ty in ty0..ty1.min(self.map.h) {
             for tx in tx0..tx1.min(self.map.w) {
-                let (ground, edge) = self.map.ground_at(tx, ty, self.anim_t());
+                let (ground, edges) = self.map.ground_at(tx, ty, self.anim_t());
                 let (_, overlay) = self.map.tile(tx, ty);
                 let (sx, sy) = at(tx as f32 * TILE, ty as f32 * TILE);
                 c.art(ground, sx, sy, scale, false, lit);
-                for o in edge.into_iter().chain(overlay) {
+                for o in edges.chain(overlay) {
                     c.art(o, sx, sy, scale, false, lit);
                 }
             }
