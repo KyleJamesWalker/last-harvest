@@ -83,4 +83,6 @@ When the store doesn't start, the launcher doesn't know the account and skips th
 
 Two copies of a save merge into one whenever they meet, in a cloud sync or that question. Bests take the higher value and unlocks combine. Kills, nights, dawns and level breakers add up without counting a night twice: each save keeps its own share of them under a random id (`device=` and `share.` lines in `save.txt`), a merge takes the higher value of each share, and the total is their sum (`crates/game/src/shares.rs`). What was earned before shares has no known device, so it merges by the higher value.
 
+A progress reset reaches every device that syncs. A device that still has progress when it meets the reset copy asks first, on the title: reset here too, or bring the progress back on all of them. It sends nothing to the cloud until that is answered.
+
 A launcher that links other crates than the released builds calls `last_harvest_game::credit_crates` with its own list, laid out as `crates/game/credits/crates.txt`, before `desktop::run`. The Credits page then shows that list and says `THIRD_PARTY_LICENSES.txt` is in the install folder, so ship one there.

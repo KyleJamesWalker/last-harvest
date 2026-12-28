@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// The share of what was earned before shares, whose device isn't known. Two saves may both hold the same nights in it.
 const BEFORE: &str = "before";
 /// Most shares a record keeps, the largest first.
-const SHARES_MAX: usize = 16;
+const SHARES_MAX: usize = 64;
 const DEVICE_MAX: usize = 32;
 
 /// The totals that add up over every night.
@@ -315,6 +315,8 @@ mod tests {
         play(&mut phone, 50);
         let old = phone.with_progress_of(&deck);
         let mut deck = deck.with_progress_of(&phone).without_progress();
+        assert_eq!(deck.device, None, "a reset asks for a new id");
+        deck.device = Some("deck2".into());
         play(&mut deck, 7);
         assert_eq!(kills(&deck.with_progress_of(&old)), 7);
         let mut phone = old.with_progress_of(&deck);
@@ -345,13 +347,13 @@ mod tests {
     #[test]
     fn too_many_devices_count_low_and_keep_this_ones_share() {
         let mut cloud = Save::default();
-        for i in 0..40 {
+        for i in 0..100 {
             let mut save = device(&format!("d{i}"));
             play(&mut save, 100 + i);
             cloud = save.with_progress_of(&cloud);
         }
-        let truth = (0..40).map(|i| 100 + i).sum::<u32>();
-        assert!((1_600..=truth).contains(&kills(&cloud)), "low, never high");
+        let truth = (0..100).map(|i| 100 + i).sum::<u32>();
+        assert!((8_000..=truth).contains(&kills(&cloud)), "low, never high");
         assert_eq!(cloud.records(D).shares.0.len(), SHARES_MAX);
         let mut small = device("small");
         play(&mut small, 1);

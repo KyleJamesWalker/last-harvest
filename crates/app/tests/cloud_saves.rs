@@ -315,3 +315,84 @@ fn nights_played_apart_on_two_devices_add_up_through_the_cloud() {
         assert_eq!(game.save().records(Difficulty::default()).nights, 2);
     }
 }
+
+/// A device with 100 kills meets a cloud copy that was reset and has 7 since.
+fn meets_a_reset(cloud: &mut Recorder) -> (Game, CloudSave) {
+    let with = |device: &str, reset, kills| {
+        let line = |head: &str| format!("{head}=kills:{kills} nights:1\n");
+        let text = format!("how_to=seen\nreset={reset}\ndevice={device}\n");
+        let share = line(&format!("share.normal.{device}"));
+        Save::parse(&(text + &line("record.normal") + &share))
+    };
+    cloud.store(NAME, with("deck2", 1, 7).to_text().as_bytes());
+    let (game, sync, arrived) = launch(with("phone", 0, 100), cloud);
+    assert!(!arrived && game.reset_unanswered());
+    (game, sync)
+}
+
+fn answer(game: &mut Game, with: Buttons) {
+    game.update(&Input::default(), 0.02);
+    for pressed in [with, Buttons::default()] {
+        let input = Input {
+            pressed,
+            ..Input::default()
+        };
+        game.update(&input, 0.02);
+    }
+}
+
+#[test]
+fn a_reset_on_another_device_waits_for_an_answer_and_can_be_undone_everywhere() {
+    for (with, kills) in [(Buttons::A, 107), (Buttons::X, 7)] {
+        let mut cloud = Recorder::new();
+        let (mut game, mut sync) = meets_a_reset(&mut cloud);
+        let before = stored(&cloud).len();
+        answer(&mut game, Buttons::B);
+        assert!(game.reset_unanswered(), "B answers nothing");
+        assert!(!sync.poll(&mut game, &mut cloud));
+        sync.store(b"held", &mut cloud);
+        assert_eq!(
+            stored(&cloud).len(),
+            before,
+            "nothing is sent before the answer"
+        );
+        assert_eq!(game.save().records(Difficulty::NORMAL).kills, 100);
+
+        answer(&mut game, with);
+        assert!(sync.poll(&mut game, &mut cloud), "synced once answered");
+        assert_eq!(game.save().records(Difficulty::NORMAL).kills, kills);
+        let other = Save::parse(
+            "reset=1\ndevice=deck2\nrecord.normal=kills:7 nights:1\nshare.normal.deck2=kills:7 nights:1\n",
+        );
+        let (deck, _, arrived) = launch(other, &mut cloud);
+        assert!(arrived, "the device that was reset isn't asked");
+        assert_eq!(deck.save().records(Difficulty::NORMAL).kills, kills);
+    }
+}
+
+#[test]
+fn a_device_with_no_progress_takes_a_reset_without_asking() {
+    let mut cloud = Recorder::new();
+    cloud.store(NAME, b"reset=2\nrecord.normal=kills:3\n");
+    let (game, _, arrived) = launch(Save::default(), &mut cloud);
+    assert!(arrived && !game.reset_unanswered());
+    assert_eq!(
+        (
+            game.save().reset,
+            game.save().records(Difficulty::NORMAL).kills
+        ),
+        (2, 3)
+    );
+}
+
+#[test]
+fn a_third_device_isnt_asked_about_a_reset_that_was_already_undone() {
+    let mut cloud = Recorder::new();
+    let (mut phone, mut sync) = meets_a_reset(&mut cloud);
+    let laptop = phone.save().clone();
+    answer(&mut phone, Buttons::A);
+    assert!(sync.poll(&mut phone, &mut cloud));
+    let (laptop, _, arrived) = launch(laptop, &mut cloud);
+    assert!(arrived && !laptop.reset_unanswered());
+    assert_eq!(laptop.save().records(Difficulty::NORMAL).kills, 107);
+}

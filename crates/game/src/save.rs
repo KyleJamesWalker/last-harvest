@@ -754,11 +754,13 @@ impl Save {
     }
 
     /// The run records and found powerups wiped, keeping the settings, and marked so a merge doesn't bring them back.
+    /// It takes a new device id, so what it earns next adds to its old share if another copy brings that back.
     pub fn without_progress(&self) -> Self {
         Self {
             records: Save::default().records,
             history: Save::default().history,
             reset: self.reset.saturating_add(1),
+            device: None,
             ..self.clone()
         }
     }
@@ -828,6 +830,21 @@ impl Save {
             reset: self.reset,
             ..other.clone()
         })
+    }
+
+    /// `other` was reset since this copy last met it, and merging would clear progress that `other` doesn't have.
+    pub fn would_be_reset_by(&self, other: &Save) -> bool {
+        other.reset > self.reset
+            && self.brought_back(other).progress() != self.with_progress_of(other).progress()
+    }
+
+    /// This save's progress kept through `other`'s reset, with what was earned since the reset added.
+    pub fn brought_back(&self, other: &Save) -> Self {
+        Self {
+            reset: other.reset,
+            ..self.clone()
+        }
+        .with_progress_of(other)
     }
 
     /// The records and runs alone, over default settings.

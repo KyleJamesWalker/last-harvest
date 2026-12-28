@@ -12,6 +12,8 @@ pub const NAME: &str = "save.txt";
 pub struct CloudSave {
     asked: bool,
     answered: bool,
+    /// The player is being asked about a reset in the copy that arrived.
+    waiting: bool,
 }
 
 impl CloudSave {
@@ -21,23 +23,37 @@ impl CloudSave {
         self.asked = true;
     }
 
-    /// Once the cloud's copy arrives, merges it into `game` and stores the result; true on that frame only.
+    /// Once the cloud's copy arrives, merges it into `game` and stores the result; true on that frame only. When that copy was
+    /// reset, both wait for the player's answer.
     pub fn poll(&mut self, game: &mut Game, cloud: &mut dyn CloudSaves) -> bool {
         if !self.asked || self.answered {
             return false;
+        }
+        if self.waiting {
+            if game.reset_unanswered() {
+                return false;
+            }
+            self.waiting = false;
+            self.answered = true;
+            cloud.store(NAME, game.save().to_text().as_bytes());
+            return true;
         }
         while let Some(file) = cloud.poll_cloud() {
             if file.name != NAME {
                 continue;
             }
-            self.answered = true;
             match &file.bytes {
                 Some(bytes) => {
                     log!("cloud save: merging {} bytes", bytes.len());
-                    game.merge_save(&Save::parse(&String::from_utf8_lossy(bytes)));
+                    if !game.sync_save(&Save::parse(&String::from_utf8_lossy(bytes))) {
+                        log!("cloud save: it was reset; asking the player");
+                        self.waiting = true;
+                        return false;
+                    }
                 }
                 None => log!("cloud save: none yet"),
             }
+            self.answered = true;
             let text = game.save().to_text();
             if file.bytes.as_deref() != Some(text.as_bytes()) {
                 cloud.store(NAME, text.as_bytes());
