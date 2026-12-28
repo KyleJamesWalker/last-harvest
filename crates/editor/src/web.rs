@@ -543,6 +543,22 @@ impl Web {
 
     /// A toolbar button, by its `data-act`.
     fn act(&mut self, act: &str) {
+        let shortcut = match act {
+            "prev-sprite" => Some('k'),
+            "next-sprite" => Some('j'),
+            "prev-frame" => Some('h'),
+            "next-frame" => Some('l'),
+            "search" => Some('/'),
+            "history" => Some('r'),
+            "new" => Some('n'),
+            "play" => Some(' '),
+            "mirror" => Some('m'),
+            _ => None,
+        };
+        if let Some(c) = shortcut {
+            self.studio.editor.shortcut(c);
+            return self.sync_text(true);
+        }
         let k = match act {
             "undo" => Key::Undo,
             "redo" => Key::Redo,
@@ -556,15 +572,6 @@ impl Web {
             "right" => Key::Right,
             "up" => Key::Up,
             "down" => Key::Down,
-            "prev-sprite" => Key::Char('k'),
-            "next-sprite" => Key::Char('j'),
-            "prev-frame" => Key::Char('h'),
-            "next-frame" => Key::Char('l'),
-            "search" => Key::Char('/'),
-            "history" => Key::Char('r'),
-            "new" => Key::Char('n'),
-            "play" => Key::Char(' '),
-            "mirror" => Key::Char('m'),
             "save" => Key::Save,
             "fit" => return self.studio.editor.fit(),
             "palette" => {

@@ -5386,6 +5386,14 @@ impl Editor {
         );
     }
 
+    /// The shortcut `c` from a button that stands in for its key, which must not type into an open line.
+    pub fn shortcut(&mut self, c: char) {
+        if self.wants_text() {
+            return self.say("Enter keeps what you are typing, Esc drops it");
+        }
+        self.key(Key::Char(c));
+    }
+
     pub fn key(&mut self, key: Key) {
         if self.clearing {
             match key {
@@ -12668,6 +12676,21 @@ mod tests {
         tap(&mut e, middle(CANVAS));
         assert!(!e.wants_text() && e.filter.is_empty());
         assert_eq!(e.sprite.frames[0].px, px, "the tap only ends the search");
+    }
+
+    #[test]
+    fn a_shortcuts_button_types_nothing_into_an_open_line() {
+        let mut e = editor();
+        e.shortcut('n');
+        assert!(e.ask.is_some());
+        type_keys(&mut e, "post");
+        e.shortcut('m');
+        assert_eq!(e.text(), Some("POST"));
+        e.key(Key::Escape);
+        e.shortcut('/');
+        type_keys(&mut e, "car");
+        e.shortcut('n');
+        assert!(e.ask.is_none() && e.filter == "CAR", "{}", e.filter);
     }
 
     #[test]
