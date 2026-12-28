@@ -732,7 +732,7 @@ impl Map {
     pub fn from_source(src: &MapSource, rng: &mut Rng, strict: bool) -> Result<Map, String> {
         let [w, h] = src.size;
         let mut map = Map::blank(w, h);
-        map.lay_ground(&src.ground);
+        map.lay_ground(&src.ground, super::ground::ground());
         map.border();
         for (n, p) in &src.props {
             if let Err(e) = map.place(p)
@@ -831,14 +831,14 @@ impl Map {
 
     /// Ground, roads, paths and corn from one code per cell. Variants are picked by position, so a map looks
     /// the same every run.
-    fn lay_ground(&mut self, codes: &[u8]) {
+    pub(super) fn lay_ground(&mut self, codes: &[u8], kinds: &[super::ground::Ground]) {
         let (w, h) = (self.w, self.h);
         let code = |x: usize, y: usize| if x < w && y < h { codes[y * w + x] } else { 0 };
         for y in 0..h {
             for x in 0..w {
                 let i = self.i(x, y);
                 let c = code(x, y);
-                let g = super::ground::of(c);
+                let g = kinds.iter().find(|k| k.code == c).unwrap_or(&kinds[0]);
                 let (before, after) = match g.joins {
                     Some(super::ground::Joins::Across) => {
                         (code(x.wrapping_sub(1), y) == c, code(x + 1, y) == c)
@@ -846,11 +846,7 @@ impl Map {
                     _ => (code(x, y.wrapping_sub(1)) == c, code(x, y + 1) == c),
                 };
                 // A path's tile comes from autotiling, which leaves the edge ring the first ground's.
-                let laid = if g.cell == Cell::Path {
-                    &super::ground::ground()[0]
-                } else {
-                    g
-                };
+                let laid = if g.cell == Cell::Path { &kinds[0] } else { g };
                 self.ground[i] = laid.tile(x, y, before, after);
                 if g.cell != Cell::Open {
                     self.cells[i] = g.cell;
@@ -884,7 +880,7 @@ impl Map {
                 }
             }
         }
-        self.autotile_paths();
+        self.autotile_paths(kinds);
     }
 
     /// Places one prop line, or says why it can't go there.

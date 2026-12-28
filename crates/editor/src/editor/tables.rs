@@ -1105,6 +1105,21 @@ impl Editor {
         );
     }
 
+    /// The open ground code and its file's text as edited, for the previews to show a patch of.
+    pub fn ground_patch(&self) -> Option<(&str, u8)> {
+        let d = self.data.as_ref().filter(|_| !self.picturing())?;
+        let &[code] = d.section.as_bytes() else {
+            return None;
+        };
+        (kind(&d.file) == "ground.txt").then_some((d.table.text.as_str(), code))
+    }
+
+    /// The open section alone, for when another in its file won't read.
+    pub fn section_alone(&self) -> Option<String> {
+        let d = self.data.as_ref()?;
+        d.table.section_text(&d.section)
+    }
+
     /// Whether the previews pack the players' props: on a map, and on a data page that can name one.
     pub(super) fn shows_props(&self) -> bool {
         let named = |d: &super::DataEdit| {

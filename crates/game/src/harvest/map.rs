@@ -7,6 +7,7 @@ use crate::rng::Rng;
 mod farm;
 mod farms;
 mod ground;
+mod patch;
 pub mod sky;
 mod text;
 pub use farm::parse as parse_farm;
@@ -600,7 +601,7 @@ impl Map {
         for &(b, (x, y, bw, bh)) in &stood {
             map.path_to_road(x + b.door.min(bw - 1), y + bh, road);
         }
-        map.autotile_paths();
+        map.autotile_paths(ground::ground());
         // The last building's props go down first.
         for &(b, (x, y, bw, bh)) in stood.iter().rev() {
             let (middle, step) = (
@@ -1491,8 +1492,8 @@ impl Map {
         }
     }
 
-    fn autotile_paths(&mut self) {
-        let (path_art, slow) = ground::ground()
+    fn autotile_paths(&mut self, kinds: &[ground::Ground]) {
+        let (path_art, slow) = kinds
             .iter()
             .find(|g| g.cell == Cell::Path)
             .map_or((&art::PATH[..], 0.0), |g| (g.art, g.slow));

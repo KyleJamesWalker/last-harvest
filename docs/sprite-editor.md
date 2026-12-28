@@ -144,7 +144,7 @@ The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cyc
 
 ## Data pages
 
-The Data pages work as in the card editor. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
+The Data pages work as in the card editor. A ground code's page shows a patch of it, as edited, in the previews. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
 
 ## Sounds
 

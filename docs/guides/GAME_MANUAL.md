@@ -640,6 +640,8 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Revert | Go back to the last save |
 | Save | Keep the file, only when the game would read it |
 
+While a ground code's page is open, the previews show a small patch of it as its lines stand, before you save: every edge and corner frame, the codes its edge joins at its ends, moving at its `fps`. A line the game wouldn't read leaves the last patch up, with the reason over it.
+
 A weapon in `powerups.txt` opens as a weapon page:
 
 - **Does** picks its behavior.

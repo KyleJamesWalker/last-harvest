@@ -2428,10 +2428,14 @@ impl Harvest {
     pub(super) fn calm_on(seed: u64, src: &map::MapSource) -> Result<Self, String> {
         let mut rng = Rng::new(seed);
         let map = Map::from_source(src, &mut rng, false)?;
-        Ok(Self {
+        Ok(Self::calm_with(seed, rng, map))
+    }
+
+    pub(super) fn calm_with(seed: u64, rng: Rng, map: Map) -> Self {
+        Self {
             calm: true,
             ..Self::with_map(seed, rng, map)
-        })
+        }
     }
 
     pub fn summary(&self) -> String {
