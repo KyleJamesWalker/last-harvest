@@ -10,6 +10,7 @@ use last_harvest_game::{Align, Canvas, Color, Depth, FIGURE_DEPTH, Outline, Stan
 use crate::history::Commit;
 use crate::sprite::{self, CLEAR, Frame, Rgba, Sprite};
 use crate::store::Store;
+use crate::typing;
 
 mod cards;
 mod coats;
@@ -25,6 +26,7 @@ mod remote;
 mod skies;
 mod sounds;
 mod tables;
+mod tints;
 mod weapons;
 
 pub use cards::{Files, Incoming, Went};
@@ -307,6 +309,8 @@ enum Line {
     Value,
     /// A new `key value` line for a data file's section.
     Added,
+    /// A light's color, as hex.
+    Hex,
     /// A take's words.
     Tags,
     Credit,
@@ -338,6 +342,7 @@ impl Line {
             Line::About => last_harvest_game::drawable(c) && c != '#',
             Line::SoundName | Line::TakeBase => c.is_ascii_alphanumeric() || c == '-' || c == '_',
             Line::Picture => c.is_ascii_alphanumeric() || c == '_' || c == ' ',
+            Line::Hex => c.is_ascii_hexdigit() || c == '#',
             Line::Tags | Line::Credit | Line::License | Line::Note => !c.is_control(),
         }
     }
@@ -348,10 +353,15 @@ impl Line {
             Line::About => last_harvest_game::ABOUT_MAX,
             Line::SoundName | Line::TakeBase => 40,
             Line::Picture => last_harvest_game::PLAYER_ID_MAX,
+            Line::Hex => 7,
+            Line::Value | Line::Added => 600,
             _ => 300,
         }
     }
 }
+
+/// The cursor after every character of a line.
+const CURSOR_END: usize = usize::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
@@ -464,6 +474,10 @@ enum Action {
     /// Starts typing the data page's line's value.
     DataEdit(usize),
     DataRemove(usize),
+    /// Opens a light's color beside the lines, or closes it.
+    DataTint(usize),
+    /// Types the open color as hex.
+    DataHex,
     /// Steps the data page's `color` line through the game's palette.
     DataColor(usize, i32),
     /// Steps the data page's line through the words it can give, such as a powerup's `zone` or `unlock`.
@@ -637,8 +651,12 @@ pub enum Key {
     Enter,
     Escape,
     Backspace,
+    /// Takes the character after the cursor in a line being typed, else as Backspace.
+    Delete,
     Left,
     Right,
+    Home,
+    End,
     Undo,
     Redo,
     Save,
@@ -899,6 +917,8 @@ pub struct Editor {
     coat: Option<usize>,
     /// The card's name or about as it's being typed.
     naming: Option<(Line, String)>,
+    /// The characters of it before the cursor, or more for its end.
+    cursor: usize,
     /// The language a card's name and about show and change, by its place in the game's.
     card_language: usize,
     /// The other cards' texts, read when the stats page opens, for the spawn mix.
@@ -1077,6 +1097,7 @@ impl Editor {
             coats_page: false,
             coat: None,
             naming: None,
+            cursor: CURSOR_END,
             card_language: 0,
             other_cards: Vec::new(),
             own_sound: None,
@@ -2142,9 +2163,55 @@ impl Editor {
         self.naming.is_some()
     }
 
+    /// The characters before the cursor, in a line that takes any letters.
+    pub fn cursor(&self) -> Option<usize> {
+        let (_, text) = self.naming.as_ref()?;
+        Some(self.cursor.min(text.chars().count()))
+    }
+
+    /// Puts the cursor after `at` characters of the line being typed.
+    pub fn set_cursor(&mut self, at: usize) {
+        self.cursor = at;
+    }
+
+    /// Types `text` at the cursor, as much as the line takes; false when no line that takes any letters is open.
+    pub fn type_text(&mut self, text: &str) -> bool {
+        let Some(at) = self.cursor() else {
+            return false;
+        };
+        if let Some((line, so_far)) = &mut self.naming {
+            let room = line.max().saturating_sub(so_far.chars().count());
+            let more: String = text.chars().filter(|&c| line.takes(c)).take(room).collect();
+            so_far.insert_str(typing::byte_at(so_far, at), &more);
+            self.cursor = at + more.chars().count();
+        }
+        true
+    }
+
+    /// Takes the character after the cursor, or the one before it when `back`.
+    fn rub_out(&mut self, back: bool) {
+        let Some(at) = self.cursor().and_then(|at| at.checked_sub(back.into())) else {
+            return;
+        };
+        if let Some((_, text)) = &mut self.naming {
+            let i = typing::byte_at(text, at);
+            if i < text.len() {
+                text.remove(i);
+            }
+            self.cursor = at;
+        }
+    }
+
+    /// The line being typed with its cursor, up to `most` characters round it.
+    fn typed(&self, most: usize) -> String {
+        let text = self.naming.as_ref().map_or("", |(_, t)| t);
+        typing::marked(text, self.cursor, most)
+    }
+
     /// Replaces the name or search being typed, as typing `text` key by key would leave it.
     pub fn set_text(&mut self, text: &str) {
         if let Some((line, name)) = &mut self.naming {
+            self.cursor = CURSOR_END;
             *name = text
                 .chars()
                 .filter(|&c| line.takes(c))
@@ -3092,6 +3159,7 @@ impl Editor {
         if self.data.is_some() {
             match self.buttons().into_iter().find(|b| b.rect.contains(p)) {
                 Some(b) => self.act(b.action, shift),
+                None if self.click_typed(p) || self.press_tint(p) => {}
                 None => self.naming = None,
             }
             return;
@@ -3206,7 +3274,7 @@ impl Editor {
             return self.map_drag(p);
         }
         if self.data.is_some() {
-            return;
+            return self.slide_tint(p);
         }
         if self.sound.is_some() {
             return self.sound_drag(p);
@@ -3254,6 +3322,7 @@ impl Editor {
 
     pub fn mouse_up(&mut self) {
         self.map_up();
+        self.let_go_of_tint();
         self.sound_up();
         self.stroke = None;
         self.drawing = None;
@@ -3671,6 +3740,8 @@ impl Editor {
             Action::DataStep(..)
             | Action::DataEdit(_)
             | Action::DataRemove(_)
+            | Action::DataTint(_)
+            | Action::DataHex
             | Action::DataColor(..)
             | Action::DataChoice(..)
             | Action::DataSprite(..)
@@ -4867,6 +4938,7 @@ impl Editor {
 
     /// Starts typing the card's `line`, or keeps what's typed when it's already being typed, as Enter does.
     fn edit_line(&mut self, line: Line) {
+        self.cursor = CURSOR_END;
         match self.naming.take() {
             Some((was, text)) => {
                 self.commit_line(was, text);
@@ -4882,7 +4954,7 @@ impl Editor {
         let text = text.trim();
         match line {
             Line::Picture => self.name_picture(text),
-            Line::Value | Line::Added => self.commit_data(line, text),
+            Line::Value | Line::Added | Line::Hex => self.commit_data(line, text),
             Line::Tags
             | Line::Credit
             | Line::License
@@ -5372,6 +5444,10 @@ impl Editor {
     }
 
     pub fn key(&mut self, key: Key) {
+        let key = match key {
+            Key::Delete if self.naming.is_none() => Key::Backspace,
+            key => key,
+        };
         if self.clearing {
             match key {
                 Key::Char('e') => self.decide_clear(ClearChoice::Export),
@@ -5412,12 +5488,17 @@ impl Editor {
             }
             return;
         }
-        if let Some((line, name)) = &mut self.naming {
+        if let Some(at) = self.cursor() {
             match key {
-                Key::Char(c) if line.takes(c) && name.chars().count() < line.max() => name.push(c),
-                Key::Backspace => {
-                    name.pop();
-                }
+                Key::Char(c) => _ = self.type_text(c.encode_utf8(&mut [0; 4])),
+                Key::Backspace => self.rub_out(true),
+                Key::Delete => self.rub_out(false),
+                Key::Left => self.cursor = at.saturating_sub(1),
+                Key::Right => self.cursor = at + 1,
+                Key::Up => self.cursor_line(-1),
+                Key::Down => self.cursor_line(1),
+                Key::Home => self.cursor = 0,
+                Key::End => self.cursor = CURSOR_END,
                 Key::Escape => self.naming = None,
                 Key::Enter => {
                     if let Some((line, text)) = self.naming.take() {
@@ -11104,6 +11185,7 @@ mod tests {
                         .position(|l| l.key == "player")
                 })
                 .unwrap();
+            e.act(Action::DataPage(1), false);
             assert!(
                 e.buttons()
                     .iter()

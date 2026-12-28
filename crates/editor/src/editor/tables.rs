@@ -7,15 +7,19 @@ use last_harvest_pack::{ADD, STRINGS};
 
 use crate::table::{self, Table};
 
+use super::tints::{self, Tint};
 use super::weapons::{self, Weapon};
 use super::*;
 
-/// Lines the page shows at once.
-const ROWS: usize = 14;
 const ROW_TOP: f32 = CANVAS.y + 48.0;
+/// A line's height, and how much each more its value wraps to adds.
 const ROW_H: f32 = 34.0;
-/// Characters of a value that fit before the buttons.
-const VALUE_CHARS: usize = 24;
+const WRAP_H: f32 = 22.0;
+/// The height the lines have, and the most one's value wraps to there.
+const ROWS_H: f32 = 14.0 * ROW_H;
+const WRAP_MOST: usize = 20;
+const VALUE_X: f32 = CANVAS.x + 150.0;
+const VALUE_SIZE: f32 = 18.0;
 /// Where a line's sprites start, from the page's left edge.
 const PICK_X: f32 = 366.0;
 /// The sprites to pick from, beside the lines: thumbnails across and rows shown, and where they start.
@@ -101,16 +105,33 @@ pub(super) struct DataEdit {
     pub weapon: Option<Weapon>,
     pub pick: Option<Pick>,
     pub codes: Option<Codes>,
+    pub tint: Option<Tint>,
+}
+
+/// A line as the page shows it.
+struct DataRow {
+    /// Its place in the section; past the last, a new line being typed.
+    at: usize,
+    y: f32,
+    value: String,
+    /// How the value wraps, as `typing::wrap` has it.
+    lines: Vec<std::ops::Range<usize>>,
+}
+
+impl DataRow {
+    fn h(&self) -> f32 {
+        ROW_H + self.lines.len().saturating_sub(1) as f32 * WRAP_H
+    }
 }
 
 impl DataEdit {
-    fn entry(&self, row: usize) -> Option<table::Entry> {
+    pub(super) fn entry(&self, row: usize) -> Option<table::Entry> {
         self.table.entries(&self.section).into_iter().nth(row)
     }
 
     /// Closes what is open beside the lines.
     fn close_beside(&mut self) {
-        (self.pick, self.codes) = (None, None);
+        (self.pick, self.codes, self.tint) = (None, None, None);
     }
 
     /// Why the game would refuse the ground code once `f` changes it, in its own words; None for one it refuses
@@ -147,6 +168,12 @@ impl DataEdit {
             Some(why) => Err(why),
             None => Ok(self.change(f)),
         }
+    }
+
+    /// Makes one more change to the table within the last step to undo.
+    pub(super) fn change_again(&mut self, f: impl FnOnce(&mut Table, &str) -> bool) {
+        f(&mut self.table, &self.section);
+        self.dirty = self.table.text != self.saved;
     }
 
     /// Makes one change to the table as a step to undo; true if it changed anything.
@@ -550,6 +577,7 @@ impl Editor {
                     weapon,
                     pick: None,
                     codes: None,
+                    tint: None,
                 });
                 self.refresh_weapon();
                 self.sprite = Sprite {
@@ -880,8 +908,8 @@ impl Editor {
         }
         let entries = d.table.entries(&d.section);
         let (players, skies) = (self.player_ids(), self.sky_names());
-        for (row, e) in entries.iter().enumerate().skip(d.first).take(ROWS) {
-            let y = ROW_TOP + (row - d.first) as f32 * ROW_H;
+        for (row, y) in self.data_rows(d).into_iter().map(|r| (r.at, r.y)) {
+            let Some(e) = entries.get(row) else { continue };
             if is_sprite(d, &e.key) {
                 push(
                     CANVAS.x + 318.0,
@@ -918,6 +946,16 @@ impl Editor {
                 };
                 push(CANVAS.x + 384.0, y, 40.0, 30.0, step(row, -1), "<", false);
                 push(CANVAS.x + 428.0, y, 40.0, 30.0, step(row, 1), ">", false);
+            } else if tints::tint(d, &e.key).is_some() {
+                push(
+                    CANVAS.x + PICK_X,
+                    y,
+                    102.0,
+                    30.0,
+                    Action::DataTint(row),
+                    "Color",
+                    d.tint.as_ref().is_some_and(|t| t.row == row),
+                );
             } else if sprites_in(&d.file, &e.key) > 0 {
                 let n = sprites_in(&d.file, &e.key);
                 let codes = e.key == "edge";
@@ -1000,7 +1038,7 @@ impl Editor {
             self.naming.as_ref().is_some_and(|(l, _)| *l == Line::Added),
         );
         self.beside_buttons(d, push);
-        if entries.len() > ROWS {
+        if self.first_that_fits(d, entries.len()) > 0 {
             push(
                 CANVAS.x + 440.0,
                 bottom,
@@ -1020,6 +1058,159 @@ impl Editor {
                 false,
             );
         }
+    }
+
+    /// Where a line's buttons start, from the page's left edge, which is where its value's room ends.
+    fn buttons_x(d: &DataEdit, e: &table::Entry, chosen: impl Fn(&str) -> bool) -> f32 {
+        if is_sprite(d, &e.key) {
+            318.0
+        } else if is_color(d, &e.key) || chosen(&e.key) {
+            384.0
+        } else if tints::tint(d, &e.key).is_some() || sprites_in(&d.file, &e.key) > 0 {
+            PICK_X
+        } else if table::step(&e.value, 1, false).is_some() {
+            384.0
+        } else {
+            472.0
+        }
+    }
+
+    /// Every line of the section as the page would show it, all from its top, with the one being typed as typed.
+    fn wrapped(&self, d: &DataEdit) -> Vec<DataRow> {
+        let (players, skies) = (self.player_ids(), self.sky_names());
+        let chosen = |key: &str| choices(d, key, &players, &skies).is_some();
+        let row = |at: usize, value: String, end: f32| {
+            let mut lines = typing::wrap(&value, CANVAS.x + end - 8.0 - VALUE_X, VALUE_SIZE);
+            lines.truncate(WRAP_MOST);
+            DataRow {
+                at,
+                y: ROW_TOP,
+                value,
+                lines,
+            }
+        };
+        let entries = d.table.entries(&d.section);
+        let typed = |want: Line| {
+            let naming = self.naming.as_ref().filter(|(l, _)| *l == want);
+            naming.map(|(_, t)| t.clone())
+        };
+        let mut rows: Vec<DataRow> = Vec::new();
+        for (at, e) in entries.iter().enumerate() {
+            let value = typed(Line::Value).filter(|_| d.typing == Some(at));
+            let value = value.unwrap_or_else(|| e.value.clone());
+            rows.push(row(at, value, Self::buttons_x(d, e, chosen)));
+        }
+        rows.extend(typed(Line::Added).map(|t| row(entries.len(), t, CANVAS.w)));
+        rows
+    }
+
+    /// The first line that shows with every one from it up to the `end`th on the page.
+    fn first_that_fits(&self, d: &DataEdit, end: usize) -> usize {
+        Self::fits_before(&self.wrapped(d), end)
+    }
+
+    fn fits_before(rows: &[DataRow], end: usize) -> usize {
+        let end = end.min(rows.len());
+        let (mut first, mut room) = (end, ROWS_H);
+        while first > 0 {
+            room -= rows[first - 1].h();
+            if room < 0.0 && first < end {
+                break;
+            }
+            first -= 1;
+        }
+        first
+    }
+
+    /// The lines on show, from the page's first, or a later one where the one being typed would run off the foot.
+    fn data_rows(&self, d: &DataEdit) -> Vec<DataRow> {
+        let mut rows = self.wrapped(d);
+        let typed = match self.naming {
+            Some((Line::Value, _)) => d.typing,
+            Some((Line::Added, _)) => rows.len().checked_sub(1),
+            _ => None,
+        };
+        let first = typed.map_or(0, |at| Self::fits_before(&rows, at + 1));
+        rows.drain(..first.max(d.first).min(rows.len()));
+        let mut y = ROW_TOP;
+        for r in &mut rows {
+            r.y = y;
+            y += r.h();
+        }
+        rows.retain(|r| r.y == ROW_TOP || r.y + r.h() <= ROW_TOP + ROWS_H);
+        rows
+    }
+
+    /// Scrolls the lines so the last shows.
+    fn show_last_row(&mut self) {
+        let Some(d) = &self.data else { return };
+        let first = self.first_that_fits(d, usize::MAX);
+        if let Some(d) = &mut self.data {
+            d.first = d.first.max(first);
+        }
+    }
+
+    /// Scrolls the lines back where fewer are left than fill the page.
+    fn keep_page_full(&mut self) {
+        let Some(d) = &self.data else { return };
+        let first = self.first_that_fits(d, usize::MAX);
+        if let Some(d) = &mut self.data {
+            d.first = d.first.min(first);
+        }
+    }
+
+    fn turn_page(&mut self, on: bool) {
+        let Some(d) = &self.data else { return };
+        let first = if on {
+            self.data_rows(d).last().map_or(0, |r| r.at + 1)
+        } else {
+            self.first_that_fits(d, d.first)
+        };
+        if let Some(d) = &mut self.data {
+            d.first = first;
+        }
+        self.keep_page_full();
+    }
+
+    /// The line being typed, if it is on show.
+    fn typed_row(&self) -> Option<DataRow> {
+        let d = self.data.as_ref()?;
+        if d.weapon.as_ref().is_some_and(|w| !w.lines) {
+            return None;
+        }
+        let at = match self.naming.as_ref()?.0 {
+            Line::Value => d.typing?,
+            Line::Added => d.table.entries(&d.section).len(),
+            _ => return None,
+        };
+        self.data_rows(d).into_iter().find(|r| r.at == at)
+    }
+
+    /// Puts the cursor where `p` is in the line being typed; false when it is off it.
+    pub(super) fn click_typed(&mut self, p: [f32; 2]) -> bool {
+        let Some(r) = self.typed_row() else {
+            return false;
+        };
+        let (x, y) = (p[0] - VALUE_X, p[1] - r.y);
+        if x < -8.0 || p[0] >= CANVAS.x + CANVAS.w || !(0.0..r.h()).contains(&y) {
+            return false;
+        }
+        let line = ((y / WRAP_H) as usize).min(r.lines.len() - 1);
+        self.cursor = typing::nearest(&r.value, &r.lines, line, x, VALUE_SIZE);
+        true
+    }
+
+    /// Moves the cursor a line up or down in a value that wraps, or to its start or end past the first or last.
+    pub(super) fn cursor_line(&mut self, by: i32) {
+        let (Some(r), Some(at)) = (self.typed_row(), self.cursor()) else {
+            return;
+        };
+        let (line, x) = typing::place(&r.value, &r.lines, at, VALUE_SIZE);
+        self.cursor = match line.checked_add_signed(by as isize) {
+            None => 0,
+            Some(to) if to >= r.lines.len() => CURSOR_END,
+            Some(to) => typing::nearest(&r.value, &r.lines, to, x, VALUE_SIZE),
+        };
     }
 
     /// Every code but the open one an edge on the page can join, each with its name: the page's own ground, then the
@@ -1120,6 +1311,9 @@ impl Editor {
         if let Some(c) = &d.codes {
             return self.code_buttons(d, c, push);
         }
+        if let Some(t) = &d.tint {
+            return self.tint_buttons(d, t, push);
+        }
         let Some(p) = &d.pick else {
             for (i, l) in offers(d).into_iter().enumerate() {
                 push(
@@ -1172,6 +1366,10 @@ impl Editor {
             "Done",
             false,
         );
+    }
+
+    pub fn on_data_page(&self) -> bool {
+        self.data.is_some() && !self.picturing()
     }
 
     /// The open ground code and its file's text as edited, for the previews to show a patch of.
@@ -1314,7 +1512,7 @@ impl Editor {
                     Err(why) => self.say(why),
                     Ok(_) => {
                         let row = d.table.entries(&d.section).len() - 1;
-                        d.first = d.first.max((row + 1).saturating_sub(ROWS));
+                        self.show_last_row();
                         if l.sprites > 0 {
                             self.open_pick(row, 0);
                         }
@@ -1406,20 +1604,28 @@ impl Editor {
                     return true;
                 };
                 d.typing = Some(row);
-                self.naming = Some((Line::Value, e.value));
+                (self.naming, self.cursor) = (Some((Line::Value, e.value)), CURSOR_END);
             }
             Action::DataRemove(row) => {
                 d.close_beside();
                 d.change(|t, s| t.remove(s, row));
+                self.keep_page_full();
             }
+            Action::DataTint(row) => {
+                let open = d.tint.as_ref().is_some_and(|t| t.row == row);
+                d.close_beside();
+                d.tint = (!open).then_some(Tint::new(row));
+                self.naming = None;
+            }
+            Action::DataHex => self.type_hex(),
             Action::DataAdd => {
                 d.typing = None;
-                self.naming = Some((Line::Added, String::new()));
+                (self.naming, self.cursor) = (Some((Line::Added, String::new())), CURSOR_END);
             }
             Action::DataPage(by) => {
-                let n = d.table.entries(&d.section).len();
-                d.first = (d.first as i32 + by * ROWS as i32)
-                    .clamp(0, n.saturating_sub(ROWS) as i32) as usize;
+                for _ in 0..by.abs() {
+                    self.turn_page(by > 0);
+                }
             }
             Action::Save => self.save_table(),
             Action::Delete => self.delete_farm_file(),
@@ -1461,9 +1667,10 @@ impl Editor {
                     .split_once(char::is_whitespace)
                     .map_or((text, ""), |(k, v)| (k, v.trim()));
                 if !key.is_empty() && d.change(|t, s| t.add(s, key, value)) {
-                    d.first = d.table.entries(&d.section).len().saturating_sub(ROWS);
+                    self.show_last_row();
                 }
             }
+            (Line::Hex, _) => self.set_hex(text),
             _ => {}
         }
         self.refresh_weapon();
@@ -1510,10 +1717,11 @@ impl Editor {
                     ));
                     d.dirty = d.table.text != d.saved;
                     (d.typing, self.status) = (None, None);
+                    let tint = d.tint.take();
                     d.close_beside();
-                    d.first = d
-                        .first
-                        .min(d.table.entries(&d.section).len().saturating_sub(ROWS));
+                    let key = |t: &Tint| d.entry(t.row).map(|e| e.key);
+                    d.tint = tint.filter(|t| key(t).is_some_and(|k| tints::tint(d, &k).is_some()));
+                    self.keep_page_full();
                 }
                 self.show_section();
                 self.refresh_weapon();
@@ -1524,7 +1732,7 @@ impl Editor {
                 if self
                     .data
                     .as_ref()
-                    .is_some_and(|d| d.pick.is_some() || d.codes.is_some()) =>
+                    .is_some_and(|d| d.pick.is_some() || d.codes.is_some() || d.tint.is_some()) =>
             {
                 self.data_act(Action::DataPickDone, false);
             }
@@ -1548,6 +1756,9 @@ impl Editor {
             label("The edge joins", SIDE_X, CANVAS.y + 2.0, 20.0, HOT);
             let hint = "Lit: no edge shows beside it";
             return label(hint, SIDE_X, CANVAS.y + 27.0, 14.0, DIM);
+        }
+        if let Some(t) = &d.tint {
+            return self.draw_tint(c, d, t);
         }
         let Some(p) = &d.pick else {
             let offers = offers(d);
@@ -1596,66 +1807,41 @@ impl Editor {
             Align::Left,
         );
         let entries = d.table.entries(&d.section);
-        for (row, e) in entries.iter().enumerate().skip(d.first).take(ROWS) {
-            let y = ROW_TOP + (row - d.first) as f32 * ROW_H;
-            let size = super::label_size(&e.key, 138.0, 18.0);
-            let key = e.key.clone();
-            c.label(key, CANVAS.x + 12.0, y + 2.0, size, TEXT, Align::Left);
-            let typed = self
-                .naming
-                .as_ref()
-                .filter(|(l, _)| *l == Line::Value && d.typing == Some(row));
-            let value = match typed {
-                Some((_, t)) => format!(
-                    "{}{}",
-                    t.chars()
-                        .rev()
-                        .take(VALUE_CHARS - 1)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect::<String>(),
-                    "_"
-                ),
-                None if sprites_in(&d.file, &e.key) > 0 => cut(&e.value, PICK_X - 158.0),
-                None if e.value.chars().count() > VALUE_CHARS => format!(
-                    "{}...",
-                    e.value.chars().take(VALUE_CHARS - 3).collect::<String>()
-                ),
-                None => e.value.clone(),
+        for r in self.data_rows(d) {
+            let e = entries.get(r.at);
+            let key = e.map_or("New line", |e| &e.key);
+            let size = super::label_size(key, 138.0, 18.0);
+            c.label(key, CANVAS.x + 12.0, r.y + 2.0, size, TEXT, Align::Left);
+            let typed = match self.naming {
+                Some((Line::Value, _)) => d.typing == Some(r.at),
+                Some((Line::Added, _)) => e.is_none(),
+                _ => false,
             };
-            c.label(
-                value,
-                CANVAS.x + 150.0,
-                y + 2.0,
-                18.0,
-                if typed.is_some() { HOT } else { TEXT },
-                Align::Left,
-            );
-            if !e.comment.is_empty() {
+            let ink = if typed { HOT } else { TEXT };
+            for (i, line) in r.lines.iter().enumerate() {
+                let y = r.y + 2.0 + i as f32 * WRAP_H;
+                let words = typing::part(&r.value, line);
+                c.label(words, VALUE_X, y, VALUE_SIZE, ink, Align::Left);
+            }
+            if let Some(at) = self.cursor().filter(|_| typed) {
+                let (line, x) = typing::place(&r.value, &r.lines, at, VALUE_SIZE);
+                let y = r.y + line as f32 * WRAP_H;
+                c.rect(VALUE_X + x - 2.0, y, 2.0, WRAP_H - 1.0, HOT);
+            }
+            if let Some(e) = e.filter(|e| !e.comment.is_empty()) {
                 let note: String = e.comment.chars().take(38).collect();
-                c.label(note, CANVAS.x + 150.0, y + 21.0, 12.0, DIM, Align::Left);
+                let y = r.y + r.h() - 13.0;
+                c.label(note, VALUE_X, y, 12.0, DIM, Align::Left);
             }
         }
-        if let Some((Line::Added, t)) = &self.naming {
-            c.label(
-                format!("New line: {t}_"),
-                CANVAS.x + 130.0,
-                CANVAS.y + CANVAS.h - 32.0,
-                18.0,
-                HOT,
-                Align::Left,
-            );
-        } else {
-            c.label(
-                "key value, as the file writes it",
-                CANVAS.x + 130.0,
-                CANVAS.y + CANVAS.h - 30.0,
-                15.0,
-                DIM,
-                Align::Left,
-            );
-        }
+        c.label(
+            "key value, as the file writes it",
+            CANVAS.x + 130.0,
+            CANVAS.y + CANVAS.h - 30.0,
+            15.0,
+            DIM,
+            Align::Left,
+        );
         for b in self.buttons() {
             let r = b.rect;
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
@@ -1687,11 +1873,21 @@ impl Editor {
                         None => b.write_label(c, 13.0),
                     }
                 }
+                Action::DataTint(row) => {
+                    let swatch = Rect { w: r.h, ..r };
+                    self.draw_swatch(c, d, row, swatch);
+                    let rest = Rect {
+                        x: r.x + r.h,
+                        w: r.w - r.h,
+                        ..r
+                    };
+                    Button { rect: rest, ..b }.write_label(c, 18.0);
+                }
                 _ => b.write_label(c, 18.0),
             }
         }
         self.draw_beside(c, d);
-        let help = "Edit: type a value, Enter keeps it   -/+: step a number, Shift by ten   Up/Down: page   Cmd+S: save";
+        let help = "Edit: type a value, arrows move in it, Enter keeps it   -/+: step, Shift by ten   Up/Down: page   Cmd+S: save";
         c.label(
             help,
             CANVAS.x,
@@ -2227,6 +2423,112 @@ mod tests {
                 last_harvest_game::built_in_table("ground.txt").unwrap(),
             )
             .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_long_line_shows_whole_and_its_cursor_moves_by_keys_and_clicks() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let blurb = "Añade a crow that pecks whatever comes near, and another at every level after, \
+            until the sky is black with them and nothing gets as far as the porch";
+        for modding in [false, true] {
+            let dir = super::super::tests::tmp().join(format!("long-line-{modding}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = super::super::tests::editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            e.switch_to("DATA_POWERUPS_PISTOL".into());
+            e.act(Action::WeaponLines, false);
+            act_on(&mut e, "blurb", Action::DataEdit);
+            e.set_text(blurb);
+            let drawn = |e: &Editor| {
+                let mut c = Canvas::default();
+                e.draw(&mut c);
+                let words = c.shapes.into_iter().filter_map(|s| match s {
+                    last_harvest_game::Shape::Text { text, .. } => Some(text.to_string()),
+                    _ => None,
+                });
+                words.collect::<Vec<_>>().concat()
+            };
+            assert!(drawn(&e).contains(blurb));
+            super::super::tests::buttons_fit(&e);
+
+            e.key(Key::Home);
+            e.key(Key::Right);
+            e.key(Key::Right);
+            e.key(Key::Backspace);
+            e.key(Key::Char('n'));
+            assert!(
+                e.text().unwrap().starts_with("Anade a"),
+                "a letter of two bytes"
+            );
+            e.key(Key::Left);
+            e.key(Key::Delete);
+            e.type_text("ñ#");
+            assert_eq!(e.text(), Some(blurb), "a # would start a comment");
+            assert_eq!(e.cursor(), Some(2));
+
+            let r = e.typed_row().unwrap();
+            assert!(r.lines.len() > 2);
+            let y = r.y + WRAP_H * 1.5;
+            e.mouse_down([VALUE_X, y], false, false);
+            assert_eq!(e.cursor(), Some(r.lines[1].start));
+            e.key(Key::Up);
+            assert_eq!(e.cursor(), Some(0));
+            e.key(Key::Down);
+            assert_eq!(e.cursor(), Some(r.lines[1].start));
+            e.key(Key::End);
+            e.key(Key::Char('!'));
+            assert_eq!(e.text(), Some(&*format!("{blurb}!")));
+            assert_eq!(e.remote("POST", "/key/home", b"").0, 200);
+            assert_eq!(e.remote("POST", "/text", "Señor".as_bytes()).0, 200);
+            assert_eq!((e.text(), e.cursor()), (Some("Señor"), Some(5)));
+            e.set_text(blurb);
+            e.key(Key::Enter);
+            assert_eq!(value(&e, "blurb").as_deref(), Some(blurb));
+            assert!(drawn(&e).contains(blurb), "whole once kept, too");
+        }
+    }
+
+    #[test]
+    fn paging_long_lines_shows_each_once_whole_and_goes_back() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = super::super::tests::tmp().join("long-pages");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut e = super::super::tests::editor_in(&dir, dir.join("art.txt"));
+        let pages: Vec<String> = e.data_names().into_iter().map(|(n, _)| n).collect();
+        for name in pages.iter().filter(|n| n.starts_with("DATA_STRINGS")) {
+            assert!(e.open_table(name));
+            let mut next = 0;
+            let n = e
+                .data
+                .as_ref()
+                .unwrap()
+                .table
+                .entries(&e.data.as_ref().unwrap().section);
+            while next < n.len() {
+                let rows = e.data_rows(e.data.as_ref().unwrap());
+                let last = rows.last().unwrap();
+                assert!(rows[0].at <= next && last.at >= next, "{name}: skips none");
+                assert!(last.y + last.h() <= ROW_TOP + ROWS_H, "{name}");
+                super::super::tests::buttons_fit(&e);
+                next = last.at + 1;
+                e.key(Key::Down);
+            }
+            for _ in 0..n.len() {
+                e.key(Key::Up);
+            }
+            assert_eq!(e.data.as_ref().unwrap().first, 0, "{name}");
+            e.act(Action::DataAdd, false);
+            e.set_text(&"long ".repeat(60));
+            assert!(e.typed_row().is_some(), "{name}: a new line is on show");
+            e.key(Key::Escape);
         }
     }
 }

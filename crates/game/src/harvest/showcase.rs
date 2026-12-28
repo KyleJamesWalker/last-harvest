@@ -31,6 +31,8 @@ pub(super) struct Shown {
     pub sky: Option<Vec<Art>>,
     /// A picture to come up at dawn in place of the game's sun.
     pub sun: Option<Art>,
+    /// A light to see it in, in place of the farm's.
+    pub light: Option<super::map::Light>,
 }
 
 impl Shown {
@@ -115,6 +117,7 @@ impl Showcase {
             worn: false,
             sky: None,
             sun: None,
+            light: None,
         });
         Self {
             seed,
@@ -234,6 +237,13 @@ impl Showcase {
     pub fn show_sky(&mut self, sky: Option<Vec<Art>>, sun: Option<Art>) {
         if let Some(s) = &mut self.harvest.shown {
             (s.sky, s.sun) = (sky, sun);
+        }
+    }
+
+    /// Sees the scene in `light` in place of the farm's, or in the farm's again for None.
+    pub fn show_light(&mut self, light: Option<super::map::Light>) {
+        if let Some(s) = &mut self.harvest.shown {
+            s.light = light;
         }
     }
 
@@ -589,6 +599,22 @@ mod tests {
         assert!(dusk[0] < late[0] && late[0] < dawn[0], "between the two");
         s.show_map(None).unwrap();
         assert_eq!(fog(&s), late, "and a new farm keeps it");
+        let own = super::super::map::Light {
+            fog: [[0.5; 3], [0.25; 3]],
+            ..Default::default()
+        };
+        s.show_light(Some(own));
+        s.at_night(0.0);
+        s.show_map(None).unwrap();
+        assert_eq!(
+            fog(&s),
+            [0.5; 3],
+            "a light of its own, which a new farm keeps"
+        );
+        s.at_night(super::super::night_minutes());
+        assert_eq!(fog(&s), [0.25; 3]);
+        s.show_light(None);
+        assert_eq!(fog(&s), dawn, "and the farm's again");
     }
 
     #[test]

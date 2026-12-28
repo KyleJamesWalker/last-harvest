@@ -56,7 +56,7 @@ fn surface(name: &str) -> Option<Surface> {
 }
 
 /// A key by the name the remote door gives it: a single character, or space, slash, enter, escape, backspace, left, right, up,
-/// down, undo, redo, save, copy, cut or paste.
+/// down, home, end, delete, undo, redo, save, copy, cut or paste.
 fn key_named(name: &str) -> Option<Key> {
     let mut chars = name.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -67,7 +67,10 @@ fn key_named(name: &str) -> Option<Key> {
         "slash" => Key::Char('/'),
         "enter" => Key::Enter,
         "escape" => Key::Escape,
-        "backspace" | "delete" => Key::Backspace,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "home" => Key::Home,
+        "end" => Key::End,
         "left" => Key::Left,
         "right" => Key::Right,
         "up" => Key::Up,
@@ -590,7 +593,7 @@ impl Editor {
                 }
                 (false, None) => text(
                     404,
-                    "a key is one character, or space, slash, enter, escape, backspace, left, right, up, down, undo, redo, save, copy, cut or paste",
+                    "a key is one character, or space, slash, enter, escape, backspace, delete, left, right, up, down, home, end, undo, redo, save, copy, cut or paste",
                 ),
             },
             ("POST", ["click"]) => self.remote_pointer(path_full, false),

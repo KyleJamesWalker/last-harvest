@@ -51,6 +51,72 @@ pub struct Light {
     pub fog_from: f32,
 }
 
+/// The colors `[light]` sets, each with a `dawn_` of its own: how many numbers it takes and the most each can be.
+pub const LIGHT_COLORS: [(&str, usize, f32); 4] = [
+    ("fog", 3, 1.0),
+    ("ambient", 3, MAX_LIGHT),
+    ("lantern", 3, MAX_LIGHT),
+    ("wash", 4, 1.0),
+];
+
+impl Default for Light {
+    fn default() -> Self {
+        Light {
+            fog: [[0.07, 0.08, 0.12], [0.45, 0.32, 0.3]],
+            ambient: [[0.18, 0.19, 0.27], [0.62, 0.52, 0.48]],
+            lantern: [[1.0, 0.86, 0.66], [0.6, 0.5, 0.4]],
+            wash: [[0.05, 0.07, 0.2, 0.22], [0.95, 0.57, 0.3, 0.1]],
+            fog_from: 6.0,
+        }
+    }
+}
+
+impl Light {
+    /// The light a farm's rules set, whatever their other sections hold.
+    pub fn read(text: &str) -> Result<Self, String> {
+        let mut light = Self::default();
+        let mut inside = false;
+        for (i, raw) in text.lines().enumerate() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if line.starts_with('[') {
+                inside = line == "[light]";
+            } else if inside && !line.is_empty() {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                light.set(i + 1, words[0], &words[1..])?;
+            }
+        }
+        Ok(light)
+    }
+
+    fn set(&mut self, n: usize, key: &str, words: &[&str]) -> Result<(), String> {
+        let (at, color) = match key.strip_prefix("dawn_") {
+            Some(color) => (1, color),
+            None => (0, key),
+        };
+        match (at, color) {
+            (_, "fog") => self.fog[at] = shades(n, key, words, 1.0, "RED GREEN BLUE")?,
+            (_, "ambient") => {
+                self.ambient[at] = shades(n, key, words, MAX_LIGHT, "RED GREEN BLUE")?;
+            }
+            (_, "lantern") => {
+                self.lantern[at] = shades(n, key, words, MAX_LIGHT, "RED GREEN BLUE")?;
+            }
+            (_, "wash") => {
+                self.wash[at] = shades(n, key, words, 1.0, "RED GREEN BLUE and how much")?;
+            }
+            (0, "fog_from") => {
+                [self.fog_from] = shades(n, key, words, MAX_FOG_FROM, "how many tiles")?;
+            }
+            _ => {
+                return Err(format!(
+                    "{n}: {key} isn't something [light] sets; there's fog, ambient, lantern and wash, each with a dawn_ of its own, and fog_from"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// What a field is and how it lies.
 #[derive(Clone, Debug)]
 pub struct Fields {
@@ -225,13 +291,7 @@ impl Default for Farm {
             patch: b'g',
             border: vec![own("DEAD_TREE"), own("BUSH"), own("BUSH")],
             sky: own("SKY_HARVEST"),
-            light: Light {
-                fog: [[0.07, 0.08, 0.12], [0.45, 0.32, 0.3]],
-                ambient: [[0.18, 0.19, 0.27], [0.62, 0.52, 0.48]],
-                lantern: [[1.0, 0.86, 0.66], [0.6, 0.5, 0.4]],
-                wash: [[0.05, 0.07, 0.2, 0.22], [0.95, 0.57, 0.3, 0.1]],
-                fog_from: 6.0,
-            },
+            light: Light::default(),
             corpse: own("CORPSE"),
             field: Fields {
                 soil: b's',
@@ -533,33 +593,7 @@ pub fn parse(text: &str) -> Result<Farm, String> {
                 ][at] = v;
                 seen[at] = true;
             }
-            "light" => {
-                let l = &mut f.light;
-                let (at, color) = match key.strip_prefix("dawn_") {
-                    Some(color) => (1, color),
-                    None => (0, key),
-                };
-                match (at, color) {
-                    (_, "fog") => l.fog[at] = shades(n, key, &words, 1.0, "RED GREEN BLUE")?,
-                    (_, "ambient") => {
-                        l.ambient[at] = shades(n, key, &words, MAX_LIGHT, "RED GREEN BLUE")?;
-                    }
-                    (_, "lantern") => {
-                        l.lantern[at] = shades(n, key, &words, MAX_LIGHT, "RED GREEN BLUE")?;
-                    }
-                    (_, "wash") => {
-                        l.wash[at] = shades(n, key, &words, 1.0, "RED GREEN BLUE and how much")?;
-                    }
-                    (0, "fog_from") => {
-                        [l.fog_from] = shades(n, key, &words, MAX_FOG_FROM, "how many tiles")?;
-                    }
-                    _ => {
-                        return Err(format!(
-                            "{n}: {key} isn't something [light] sets; there's fog, ambient, lantern and wash, each with a dawn_ of its own, and fog_from"
-                        ));
-                    }
-                }
-            }
+            "light" => f.light.set(n, key, &words)?,
             "fields" => {
                 match key {
                     "soil" => {
@@ -979,6 +1013,16 @@ mod tests {
             },
             "a night's color leaves its dawn's alone"
         );
+        let alone = "nonsense\n[light]\nfog 0.7 0.9 1 # blue\ndawn_ambient 2 1 0\nfog_from 9.5\n[road]\nnope";
+        assert_eq!(Light::read(alone), Ok(f.light), "whatever else won't read");
+        assert!(Light::read("[light]\n\nfog 1 1").is_err_and(|e| e.starts_with("3: fog is")));
+        for (key, n, most) in LIGHT_COLORS {
+            for key in [key.to_string(), format!("dawn_{key}")] {
+                let line = |v: f32| format!("[light]\n{key}{}", format!(" {v}").repeat(n));
+                assert!(Light::read(&line(most)).is_ok(), "{key}");
+                assert!(Light::read(&line(most + 0.01)).is_err(), "{key}");
+            }
+        }
         for (text, error) in [
             ("[light]\nfog 1 1", "8: fog is RED GREEN BLUE, each 0 to 1"),
             (

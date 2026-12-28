@@ -17,6 +17,7 @@ use sprite_editor::editor::{Key, Playback};
 use sprite_editor::modpack;
 use sprite_editor::store::Store;
 use sprite_editor::studio::{Page, Pane, Studio};
+use sprite_editor::typing;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
@@ -61,6 +62,10 @@ struct Web {
     renderer: Renderer,
     canvas: HtmlCanvasElement,
     input: HtmlInputElement,
+    /// The cursor the field and the editor last agreed on.
+    cursor: Option<usize>,
+    /// An input method is composing letters in the field, which a change to it would break.
+    composing: bool,
     document: Document,
     /// How the panes fit the window, how far they are scrolled under the canvas in CSS pixels, and device pixels
     /// per CSS pixel. Pointer positions are on the canvas, so `scroll` turns them into the panes'.
@@ -491,7 +496,10 @@ impl Web {
             " " => Key::Char(' '),
             "Enter" => Key::Enter,
             "Escape" => Key::Escape,
-            "Backspace" | "Delete" => Key::Backspace,
+            "Backspace" => Key::Backspace,
+            "Delete" => Key::Delete,
+            "Home" => Key::Home,
+            "End" => Key::End,
             "ArrowUp" => Key::Up,
             "ArrowDown" => Key::Down,
             "ArrowLeft" => Key::Left,
@@ -661,17 +669,36 @@ impl Web {
                         .input
                         .style()
                         .set_property("text-transform", if free { "none" } else { "uppercase" });
+                    // Over a data page's heading rather than its first lines.
+                    let data = self.studio.editor.on_data_page();
+                    let _ = self
+                        .input
+                        .style()
+                        .set_property("top", if data { "8px" } else { "56px" });
+                    self.input
+                        .set_placeholder(if data { "Type a value" } else { "Type a name" });
                     self.input.set_hidden(false);
                     self.input.set_value(&t);
-                } else if self.input.value() != t {
+                    self.cursor = None;
+                } else if self.input.value() != t && !self.composing {
                     // Rename and About hand the open field from one line to the other.
                     self.input.set_value(&t);
+                    self.cursor = None;
+                }
+                let at = self.studio.editor.cursor();
+                if at != self.cursor && !self.composing {
+                    self.cursor = at;
+                    let units = at.map(|at| typing::to_utf16(&t, at) as u32);
+                    if let Some(u) = units {
+                        let _ = self.input.set_selection_range(u, u);
+                    }
                 }
                 if focus && !typing {
                     let _ = self.input.focus();
                 }
             }
             None if !self.input.hidden() => {
+                self.composing = false;
                 self.input.set_hidden(true);
                 let _ = self.input.blur();
             }
@@ -680,9 +707,47 @@ impl Web {
     }
 
     fn typed(&mut self) {
-        self.studio.editor.set_text(&self.input.value());
-        if let Some(t) = self.studio.editor.text() {
+        let (typed, before) = (self.input.value(), self.before_cursor());
+        self.studio.editor.set_text(&typed);
+        if self.studio.editor.cursor().is_some() {
+            // Letters the line doesn't take are dropped before the cursor as well as after it.
+            self.studio.editor.set_text(&before);
+            let at = self.studio.editor.cursor();
+            self.studio.editor.set_text(&typed);
+            self.studio.editor.set_cursor(at.unwrap_or(usize::MAX));
+        }
+        self.cursor = self.studio.editor.cursor();
+        if self.composing {
+            return;
+        }
+        if let Some(t) = self.studio.editor.text().filter(|t| *t != typed) {
             self.input.set_value(t);
+            self.cursor = None;
+        }
+        self.sync_text(false);
+    }
+
+    /// The field's text before its cursor, or before the end of what is selected.
+    fn before_cursor(&self) -> String {
+        let text = self.input.value();
+        let units = self.input.selection_end().ok().flatten();
+        let at = units.map_or(usize::MAX, |u| typing::from_utf16(&text, u as usize));
+        text.chars().take(at).collect()
+    }
+
+    /// Follows the cursor as the browser moves it in the field.
+    fn cursor_moved(&mut self) {
+        let focused = self.document.active_element();
+        if self.composing
+            || focused.is_none_or(|a| a != **self.input)
+            || self.studio.editor.text() != Some(self.input.value().as_str())
+        {
+            return;
+        }
+        if self.studio.editor.cursor().is_some() {
+            let at = self.before_cursor().chars().count();
+            self.studio.editor.set_cursor(at);
+            self.cursor = Some(at);
         }
     }
 }
@@ -786,6 +851,8 @@ fn start() -> Result<(), String> {
         renderer,
         canvas: canvas.clone(),
         input: input.clone(),
+        cursor: None,
+        composing: false,
         document: document.clone(),
         page: Page::fit([1024.0, 768.0]),
         scroll: [0.0; 2],
@@ -884,6 +951,16 @@ fn start() -> Result<(), String> {
         }
     });
     listen(&input, "input", &web, |w, _: &Event| w.typed());
+    listen(&input, "compositionstart", &web, |w, _: &Event| {
+        w.composing = true;
+    });
+    listen(&input, "compositionend", &web, |w, _: &Event| {
+        w.composing = false;
+        w.typed();
+    });
+    listen(&document, "selectionchange", &web, |w, _: &Event| {
+        w.cursor_moved()
+    });
     #[cfg(feature = "modding")]
     if let Some(field) = pack_name {
         field.set_value(&web.borrow().studio.editor.pack_name());
@@ -1023,6 +1100,9 @@ fn start() -> Result<(), String> {
         },
     );
     listen(&input, "keydown", &web, |w, e: &KeyboardEvent| {
+        if e.is_composing() {
+            return;
+        }
         let k = match e.key().as_str() {
             "Enter" => Key::Enter,
             "Escape" => Key::Escape,
