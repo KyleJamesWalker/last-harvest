@@ -895,6 +895,23 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_mods_card_or_map_says_to_export_it() {
+        let (mut e, dir) = mod_editor("saved");
+        for name in ["ghoul", "map pier"] {
+            assert_eq!(e.remote("POST", "/press", b"New").0, 200);
+            e.remote("POST", "/text", name.as_bytes());
+            e.remote("POST", "/key/enter", &[]);
+            assert_eq!(e.remote("POST", "/press", b"Save").0, 200);
+            let said = e.said().unwrap_or_default();
+            assert!(
+                said.starts_with("Saved") && said.ends_with("Export all to play it."),
+                "{name}: {said}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_file_the_editor_cant_take_says_what_was_left_out() {
         let (mut e, dir) = mod_editor("refused");
         let r = e.remote("POST", "/import?name=torn.pak", b"PK torn");

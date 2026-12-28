@@ -3687,7 +3687,7 @@ impl Editor {
                         self.load_card_parts();
                         self.changed = true;
                         self.reveal();
-                        let next = if self.is_card() {
+                        let next = if self.is_card() && !self.modding {
                             "Restart the game to load it."
                         } else if self.is_sky() && !matches!(self.sprite.frames.len(), 4 | 8) {
                             "A sky needs 4 frames, or 8 with lightning, before a map can use it."

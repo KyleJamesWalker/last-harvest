@@ -980,6 +980,9 @@ impl Editor {
                         "Saved {}, but the game will leave it out: {p}",
                         self.sprite.name
                     ),
+                    None if self.modding => {
+                        format!("Saved {}. Export all to play it.", self.sprite.name)
+                    }
                     None => format!("Saved {}. Restart the game to play it.", self.sprite.name),
                 };
                 self.say(note);
@@ -1291,9 +1294,6 @@ impl Editor {
 
     /// Paints, checks and lays out maps with the map page's farm over the game's, or the game's alone.
     pub(super) fn use_map_farm(&mut self) {
-        let id = self
-            .map_farm
-            .clone()
         if self.read_map_farm() {
             if let Some(m) = &mut self.map {
                 m.check();
@@ -1305,6 +1305,9 @@ impl Editor {
 
     /// Has the game read the map page's farm; false when it lays out with the game's, as before.
     pub(super) fn read_map_farm(&mut self) -> bool {
+        let id = self
+            .map_farm
+            .clone()
             .filter(|id| self.store.farm_ids().contains(id));
         if id.is_none() && !std::mem::take(&mut self.farm_in_use) {
             return false;
