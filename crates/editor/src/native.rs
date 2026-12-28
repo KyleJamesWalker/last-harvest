@@ -276,7 +276,8 @@ impl App {
                 ..Default::default()
             };
             if let Some(typed) = self.desk.text(&self.studio.editor) {
-                self.keyboard.draw(&mut over, self.size, typed);
+                let cursor = self.desk.cursor(&self.studio.editor);
+                self.keyboard.draw(&mut over, self.size, typed, cursor);
             }
             if let Some(files) = self.desk.files() {
                 files.draw(&mut over, self.size);
@@ -403,6 +404,14 @@ impl App {
     #[cfg(feature = "modding")]
     fn pad_press(&mut self, right: bool) {
         use crate::keyboard::Press;
+        let editor = &mut self.studio.editor;
+        if let (Some(cursor), Some(typed)) = (self.desk.cursor(editor), editor.text())
+            && let Some(at) = self
+                .keyboard
+                .cursor_at(self.size, typed, cursor, self.cursor)
+        {
+            return editor.set_cursor(at);
+        }
         if self.desk.text(&self.studio.editor).is_some()
             && let Some(on_it) = self.keyboard.press(self.size, self.cursor)
         {
@@ -428,13 +437,7 @@ impl App {
             self.desk.type_text(text);
             return true;
         }
-        let editor = &mut self.studio.editor;
-        let Some(so_far) = editor.text().filter(|_| editor.free_text()) else {
-            return false;
-        };
-        let line = format!("{so_far}{text}");
-        editor.set_text(&line);
-        true
+        self.studio.editor.type_text(text)
     }
 
     fn key(&mut self, key: &WKey) {
@@ -457,7 +460,10 @@ impl App {
             WKey::Named(NamedKey::Space) => Key::Char(' '),
             WKey::Named(NamedKey::Enter) => Key::Enter,
             WKey::Named(NamedKey::Escape) => Key::Escape,
-            WKey::Named(NamedKey::Backspace | NamedKey::Delete) => Key::Backspace,
+            WKey::Named(NamedKey::Backspace) => Key::Backspace,
+            WKey::Named(NamedKey::Delete) => Key::Delete,
+            WKey::Named(NamedKey::Home) => Key::Home,
+            WKey::Named(NamedKey::End) => Key::End,
             WKey::Named(NamedKey::ArrowUp) => Key::Up,
             WKey::Named(NamedKey::ArrowDown) => Key::Down,
             WKey::Named(NamedKey::ArrowLeft) => Key::Left,
