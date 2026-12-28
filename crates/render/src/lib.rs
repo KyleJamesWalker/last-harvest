@@ -646,9 +646,9 @@ impl Renderer {
         }
     }
 
-    /// Replaces the art texture's pixels; `pixels` must match the packed texture's size.
+    /// Replaces the art texture's pixels; `pixels` is whole sheets, at most `art::SHEETS`.
     pub fn set_art(&mut self, gl: &glow::Context, pixels: &[u8]) {
-        assert_eq!(pixels.len(), art::pixels().len());
+        assert!((1..=art::SHEETS).any(|n| pixels.len() == n * art::SHEET));
         self.load_art(gl, pixels);
         self.own_art = Some(pixels.to_vec());
     }

@@ -1019,6 +1019,70 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_mods_card_or_map_says_to_export_it() {
+        let (mut e, dir) = mod_editor("saved");
+        for name in ["ghoul", "map pier"] {
+            assert_eq!(e.remote("POST", "/press", b"New").0, 200);
+            e.remote("POST", "/text", name.as_bytes());
+            e.remote("POST", "/key/enter", &[]);
+            assert_eq!(e.remote("POST", "/press", b"Save").0, 200);
+            let said = e.said().unwrap_or_default();
+            assert!(
+                said.starts_with("Saved") && said.ends_with("Export all to play it."),
+                "{name}: {said}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn long_names_shrink_to_fit_beside_their_numbers() {
+        let (mut e, dir) = mod_editor("long");
+        let id = "a_rather_long_prop";
+        let prop = format!("[{id}]\nframes 1\n");
+        let prop = last_harvest_pack::prop::write(&prop, 16, 16, &[255; 16 * 16 * 4]).unwrap();
+        let farm = last_harvest_game::built_in_table("farm.txt").unwrap();
+        let line = format!("PROP_{} 30", id.to_uppercase());
+        let farm = farm.replacen("[scatter]", &format!("[scatter]\n{line}"), 1);
+        let more = [
+            (format!("props/{id}.prop.png"), prop),
+            ("farm.txt".into(), farm.into_bytes()),
+        ];
+        let more: Vec<_> = more.iter().map(|(p, b)| (p.as_str(), &b[..])).collect();
+        assert_eq!(
+            e.remote("POST", "/import?name=long.pak", &pack(&more)).0,
+            200
+        );
+        let ends = |e: &Editor, start: &str| {
+            let mut c = last_harvest_game::Canvas::default();
+            e.draw(&mut c);
+            let texts = c.shapes.into_iter().filter_map(|s| match s {
+                last_harvest_game::Shape::Text { text, x, size, .. } if text.contains(start) => {
+                    Some(x + last_harvest_game::text_width(&text, size))
+                }
+                _ => None,
+            });
+            texts.collect::<Vec<f32>>()
+        };
+        let list = super::super::LIST;
+        let list = list.x + list.w;
+        let props = ends(&e, "Buildings and props");
+        assert!(!props.is_empty() && props.iter().all(|x| *x < list - 20.0));
+        let open = format!("/open/PROP_{}", id.to_uppercase());
+        assert_eq!(e.remote("POST", &open, &[]).0, 200);
+        let named = ends(&e, "A_RATHER");
+        assert!(named.iter().any(|x| *x <= list), "{named:?}");
+        assert_eq!(e.remote("POST", "/open/DATA_FARM_SCATTER", &[]).0, 200);
+        assert!(e.shows_props(), "a farm's page can name a prop");
+        let key = ends(&e, "PROP_A_RATHER");
+        assert!(
+            key.iter().any(|x| *x > list && *x <= CANVAS.x + 150.0),
+            "{key:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_file_the_editor_cant_take_says_what_was_left_out() {
         let (mut e, dir) = mod_editor("refused");
         let r = e.remote("POST", "/import?name=torn.pak", b"PK torn");

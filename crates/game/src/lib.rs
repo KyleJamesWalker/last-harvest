@@ -119,7 +119,9 @@ pub use save::{
     pack_key,
 };
 pub use sets::Held;
-pub use sfx::{BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx};
+pub use sfx::{
+    BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx, sound_loops,
+};
 pub use stand::turned;
 pub use strings::{Language, Words, languages, set_device_language};
 pub use style::{Depth, FIGURE_DEPTH, Outline, Style};

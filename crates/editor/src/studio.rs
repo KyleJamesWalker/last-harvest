@@ -248,6 +248,7 @@ impl Studio {
                 self.showcase.hurt(figure)
             }
         }
+        let land_changed = self.editor.take_land_change();
         if let Some(focus) = self.editor.take_map_change() {
             if let Err(e) = self.showcase.show_map(self.editor.map_source()) {
                 self.editor.say(e);
@@ -255,8 +256,8 @@ impl Studio {
             self.showcase.look_at(focus);
             (self.on_map, self.patch) = (true, None);
         } else if self.editor.ground_patch().is_some() {
-            self.show_patch(packed);
-        } else if self.on_map && !self.editor.shows_map() {
+            self.show_patch(packed, land_changed);
+        } else if (self.on_map || land_changed) && !self.editor.shows_map() {
             let _ = self.showcase.show_map(None);
             self.moved = [0.0; 2];
             (self.on_map, self.patch) = (false, None);
@@ -294,13 +295,13 @@ impl Studio {
     }
 
     /// Shows a patch of the ground code on the data page as its lines stand, built again when they change or, with
-    /// `packed`, the props they name do. One the game wouldn't read leaves the last that it would.
-    fn show_patch(&mut self, packed: bool) {
+    /// `packed`, the props they name do. `land_changed` is a farm under it that needs laying again. One the game wouldn't read leaves the last that it would.
+    fn show_patch(&mut self, packed: bool, land_changed: bool) {
         let Some((text, code)) = self.editor.ground_patch() else {
             return;
         };
         let same = |p: &Patch| p.code == code && p.text == text;
-        if !packed && self.patch.as_ref().is_some_and(same) {
+        if !packed && !land_changed && self.patch.as_ref().is_some_and(same) {
             return;
         }
         let last = self.patch.take().filter(|p| p.code == code);
@@ -308,7 +309,7 @@ impl Studio {
             let alone = self.editor.section_alone().ok_or(e)?;
             self.showcase.show_ground(&alone, code)
         });
-        if went.is_err() && last.is_none() && self.on_map {
+        if went.is_err() && last.is_none() && (self.on_map || land_changed) {
             let _ = self.showcase.show_map(None);
         }
         self.on_map = went.is_ok() || last.is_some_and(|p| p.shown);
@@ -334,23 +335,24 @@ impl Studio {
 
     /// Draws the sprite's frames into the scratch area and points the live sprites at them.
     fn pack(&mut self) {
-        // The scratch area, then the rows below every sprite for what it can't hold.
+        // The scratch area, then the rows below every sprite for what it can't hold, then any sheet still free.
         let below = usize::from(art::unused_top()) + 1;
         // No picture crosses from one sheet to the next.
         let sheet = art::ATLAS_H as usize;
-        let (all_w, all_h) = (ATLAS_W as usize, below.div_ceil(sheet) * sheet);
-        let spaces = [
-            art::SCRATCH.rect().map(usize::from),
-            [0, below, all_w, all_h - below],
-        ];
-        for [sx, sy, sw, sh] in spaces {
-            for row in sy..sy + sh {
-                let i = (row * all_w + sx) * 4;
-                self.atlas[i..i + sw * 4].fill(0);
+        let all_w = ATLAS_W as usize;
+        let mut spaces = vec![art::SCRATCH.rect().map(usize::from)];
+        spaces.extend((below / sheet..art::SHEETS).map(|k| {
+            let top = below.max(k * sheet);
+            [0, top, all_w, (k + 1) * sheet - top]
+        }));
+        self.atlas.truncate(art::pixels().len());
+        for &[sx, sy, sw, sh] in &spaces {
+            for row in self.atlas[sy * all_w * 4..].chunks_mut(all_w * 4).take(sh) {
+                row[sx * 4..(sx + sw) * 4].fill(0);
             }
         }
         let mut rects = Vec::new();
-        let mut shelves = spaces.map(|_| [0; 3]);
+        let mut shelves = vec![[0; 3]; spaces.len()];
         let surfaces = self.editor.surfaces();
         for f in &surfaces {
             let spot = spaces
@@ -368,6 +370,10 @@ impl Studio {
                     Some([sx + x, sy + y])
                 });
             let Some([x, y]) = spot else { break };
+            let sheets = (y + f.h).div_ceil(sheet) * art::SHEET;
+            if self.atlas.len() < sheets {
+                self.atlas.resize(sheets, 0);
+            }
             for row in 0..f.h {
                 for col in 0..f.w {
                     let i = ((y + row) * all_w + x + col) * 4;
@@ -940,10 +946,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("studio-big-map-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("props")).unwrap();
-        let sheet = [200, 40, 40, 255].repeat(600 * 200);
+        let sheet = [200, 40, 40, 255].repeat(3200 * 200);
         for k in 0..3 {
-            let text = format!("[big{k}]\nframes 3\n");
-            let png = last_harvest_pack::prop::write(&text, 600, 200, &sheet).unwrap();
+            let text = format!("[big{k}]\nframes 16\n");
+            let png = last_harvest_pack::prop::write(&text, 3200, 200, &sheet).unwrap();
             std::fs::write(dir.join(format!("props/big{k}.prop.png")), png).unwrap();
         }
         let mut s = Studio::new(
@@ -963,9 +969,14 @@ mod tests {
         s.editor.key(Key::Enter);
         s.editor.remote("POST", "/press", b"Save");
         s.tick(0.1);
+        assert_eq!(
+            s.atlas.len(),
+            2 * art::SHEET,
+            "on the sheet players' sprites take"
+        );
         for k in 0..3 {
             let name = format!("PROP_BIG{k}");
-            let art = frames(&name).expect("packed")[2];
+            let art = frames(&name).expect("packed")[15];
             let [x, y, w, h] = art.rect().map(usize::from);
             let last = ((y + h - 1) * ATLAS_W as usize + x + w - 1) * 4;
             assert_eq!((w, h), (200, 200));
@@ -974,6 +985,7 @@ mod tests {
         assert_eq!(s.editor.remote("POST", "/open/BARREL", b"").0, 200);
         s.tick(0.1);
         assert!(frames("PROP_BIG0").is_none());
+        assert_eq!(s.atlas.len(), art::SHEET);
         assert_eq!(s.editor.remote("POST", "/open/MAP_YARD", b"").0, 200);
         s.tick(0.1);
         assert!(frames("PROP_BIG2").is_some());

@@ -607,16 +607,19 @@ impl MapSource {
             {
                 continue;
             }
-            let Some((name, all)) = art::ALL.iter().find(|(_, all)| all.contains(&frames[0]))
+            let own = art::ALL.iter().find(|(_, all)| all.contains(&frames[0]));
+            let Some((name, all)) = own
+                .map(|&(name, all)| (name.to_string(), all))
+                .or_else(|| super::super::props::named_of(frames[0]).map(|p| (p.name, p.frames)))
             else {
                 continue;
             };
             let frame = (frames.len() == 1 && all.len() > 1)
                 .then(|| all.iter().position(|a| *a == frames[0]))
                 .flatten();
-            let open = prop_kind(name).map_or(0, |k| k.open);
+            let open = prop_kind(&name).map_or(0, |k| k.open);
             let line = PropLine::Sprite {
-                name: name.to_string(),
+                name,
                 at: [tile(x), tile(y)],
                 frame,
                 fps: 0.0,
