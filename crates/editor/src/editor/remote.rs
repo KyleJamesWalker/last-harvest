@@ -147,6 +147,7 @@ impl Editor {
             Some("a selection is floating; the artist places or drops it first")
         } else if self.stats
             || self.coats_page
+            || self.picturing()
             || self.pending.is_some()
             || self.ask.is_some()
             || self.clearing
@@ -303,6 +304,12 @@ impl Editor {
         {
             return text(409, "a page or question is over the map");
         }
+        if self.picturing() {
+            return text(
+                409,
+                "a page of pictures is over the canvas; press its buttons",
+            );
+        }
         if !on_map && (self.none_open() || self.data.is_some()) {
             return text(
                 409,
@@ -415,6 +422,7 @@ impl Editor {
             );
         }
         let (status, result, left_out) = match went {
+            Went::Page => (202, "page", Vec::new()),
             Went::Part(left_out) => (200, "part", left_out),
             Went::Refused(left_out) => (422, "refused", left_out),
             Went::In | Went::Waits => (200, "in", Vec::new()),
@@ -504,6 +512,10 @@ impl Editor {
                     "a carved sprite adds footprint, roof, north or west, and a prop a back",
                 ),
             },
+            ("GET", ["pictures"]) => match self.pictures_listed() {
+                Some(list) => text(200, list),
+                None => text(404, "no pictures wait to be props"),
+            },
             ("GET", ["buttons"]) => text(200, self.remote_buttons()),
             ("POST", ["press"]) => match (
                 self.drawing.is_some() || self.stroke.is_some(),
@@ -545,6 +557,9 @@ impl Editor {
                 ),
                 Err(_) => text(400, "not text"),
             },
+            ("POST", ["open", _]) if self.picturing() => {
+                text(409, "a page of pictures is open; keep or cancel it first")
+            }
             ("POST", ["open", name]) if sprite::valid_name(name) => {
                 if let Some(why) = self
                     .remote_busy()

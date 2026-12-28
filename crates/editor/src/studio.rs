@@ -251,7 +251,7 @@ impl Studio {
             }
             self.showcase.look_at(focus);
             self.on_map = true;
-        } else if self.on_map && self.editor.map_source().is_none() {
+        } else if self.on_map && !self.editor.shows_map() {
             let _ = self.showcase.show_map(None);
             self.moved = [0.0; 2];
             self.on_map = false;
@@ -260,8 +260,11 @@ impl Studio {
         self.showcase.show_crop(self.editor.crop_preview());
         self.showcase
             .swing(last_harvest_game::swing_shown(&self.editor.sprite.name));
-        self.showcase
-            .show(self.editor.shown(), self.editor.stand(), self.editor.fps);
+        self.showcase.show(
+            self.editor.shown(),
+            self.editor.stand(),
+            self.editor.shown_fps(),
+        );
         self.showcase
             .show_sky(self.editor.live_sky(), self.editor.live_sun());
         let quarter = self.editor.sky_quarter();

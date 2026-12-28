@@ -517,7 +517,8 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | Button | What it does |
 |---|---|
 | New | Starts a card from a plain figure. Start the name with `PLAYER_` for a player card, `PROP_` for a prop, or `MAP_` for a map. |
-| Import | Opens `.enemy.png`, `.player.png`, `.prop.png` and `.map.txt` files, and everything in a `.pak`, which Export all gives back whole. It says first what it left out and why, then how much came in and what it replaced. A pack opened with nothing else saved also gives its name and version to your work. |
+| Import | Opens `.enemy.png`, `.player.png`, `.prop.png` and `.map.txt` files, and everything in a `.pak`, which Export all gives back whole. It says first what it left out and why, then how much came in and what it replaced. A pack opened with nothing else saved also gives its name and version to your work. Plain PNGs go to a page that [makes props of them](#turn-pictures-into-props). |
+| Import folder | Imports everything in a folder and the folders in it. Dropping files or a folder on the editor does the same. |
 | Export | Downloads the open card's or prop's PNG. On a map, downloads `<id>.pak` with the map and every prop it places. |
 | Export all | Downloads everything as one mod pack for the game's `data/mods`, named by the Pack name field beside it: Thanksgiving downloads `thanksgiving.pak`, which Settings > Mod packs lists as Thanksgiving. Without a name it is `my-cards.pak`. |
 | Play pack | Plays a night with everything you saved, on the open map or as the open player, in another tab. See [Play your pack](#play-your-pack). |
@@ -526,6 +527,20 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file, farm and change to the game's sprites, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
 | Game data | Picks your own `game_data.pak`. See [Game data](#game-data). |
 | Help | A short guide to making a card |
+
+### Turn pictures into props
+
+Pick or drop plain PNGs, one or hundreds, and a page shows each as the prop it will be. Nothing is kept until you press **Keep all**.
+
+- **Name:** comes from the file's name. Click it to change it.
+- **Frames:** a file named `crab_4.png` is four frames side by side, left to right, and `palm.png` is one. In a set such as `tree_1.png`, `tree_2.png`, where the pictures don't split that way, the number stays part of the name. The page says how it read each number. Change it with - and +.
+- **Detail:** how many of its pixels make a game pixel. Finer is smaller. The page guesses one for the batch and says how many tiles each prop covers. **Detail for all** sets every picture at once.
+- **Replace:** a name you already have waits until you rename the picture or press Replace. The new art then takes the old prop's settings, such as its hit points.
+- **Leave out:** skips a picture.
+
+An orange line says what stops a picture. Keep all takes the rest and leaves those on the page to fix. **Cancel** drops them all. Click a picture to see it beside the player. Scroll, or use the arrow keys, for more.
+
+A prop with several frames plays them at 6 a second. Its page sets everything else, such as how it stands.
 
 ### Play your pack
 

@@ -990,7 +990,7 @@ impl Editor {
 
     /// The map's view for the canvas: the map pixel at the pane's top-left and the scale, for drawing it there.
     pub fn map_view(&self) -> Option<([f32; 2], f32)> {
-        let m = self.map.as_ref()?;
+        let m = self.map.as_ref().filter(|_| !self.picturing())?;
         Some((
             [m.cam[0] - CANVAS.x / m.scale, m.cam[1] - CANVAS.y / m.scale],
             m.scale,
@@ -1009,9 +1009,24 @@ impl Editor {
 
     /// Whether the previews need the map built again since last asked, and the tile they look at.
     pub fn take_map_change(&mut self) -> Option<[usize; 2]> {
+        if self.picturing() {
+            return None;
+        }
         let m = self.map.as_mut()?;
         let changed = std::mem::take(&mut m.changed);
         changed.then_some(m.focus)
+    }
+
+    /// Whether the previews show the open map.
+    pub fn shows_map(&self) -> bool {
+        self.map.is_some() && !self.picturing()
+    }
+
+    /// Has the previews build the open map again.
+    pub(super) fn redraw_map(&mut self) {
+        if let Some(m) = &mut self.map {
+            m.changed = true;
+        }
     }
 
     pub fn map_focus(&self) -> Option<[usize; 2]> {

@@ -25,6 +25,7 @@ const EXPORTED: &str = "exported.txt";
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
     Import,
+    Folder,
     Export,
     Name,
     ExportAll,
@@ -36,9 +37,10 @@ enum Act {
     Search,
 }
 
-const BAR: [(Act, &str); 10] = [
+const BAR: [(Act, &str); 11] = [
     (Act::Search, "Search"),
     (Act::Import, "Import"),
+    (Act::Folder, "Import folder"),
     (Act::Export, "Export"),
     (Act::Sound, "Death sound"),
     (Act::Delete, "Delete"),
@@ -59,6 +61,8 @@ pub struct Desk {
     closing: bool,
     /// The list of files a pad picks from, while it's up.
     files: Option<Files>,
+    /// Files and folders dropped on the window since the last frame.
+    dropped: Vec<PathBuf>,
     /// The folder a pad last picked from.
     last: Option<PathBuf>,
     play: Play,
@@ -100,6 +104,7 @@ pub fn open() -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
         typing: false,
         closing: false,
         files: None,
+        dropped: Vec::new(),
         last: None,
     };
     Ok((desk, store, note.or(missing)))
@@ -116,7 +121,7 @@ pub fn refuse(why: &str) {
 
 /// Each button with its left edge and width in a bar `w` wide.
 fn layout(w: f32) -> (f32, Vec<(Act, &'static str, f32, f32)>) {
-    let field = 190.0;
+    let field = 150.0;
     let gaps = 8.0 * (BAR.len() + 1) as f32;
     let wide = |size: f32| -> f32 {
         BAR.iter()
@@ -287,16 +292,18 @@ impl Desk {
                     editor.say(said);
                 }
             }
-            Act::Import if pad => self.list(For::Import),
+            Act::Import | Act::Folder if pad => self.list(For::Import),
             Act::Sound if pad => self.list(For::Sound),
             Act::Palette if pad => self.list(For::Palette),
             Act::Import => {
                 let asked = rfd::FileDialog::new()
                     .add_filter("Packs, cards, props, maps", For::Import.kinds())
                     .pick_files();
-                for path in asked.into_iter().flatten() {
-                    self.bring(editor, &path);
-                }
+                self.bring(editor, &asked.unwrap_or_default());
+            }
+            Act::Folder => {
+                let asked = rfd::FileDialog::new().pick_folder();
+                self.bring(editor, &Vec::from_iter(asked));
             }
             Act::Sound => {
                 let asked = rfd::FileDialog::new().add_filter("Sounds", For::Sound.kinds());
@@ -334,14 +341,16 @@ impl Desk {
         if hit != Hit::Stays {
             self.files = None;
         }
-        if let Hit::Picked(path) = hit {
-            self.picked(editor, wanted, &path);
+        match hit {
+            Hit::Picked(path) => self.picked(editor, wanted, &path),
+            Hit::All(paths) => self.bring(editor, &paths),
+            Hit::Closed | Hit::Stays => {}
         }
     }
 
     fn picked(&mut self, editor: &mut Editor, wanted: For, path: &Path) {
         match wanted {
-            For::Import => self.bring(editor, path),
+            For::Import => self.bring(editor, &[path.to_path_buf()]),
             For::Sound => with_file(editor, path, |editor, name, bytes| {
                 editor.attach_sound(name, bytes);
             }),
@@ -352,19 +361,43 @@ impl Desk {
         }
     }
 
-    /// Takes in a file dropped on the window or picked with Import.
-    pub fn bring(&mut self, editor: &mut Editor, path: &Path) {
-        with_file(editor, path, |editor, name, bytes| {
-            let ext = name
-                .rsplit_once('.')
-                .map_or("", |(_, e)| e)
-                .to_ascii_lowercase();
-            if ["ogg", "wav", "flac"].contains(&&ext[..]) {
-                editor.import_sound(name, bytes);
+    /// Notes a file or folder dropped on the window, for the next frame to take in with the rest of its drop.
+    pub fn dropped(&mut self, path: PathBuf) {
+        self.dropped.push(path);
+    }
+
+    /// Takes in files and folders dropped or picked together.
+    fn bring(&mut self, editor: &mut Editor, paths: &[PathBuf]) {
+        let mut found = Vec::new();
+        for path in paths {
+            if path.is_dir() {
+                walk(path, 0, &mut found);
             } else {
-                modpack::import(editor, name, bytes);
+                found.push(path.clone());
             }
-        });
+        }
+        if let ([dir], true) = (paths, found.is_empty()) {
+            return editor.say(format!(
+                "No pictures, cards, props, maps or packs in {}",
+                dir.display()
+            ));
+        }
+        let (mut files, mut unread) = (Vec::new(), None);
+        for path in found {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
+            match std::fs::read(&path) {
+                Ok(bytes) if ["ogg", "wav", "flac"].iter().any(|e| ext == *e) => {
+                    editor.import_sound(&name, &bytes);
+                }
+                Ok(bytes) => files.push((name.into_owned(), bytes)),
+                Err(e) => unread = Some(format!("{name}: {e}")),
+            }
+        }
+        modpack::import_files(editor, files);
+        if let Some(why) = unread {
+            editor.say(why);
+        }
     }
 
     /// Whether the pack's name is being typed, which takes every key.
@@ -424,6 +457,10 @@ impl Desk {
 
     /// Carries out what New pack's dialog asked, and passes on what the game says of the pack it plays.
     pub fn frame(&mut self, editor: &mut Editor) {
+        if !self.dropped.is_empty() {
+            let dropped = std::mem::take(&mut self.dropped);
+            self.bring(editor, &dropped);
+        }
         if let Some(word) = self.play.word() {
             editor.say(word);
         }
@@ -488,6 +525,30 @@ impl Desk {
     }
 }
 
+/// Every picture, card, prop, map and pack in `dir` and the folders in it, by name.
+fn walk(dir: &Path, deep: usize, found: &mut Vec<PathBuf>) {
+    const DEEPEST: usize = 4;
+    const MOST: usize = 2000;
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut paths: Vec<PathBuf> = entries.map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let low = name.to_ascii_lowercase();
+        let wanted = [".png", ".pak", last_harvest_game::MAP_EXTENSION];
+        if low.starts_with('.') || found.len() >= MOST {
+            continue;
+        }
+        if path.is_dir() {
+            if deep < DEEPEST {
+                walk(&path, deep + 1, found);
+            }
+        } else if wanted.iter().any(|end| low.ends_with(end)) {
+            found.push(path);
+        }
+    }
+}
+
 fn with_file(editor: &mut Editor, path: &Path, f: impl FnOnce(&mut Editor, &str, &[u8])) {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     match std::fs::read(path) {
@@ -523,6 +584,7 @@ mod tests {
             typing: true,
             closing: false,
             files: None,
+            dropped: Vec::new(),
             last: None,
             play: Play::new(&dir.join("work")),
         };
@@ -561,6 +623,57 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_folder_comes_in_with_the_files_beside_it() {
+        let dir = std::env::temp_dir().join(format!("lh-desk-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut desk = Desk {
+            mods: dir.join("mods"),
+            work: dir.join("work"),
+            name: String::new(),
+            typing: false,
+            closing: false,
+            files: None,
+            dropped: Vec::new(),
+            last: None,
+            play: Play::new(&dir.join("work")),
+        };
+        let store = disk::open(&desk.work, Vec::new()).unwrap();
+        let mut e = Editor::new(Box::new(store), "");
+        e.set_modding();
+        let mut f = sprite_editor::sprite::Frame::blank(16, 16);
+        f.px.fill([9, 9, 9, 255]);
+        let png = sprite_editor::sprite::encode_png(&f);
+        let sign = last_harvest_pack::prop::write("[sign]", 16, 16, &[255; 1024]).unwrap();
+        std::fs::create_dir_all(dir.join("art/more")).unwrap();
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        for (file, bytes) in [
+            ("art/a.PNG", &png[..]),
+            ("art/notes.txt", b"hello"),
+            ("art/.hidden.png", &png),
+            ("art/more/b.png", &png),
+            ("art/sign.prop.png", &sign),
+            ("c.png", &png),
+        ] {
+            std::fs::write(dir.join(file), bytes).unwrap();
+        }
+        desk.dropped(dir.join("empty"));
+        desk.frame(&mut e);
+        assert!(e.said().unwrap().starts_with("No pictures"));
+        desk.dropped(dir.join("art"));
+        desk.dropped(dir.join("c.png"));
+        desk.frame(&mut e);
+        let list = String::from_utf8(e.remote("GET", "/pictures", b"").2).unwrap();
+        let files: Vec<_> = list
+            .lines()
+            .map(|l| l.split('\t').nth(1).unwrap())
+            .collect();
+        assert_eq!(files, ["a.PNG", "b.png", "c.png"]);
+        let said = e.said().unwrap();
+        assert!(said.starts_with("Imported PROP_SIGN. 3 pictures"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn an_agent_names_the_pack_and_presses_the_bar_but_no_button_it_lacks() {
         let dir = std::env::temp_dir().join(format!("lh-desk-agent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -571,6 +684,7 @@ mod tests {
             typing: false,
             closing: false,
             files: None,
+            dropped: Vec::new(),
             last: None,
             play: Play::new(&dir.join("work")),
         };
@@ -611,6 +725,7 @@ mod tests {
             typing: true,
             closing: false,
             files: None,
+            dropped: Vec::new(),
             last: None,
             play: Play::new(&dir.join("work")),
         };

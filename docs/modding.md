@@ -180,6 +180,8 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `depth_color edge`, `black`, `tops` or `tops+sides` | What colors the depth of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
 | `outline none`, `thin` or `full` | A line around a standing prop or figure in 3D | `none` |
 
+The editor also [makes props of plain PNGs](guides/GAME_MANUAL.md#turn-pictures-into-props), many at once. `crab_4.png` gives `crab` with 4 frames.
+
 A prop that carves or turns keeps its south and east views under its frames, `views` pixels tall, then any north and west views. A carving's footprint and then its top follow the last frame.
 
 ## Maps
