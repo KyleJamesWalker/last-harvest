@@ -160,12 +160,12 @@ pub fn unused_top() -> u16 {
     free_top().max(added.unwrap_or(0))
 }
 
-/// Replaces the live sprites with `rects` into `pixels`, a full texture the size of the packed one, and returns them.
+/// Replaces the live sprites with `rects` into `pixels`, whole sheets with no fewer than the packed texture, and
+/// returns them.
 pub fn set_live(rects: Vec<[u16; 4]>, pixels: Vec<u8>) -> Vec<Art> {
-    assert_eq!(
-        pixels.len(),
-        self::pixels().len(),
-        "a live texture matches the packed one"
+    assert!(
+        pixels.len() >= self::pixels().len() && pixels.len().is_multiple_of(SHEET),
+        "a live texture is whole sheets, with room for the packed one"
     );
     let arts = (0..rects.len())
         .map(|i| Art((count() + i) as u16))
