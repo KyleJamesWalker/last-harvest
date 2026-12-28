@@ -167,6 +167,7 @@ const DIM: Color = [0.6, 0.6, 0.66, 1.0];
 const PANEL: Color = [0.16, 0.16, 0.19, 1.0];
 const BUTTON: Color = [0.24, 0.24, 0.28, 1.0];
 const HOT: Color = [0.95, 0.75, 0.3, 1.0];
+const WARN: Color = [1.0, 0.45, 0.2, 1.0];
 const DANGER: Color = [0.9, 0.4, 0.35, 1.0];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -236,6 +237,24 @@ enum Grab {
     From(i32, i32),
     /// Moving the selection, held this far from its top-left.
     Move(i32, i32),
+}
+
+/// A picture of a carving with blocks that won't carve as drawn.
+struct Fault {
+    frame: usize,
+    view: Option<usize>,
+    name: String,
+    /// Blocks only part filled, and blocks the other views cut away.
+    partial: usize,
+    cut: usize,
+}
+
+/// What a save found wrong with a carving, and the first picture it is in.
+struct Warning {
+    name: String,
+    lines: Vec<String>,
+    frame: usize,
+    view: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -781,6 +800,8 @@ pub struct Editor {
     /// The fps the open sprite was last given to match the game.
     paced: f32,
     ask: Option<(Ask, String)>,
+    /// What the last save found wrong with a carving, until it is read.
+    warning: Option<Warning>,
     /// A sprite to switch to once the current one's unsaved changes are saved or dropped.
     pending: Option<String>,
     /// An import over the open card, held with `pending` until its unsaved changes are saved or dropped.
@@ -952,6 +973,7 @@ impl Editor {
             fps: 6.0,
             paced: 6.0,
             ask: None,
+            warning: None,
             pending: None,
             held_import: None,
             selection: None,
@@ -1646,6 +1668,104 @@ impl Editor {
     /// The words the status line shows now.
     pub fn said(&self) -> Option<&str> {
         self.status.as_ref().map(|s| &s.0[..])
+    }
+
+    /// Each picture of the open carving with blocks part filled or cut away by the other views: the picture, as a
+    /// frame or a view, its name and how many of each.
+    fn carving_faults(&self) -> Vec<Fault> {
+        if self.stand != CARVE || self.is_card() {
+            return Vec::new();
+        }
+        let d = usize::from(self.sprite.detail.block());
+        let cut = self.sprite.cut_blocks().map(|c| c.len());
+        let outline = if self.sprite.footprint.is_some() {
+            Some(FOOTPRINT)
+        } else {
+            None
+        };
+        let frames = self.sprite.frames.iter().enumerate().map(|(i, f)| {
+            let lost = if i == 0 && outline.is_none() {
+                cut[2]
+            } else {
+                0
+            };
+            (i, None, format!("Frame {}", i + 1), f, lost)
+        });
+        let views = self.sprite.views.iter().flatten().enumerate();
+        let views = views.map(|(v, f)| (0, Some(v), VIEW_NAMES[v].to_string(), f, cut[v]));
+        let extras = CARVE_EXTRAS.iter().filter_map(|&v| {
+            let lost = if Some(v) == outline { cut[2] } else { 0 };
+            Some((
+                0,
+                Some(v),
+                VIEW_NAMES[v].to_string(),
+                self.picture(v)?,
+                lost,
+            ))
+        });
+        frames
+            .chain(views)
+            .chain(extras)
+            .map(|(frame, view, name, f, cut)| Fault {
+                frame,
+                view,
+                name,
+                partial: f.partial_blocks(d).len(),
+                cut,
+            })
+            .filter(|f| f.partial + f.cut > 0)
+            .collect()
+    }
+
+    /// What to say about the carving just saved, when it is off its grid.
+    fn carving_warning(&self) -> Option<Warning> {
+        let faults = self.carving_faults();
+        let (frame, view) = faults
+            .iter()
+            .find(|f| f.partial > 0)
+            .map(|f| (f.frame, f.view))?;
+        let count = |of: fn(&Fault) -> usize| {
+            let named = faults.iter().filter(|f| of(f) > 0);
+            let named: Vec<_> = named.map(|f| format!("{}: {}", f.name, of(f))).collect();
+            let more = named.len().saturating_sub(4);
+            let said = named[..named.len() - more].join(", ");
+            match (named.is_empty(), more) {
+                (true, _) => None,
+                (_, 0) => Some(said),
+                _ => Some(format!("{said} and {more} more")),
+            }
+        };
+        let d = self.sprite.detail.block();
+        let off = count(|f| f.partial).map(|n| {
+            let why = format!(
+                "{} is off the {d}x{d} grid, so each whole block fills in:",
+                self.sprite.name
+            );
+            [why, n]
+        });
+        let cut = count(|f| f.cut).map(|n| {
+            let why = "Also drawn in one view but cut away by the others:".to_string();
+            [why, n]
+        });
+        Some(Warning {
+            name: self.sprite.name.clone(),
+            lines: off.into_iter().chain(cut).flatten().collect(),
+            frame,
+            view,
+        })
+    }
+
+    /// Goes to the first picture the warning is about, its blocks marked.
+    fn show_warned(&mut self) {
+        let Some(w) = self.warning.take() else {
+            return;
+        };
+        if self.sprite.name != w.name {
+            self.open(&w.name);
+        }
+        self.frame = w.frame.min(self.sprite.frames.len() - 1);
+        self.view = w.view;
+        self.say("The marked blocks are the ones to fix");
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
@@ -2771,6 +2891,14 @@ impl Editor {
             }
             return;
         }
+        if self.warning.is_some() {
+            if ask_rect(0).contains(p) {
+                self.show_warned();
+            } else if ask_rect(1).contains(p) || !ASK_BOX.contains(p) {
+                self.warning = None;
+            }
+            return;
+        }
         if self.ask.is_some() {
             if ask_rect(0).contains(p) {
                 self.confirm_ask();
@@ -3488,7 +3616,14 @@ impl Editor {
                         } else {
                             "Rebuild the game to see it in play."
                         };
-                        self.say(format!("Saved {}. {next}", self.sprite.name));
+                        let cut: usize = self.carving_faults().iter().map(|f| f.cut).sum();
+                        let cut = if cut > 0 {
+                            format!(" {cut} blocks marked orange are cut away by the other views.")
+                        } else {
+                            String::new()
+                        };
+                        self.say(format!("Saved {}.{cut} {next}", self.sprite.name));
+                        self.warning = self.carving_warning();
                     }
                     Err(e) => self.say(format!("Save failed: {e}")),
                 }
@@ -5001,6 +5136,14 @@ impl Editor {
             }
             return;
         }
+        if self.warning.is_some() {
+            match key {
+                Key::Enter => self.show_warned(),
+                Key::Escape => self.warning = None,
+                _ => {}
+            }
+            return;
+        }
         if let Some(b) = &self.browse {
             let (at, n) = (b.at, b.commits.len());
             match key {
@@ -6000,6 +6143,36 @@ impl Editor {
                 );
             }
         }
+        if let Some(w) = &self.warning {
+            c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.6]);
+            let d = ASK_BOX;
+            c.rect(d.x - 4.0, d.y - 4.0, d.w + 8.0, d.h + 8.0, WARN);
+            c.rect(d.x, d.y, d.w, d.h, PANEL);
+            let title = "Saved, but it won't look right in 3D";
+            c.label(title, 512.0, d.y + 16.0, 22.0, WARN, Align::Center);
+            for (i, line) in w.lines.iter().enumerate() {
+                c.label(
+                    line.as_str(),
+                    512.0,
+                    d.y + 50.0 + 22.0 * i as f32,
+                    label_size(line, d.w, 15.0),
+                    TEXT,
+                    Align::Center,
+                );
+            }
+            for (i, label) in ["Show me", "Leave it"].into_iter().enumerate() {
+                let r = ask_rect(i);
+                c.rect(r.x, r.y, r.w, r.h, if i == 0 { HOT } else { BUTTON });
+                c.label(
+                    label,
+                    r.x + r.w / 2.0,
+                    r.y + (r.h - 20.0) / 2.0,
+                    20.0,
+                    if i == 0 { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
+                    Align::Center,
+                );
+            }
+        }
         if let Some((kind, name)) = &self.ask {
             c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.6]);
             let d = ASK_BOX;
@@ -6222,13 +6395,13 @@ impl Editor {
             clip(c, o[0] + w / 2.0 - 1.0, o[1], 2.0, h, [0.4, 0.8, 1.0, 0.5]);
         }
         let d = usize::from(self.sprite.detail.block());
-        if d > 1 {
+        if d > 1 || self.stand == CARVE {
             // The pixels of the sprite's grid, and a carving's blocks only partly filled.
             let line = [1.0, 1.0, 1.0, 0.25];
-            for x in (0..=f.w).step_by(d) {
+            for x in (0..=f.w).step_by(d).filter(|_| d > 1) {
                 clip(c, o[0] + x as f32 * zoom, o[1], 1.0, h, line);
             }
-            for y in (0..=f.h).step_by(d) {
+            for y in (0..=f.h).step_by(d).filter(|_| d > 1) {
                 clip(c, o[0], o[1] + y as f32 * zoom, w, 1.0, line);
             }
             let partial = if self.stand == CARVE && self.view != Some(TOP) {
@@ -6236,8 +6409,18 @@ impl Editor {
             } else {
                 Vec::new()
             };
+            let cut = match (self.stand == CARVE, self.view) {
+                (true, Some(v)) if v < FOOTPRINT => self.sprite.cut_blocks()[v].clone(),
+                (true, Some(FOOTPRINT)) => self.sprite.cut_blocks()[2].clone(),
+                (true, None) if self.frame == 0 && self.sprite.footprint.is_none() => {
+                    self.sprite.cut_blocks()[2].clone()
+                }
+                _ => Vec::new(),
+            };
             let (s, mark) = (d as f32 * zoom, [1.0, 0.35, 0.65, 0.95]);
-            for &(bx, by) in &partial {
+            for (&(bx, by), mark) in
+                (cut.iter().map(|b| (b, WARN))).chain(partial.iter().map(|b| (b, mark)))
+            {
                 let (x, y) = (o[0] + (bx * d) as f32 * zoom, o[1] + (by * d) as f32 * zoom);
                 for (rx, ry, rw, rh) in [
                     (x, y, s, 2.0),
@@ -6261,6 +6444,11 @@ impl Editor {
                     mark,
                     Align::Left,
                 );
+            }
+            if !cut.is_empty() {
+                let said = format!("{} blocks the other views cut away", cut.len());
+                let y = CANVAS.y + CANVAS.h - if partial.is_empty() { 24.0 } else { 44.0 };
+                c.label(said, CANVAS.x + 8.0, y, 16.0, WARN, Align::Left);
             }
         }
         if let Some(([ax, ay], picked)) = self
@@ -8741,6 +8929,59 @@ mod tests {
             east.get(0, 0)
         );
         assert_eq!(e.stand_text(), "carve");
+    }
+
+    #[test]
+    fn saving_a_carving_that_wont_carve_as_drawn_warns_until_answered() {
+        let dir = tmp().join("warns");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("art.txt"), "BARREL disc A3202F 12 16  @prop 8\n").unwrap();
+        let mut e = Editor::new(
+            Box::new(FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            }),
+            "BARREL",
+        );
+        e.sprite.detail = Detail::of(2, 1).unwrap();
+        e.act(Action::Stand(CARVE), false);
+        for f in e.sprite.frames.iter_mut() {
+            f.px.fill([9, 9, 9, 255]);
+        }
+        for f in e.sprite.views.iter_mut().flatten() {
+            f.px.fill([9, 9, 9, 255]);
+        }
+        e.act(Action::Save, false);
+        assert!(e.warning.is_none(), "every view agrees");
+        let east = &mut e.sprite.views.as_mut().unwrap()[1];
+        east.set(0, 0, CLEAR);
+        e.dirty = true;
+        e.act(Action::Save, false);
+        assert!(!e.unsaved(), "it saves all the same: {:?}", e.status);
+        let w = e.warning.as_ref().unwrap();
+        assert_eq!((w.frame, w.view), (0, Some(1)));
+        assert!(w.lines.contains(&"East view: 1".into()), "{:?}", w.lines);
+        e.key(Key::Char('b'));
+        assert!(e.warning.is_some(), "a tool's key doesn't dismiss it");
+        e.key(Key::Enter);
+        assert!(e.warning.is_none() && e.view == Some(1));
+        let east = &mut e.sprite.views.as_mut().unwrap()[1];
+        let w = east.w as i32;
+        (0..w).for_each(|x| (0..2).for_each(|y| east.set(x, y, CLEAR)));
+        e.dirty = true;
+        e.act(Action::Save, false);
+        assert!(e.warning.is_none(), "a cut block alone is no fault");
+        let said = &e.status.as_ref().unwrap().0;
+        assert!(said.contains("blocks marked orange"), "{said}");
+        let east = &mut e.sprite.views.as_mut().unwrap()[1];
+        east.set(0, 2, CLEAR);
+        e.dirty = true;
+        e.act(Action::Save, false);
+        assert!(e.warning.as_ref().unwrap().lines.len() == 4);
+        e.mouse_down([1.0, 1.0], false, false);
+        assert!(e.warning.is_none());
     }
 
     #[test]

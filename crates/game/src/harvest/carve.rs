@@ -31,6 +31,28 @@ pub struct Views {
     pub west: Option<View>,
 }
 
+/// The view a level face takes its color from.
+#[derive(Clone, Copy, PartialEq)]
+enum Painter {
+    Sprite,
+    Footprint,
+    South,
+    East,
+    North,
+    West,
+}
+
+impl Painter {
+    const ALL: [Painter; 6] = [
+        Painter::Sprite,
+        Painter::Footprint,
+        Painter::South,
+        Painter::East,
+        Painter::North,
+        Painter::West,
+    ];
+}
+
 /// Carves the solid on the finest of its views' grids: a view's own pixel is solid where any of its texture pixels is,
 /// and one of a coarser grid covers several of the solid's. Its faces are textured at full detail.
 pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
@@ -93,35 +115,94 @@ pub fn carve(pixels: &[u8], stride: usize, v: &Views) -> Vec<Quad> {
     let mut out = Vec::new();
     let (wf, hf, df) = (w as f32, h as f32, d as f32);
 
-    // Tops take the sprite's colors, or the footprint's where the footprint reaches past the sprite.
-    let painted = |x: usize, z: usize| sprite[z * w + x];
-    for up in (0..h).filter(|&up| up + 1 == h || !hides_up(up, up + 1)) {
-        let open_above = |x: usize, z: usize| up + 1 == h || !solid(x, z, up + 1);
-        for (from_sprite, seen) in [(true, v.top), (false, footprint)] {
-            for [x0, z0, x1, z1] in rects(w, d, |x, z| {
-                solid(x, z, up) && open_above(x, z) && painted(x, z) == from_sprite
-            }) {
-                let y = (up + 1) as f32;
-                out.push(Quad {
-                    corners: [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]],
-                    uv: [l(seen, x0), t(seen, z0), l(seen, x1), t(seen, z1)],
-                    normal: [0.0, 1.0, 0.0],
-                });
-            }
+    // Each column's highest layer, and the lowest of the unbroken run under it: all the view from above can see.
+    let seen: Vec<Option<(usize, usize)>> = (0..w * d)
+        .map(|i| {
+            let (x, z) = (i % w, i / w);
+            let top = (0..h).rev().find(|&up| solid(x, z, up))?;
+            let foot = (0..top).rev().take_while(|&up| solid(x, z, up)).last();
+            Some((top, foot.unwrap_or(top)))
+        })
+        .collect();
+    // What colors a level face: the view from above where that sees it, else the side view that sees its voxel.
+    let painter = |x: usize, z: usize, up: usize, top: bool| {
+        let (highest, foot) = seen[z * w + x].unwrap_or((up, up));
+        if up == if top { highest } else { foot } {
+            return if sprite[z * w + x] {
+                Painter::Sprite
+            } else {
+                Painter::Footprint
+            };
         }
-    }
-    // Undersides, as of a roof overhanging its walls, take the colors the tops do.
-    for up in (1..h).filter(|&up| !hides_up(up, up - 1)) {
-        let open_below = |x: usize, z: usize| !solid(x, z, up - 1);
-        for (from_sprite, seen) in [(true, v.top), (false, footprint)] {
-            for [x0, z0, x1, z1] in rects(w, d, |x, z| {
-                solid(x, z, up) && open_below(x, z) && painted(x, z) == from_sprite
-            }) {
-                let y = up as f32;
+        let r = h - 1 - up;
+        if (z + 1..d).all(|z| !solid(x, z, up)) {
+            Painter::South
+        } else if (x + 1..w).all(|x| !solid(x, z, up)) {
+            Painter::East
+        } else if back.as_ref().is_some_and(|b| b[r * w + w - 1 - x])
+            && (0..z).all(|z| !solid(x, z, up))
+        {
+            Painter::North
+        } else if far_side.as_ref().is_some_and(|f| f[r * d + z])
+            && (0..x).all(|x| !solid(x, z, up))
+        {
+            Painter::West
+        } else {
+            Painter::South
+        }
+    };
+    // Undersides, as of a roof overhanging its walls, are colored the way tops are.
+    for (up, top) in (0..h).flat_map(|up| [(up, true), (up, false)]) {
+        let next = if top { up + 1 } else { up.wrapping_sub(1) };
+        if (!top && up == 0) || (next < h && hides_up(up, next)) {
+            continue;
+        }
+        let by: Vec<Option<Painter>> = (0..w * d)
+            .map(|i| {
+                let (x, z) = (i % w, i / w);
+                let open = solid(x, z, up) && (next >= h || !solid(x, z, next));
+                open.then(|| painter(x, z, up, top))
+            })
+            .collect();
+        for from in Painter::ALL {
+            if !by.contains(&Some(from)) {
+                continue;
+            }
+            for [x0, z0, x1, z1] in rects(w, d, |x, z| by[z * w + x] == Some(from)) {
+                let y = if top { up + 1 } else { up } as f32;
+                let row = (h - 1 - up) as f32 + 0.5;
+                // A side view gives the whole face its voxels' one row, running along the axis that view shows.
+                let along = |view: View, a: f32, b: f32| {
+                    let v = t(view, row);
+                    [l(view, a), v, l(view, b), v]
+                };
+                let (nw, ne, se, sw) = ([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]);
+                let by_x = if top {
+                    [nw, ne, se, sw]
+                } else {
+                    [sw, se, ne, nw]
+                };
+                let by_z = if top {
+                    [sw, nw, ne, se]
+                } else {
+                    [se, ne, nw, sw]
+                };
+                let above = |view: View| {
+                    let (a, b) = if top { (z0, z1) } else { (z1, z0) };
+                    [l(view, x0), t(view, a), l(view, x1), t(view, b)]
+                };
+                let (corners, uv) = match from {
+                    Painter::Sprite => (by_x, above(v.top)),
+                    Painter::Footprint => (by_x, above(footprint)),
+                    Painter::South => (by_x, along(v.south, x0, x1)),
+                    Painter::North => (by_x, along(v.north.unwrap_or(v.south), wf - x0, wf - x1)),
+                    Painter::East => (by_z, along(v.east, df - z1, df - z0)),
+                    Painter::West => (by_z, along(v.west.unwrap_or(v.east), z1, z0)),
+                };
                 out.push(Quad {
-                    corners: [[x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0]],
-                    uv: [l(seen, x0), t(seen, z1), l(seen, x1), t(seen, z0)],
-                    normal: [0.0, -1.0, 0.0],
+                    corners,
+                    uv,
+                    normal: [0.0, if top { 1.0 } else { -1.0 }, 0.0],
                 });
             }
         }
@@ -315,7 +396,7 @@ mod tests {
                 4 * n * n,
                 "the top twice, as its own footprint"
             );
-            assert_eq!(SWEEPS.get(), 6, "the top in both colors and four sides");
+            assert_eq!(SWEEPS.get(), 5, "the top and four sides");
         }
     }
 
@@ -538,5 +619,46 @@ mod tests {
             "{:?}",
             under[0].corners
         );
+    }
+
+    #[test]
+    fn a_ledge_under_a_canopy_takes_the_side_view_that_sees_it_not_the_canopys_color() {
+        // A canopy over the whole of the top layer; below it the south view keeps x 1, and the lowest layer x 1 and 2.
+        let hole = |k, x, y| k == 1 && ((y == 1 && x != 1) || (y == 2 && !(x == 1 || x == 2)));
+        let (px, stride, v) = texture(4, 3, 3, hole);
+        let q = carve(&px, stride, &v);
+        let tops = |y: f32| {
+            q.iter()
+                .filter(move |q| q.normal == [0.0, 1.0, 0.0] && q.corners[0][1] == y)
+                .collect::<Vec<_>>()
+        };
+        let within = |uv: [f32; 4], ([x, y, w, h], _): View| {
+            let on =
+                |a: f32, from: u16, n: u16| (f32::from(from)..=f32::from(from + n)).contains(&a);
+            on(uv[0], x, w) && on(uv[2], x, w) && on(uv[1], y, h) && on(uv[3], y, h)
+        };
+        assert!(tops(3.0).iter().all(|q| within(q.uv, v.top)), "the canopy");
+        let ledge = tops(1.0);
+        assert!(!ledge.is_empty());
+        for q in ledge {
+            assert!(
+                within(q.uv, v.south) || within(q.uv, v.east),
+                "the ledge at x 2: {q:?}"
+            );
+            assert_eq!(q.uv[1], q.uv[3], "one row of the view, the ledge's own");
+            assert_eq!(q.uv[1], 2.5);
+        }
+        for q in &q {
+            let [a, b, c] = [q.corners[0], q.corners[1], q.corners[2]];
+            let (e, f) = (
+                [0, 1, 2].map(|i| b[i] - a[i]),
+                [0, 1, 2].map(|i| c[i] - b[i]),
+            );
+            let up = e[2] * f[0] - e[0] * f[2];
+            assert!(
+                q.normal[1] == 0.0 || up * q.normal[1] < 0.0,
+                "turned the way it faces: {q:?}"
+            );
+        }
     }
 }
