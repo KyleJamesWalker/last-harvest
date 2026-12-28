@@ -177,6 +177,8 @@ pub(super) struct MapEdit {
     hover: Option<[usize; 2]>,
     undo: Vec<MapSource>,
     redo: Vec<MapSource>,
+    /// The map as the press now held found it.
+    pressed: Option<MapSource>,
     pub dirty: bool,
     /// The map's text as last loaded or saved.
     saved: String,
@@ -218,6 +220,7 @@ impl MapEdit {
             hover: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            pressed: None,
             dirty: false,
             changed: true,
             focus,
@@ -260,7 +263,11 @@ impl MapEdit {
     }
 
     fn remember(&mut self) {
-        self.undo.push(self.src.clone());
+        self.undo_to(self.src.clone());
+    }
+
+    fn undo_to(&mut self, was: MapSource) {
+        self.undo.push(was);
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
         }
@@ -1623,7 +1630,7 @@ impl Editor {
         let Some(at) = m.tile_at(p) else { return };
         m.focus = at;
         m.changed = true;
-        m.remember();
+        m.pressed = Some(m.src.clone());
         match m.tool {
             MapTool::Paint => {
                 m.stroke = true;
@@ -1634,14 +1641,9 @@ impl Editor {
             }
             MapTool::Move => {
                 m.selected = m.prop_at(at);
-                match m.selected {
-                    Some(i) => {
-                        let [x, y, ..] = m.src.props[i].1.rect();
-                        m.grab = Some((i, [at[0] - x, at[1] - y]));
-                    }
-                    None => {
-                        m.undo.pop();
-                    }
+                if let Some(i) = m.selected {
+                    let [x, y, ..] = m.src.props[i].1.rect();
+                    m.grab = Some((i, [at[0] - x, at[1] - y]));
                 }
             }
             MapTool::Prop => {
@@ -1733,11 +1735,13 @@ impl Editor {
                 m.selected = Some(m.src.props.len() - 1);
                 m.edited();
             } else {
-                m.undo.pop();
                 self.say("Drag a fence at least 4 tiles wide and 3 tall");
             }
         }
         let Some(m) = &mut self.map else { return };
+        if let Some(was) = m.pressed.take().filter(|was| *was != m.src) {
+            m.undo_to(was);
+        }
         m.stroke = false;
         m.grab = None;
         m.fence_from = None;
@@ -2166,6 +2170,31 @@ mod tests {
         e.key(Key::Escape);
         e.act(Action::Ask(Ask::New), false);
         assert!(shows(&e, &e.ask_title(Ask::New)));
+    }
+
+    #[test]
+    fn a_click_that_changes_nothing_takes_no_undo_step() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut e = new_map("map-no-step");
+        let steps = |e: &Editor| {
+            let m = e.map.as_ref().unwrap();
+            (m.undo.len(), m.redo.len())
+        };
+        e.act(Action::MapTool(MapTool::Prop), false);
+        click(&mut e, [10, 10]);
+        click(&mut e, [20, 20]);
+        assert_eq!(steps(&e), (2, 0));
+        e.key(Key::Undo);
+        e.act(Action::MapTool(MapTool::Move), false);
+        click(&mut e, [10, 10]);
+        assert!(e.map.as_ref().unwrap().selected.is_some());
+        e.act(Action::MapTool(MapTool::Erase), false);
+        click(&mut e, [30, 30]);
+        assert_eq!(steps(&e), (1, 1), "neither click changed the map");
+        click(&mut e, [10, 10]);
+        assert_eq!(steps(&e), (2, 0));
     }
 
     #[test]
