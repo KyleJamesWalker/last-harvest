@@ -518,7 +518,7 @@ The game's own `ground.txt` names only sprites in `art.txt`. A mod's tile or cro
 Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with several frames puts down one at random. Any line but `[farm]`'s five counts can be left out, which keeps the game's own value; the game's `farm.txt` states each.
 
 - `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, `corpse` a corpse's sprite, and `sky` the [sky](#maps) of every map that names none.
-- `[light]` sets the light a night is seen in, on every map: a sunny day, a dusk, a colored night.
+- `[light]` sets the light a night is seen in, on every map: a sunny day, a dusk, a colored night. Both editors set its colors by slider or hex and [show them before you save](guides/GAME_MANUAL.md#the-data-pages).
     - `fog`, `ambient` and `lantern` are `RED GREEN BLUE`: what everything fades into with distance, what falls on everything, and what the lantern adds around the player. A color goes from 0 to 1, or to 2 for `ambient` and `lantern`.
     - `wash` is `RED GREEN BLUE AMOUNT`, laid over the map.
     - `dawn_fog`, `dawn_ambient`, `dawn_lantern` and `dawn_wash` are what each turns into over the last three minutes. For a day that stays a day, set them too.

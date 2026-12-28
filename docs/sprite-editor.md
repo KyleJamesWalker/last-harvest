@@ -144,7 +144,7 @@ The player's walk takes 1 to 8 frames: the standing frame, then the steps. A cyc
 
 ## Data pages
 
-The Data pages work as in the card editor. A ground code's page shows a patch of it, as edited, in the previews. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
+The Data pages work as in the card editor. A ground code's page shows a patch of it, as edited, in the previews, and a farm's `[light]` page lights them as edited. Save writes the file into `crates/game/` only when the game would read it. Try it builds the `last-harvest` binary beside the editor, so the game packs the sprites as saved, then starts it on the range.
 
 ## Sounds
 
@@ -214,7 +214,7 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | `POST /import?name=<file name>` | Mod editor: take in the pack, card, prop, map or sky picture in the body, as Import does. A plain PNG goes to the page of pictures, one a call. |
 | `GET /pictures` | Mod editor: the [pictures waiting to be props](guides/GAME_MANUAL.md#turn-pictures-into-props), one a line: number, file, name, frames, detail, size, then `ready`, `replaces`, `fix` or `out`, and why. `GET /buttons` lists the buttons of the ones on show, such as `Picture(Frames(3, 1))`; `Picture(Name(3))` waits for `POST /text`, and `Keep all` keeps them. |
 | `GET /export`, `GET /export/all` | Mod editor: the file Export or Export all makes, as saved, its name in `Content-Disposition`. Nothing is written to disk or downloaded. |
-| `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |
+| `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); replace the text in the field waiting for it. While a line is typed, `left`, `right`, `home`, `end` and `delete` move and edit at its cursor, as does a letter. |
 | `POST /click?x=&y=`, `POST /drag?x=&y=&x1=&y1=` | Click or drag on canvas pixels with the tool in hand. On an open map, x and y are tiles and the map tool in hand paints, places or erases; press `MapTool(...)` and `Ground(<code>)` to pick them. |
 | `POST /view?yaw=&closer=&night=&right=&down=`, `GET /shot.png` | Turn the 2.5D view, light it as `night` minutes after dusk, and move the sprite over the map by game pixels; a screenshot of the window |
 

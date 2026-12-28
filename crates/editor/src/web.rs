@@ -669,6 +669,14 @@ impl Web {
                         .input
                         .style()
                         .set_property("text-transform", if free { "none" } else { "uppercase" });
+                    // Over a data page's heading rather than its first lines.
+                    let data = self.studio.editor.on_data_page();
+                    let _ = self
+                        .input
+                        .style()
+                        .set_property("top", if data { "8px" } else { "56px" });
+                    self.input
+                        .set_placeholder(if data { "Type a value" } else { "Type a name" });
                     self.input.set_hidden(false);
                     self.input.set_value(&t);
                     self.cursor = None;

@@ -1319,6 +1319,10 @@ impl Editor {
         );
     }
 
+    pub fn on_data_page(&self) -> bool {
+        self.data.is_some() && !self.picturing()
+    }
+
     /// The open ground code and its file's text as edited, for the previews to show a patch of.
     pub fn ground_patch(&self) -> Option<(&str, u8)> {
         let d = self.data.as_ref().filter(|_| !self.picturing())?;
@@ -1772,7 +1776,7 @@ impl Editor {
             if let Some(at) = self.cursor().filter(|_| typed) {
                 let (line, x) = typing::place(&r.value, &r.lines, at, VALUE_SIZE);
                 let y = r.y + line as f32 * WRAP_H;
-                c.rect(VALUE_X + x - 1.0, y, 2.0, WRAP_H - 1.0, HOT);
+                c.rect(VALUE_X + x - 2.0, y, 2.0, WRAP_H - 1.0, HOT);
             }
             if let Some(e) = e.filter(|e| !e.comment.is_empty()) {
                 let note: String = e.comment.chars().take(38).collect();
@@ -1833,7 +1837,7 @@ impl Editor {
             }
         }
         self.draw_beside(c, d);
-        let help = "Edit: type a value, arrows or a click move in it, Enter keeps it   -/+: step a number, Shift by ten   Up/Down: page   Cmd+S: save";
+        let help = "Edit: type a value, arrows move in it, Enter keeps it   -/+: step, Shift by ten   Up/Down: page   Cmd+S: save";
         c.label(
             help,
             CANVAS.x,
