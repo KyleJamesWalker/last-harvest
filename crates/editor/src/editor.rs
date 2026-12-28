@@ -955,11 +955,42 @@ pub struct Editor {
     take_words: std::cell::RefCell<std::collections::HashMap<String, last_harvest_sound::TakeMeta>>,
     /// Where the props that a data file draws list.
     prop_homes: std::cell::RefCell<std::collections::HashMap<String, &'static str>>,
+    /// What each ground code's `name` line calls it, by its name in the list.
+    ground_names: std::cell::RefCell<std::collections::HashMap<String, String>>,
 }
 
 /// `size`, or smaller where a button `w` wide wouldn't hold `label` at it.
 fn label_size(label: &str, w: f32, size: f32) -> f32 {
     size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
+}
+
+/// The smallest a name that doesn't fit is drawn before it is cut short.
+const LABEL_LEAST: f32 = 13.0;
+
+/// `text` cut short with dots after it where it is wider than `room` at `size`.
+fn cut(text: &str, room: f32, size: f32) -> String {
+    let fits = |t: &str| last_harvest_game::text_width(t, size) <= room;
+    if fits(text) {
+        return text.to_string();
+    }
+    let mut kept = text.to_string();
+    while !kept.is_empty() && !fits(&format!("{kept}...")) {
+        kept.pop();
+    }
+    kept + "..."
+}
+
+/// The end of `text`, with dots before it where the whole is wider than `room` at `size`.
+fn cut_front(text: &str, room: f32, size: f32) -> String {
+    let fits = |t: &str| last_harvest_game::text_width(t, size) <= room;
+    if fits(text) {
+        return text.to_string();
+    }
+    let mut kept = text;
+    while !kept.is_empty() && !fits(&format!("...{kept}")) {
+        kept = &kept[kept.chars().next().map_or(0, char::len_utf8)..];
+    }
+    format!("...{kept}")
 }
 
 /// The status line in as few lines as show it at a size to read, `w` wide.
@@ -1129,6 +1160,7 @@ impl Editor {
             import_asked: false,
             take_words: Default::default(),
             prop_homes: Default::default(),
+            ground_names: Default::default(),
         };
         e.names = e.all_names();
         e.install_ground(false);
@@ -4765,9 +4797,14 @@ impl Editor {
                     .matches(&id, &words)
             })
         };
+        let grounds = self.ground_names.borrow();
+        let ground = |n: &str| {
+            let name = grounds.get(n);
+            name.is_some_and(|g| g.to_ascii_uppercase().replace(' ', "_").contains(&want))
+        };
         self.names
             .iter()
-            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && tagged(n)))
+            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && (tagged(n) || ground(n))))
             .collect()
     }
 
@@ -5931,9 +5968,10 @@ impl Editor {
             } else {
                 ""
             };
-            let count = self.listed().len();
+            let count = self.listed().len().to_string();
+            let room = LIST.w - 24.0 - last_harvest_game::text_width(&count, 15.0);
             c.label(
-                format!("/{}{caret}", self.filter),
+                format!("/{}{caret}", cut_front(&self.filter, room - 18.0, 17.0)),
                 LIST.x + 8.0,
                 LIST.y + 4.0,
                 17.0,
@@ -5941,7 +5979,7 @@ impl Editor {
                 Align::Left,
             );
             c.label(
-                format!("{count}"),
+                count,
                 LIST.x + LIST.w - 8.0,
                 LIST.y + 4.0,
                 15.0,
@@ -5996,9 +6034,12 @@ impl Editor {
                     }
                     let mark = if *saved { "  *" } else { "" };
                     let depth = self.section(name).matches('/').count() as f32;
-                    let label = format!("{}{mark}", self.label(name));
                     let x = LIST.x + 14.0 + INDENT * depth;
-                    let size = label_size(&label, LIST.x + LIST.w - x, 17.0);
+                    let room = LIST.x + LIST.w - x;
+                    let marked = last_harvest_game::text_width(mark, LABEL_LEAST);
+                    let label = cut(&self.label(name), room - 6.0 - marked, LABEL_LEAST);
+                    let label = format!("{label}{mark}");
+                    let size = label_size(&label, room, 17.0);
                     let color = if *saved { HOT } else { TEXT };
                     c.label(label, x, y + 2.0, size, color, Align::Left);
                 }
@@ -6009,6 +6050,9 @@ impl Editor {
     /// How the list shows `name`: in full where a card's part would read as one of the game's own sprites.
     fn label(&self, name: &str) -> String {
         let short = list_label(self.shown_name(name));
+        if let Some(ground) = self.ground_names.borrow().get(name) {
+            return format!("{short} {ground}");
+        }
         if sprite::card_id(name).is_some() && self.names.iter().any(|(n, _)| *n == short) {
             return name.to_string();
         }

@@ -302,19 +302,6 @@ fn with_word(value: &str, slot: usize, name: &str) -> String {
     words.join(" ")
 }
 
-/// `value` cut short to fit `room` as the page writes one.
-pub(super) fn cut(value: &str, room: f32) -> String {
-    let fits = |t: &str| last_harvest_game::text_width(t, 18.0) <= room;
-    if fits(value) {
-        return value.to_string();
-    }
-    let mut kept = value.to_string();
-    while !kept.is_empty() && !fits(&format!("{kept}...")) {
-        kept.pop();
-    }
-    kept + "..."
-}
-
 /// A sprite's first frame: the game's, or a player's prop's as packed for the previews.
 fn picture(name: &str) -> Option<Art> {
     if name.starts_with(last_harvest_game::PROP_PREFIX) {
@@ -400,13 +387,24 @@ impl Editor {
     /// Every data file's sections, as names for the list, marked as saved where the file differs from the game's own.
     pub(super) fn data_names(&self) -> Vec<(String, bool)> {
         let mut out = Vec::new();
+        let mut grounds = self.ground_names.borrow_mut();
+        grounds.clear();
         for file in self.table_files() {
             let file = file.as_str();
             let Some(text) = self.store.read_table(file) else {
                 continue;
             };
             let changed = last_harvest_game::built_in_table(file) != Some(text.as_str());
-            let sections = Table::new(file, &text).sections();
+            let table = Table::new(file, &text);
+            let sections = table.sections();
+            if kind(file) == "ground.txt" {
+                for code in sections.iter().filter(|s| !s.is_empty()) {
+                    let lines = table.entries(code);
+                    if let Some(name) = lines.into_iter().find(|e| e.key == "name") {
+                        grounds.insert(data_name(file, code), name.value);
+                    }
+                }
+            }
             // A heading folds only a run of names, so the difficulties go after tuning.txt's base sections.
             let (base, difficulties): (Vec<&String>, Vec<&String>) =
                 sections.iter().partition(|s| {
@@ -1274,7 +1272,7 @@ impl Editor {
                 SIDE_W,
                 30.0,
                 Action::DataCode(*code),
-                &cut(&label, SIDE_W - 12.0),
+                &cut(&label, SIDE_W - 12.0, 18.0),
                 on.contains(code),
             );
         }
@@ -2081,6 +2079,43 @@ mod tests {
                 ["art GRASS", "cell open", "blocks yes", "fps 4", "edge PATH"]
             );
         }
+    }
+
+    #[test]
+    fn a_ground_code_lists_and_is_found_by_its_name() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for modding in [false, true] {
+            let mut e = on_new_ground(modding, "ground-found");
+            assert_eq!(e.label("DATA_GROUND__67"), "[g] Grass");
+            let at = e.data.as_ref().unwrap().table.entries("~");
+            let at = at.iter().position(|l| l.key == "name").unwrap();
+            e.data
+                .as_mut()
+                .unwrap()
+                .change(|t, s| t.set(s, at, "Warm shallows"));
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "{:?}", e.status);
+            e.act(Action::Ask(Ask::FarmGround), false);
+            e.set_text("shore");
+            e.key(Key::Enter);
+            assert_eq!(
+                e.label("DATA_FARMS_SHORE_GROUND__7E"),
+                "SHORE [~] Warm shallows"
+            );
+            for typed in ["shallows", "warm sh"] {
+                e.key(Key::Char('/'));
+                e.set_text(typed);
+                let found: Vec<&str> = e.listed().iter().map(|(n, _)| n.as_str()).collect();
+                assert_eq!(found, ["DATA_GROUND__7E", "DATA_FARMS_SHORE_GROUND__7E"]);
+                e.key(Key::Escape);
+            }
+            e.act(Action::Revert, false);
+            e.switch_to("BARREL".into());
+        }
+        last_harvest_game::set_map_ground(last_harvest_game::built_in_table("ground.txt").unwrap())
+            .unwrap();
     }
 
     #[test]

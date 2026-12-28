@@ -621,7 +621,7 @@ Scroll or pinch to zoom. Right-drag or the arrows move the view.
 
 ### The Data pages
 
-Each data file lists under Data, and each section is a page, such as Data > tuning > player. A page shows one line a row, with its comment under it. A long value wraps, so you read it whole.
+Each data file lists under Data, and each section is a page, such as Data > tuning > player. A ground code lists as its character and its name, such as `[g] Grass`, and Search finds it by that name. A page shows one line a row, with its comment under it. A long value wraps, so you read it whole.
 
 | Control | What it does |
 |---|---|

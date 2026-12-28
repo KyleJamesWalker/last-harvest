@@ -1,7 +1,6 @@
 //! What each frame of a ground's `edge` or `corner` is for: which sides of the tile the same ground joins on.
 
-use super::Editor;
-use super::tables::cut;
+use super::{Editor, cut};
 use crate::table::Table;
 
 const SIDES: [&str; 4] = ["N", "E", "S", "W"];
@@ -109,7 +108,7 @@ impl Editor {
             Some(format!(
                 "{} of {} (ground {}{}){more}: {}",
                 if corner { "Corner" } else { "Edge" },
-                cut(&first.name, NAME_ROOM),
+                cut(&first.name, NAME_ROOM, 18.0),
                 first.code,
                 farm.map_or(String::new(), |id| format!(", farm {id}")),
                 sides(corner, self.frame)

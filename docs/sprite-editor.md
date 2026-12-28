@@ -34,7 +34,7 @@ The game's art is private. Commit sprites in the `assets/private` submodule and 
 | Draw a line, box or oval | The Line, Box and Oval buttons, then drag. Hold Shift as the drag starts to fill a shape or keep a line straight. |
 | Draw a straight line | Shift-click with the pencil or eraser, from the last pixel drawn |
 | Pick a color | Hold I or Option and click. Right-click always picks. |
-| Search the sprite list | `/`, then type. Enter opens the first match. Esc, or a tap off the list, clears the filter. |
+| Search the sprite list | `/`, then type part of a name; a ground code's own name, such as Grass, finds it too. Enter opens the first match. Esc, or a tap off the list, clears the filter. |
 | Mirror strokes left to right | M |
 | Show the previous frame faintly | O, or Onion |
 | Draw at finer pixels, same size in the game | Detail - and + step through `0.5`, `1`, `2` and `4`, up to `2` on a card. A new sprite is at `1`, 2 of its pixels to a game pixel. Going coarser keeps each block's most common color. See [Detail](modding.md#detail). |
