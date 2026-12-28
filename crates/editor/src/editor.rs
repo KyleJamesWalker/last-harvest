@@ -4905,7 +4905,8 @@ impl Editor {
 
     /// The 2.5D view's switches for how the open sprite draws there, at `rect` in that pane, or none if it takes no style.
     pub(crate) fn style_switches(&self) -> Vec<Button> {
-        let paged = self.picturing() || self.map.is_some() || self.data.is_some();
+        let paged =
+            self.picturing() || self.map.is_some() || self.data.is_some() || self.sound.is_some();
         if self.none_open() || paged || !self.stands_whole() {
             return Vec::new();
         }

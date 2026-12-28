@@ -892,7 +892,9 @@ impl Editor {
                     Some(Err(e)) => return format!("Not saved: {e}"),
                     None => return String::new(),
                 };
-                if pcm.secs() > last_harvest_game::MAX_SOUND_SECONDS {
+                if pcm.secs() > last_harvest_game::MAX_SOUND_SECONDS
+                    && !last_harvest_game::sound_loops(&name)
+                {
                     return format!(
                         "Not saved: the game plays at most {} seconds of a sound",
                         last_harvest_game::MAX_SOUND_SECONDS
@@ -2868,6 +2870,22 @@ mod tests {
         assert!(d.join("sounds/caw.ogg").exists() && !d.join("sounds/caw.wav").exists());
         e.act(Action::SoundStop, false);
         assert_eq!(e.take_playback(), Some(Playback::Stop));
+    }
+
+    #[test]
+    fn music_saves_past_the_longest_an_effect_plays() {
+        let d = dir("long");
+        std::fs::create_dir_all(d.join("sounds")).unwrap();
+        let wav = snd::wav(&Pcm::mono(8000, vec![0.1; 8000 * 31]));
+        for (name, saves) in [("music", true), ("shot", false)] {
+            std::fs::write(d.join(format!("sounds/{name}.wav")), &wav).unwrap();
+            let mut e = editor(&d, &format!("SOUND_{}", name.to_ascii_uppercase()));
+            assert!(e.style_switches().is_empty(), "a sound has no depth");
+            e.act(Action::SoundAsTake, false);
+            e.key(Key::Save);
+            assert_eq!(!e.unsaved(), saves, "{name}: {:?}", e.said());
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
