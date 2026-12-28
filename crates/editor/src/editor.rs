@@ -2138,6 +2138,11 @@ impl Editor {
             && !self.none_open()
     }
 
+    /// Whether a pinch at `p` zooms what is drawn there; a page of lines or sounds has nothing to zoom.
+    pub fn zooms(&self, p: [f32; 2]) -> bool {
+        self.on_canvas(p) && self.data.is_none() && self.sound.is_none()
+    }
+
     /// Whether `p` is on a row of the sprite list, or on the cards of the page of pictures.
     pub fn on_list(&self, p: [f32; 2]) -> bool {
         if self.picturing() {
@@ -12836,6 +12841,11 @@ mod tests {
         assert_eq!(e.said(), Some(NONE_OPEN));
         e.open("DATA_TUNING_PLAYER");
         assert_eq!(e.said(), None);
+        let on = [CANVAS.x + 9.0, CANVAS.y + 9.0];
+        assert!(
+            e.on_canvas(on) && !e.zooms(on),
+            "two fingers scroll a phone"
+        );
 
         let foot = |e: &Editor| {
             let mut c = Canvas::default();

@@ -342,8 +342,8 @@ impl Web {
                     self.studio.release();
                 }
                 let (pane, at) = self.locate(self.touches[0].1);
-                let scrolls = self.page.scrolls()
-                    && !(pane == Pane::Edit && self.studio.editor.on_canvas(at));
+                let scrolls =
+                    self.page.scrolls() && !(pane == Pane::Edit && self.studio.editor.zooms(at));
                 self.spread = self.spread_now().unwrap_or_default();
                 self.gesture = Gesture::Pinch { pane, scrolls };
             }
