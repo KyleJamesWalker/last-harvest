@@ -177,6 +177,17 @@ impl Frame {
             .collect()
     }
 
+    /// How many `d`-pixel blocks it is across and down, and which hold any pixel, row by row.
+    fn filled_blocks(&self, d: usize) -> (usize, usize, Vec<bool>) {
+        let d = d.max(1);
+        let (bw, bh) = (self.w.div_ceil(d), self.h.div_ceil(d));
+        let mut on = vec![false; bw * bh];
+        for (i, _) in self.px.iter().enumerate().filter(|(_, p)| p[3] > 0) {
+            on[i / self.w / d * bw + i % self.w / d] = true;
+        }
+        (bw, bh, on)
+    }
+
     /// A new size, keeping the pixels anchored at the bottom center, where a sprite meets the ground.
     pub fn resized(&self, w: usize, h: usize) -> Self {
         let mut out = Self::blank(w, h);
@@ -225,6 +236,46 @@ pub struct Sprite {
     pub alpha: Vec<f32>,
     /// How its depth and outline draw in the 3D view; a card or prop keeps its own in its text.
     pub style: Style,
+}
+
+impl Sprite {
+    /// The blocks of a carving's south view, east view and outline from above that the other two cut away.
+    pub fn cut_blocks(&self) -> [Vec<(usize, usize)>; 3] {
+        let Some([south, east]) = &self.views else {
+            return Default::default();
+        };
+        let block = usize::from(self.detail.block());
+        let Some(outline) = self.footprint.as_ref().or(self.frames.first()) else {
+            return Default::default();
+        };
+        let (w, h, front) = south.filled_blocks(block);
+        let (d, eh, side) = east.filled_blocks(block);
+        let (ow, od, floor) = outline.filled_blocks(block);
+        if (ow, od, eh) != (w, d, h) {
+            return Default::default();
+        }
+        // Seen from the east, south is on the left.
+        let on_floor = |x: usize, z: usize| floor[z * w + x];
+        let in_side = |z: usize, r: usize| side[r * d + d - 1 - z];
+        let in_front = |x: usize, r: usize| front[r * w + x];
+        let cut = |across: usize, down: usize, lost: &dyn Fn(usize, usize) -> bool| {
+            (0..across * down)
+                .map(|i| (i % across, i / across))
+                .filter(|&(x, y)| lost(x, y))
+                .collect::<Vec<_>>()
+        };
+        [
+            cut(w, h, &|x, r| {
+                in_front(x, r) && !(0..d).any(|z| on_floor(x, z) && in_side(z, r))
+            }),
+            cut(d, h, &|c, r| {
+                in_side(d - 1 - c, r) && !(0..w).any(|x| on_floor(x, d - 1 - c) && in_front(x, r))
+            }),
+            cut(w, d, &|x, z| {
+                on_floor(x, z) && !(0..h).any(|r| in_front(x, r) && in_side(z, r))
+            }),
+        ]
+    }
 }
 
 pub const FOOTPRINT_FILE: &str = "footprint.png";
@@ -1106,6 +1157,41 @@ pub fn nearest(c: Rgba, palette: &[Rgba]) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_only_one_view_of_a_carving_draws_is_cut() {
+        let full = |w, h| {
+            let mut f = Frame::blank(w, h);
+            f.px.fill([9, 9, 9, 255]);
+            f
+        };
+        let mut s = Sprite {
+            name: "A".into(),
+            frames: vec![full(3, 2)],
+            views: Some([full(3, 4), full(2, 4)]),
+            footprint: None,
+            roof: None,
+            north: None,
+            west: None,
+            top: None,
+            backs: Vec::new(),
+            card: None,
+            clear_in_3d: Vec::new(),
+            paint: Paint::default(),
+            worn: Vec::new(),
+            detail: Detail::HALF,
+            alpha: Vec::new(),
+            style: Default::default(),
+        };
+        assert_eq!(s.cut_blocks(), [vec![], vec![], vec![]], "all agree");
+        // The east view loses its top row, and the outline its west column.
+        let views = s.views.as_mut().unwrap();
+        (0..2).for_each(|x| views[1].set(x, 0, CLEAR));
+        (0..2).for_each(|y| s.frames[0].set(0, y, CLEAR));
+        let [south, east, above] = s.cut_blocks();
+        assert_eq!(south, [(0, 0), (1, 0), (2, 0), (0, 1), (0, 2), (0, 3)]);
+        assert!(east.is_empty() && above.is_empty());
+    }
 
     #[test]
     fn only_blocks_part_filled_and_part_clear_are_partial() {

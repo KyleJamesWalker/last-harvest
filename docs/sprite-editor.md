@@ -81,6 +81,10 @@ Optional drawings refine it. Add each with its + tile, and remove it with Delete
 - **Top:** colors the top in place of the sprite.
 - **North** and **West:** color those sides in place of the south and east views.
 
+A ledge or underside that the view from above can't see, such as a step on a trunk under its leaves, takes its color from the side view that sees it.
+
+Save warns when a carving is off its grid, with a block only part filled, which carves whole. **Show me** goes to the first picture to fix, its blocks marked pink. Orange marks a block the other views cut away.
+
 Top, North and West change colors only, never the shape. A clear pixel keeps the color the side would have without the drawing.
 
 ### No 3D
