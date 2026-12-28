@@ -1980,9 +1980,14 @@ impl Harvest {
             };
             let carrying = mine.filter(|&m| self.drops[m].dog.is_some_and(|f| f.carried));
             let reach = leash.max(charge);
-            let near_player =
-                |z: &Zombie| z.rise >= 1.0 && len(sub(z.pos, self.actor().pos)) < leash;
-            let in_reach = |z: &Zombie| z.rise >= 1.0 && len(sub(z.pos, self.actor().pos)) < reach;
+            // It goes for nothing it would have to swim to.
+            let (wet, dog_at) = (self.map.has_barred(), dog.pos);
+            let dry = |to: [f32; 2]| !wet || self.map.dry(dog_at, to);
+            let within = |z: &Zombie, r: f32| {
+                z.rise >= 1.0 && len(sub(z.pos, self.actor().pos)) < r && dry(z.pos)
+            };
+            let near_player = |z: &Zombie| within(z, leash);
+            let in_reach = |z: &Zombie| within(z, reach);
             let held = if carrying.is_some() {
                 None
             } else {
@@ -2012,6 +2017,7 @@ impl Harvest {
                             && d.pulled.is_none()
                             && d.dog.is_none()
                             && (magnet..reach).contains(&len(sub(d.pos, player)))
+                            && dry(d.pos)
                     };
                     self.drops
                         .iter()
@@ -2030,6 +2036,7 @@ impl Harvest {
                     .iter()
                     .copied()
                     .filter(|&z| len(sub(self.zombies[z].pos, player)) < charge)
+                    .filter(|&z| dry(self.zombies[z].pos))
                     .min_by(|&a, &b| {
                         len(sub(self.zombies[a].pos, dog.pos))
                             .total_cmp(&len(sub(self.zombies[b].pos, dog.pos)))
@@ -2039,6 +2046,12 @@ impl Harvest {
                 .map(|_| player)
                 .or_else(|| heart.map(|h| self.drops[h].pos));
             let away = len(sub(player, dog.pos));
+            // Water between them: it runs round by the way a player would walk.
+            let round = if target.is_none() && heart.is_none() && !dry(player) {
+                self.way_round(dog_at, player)
+            } else {
+                None
+            };
             let goal = target.map(|t| self.zombies[t].pos);
             let dog = &mut self.players[self.actor].dogs[i];
             dog.cd -= dt;
@@ -2062,7 +2075,7 @@ impl Harvest {
                     let (n, pace) = (norm(to), (len(to) - tune.dog_reach * 0.5).max(0.0) / left);
                     dog.vel = [n[0] * pace, n[1] * pace];
                 }
-                dog.pos = [dog.pos[0] + dog.vel[0] * dt, dog.pos[1] + dog.vel[1] * dt];
+                dog.pos = self.map.skirt(dog.pos, [dog.vel[0] * dt, dog.vel[1] * dt]);
                 dog.leap = (!landed).then_some(age + dt);
                 if !landed {
                     continue;
@@ -2095,7 +2108,7 @@ impl Harvest {
                     3.0,
                 ),
             };
-            let n = norm(to);
+            let (n, stop) = round.map_or((norm(to), stop), |d| (d, 0.0));
             if !landed && goal.is_some() && dog.cd <= 0.0 && len(to) < tune.dog_leap {
                 let pace = (len(to) - tune.dog_reach * 0.5).max(0.0) / tune.dog_leap_time;
                 (dog.vel, dog.heading, dog.leap) = ([n[0] * pace, n[1] * pace], n, Some(0.0));
@@ -2111,7 +2124,7 @@ impl Harvest {
                 dog.vel[0] + (want[0] - dog.vel[0]) * k,
                 dog.vel[1] + (want[1] - dog.vel[1]) * k,
             ];
-            dog.pos = [dog.pos[0] + dog.vel[0] * dt, dog.pos[1] + dog.vel[1] * dt];
+            dog.pos = self.map.skirt(dog.pos, [dog.vel[0] * dt, dog.vel[1] * dt]);
             let moving = len(dog.vel);
             if moving > 5.0 {
                 dog.heading = norm(dog.vel);
@@ -2203,6 +2216,19 @@ impl Harvest {
             .collect()
     }
 
+    /// The way from `at` toward player spot `to` round what a player can't walk through; none with no way.
+    fn way_round(&mut self, at: [f32; 2], to: [f32; 2]) -> Option<[f32; 2]> {
+        let (actor, cell) = (self.actor, to.map(|v| (v / TILE) as usize));
+        let known = |w: &(usize, [usize; 2], Vec<u16>)| (w.0, w.1) == (actor, cell);
+        if !self.ways_round.iter().any(known) {
+            self.ways_round.retain(|w| w.0 != actor);
+            let steps = self.map.reach(to);
+            self.ways_round.push((actor, cell, steps));
+        }
+        let steps = &self.ways_round.iter().find(|w| known(w))?.2;
+        self.map.downhill(steps, at)
+    }
+
     /// The player is down: dogs bolt and drones fly off, straight away from them, and bite or fire at nothing.
     pub(super) fn scatter(&mut self, dt: f32) {
         let k = (dt * 4.0).min(1.0);
@@ -2234,14 +2260,14 @@ impl Harvest {
             };
             let speed = self.stat(a, Stat::Speed);
             let from = self.actor().pos;
-            let dog = &mut self.actor_mut().dogs[i];
+            let dog = &mut self.players[actor].dogs[i];
             let n = away(dog.pos, from, dog.heading);
             (dog.leap, dog.errand) = (None, false);
             dog.vel = [
                 dog.vel[0] + (n[0] * speed - dog.vel[0]) * k,
                 dog.vel[1] + (n[1] * speed - dog.vel[1]) * k,
             ];
-            dog.pos = [dog.pos[0] + dog.vel[0] * dt, dog.pos[1] + dog.vel[1] * dt];
+            dog.pos = self.map.skirt(dog.pos, [dog.vel[0] * dt, dog.vel[1] * dt]);
             if len(dog.vel) > 5.0 {
                 dog.heading = norm(dog.vel);
                 dog.anim += dt * (len(dog.vel) / speed * 1.6).min(1.0);
@@ -3149,6 +3175,7 @@ impl Harvest {
         });
         self.map.close(pos[0] + TILE / 2.0, pos[1] + TILE / 2.0);
         self.flow_cells.clear();
+        self.under_cells.clear();
         self.fx.push(Fx::play(
             super::effects::effects().drum_returns,
             [pos[0] + TILE / 2.0, pos[1] + TILE / 2.0 - 4.0],
@@ -4723,6 +4750,32 @@ mod tests {
             len(sub(h.me().dogs[0].pos, h.me().pos)) < crate::tuning::tuning().dog_stray,
             "it ran to catch up"
         );
+    }
+
+    #[test]
+    fn a_dog_runs_round_ground_that_blocks_and_leaves_what_is_across_it() {
+        let mut h = with("dog", [60.0, 0.0]);
+        let at = |x: f32, y: f32| [x * TILE, y * TILE];
+        h.map.bar(|x, y| (20..23).contains(&x) && y != 25);
+        h.map.home = at(5.5, 15.5);
+        h.me_mut().pos = at(17.5, 15.5);
+        h.walk_dogs(1.0 / 60.0, &mut Vec::new());
+        h.me_mut().dogs[0].pos = at(19.0, 15.5);
+        h.me_mut().dogs[0].leap = None;
+        h.zombies[0].pos = at(24.0, 15.5);
+        for _ in 0..60 {
+            h.walk_dogs(1.0 / 60.0, &mut Vec::new());
+            let d = &h.me().dogs[0];
+            assert!(d.target.is_none() && !h.map.barred_at(d.pos));
+        }
+        h.zombies.clear();
+        h.me_mut().pos = at(26.5, 15.5);
+        for _ in 0..60 * 20 {
+            h.walk_dogs(1.0 / 60.0, &mut Vec::new());
+            assert!(!h.map.barred_at(h.me().dogs[0].pos), "it swam");
+        }
+        let d = h.me().dogs[0].pos;
+        assert!(d[0] > 23.0 * TILE, "it got across by the bridge: {d:?}");
     }
 
     #[test]

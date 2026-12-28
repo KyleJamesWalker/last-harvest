@@ -599,7 +599,7 @@ impl Editor {
                 table
                     .entries(&code)
                     .into_iter()
-                    .filter(|e| ["art", "crop"].contains(&e.key.as_str()))
+                    .filter(|e| ["art", "crop", "edge"].contains(&e.key.as_str()))
             });
             placed.extend(crops.flat_map(|e| {
                 e.value

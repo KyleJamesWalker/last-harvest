@@ -1597,6 +1597,12 @@ pub struct Harvest {
     /// Steps to the nearest living player from each cell, rebuilt when one of them changes cell.
     flow: Vec<u16>,
     flow_cells: Vec<[usize; 2]>,
+    /// `flow` for burrowers, which tunnel under ground that blocks walking, and the cells it leads to; kept only while
+    /// one tunnels on a map with such ground.
+    under: Vec<u16>,
+    under_cells: Vec<[usize; 2]>,
+    /// The steps to a player's cell their dogs last ran round ground they can't cross by.
+    ways_round: Vec<(PlayerId, [usize; 2], Vec<u16>)>,
     sep: Vec<[f32; 2]>,
     steps: map::Steps,
     /// The pause menu's highlighted choice, while Start has the run paused.
@@ -1793,6 +1799,11 @@ impl Harvest {
                     .solid_at(x as f32 * TILE + 1.0, y as f32 * TILE + 1.0);
                 s.push(if (x, y) == (tx, ty) {
                     'P'
+                } else if self
+                    .map
+                    .barred_at([x as f32 * TILE + 1.0, y as f32 * TILE + 1.0])
+                {
+                    '~'
                 } else if solid {
                     '#'
                 } else {
@@ -1957,6 +1968,9 @@ impl Harvest {
             kills: 0,
             flow: Vec::new(),
             flow_cells: Vec::new(),
+            under: Vec::new(),
+            under_cells: Vec::new(),
+            ways_round: Vec::new(),
             sep: Vec::new(),
             steps: map::Steps::default(),
             menu: None,
@@ -2937,10 +2951,7 @@ impl Harvest {
             flow.buzz_all(Rumble::Blast);
             self.leveling = 0.0;
             self.spits.clear();
-            for mut z in std::mem::take(&mut self.burrowed) {
-                z.rise = 1.0;
-                self.zombies.push(z);
-            }
+            self.unearth();
             self.phase = Phase::Over { t: 0.0, won: false };
             self.lose_interest(p);
             flow.ended = Some(self.finish(false));
@@ -3132,7 +3143,7 @@ impl Harvest {
                 from[0] + d[0] * t.harvester_rise,
                 from[1] + d[1] * t.harvester_rise,
             ];
-            if !self.map.hits_cells(p[0], p[1], t.zombie_half()) {
+            if self.rises_at(p) {
                 at = p;
                 break;
             }
@@ -3568,10 +3579,7 @@ impl Harvest {
         sounds.push(Sfx::GameOver);
         self.leveling = 0.0;
         self.spits.clear();
-        for mut z in std::mem::take(&mut self.burrowed) {
-            z.rise = 1.0;
-            self.zombies.push(z);
-        }
+        self.unearth();
         self.phase = Phase::Over { t: 0.0, won: false };
         flow.ended = Some(self.finish(false));
     }
@@ -3743,14 +3751,30 @@ impl Harvest {
             let [near, far] = spawn_ring(self.t);
             let r = self.rng.range(near, far);
             let pos = [at[0] + fm::cos(a) * r, at[1] + fm::sin(a) * r];
-            if !self
-                .map
-                .hits_cells(pos[0], pos[1], crate::tuning::tuning().zombie_half())
-            {
+            if self.rises_at(pos) {
                 return Some(pos);
             }
         }
         None
+    }
+
+    /// Whether a zombie may come up at `at`: open ground it can walk to the players from.
+    fn rises_at(&self, at: [f32; 2]) -> bool {
+        !self
+            .map
+            .hits_cells(at[0], at[1], crate::tuning::tuning().zombie_half())
+            && self.map.joined(at)
+    }
+
+    /// Stands every burrower on the ground as the night ends, but those under ground nobody walks on, which never
+    /// come up.
+    fn unearth(&mut self) {
+        for mut z in std::mem::take(&mut self.burrowed) {
+            if !self.map.barred_at(z.pos) {
+                z.rise = 1.0;
+                self.zombies.push(z);
+            }
+        }
     }
 
     /// Whether `pos` shows on either screen: on the map, or near enough for the view ahead to draw it.
@@ -4120,6 +4144,12 @@ impl Harvest {
                 .unwrap_or(at)
         };
         let leaders = self.leaders();
+        let deep = !self.burrowed.is_empty() && self.map.has_barred();
+        if deep && self.under_cells != self.flow_cells {
+            self.map
+                .flow_under(&targets, &mut self.under, &mut self.steps);
+            self.under_cells.clone_from(&self.flow_cells);
+        }
         let mut bites = Vec::new();
         for i in (0..self.burrowed.len()).rev() {
             let z = &mut self.burrowed[i];
@@ -4148,16 +4178,16 @@ impl Harvest {
             } else if len(direct) < TILE * 1.5 {
                 (norm(direct), speed)
             } else {
-                let down = self.map.downhill(&self.flow, z.pos);
+                let way = if deep { &self.under } else { &self.flow };
+                let down = self.map.downhill(way, z.pos);
                 (down.unwrap_or(norm(direct)), speed)
             };
-            z.pos = shuffle(
-                &self.map,
-                z.pos,
-                prey,
-                [to[0] * speed * dt, to[1] * speed * dt],
-                t.zombie_half(),
-            );
+            let by = [to[0] * speed * dt, to[1] * speed * dt];
+            z.pos = if deep {
+                self.map.slide_under(z.pos, by, t.zombie_half())
+            } else {
+                shuffle(&self.map, z.pos, prey, by, t.zombie_half())
+            };
             z.dir = to;
             z.facing = Facing::of(to);
             let pos = z.pos;
@@ -4165,7 +4195,8 @@ impl Harvest {
             if let Some(p) = self.map.breakable_at(ahead[0], ahead[1]) {
                 bites.push((p, ahead, z.kind.stats().damage * t.chew * self.fury * dt));
             }
-            if self.juice.rng.range(0.0, 1.0) < dt * 24.0 {
+            let sunk = deep && self.map.barred_at(pos);
+            if !sunk && self.juice.rng.range(0.0, 1.0) < dt * 24.0 {
                 self.juice.burst(
                     pos,
                     0.0,
@@ -4179,7 +4210,9 @@ impl Harvest {
                     0.0,
                 );
             }
-            if len(sub(nearest(pos), pos)) > t.burrow_reach {
+            if len(sub(nearest(pos), pos)) > t.burrow_reach
+                || deep && (sunk || self.map.hits_cells(pos[0], pos[1], t.zombie_half()))
+            {
                 continue;
             }
             self.burrowed[i].rise = f32::MIN_POSITIVE;
@@ -4262,6 +4295,7 @@ impl Harvest {
             return;
         };
         self.flow_cells.clear();
+        self.under_cells.clear();
         self.fx.push(Fx::play(
             effects::effects().prop_crumbles,
             [c[0], c[1] - 4.0],
@@ -4817,6 +4851,7 @@ impl Harvest {
         let c = barrel.center();
         self.map.open(c[0], c[1]);
         self.flow_cells.clear();
+        self.under_cells.clear();
         self.juice.tally.by = None;
         self.actor = barrel.by;
         self.explode(
@@ -4991,6 +5026,12 @@ impl Harvest {
     }
 
     fn stain(&mut self, s: (Art, f32, f32, [f32; 3])) {
+        if self
+            .map
+            .barred_at([s.1 + s.0.w() / 2.0, s.2 + s.0.h() / 2.0])
+        {
+            return;
+        }
         self.stains.push(s);
         if self.stains.len() > MAX_STAINS {
             self.stains.remove(0);
@@ -5328,7 +5369,7 @@ impl Harvest {
                 None => {
                     let drag = (1.0 - 4.0 * dt).max(0.0);
                     d.vel = [d.vel[0] * drag, d.vel[1] * drag];
-                    if !matches!(d.kind, DropKind::Chest)
+                    if (!matches!(d.kind, DropKind::Chest) || self.map.stranded(d.pos))
                         && let Some(edge) = self.map.ashore(d.pos)
                     {
                         let to = sub(edge, d.pos);
@@ -5871,6 +5912,8 @@ fn clock(t: f32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+#[cfg(test)]
+mod barred_tests;
 #[cfg(test)]
 mod coop;
 

@@ -105,7 +105,7 @@ impl Harvest {
             let spot = [14.0, 24.0, 34.0]
                 .into_iter()
                 .map(|r| [at[0] + fm::cos(a) * r, at[1] + fm::sin(a) * r])
-                .find(|s| !self.map.hits_cells(s[0], s[1], t.zombie_half()));
+                .find(|&s| self.rises_at(s));
             if let Some(pos) = spot {
                 self.tells.push(Tell {
                     kind: common,
@@ -248,7 +248,7 @@ impl Harvest {
         let t = crate::tuning::tuning();
         let least = t.leader_min_tiles * TILE;
         self.on_map(at) == at
-            && !self.map.hits_cells(at[0], at[1], t.zombie_half())
+            && self.rises_at(at)
             && self
                 .players
                 .iter()

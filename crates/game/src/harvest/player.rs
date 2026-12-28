@@ -296,7 +296,7 @@ impl Harvest {
             for k in 0..8 {
                 let a = (p as f32 + k as f32 * 0.5) * PI / 2.0;
                 let at = [spawn[0] + fm::cos(a) * r, spawn[1] + fm::sin(a) * r];
-                if !self.map.hits(at[0], at[1], half) {
+                if !self.map.hits(at[0], at[1], half) && self.map.dry(spawn, at) {
                     return at;
                 }
             }

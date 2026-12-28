@@ -88,7 +88,7 @@ impl Harvest {
         let half = crate::tuning::tuning().zombie_half();
         (half[0]..self.map.width_px() - half[0]).contains(&at[0])
             && (half[1]..self.map.height_px() - half[1]).contains(&at[1])
-            && !self.map.hits_cells(at[0], at[1], half)
+            && self.rises_at(at)
     }
 }
 

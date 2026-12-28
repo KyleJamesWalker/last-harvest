@@ -252,7 +252,10 @@ fn toughness(a: Art) -> Toughness {
 /// The tiles of a ground code from `ground.txt`, else of its first.
 fn ground_art(code: u8) -> &'static [Art] {
     let all = ground::ground();
-    all.iter().find(|g| g.code == code).unwrap_or(&all[0]).art
+    all.iter()
+        .find(|g| g.code == code)
+        .unwrap_or(&all[0])
+        .still()
 }
 
 /// Top rows a figure walks through for a sprite the game places: a player's prop's own, else as `props.txt` lists
@@ -323,6 +326,15 @@ pub struct Map {
     /// For each cell of slow ground, the nearest cell of normal ground a way through leads to, else itself; found when
     /// first asked for.
     ashore: std::sync::OnceLock<Vec<u32>>,
+    /// Ground nobody walks onto, such as deep water: its cells are solid whatever stands or breaks on them.
+    barred: Vec<bool>,
+    /// The cells a walker could get to from home, chewing through what breaks; found when first asked for, and only
+    /// with barred ground.
+    mainland: std::sync::OnceLock<Vec<bool>>,
+    /// The frames and rate of each cell whose ground plays.
+    playing: Vec<Option<(&'static [Art], f32)>>,
+    /// The edge laid over each cell's ground.
+    edges: Vec<Option<Art>>,
     /// Cells nobody walks through.
     solid: Vec<bool>,
     /// Within each solid cell, the box its props fill in half pixels, which is all the player bumps into there, and a second box
@@ -392,6 +404,11 @@ fn one_of(rng: &mut Rng, set: &'static [Art]) -> &'static [Art] {
 const WHOLE: [u8; 4] = [0, 0, TILE as u8 * HALVES, TILE as u8 * HALVES];
 const NO_BOX: [u8; 4] = [0; 4];
 
+/// What a box bumps into: what a solid cell's props fill, the whole cell, or the whole cell but for barred ground.
+const FILLED: u8 = 0;
+const CELLS: u8 = 1;
+const UNDER: u8 = 2;
+
 fn union(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
     [
         a[0].min(b[0]),
@@ -422,7 +439,7 @@ impl Map {
     fn bare(rng: &mut Rng, w: usize, h: usize) -> Self {
         let f = farm::farm();
         let (dirt, tufted) = (ground_art(f.ground), ground_art(f.tufted));
-        let (mut ground, mut slow) = (Vec::with_capacity(w * h), Vec::with_capacity(w * h));
+        let (mut ground, mut codes) = (Vec::with_capacity(w * h), Vec::with_capacity(w * h));
         for _ in 0..w * h {
             let (set, code) = if f.tufts > 0 && rng.below(f.tufts) == 0 {
                 (tufted, f.tufted)
@@ -430,7 +447,7 @@ impl Map {
                 (dirt, f.ground)
             };
             ground.push(set[rng.below(set.len())]);
-            slow.push(ground::of(code).slow);
+            codes.push(code);
         }
         let mut map = Map {
             w,
@@ -438,8 +455,12 @@ impl Map {
             ground,
             overlay: vec![None; w * h],
             standing: vec![None; w * h],
-            slow,
+            slow: vec![0.0; w * h],
             ashore: Default::default(),
+            barred: vec![false; w * h],
+            mainland: Default::default(),
+            playing: vec![None; w * h],
+            edges: vec![None; w * h],
             solid: vec![false; w * h],
             shape: vec![[WHOLE, NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -455,8 +476,86 @@ impl Map {
             driver: None,
             sky: None,
         };
+        for (i, code) in codes.into_iter().enumerate() {
+            map.wade(i, ground::of(code));
+        }
         map.border();
         map
+    }
+
+    /// Takes from the ground laid on cell `i` how it slows, blocks and plays.
+    fn wade(&mut self, i: usize, g: &ground::Ground) {
+        self.slow[i] = g.slow;
+        self.playing[i] = (g.fps > 0.0).then_some((g.art, g.fps));
+        self.edges[i] = None;
+        self.barred[i] = g.blocks;
+        if g.blocks {
+            (self.solid[i], self.shape[i], self.cost[i]) = (true, [WHOLE, NO_BOX], 0);
+            self.cells[i] = Cell::Taken;
+        }
+    }
+
+    /// Whether a world point is on ground nobody walks onto.
+    pub fn barred_at(&self, [x, y]: [f32; 2]) -> bool {
+        self.cell_at([x, y]).is_some_and(|i| self.barred[i])
+    }
+
+    /// The cell under a world point; none off the map.
+    fn cell_at(&self, [x, y]: [f32; 2]) -> Option<usize> {
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let (tx, ty) = ((x / TILE) as usize, (y / TILE) as usize);
+        (tx < self.w && ty < self.h).then(|| self.i(tx, ty))
+    }
+
+    pub fn has_barred(&self) -> bool {
+        self.barred.contains(&true)
+    }
+
+    /// Whether a walker at a world point could get home, which barred ground can keep it from.
+    pub fn joined(&self, at: [f32; 2]) -> bool {
+        self.cell_at(at)
+            .is_some_and(|i| self.mainland().is_none_or(|m| m[i]))
+    }
+
+    /// The cells joined to home; none without barred ground, when every map plays as if they all were.
+    fn mainland(&self) -> Option<&[bool]> {
+        let found = self.mainland.get_or_init(|| {
+            if !self.has_barred() {
+                return Vec::new();
+            }
+            let mut dist = Vec::new();
+            self.steps::<true, false>(&[self.home], &mut dist, &mut Steps::default());
+            dist.into_iter().map(|d| d < u16::MAX).collect()
+        });
+        (!found.is_empty()).then_some(&found[..])
+    }
+
+    /// Whether the straight line between two world points stays off barred ground.
+    pub fn dry(&self, from: [f32; 2], to: [f32; 2]) -> bool {
+        let d = [to[0] - from[0], to[1] - from[1]];
+        let steps = ((d[0] * d[0] + d[1] * d[1]).sqrt() / (TILE / 4.0))
+            .ceil()
+            .max(1.0);
+        (0..=steps as usize).all(|k| {
+            let f = k as f32 / steps;
+            !self.barred_at([from[0] + d[0] * f, from[1] + d[1] * f])
+        })
+    }
+
+    /// Moves a point by `delta`, one axis at a time, stopped by barred ground alone; one already on it moves freely.
+    pub fn skirt(&self, pos: [f32; 2], delta: [f32; 2]) -> [f32; 2] {
+        let free = self.barred_at(pos);
+        let mut p = pos;
+        for k in 0..2 {
+            let mut q = p;
+            q[k] += delta[k];
+            if free || !self.barred_at(q) {
+                p = q;
+            }
+        }
+        p
     }
 
     /// The frames around the horizon, empty for bare fog.
@@ -569,12 +668,20 @@ impl Map {
         1.0 - self.slow[self.i(tx, ty)]
     }
 
-    /// The middle of the nearest normal ground to a point on slow ground; none on normal ground or with no way out.
+    /// Whether a cell is no place for a drop: slow, barred, or cut off from home by barred ground.
+    fn adrift(&self, i: usize) -> bool {
+        self.slow[i] > 0.0 || self.barred[i] || self.mainland().is_some_and(|m| !m[i])
+    }
+
+    /// Whether nobody could walk to a world point for barred ground.
+    pub fn stranded(&self, at: [f32; 2]) -> bool {
+        self.barred_at(at) || !self.joined(at)
+    }
+
+    /// The middle of the nearest normal ground a player can get to from a point that is `adrift`; none elsewhere or with
+    /// no way out.
     pub fn ashore(&self, at: [f32; 2]) -> Option<[f32; 2]> {
-        if self.pace_at(at) >= 1.0 {
-            return None;
-        }
-        let i = self.i((at[0] / TILE) as usize, (at[1] / TILE) as usize);
+        let i = self.cell_at(at).filter(|&i| self.adrift(i))?;
         let to = self.ashore.get_or_init(|| self.find_ashore())[i] as usize;
         let middle = |v: usize| (v as f32 + 0.5) * TILE;
         (to != i).then(|| [middle(to % self.w), middle(to / self.w)])
@@ -582,9 +689,9 @@ impl Map {
 
     fn find_ashore(&self) -> Vec<u32> {
         let mut out: Vec<u32> = (0..self.slow.len() as u32).collect();
-        let open = |i: usize| !self.solid[i];
+        let open = |i: usize| !self.solid[i] || self.barred[i];
         let mut queue: std::collections::VecDeque<usize> = (0..self.slow.len())
-            .filter(|&i| open(i) && self.slow[i] == 0.0)
+            .filter(|&i| open(i) && !self.adrift(i))
             .collect();
         while let Some(i) = queue.pop_front() {
             let (x, y) = (i % self.w, i / self.w);
@@ -595,13 +702,27 @@ impl Map {
                 (y + 1 < self.h).then(|| i + self.w),
             ];
             for n in next.into_iter().flatten() {
-                if open(n) && self.slow[n] > 0.0 && out[n] as usize == n {
+                if open(n) && self.adrift(n) && out[n] as usize == n {
                     out[n] = out[i];
                     queue.push_back(n);
                 }
             }
         }
         out
+    }
+
+    /// Bars the cells `f` picks, as ground with `blocks yes` does.
+    #[cfg(test)]
+    pub fn bar(&mut self, f: impl Fn(usize, usize) -> bool) {
+        let water = ground::Ground {
+            blocks: true,
+            ..ground::ground()[0].clone()
+        };
+        for i in 0..self.w * self.h {
+            if f(i % self.w, i / self.w) {
+                self.wade(i, &water);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -631,16 +752,16 @@ impl Map {
     /// Whether a box centered on (x, y) with half extents `half` overlaps what a solid cell's props fill, as the player
     /// bumps into them.
     pub fn hits(&self, x: f32, y: f32, half: [f32; 2]) -> bool {
-        self.hits_as::<true>(x, y, half)
+        self.hits_as::<FILLED>(x, y, half)
     }
 
     /// Whether a box overlaps a solid cell at all, as zombies bump into them: they find their way cell by cell, so a
     /// zombie in part of a solid cell would be lost.
     pub fn hits_cells(&self, x: f32, y: f32, half: [f32; 2]) -> bool {
-        self.hits_as::<false>(x, y, half)
+        self.hits_as::<CELLS>(x, y, half)
     }
 
-    fn hits_as<const FILLED: bool>(&self, x: f32, y: f32, half: [f32; 2]) -> bool {
+    fn hits_as<const HOW: u8>(&self, x: f32, y: f32, half: [f32; 2]) -> bool {
         let (x0, y0, x1, y1) = (x - half[0], y - half[1], x + half[0], y + half[1]);
         let (tx0, ty0) = ((x0 / TILE).floor(), (y0 / TILE).floor());
         let (tx1, ty1) = ((x1 / TILE).floor(), (y1 / TILE).floor());
@@ -648,13 +769,14 @@ impl Map {
         while ty <= ty1 {
             let mut tx = tx0;
             while tx <= tx1 {
-                if self.solid_at(tx * TILE + 1.0, ty * TILE + 1.0) {
+                let at = [tx * TILE + 1.0, ty * TILE + 1.0];
+                if self.solid_at(at[0], at[1]) && !(HOW == UNDER && self.barred_at(at)) {
                     let i = if tx < 0.0 || ty < 0.0 {
                         usize::MAX
                     } else {
                         (ty as usize) * self.w + tx as usize
                     };
-                    let filled = if FILLED {
+                    let filled = if HOW == FILLED {
                         self.shape.get(i).copied().unwrap_or([WHOLE, NO_BOX])
                     } else {
                         [WHOLE, NO_BOX]
@@ -681,25 +803,25 @@ impl Map {
 
     /// Moves a box by `delta`, one axis at a time, so it slides along walls, as `hits` bumps into them.
     pub fn slide(&self, pos: [f32; 2], delta: [f32; 2], half: [f32; 2]) -> [f32; 2] {
-        self.slide_as::<true>(pos, delta, half)
+        self.slide_as::<FILLED>(pos, delta, half)
     }
 
     /// Moves a box as `slide` does, bumping into whole cells as `hits_cells` does.
     pub fn slide_cells(&self, pos: [f32; 2], delta: [f32; 2], half: [f32; 2]) -> [f32; 2] {
-        self.slide_as::<false>(pos, delta, half)
+        self.slide_as::<CELLS>(pos, delta, half)
     }
 
-    fn slide_as<const FILLED: bool>(
-        &self,
-        pos: [f32; 2],
-        delta: [f32; 2],
-        half: [f32; 2],
-    ) -> [f32; 2] {
+    /// Moves a box as `slide_cells` does, passing under barred ground as a burrower tunnels.
+    pub fn slide_under(&self, pos: [f32; 2], delta: [f32; 2], half: [f32; 2]) -> [f32; 2] {
+        self.slide_as::<UNDER>(pos, delta, half)
+    }
+
+    fn slide_as<const HOW: u8>(&self, pos: [f32; 2], delta: [f32; 2], half: [f32; 2]) -> [f32; 2] {
         let mut p = pos;
-        if !self.hits_as::<FILLED>(p[0] + delta[0], p[1], half) {
+        if !self.hits_as::<HOW>(p[0] + delta[0], p[1], half) {
             p[0] += delta[0];
         }
-        if !self.hits_as::<FILLED>(p[0], p[1] + delta[1], half) {
+        if !self.hits_as::<HOW>(p[0], p[1] + delta[1], half) {
             p[1] += delta[1];
         }
         p
@@ -708,33 +830,38 @@ impl Map {
     #[cfg(test)]
     pub fn flow(&self, target: [f32; 2]) -> Vec<u16> {
         let mut dist = Vec::new();
-        self.steps::<true>(&[target], &mut dist, &mut Steps::default());
+        self.steps::<true, false>(&[target], &mut dist, &mut Steps::default());
         dist
     }
 
     /// What it costs a zombie to get to the cell under `target` from every cell, into `dist`: a step for each open
     /// cell, and more through a prop it can chew through; `u16::MAX` where it can't.
     pub fn flow_into(&self, target: [f32; 2], dist: &mut Vec<u16>, steps: &mut Steps) {
-        self.steps::<true>(&[target], dist, steps);
+        self.steps::<true, false>(&[target], dist, steps);
     }
 
     /// `flow_into` toward whichever of `targets` is cheapest to reach from each cell.
     pub fn flow_from(&self, targets: &[[f32; 2]], dist: &mut Vec<u16>, steps: &mut Steps) {
-        self.steps::<true>(targets, dist, steps);
+        self.steps::<true, false>(targets, dist, steps);
+    }
+
+    /// `flow_from` for a burrower, which tunnels under barred ground as through open.
+    pub fn flow_under(&self, targets: &[[f32; 2]], dist: &mut Vec<u16>, steps: &mut Steps) {
+        self.steps::<true, true>(targets, dist, steps);
     }
 
     /// Steps from every open cell to the cell under `target` over open ground, as the player walks; `u16::MAX`
     /// where unreachable.
     pub fn reach(&self, target: [f32; 2]) -> Vec<u16> {
         let mut dist = Vec::new();
-        self.steps::<false>(&[target], &mut dist, &mut Steps::default());
+        self.steps::<false, false>(&[target], &mut dist, &mut Steps::default());
         dist
     }
 
     /// Dial's algorithm: cells a step away queue for the next distance, and those further through something to
     /// chew in a ring of buckets as long as the dearest step. Queued cells carry x in the low half and y in the
     /// high, which saves a division a cell on the device.
-    fn steps<const CHEW: bool>(
+    fn steps<const CHEW: bool, const UNDER: bool>(
         &self,
         targets: &[[f32; 2]],
         dist: &mut Vec<u16>,
@@ -775,6 +902,7 @@ impl Map {
                     let j = ny.wrapping_mul(w).wrapping_add(nx);
                     let step = match ok {
                         false => continue,
+                        true if UNDER && self.barred[j] => 1,
                         true if CHEW => self.cost[j] as u16,
                         true => u16::from(!self.solid[j]),
                     };
@@ -901,8 +1029,12 @@ impl Map {
                 let (cover, shape) = filled.fold((false, None), |(c, s), (qc, b)| {
                     (c || qc, Some(s.map_or(b, |s| union(s, b))))
                 });
-                (self.solid[k], self.cover[k], self.shape[k]) =
-                    (shape.is_some(), cover, [shape.unwrap_or(WHOLE), NO_BOX]);
+                let shape = shape.filter(|_| !self.barred[k]);
+                (self.solid[k], self.cover[k], self.shape[k]) = (
+                    shape.is_some() || self.barred[k],
+                    cover,
+                    [shape.unwrap_or(WHOLE), NO_BOX],
+                );
             }
         }
         self.join_fences();
@@ -928,6 +1060,7 @@ impl Map {
         for k in 0..self.cost.len() {
             self.cost[k] = match (self.solid[k], self.owner[k]) {
                 (false, _) => 1,
+                _ if self.barred[k] => 0,
                 (true, NO_OWNER) => 0,
                 (true, o) => self.props[o as usize].chew_steps() as u8,
             };
@@ -996,7 +1129,8 @@ impl Map {
         let (tx, ty) = ((x / TILE) as usize, (y / TILE) as usize);
         if tx < self.w && ty < self.h {
             let i = self.i(tx, ty);
-            (self.solid[i], self.cover[i], self.cost[i]) = (false, false, 1);
+            let barred = self.barred[i];
+            (self.solid[i], self.cover[i], self.cost[i]) = (barred, false, u8::from(!barred));
         }
     }
 
@@ -1014,6 +1148,15 @@ impl Map {
     pub fn tile(&self, x: usize, y: usize) -> (Art, Option<Art>) {
         let i = self.i(x, y);
         (self.ground[i], self.overlay[i])
+    }
+
+    /// The ground art one cell shows `t` seconds in, and the edge laid over it.
+    pub fn ground_at(&self, x: usize, y: usize, t: f32) -> (Art, Option<Art>) {
+        let i = self.i(x, y);
+        let art = self.playing[i].map_or(self.ground[i], |(frames, fps)| {
+            frames[(t.max(0.0) * fps) as usize % frames.len()]
+        });
+        (art, self.edges[i])
     }
 
     /// Plants the ground `code`'s crop on every cell within `reach` tiles of `at`, as a field of north-south rows
@@ -1207,7 +1350,7 @@ impl Map {
         self.place_near(rng, frames, at, self.w.max(self.h) / 2, 0);
     }
 
-    /// Props around the edge, as `farm.txt` rings it, keep everyone on the map. Each shows the frame its cell picks but
+    /// Props around the edge, as `farm.txt` rings it, keep everyone on the map where its ground doesn't. Each shows the frame its cell picks but
     /// blocks as its sprite's first, so more frames never change where anyone walks.
     fn border(&mut self) {
         let (w, h) = (self.w, self.h);
@@ -1216,6 +1359,9 @@ impl Map {
             .flat_map(|x| [(x, 0), (x, h - 1)])
             .chain((1..h - 1).flat_map(|y| [(0, y), (w - 1, y)]));
         for (n, (x, y)) in ring.enumerate() {
+            if self.barred[self.i(x, y)] {
+                continue;
+            }
             let set = border[n % border.len()];
             self.prop(&set[..1], 0.0, x, y);
             let k = ground::pick([x, y], 0, set.len());
@@ -1234,7 +1380,7 @@ impl Map {
             for k in 0..3 {
                 let i = self.i(x + k, y);
                 self.ground[i] = g.tile(x + k, y, k > 0, k < 2);
-                self.slow[i] = g.slow;
+                self.wade(i, g);
                 self.cells[i] = Cell::Road;
             }
         }
@@ -1377,7 +1523,7 @@ impl Map {
                 .iter()
                 .find(|g| g.code == code)
                 .unwrap_or(&ground[0])
-                .art
+                .still()
         };
         let soil = art_of(rule.soil);
         let total: usize = rule.kinds().map(|(_, w, _)| w).sum();
@@ -1400,7 +1546,7 @@ impl Map {
                 .find(|g| grows && g.code == code)
                 .and_then(|g| Some((g, g.crop?)));
             let own = art_of(code);
-            let slow = ground::of(code).slow;
+            let laid = ground::of(code);
             for yy in y..y + fh {
                 for xx in x..x + fw {
                     let i = self.i(xx, yy);
@@ -1410,7 +1556,9 @@ impl Map {
                     } else {
                         under
                     };
-                    self.slow[i] = slow;
+                    self.wade(i, laid);
+                    self.edges[i] =
+                        laid.edge_at([yy > y, xx + 1 < x + fw, yy + 1 < y + fh, xx > x]);
                     let Some((g, pieces)) = crop else {
                         continue;
                     };
@@ -1425,7 +1573,7 @@ impl Map {
             }
             self.claim(x, y, fw, fh, Cell::Taken);
             let (scarecrow, every) = rule.scarecrow;
-            if !grows && every > 0 && rng.below(every) == 0 {
+            if !grows && !laid.blocks && every > 0 && rng.below(every) == 0 {
                 let set = one_of(rng, scarecrow);
                 self.prop(set, 0.0, x + fw / 2, y + fh / 2 - 1);
             }
@@ -1569,7 +1717,7 @@ impl Map {
                     let i = self.i(x as usize, y as usize);
                     if (x - cx).pow(2) + (y - cy).pow(2) <= r * r && self.cells[i] == Cell::Open {
                         self.ground[i] = patch[rng.below(patch.len())];
-                        self.slow[i] = ground::of(f.patch).slow;
+                        self.wade(i, ground::of(f.patch));
                     }
                 }
             }
