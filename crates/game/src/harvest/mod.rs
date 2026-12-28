@@ -82,7 +82,7 @@ pub use map::{
     default_depth as default_prop_depth, farm_file, farm_ids, farm_of_file,
     ground_codes as map_ground, install_farms, map_props, parse_blocks as parse_prop_blocks,
     parse_props, set_farm, set_ground as set_map_ground, use_farm, use_farm_text, valid_farm_id,
-    valid_map_id,
+    valid_map_id, with_ground_texts,
 };
 use map::{Map, TILE};
 pub use overrides::{MAX_FRAME as SPRITE_MAX_FRAME, untagged as untagged_detail};

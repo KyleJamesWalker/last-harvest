@@ -188,19 +188,24 @@ impl Web {
         self.new_pack_asks();
     }
 
-    /// Carries out what New pack's dialog asked of the page: Export all, or a fresh pack name field.
+    /// Carries out what New pack's dialog asked of the page, and shows the pack's name when that or Import changed it.
     #[cfg(feature = "modding")]
     fn new_pack_asks(&mut self) {
         if std::mem::take(&mut self.studio.editor.export_all_asked) {
             self.export_all();
         }
-        if std::mem::take(&mut self.studio.editor.cleared)
+        let editor = &mut self.studio.editor;
+        let (named, cleared) = (
+            std::mem::take(&mut editor.named),
+            std::mem::take(&mut editor.cleared),
+        );
+        if (named || cleared)
             && let Some(field) = self
                 .document
                 .get_element_by_id("pack-name")
                 .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
         {
-            field.set_value("");
+            field.set_value(&self.studio.editor.pack_name());
         }
     }
 

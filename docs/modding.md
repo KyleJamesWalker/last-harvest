@@ -369,7 +369,7 @@ damage 20
 
 - The lines before a file's first section, such as `slots`, can't be added. Put them in a whole file.
 - The game leaves out all of a pack's added sections if a data file won't read with them, keeps the rest of the pack, and the title screen says why.
-- The card editor imports a pack's added sections as the whole files they make, and exports whole files.
+- The card editor lays a pack's added sections into the data files it keeps, and exports whole files.
 - A game from before `add/` ignores the folder.
 - A new zombie needs no `add/enemies.txt`: an [enemy card](#enemy-cards) adds it.
 

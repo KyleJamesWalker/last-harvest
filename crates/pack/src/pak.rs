@@ -70,13 +70,22 @@ pub fn mod_manifest(id: &str) -> String {
 
 /// The manifest of a mod pack `id` that the game's menu lists as `name`.
 pub fn named_mod_manifest(id: &str, name: &str) -> String {
-    let name: String = name
-        .chars()
-        .filter(|c| !matches!(c, '"' | '#') && !c.is_control())
-        .collect();
+    versioned_mod_manifest(id, name, "1")
+}
+
+/// `named_mod_manifest` for a pack at `version`.
+pub fn versioned_mod_manifest(id: &str, name: &str, version: &str) -> String {
+    let plain = |text: &str| {
+        let text: String = text
+            .chars()
+            .filter(|c| !matches!(c, '"' | '#') && !c.is_control())
+            .collect();
+        text.trim().to_string()
+    };
     format!(
-        "id = \"{id}\"\nname = \"{}\"\nversion = \"1\"\nformat = {FORMAT}\n",
-        name.trim()
+        "id = \"{id}\"\nname = \"{}\"\nversion = \"{}\"\nformat = {FORMAT}\n",
+        plain(name),
+        plain(version)
     )
 }
 

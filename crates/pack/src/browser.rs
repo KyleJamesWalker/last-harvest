@@ -14,6 +14,8 @@ pub const SPRITE_KEY: &str = "last-harvest-sprite:";
 pub const TABLE_KEY: &str = "last-harvest-table:";
 /// The name Export all gives the pack.
 pub const PACK_NAME_KEY: &str = "last-harvest-pack-name";
+/// The `manifest.toml` of the pack the editor's work was opened from.
+pub const PACK_MANIFEST_KEY: &str = "last-harvest-pack-manifest";
 /// The id of the card editor's work as the web game lays it over the data.
 pub const EDITOR_PACK_ID: &str = "card-editor";
 
@@ -73,9 +75,10 @@ pub fn from_text(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Whether local storage's `key` is something the card editor keeps: a card, prop, map, data file or the pack name.
+/// Whether local storage's `key` is something the card editor keeps: a card, prop, map, data file or the pack's name
+/// and manifest.
 pub fn is_editor_key(key: &str) -> bool {
-    key == PACK_NAME_KEY
+    [PACK_NAME_KEY, PACK_MANIFEST_KEY].contains(&key)
         || [
             ENEMY_KEY, PLAYER_KEY, PROP_KEY, MAP_KEY, TABLE_KEY, SPRITE_KEY,
         ]
@@ -157,6 +160,7 @@ mod tests {
             format!("{TABLE_KEY}farms/kd.ground.txt"),
             format!("{SPRITE_KEY}CAR_H/0.png"),
             PACK_NAME_KEY.to_string(),
+            PACK_MANIFEST_KEY.to_string(),
             "save.txt".to_string(),
         ];
         storage.retain(|k| !is_editor_key(k));

@@ -99,6 +99,30 @@ pub fn use_farm_text(id: &str, farm: Option<&str>, ground: Option<&str>) -> Resu
     Ok(())
 }
 
+/// Runs `f` with each of `grounds`, the texts of farms' ground files, laid over the ground in use, as an editor reads
+/// a hand-made map; one that won't read is passed over.
+pub fn with_ground_texts<T>(grounds: &[String], f: impl FnOnce() -> T) -> T {
+    let all = grounds
+        .iter()
+        .filter_map(|text| ground::parse(text).ok())
+        .fold(ground::ground().to_vec(), |all, top| lay_over(&all, top));
+    let swap = |farm, active| {
+        let mut edited = EDITED.write().unwrap_or_else(|e| e.into_inner());
+        let mut now = ACTIVE
+            .get_or_default()
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        (
+            std::mem::replace(&mut *edited, farm),
+            std::mem::replace(&mut *now, active),
+        )
+    };
+    let was = swap(Some((farm::farm(), &*all.leak())), Active::Edited);
+    let out = f();
+    swap(was.0, was.1);
+    out
+}
+
 /// A farm as it reads over the game's: its rules, else the game's, and its ground laid over the game's.
 fn read(f: &FarmFile) -> Result<(Farm, Vec<Ground>), String> {
     let mut kinds = ground::ground().to_vec();

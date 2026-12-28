@@ -517,7 +517,7 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | Button | What it does |
 |---|---|
 | New | Starts a card from a plain figure. Start the name with `PLAYER_` for a player card, `PROP_` for a prop, or `MAP_` for a map. |
-| Import | Opens `.enemy.png`, `.player.png`, `.prop.png` and `.map.txt` files, and everything in a `.pak`. It names the saved cards it replaced. |
+| Import | Opens `.enemy.png`, `.player.png`, `.prop.png` and `.map.txt` files, and everything in a `.pak`, which Export all gives back whole. It says first what it left out and why, then how much came in and what it replaced. A pack opened with nothing else saved also gives its name and version to your work. |
 | Export | Downloads the open card's or prop's PNG. On a map, downloads `<id>.pak` with the map and every prop it places. |
 | Export all | Downloads everything as one mod pack for the game's `data/mods`, named by the Pack name field beside it: Thanksgiving downloads `thanksgiving.pak`, which Settings > Mod packs lists as Thanksgiving. Without a name it is `my-cards.pak`. |
 | Sound | Gives an enemy card its own death sound: an Ogg, WAV or MP3, kept as an Ogg of up to 512 KB |

@@ -380,7 +380,8 @@ impl Editor {
         sounds.sort();
         sounds.dedup();
         let mut out = vec![(sprite::RECORDER.to_string(), false)];
-        out.extend(sounds.iter().map(|s| (sound_name(s), recipes.contains(s))));
+        let own = |s: &String| recipes.contains(s) || (self.modding && !self.store.plays_only(s));
+        out.extend(sounds.iter().map(|s| (sound_name(s), own(s))));
         out.extend(self.store.take_ids().iter().map(|id| (take_name(id), true)));
         out
     }
