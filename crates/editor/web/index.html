@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-KX005iYVQQgBR7TrZZ1Egg+lbNHtcSjhGdNShcRMib8='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-EzJUPwGPKkT78Fzl32WXLpvzecpgI40c5BgSJcSWP5M='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -59,7 +59,7 @@
   <div class="group"><span>Arrows</span><button data-act="left">&#8592;</button><button data-act="up">&#8593;</button><button data-act="down">&#8595;</button><button data-act="right">&#8594;</button></div>
   <div class="group"><span>Sprite</span><button data-act="prev-sprite">&#8593; K</button><button data-act="next-sprite">&#8595; J</button></div>
   <div class="group"><span>Frame</span><button data-act="prev-frame">&#8592; H</button><button data-act="next-frame">&#8594; L</button></div>
-  <div class="group" id="mod-tools" hidden><span>Cards</span><button data-act="import">Import</button><button data-act="export">Export</button><input id="pack-name" placeholder="Pack name" maxlength="40" autocomplete="off" spellcheck="false" title="The name the game's Mod packs page shows; it also names the file Export all downloads"><button data-act="export-all">Export all</button><button data-act="play-pack" title="Play a night with everything saved here, on the open map or as the open player, in another tab">Play pack</button><button data-act="sound">Sound</button><button data-act="delete-card">Delete</button><button data-act="new-pack" title="Clear every card, prop, map, sound and data file this browser keeps, to start a pack from nothing">New pack</button><button data-act="pak" id="pak">Game data</button><button id="help-open">Help</button></div>
+  <div class="group" id="mod-tools" hidden><span>Cards</span><button data-act="import">Import</button><button data-act="import-folder" id="import-folder" title="Take in every picture, card, prop, map and pack in a folder">Import folder</button><button data-act="export">Export</button><input id="pack-name" placeholder="Pack name" maxlength="40" autocomplete="off" spellcheck="false" title="The name the game's Mod packs page shows; it also names the file Export all downloads"><button data-act="export-all">Export all</button><button data-act="play-pack" title="Play a night with everything saved here, on the open map or as the open player, in another tab">Play pack</button><button data-act="sound">Sound</button><button data-act="delete-card">Delete</button><button data-act="new-pack" title="Clear every card, prop, map, sound and data file this browser keeps, to start a pack from nothing">New pack</button><button data-act="pak" id="pak">Game data</button><button id="help-open">Help</button></div>
   <div class="group"><button data-act="search">Search</button><button data-act="history">History</button><button data-act="new">New</button><button data-act="play">Play</button><button data-act="mirror">Mirror</button><button data-act="palette" title="Draw from a palette file, such as a .hex from lospec.com">Palette file</button><button data-act="fit">Fit</button><button data-act="save" class="save">Save</button></div>
 </div>
 <div id="help" hidden><div>
@@ -87,7 +87,8 @@
   <p>Your cards stay in this browser until you delete them. <b>New pack</b> deletes all of them at once, with their
   props, maps, sounds, data files and the pack name, after offering to <b>Export all</b> first; it can't be undone,
   and it keeps your <b>Game data</b>. <b>Import</b> opens a card someone shared with you, or
-  every card in a <code>.pak</code>; one with the id of a card you have replaces it.
+  every card in a <code>.pak</code>; one with the id of a card you have replaces it. Plain PNGs, picked or dropped here,
+  become props: <code>crab_4.png</code> is four frames side by side.
   <b>Game data</b> lets you pick your own <code>game_data.pak</code> so the previews show the farm; it never leaves
   your browser.</p>
   <p>The palette starts as the game's own colors. <b>Palette file</b> draws from another instead: download a
@@ -163,9 +164,31 @@
     return WasmMediaEncoder.createEncoder("audio/ogg", new Uint8Array(await wasm.arrayBuffer()));
   }).catch(e => { encoder = undefined; throw e; });
 
+  // Import takes what is picked or dropped together as one lot, so a page can show all its pictures at once.
+  const bring = async found => {
+    const wanted = found.filter(f => /\.(png|pak|map\.txt)$/i.test(f.name) && !f.name.startsWith("."));
+    if (!wanted.length) return said("There are no pictures, cards, props, maps or packs in that");
+    const detail = await Promise.all(wanted.slice(0, 2000).map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+    window.dispatchEvent(new CustomEvent("lastharvest-import", { detail }));
+  };
+  const pickFiles = how => {
+    const input = Object.assign(document.createElement("input"), { type: "file", ...how });
+    input.onchange = () => bring([...input.files]).catch(e => said(`Couldn't read them: ${e}`));
+    input.click();
+  };
+  // Every file of a dropped file or folder; a folder hands out its entries a hundred at a time.
+  const within = async (entry, deep = 0) => {
+    if (entry.isFile) return [await new Promise((done, fail) => entry.file(done, fail))];
+    if (deep > 4) return [];
+    const reader = entry.createReader(), all = [];
+    for (let some; (some = await new Promise((done, fail) => reader.readEntries(done, fail))).length;) all.push(...some);
+    return (await Promise.all(all.map(e => within(e, deep + 1)))).flat();
+  };
+
   window.lastHarvest = {
     // Asks for files, then hands each to the editor as an `event` carrying its name and bytes.
     pick(accept, multiple, event) {
+      if (event === "lastharvest-import") return pickFiles({ accept, multiple });
       const input = document.createElement("input");
       Object.assign(input, { type: "file", accept, multiple });
       input.onchange = async () => {
@@ -196,6 +219,9 @@
         }
       };
       input.click();
+    },
+    pickFolder() {
+      pickFiles({ webkitdirectory: true });
     },
     // Any sound the browser can play, as Ogg Vorbis: the only compressed format the game reads.
     async ogg(bytes) {
@@ -346,6 +372,18 @@
       input.click();
     },
   };
+
+  const tools = document.getElementById("mod-tools");
+  document.getElementById("import-folder").hidden = !("webkitdirectory" in HTMLInputElement.prototype);
+  window.addEventListener("dragover", e => e.preventDefault());
+  window.addEventListener("drop", e => {
+    e.preventDefault();
+    if (tools.hidden) return;
+    const files = [...e.dataTransfer.files];
+    const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
+    const found = entries.length ? Promise.all(entries.map(e => within(e))).then(all => all.flat()) : Promise.resolve(files);
+    found.then(bring).catch(e => said(`Couldn't read them: ${e}`));
+  });
 
   // The tried game's word on the pack it was given.
   window.addEventListener("message", e => {

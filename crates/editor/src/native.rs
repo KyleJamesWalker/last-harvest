@@ -604,7 +604,7 @@ impl ApplicationHandler for App {
             }),
             WindowEvent::RedrawRequested => self.frame(),
             #[cfg(feature = "modding")]
-            WindowEvent::DroppedFile(path) => self.desk.bring(&mut self.studio.editor, &path),
+            WindowEvent::DroppedFile(path) => self.desk.dropped(path),
             #[cfg(not(feature = "modding"))]
             WindowEvent::DroppedFile(path) => {
                 let name = path

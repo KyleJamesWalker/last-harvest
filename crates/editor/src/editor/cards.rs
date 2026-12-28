@@ -61,7 +61,10 @@ impl Incoming {
 /// An import waiting on the open page's unsaved changes.
 pub struct HeldImport {
     pub source: String,
-    pub what: Incoming,
+    /// None for what is ready on the page of pictures.
+    pub what: Option<Incoming>,
+    /// Files of the same drop to take in after it.
+    pub then: Files,
 }
 
 /// What became of an import, with each file left out and why; `Editor::said` has the words for the player.
@@ -71,6 +74,8 @@ pub enum Went {
     Part(Vec<(String, String)>),
     /// Held until the open page's unsaved changes are saved or dropped.
     Waits,
+    /// On the page of pictures, for the player to look over and keep.
+    Page,
     Refused(Vec<(String, String)>),
 }
 
@@ -183,7 +188,8 @@ impl Editor {
             self.pending = Some(self.sprite.name.clone());
             self.held_import = Some(HeldImport {
                 source: source.to_string(),
-                what,
+                what: Some(what),
+                then: Files::new(),
             });
             return Went::Waits;
         }
@@ -220,6 +226,13 @@ impl Editor {
             (0, left_out) => Went::Refused(left_out),
             (_, left_out) if left_out.is_empty() => Went::In,
             (_, left_out) => Went::Part(left_out),
+        }
+    }
+
+    /// Takes in `files` once an import held on unsaved changes has gone ahead.
+    pub fn after_held(&mut self, files: Files) {
+        if let Some(held) = &mut self.held_import {
+            held.then.extend(files);
         }
     }
 
@@ -471,6 +484,9 @@ impl Editor {
     /// Removes the open card, prop or map from the store on a second press within a few seconds, and leaves
     /// nothing open.
     pub fn delete_card(&mut self) {
+        if self.picturing() {
+            return self.say("Keep the pictures or cancel them first");
+        }
         let name = self.sprite.name.clone();
         let (what, map) = match (
             sprite::card_id(&name),

@@ -589,6 +589,8 @@ impl Web {
                 );
             }
             #[cfg(feature = "modding")]
+            "import-folder" => return modding::call("pickFolder", &[]),
+            #[cfg(feature = "modding")]
             "export" => {
                 if let Some((name, bytes)) = modpack::export(&mut self.studio.editor) {
                     modding::save(&name, &bytes);
@@ -915,15 +917,15 @@ fn start() -> Result<(), String> {
         "lastharvest-import",
         &web,
         |w, e: &web_sys::CustomEvent| {
-            let detail = e.detail();
-            let name = js_sys::Reflect::get(&detail, &"name".into())
-                .ok()
-                .and_then(|v| v.as_string())
-                .unwrap_or_default();
-            let bytes = js_sys::Reflect::get(&detail, &"bytes".into())
-                .map(|v| js_sys::Uint8Array::new(&v).to_vec())
-                .unwrap_or_default();
-            modpack::import(&mut w.studio.editor, &name, &bytes);
+            let files = js_sys::Array::from(&e.detail())
+                .into_iter()
+                .filter_map(|f| {
+                    let of = |k: &str| js_sys::Reflect::get(&f, &k.into()).ok();
+                    let bytes = js_sys::Uint8Array::new(&of("bytes")?).to_vec();
+                    Some((of("name")?.as_string()?, bytes))
+                });
+            let files = files.collect();
+            modpack::import_files(&mut w.studio.editor, files);
         },
     );
     listen(
