@@ -89,6 +89,17 @@ fn a_mods_crop_of_three_props_says_where_each_stands_stacks_paints_and_exports()
         format!("name Wheat\nsize 72 54\nspawn 36 30\nhome 36 29\nground\n{rows}props\n"),
     )
     .unwrap();
+    // A shoreline is only ever named by its ground's edge line.
+    std::fs::copy(
+        dir.join("props/wheat.prop.png"),
+        dir.join("props/shore.prop.png"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ground.txt"),
+        ground.replace("name Wheat\n", "name Wheat\nedge PROP_SHORE .\n"),
+    )
+    .unwrap();
     let mut m = Editor::new(store(&dir), "MAP_WHEAT");
     let (_, files) = m.export_map().expect("a saved map exports");
     let names: Vec<&str> = files.iter().map(|(f, _)| f.as_str()).collect();
@@ -97,6 +108,7 @@ fn a_mods_crop_of_three_props_says_where_each_stands_stacks_paints_and_exports()
         "props/wheat_top.prop.png",
         "props/wheat.prop.png",
         "props/wheat_bottom.prop.png",
+        "props/shore.prop.png",
         "ground.txt",
     ] {
         assert!(names.contains(&f), "{f} goes with the map: {names:?}");
