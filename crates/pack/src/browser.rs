@@ -60,8 +60,19 @@ pub fn to_text(bytes: &[u8]) -> String {
     out
 }
 
+/// Each byte's place in the alphabet, or 64 for one outside it.
+const DIGITS: [u8; 256] = {
+    let mut all = [64; 256];
+    let mut i = 0;
+    while i < 64 {
+        all[ALPHABET[i] as usize] = i as u8;
+        i += 1;
+    }
+    all
+};
+
 pub fn from_text(text: &str) -> Option<Vec<u8>> {
-    let digit = |c: u8| ALPHABET.iter().position(|&a| a == c).map(|v| v as u32);
+    let digit = |c: u8| Some(u32::from(DIGITS[usize::from(c)])).filter(|&v| v < 64);
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     for chunk in text.as_bytes().chunks(4) {
         let pad = chunk.iter().filter(|&&c| c == b'=').count();
@@ -156,6 +167,7 @@ mod tests {
             assert_eq!(from_text(&to_text(&bytes)), Some(bytes));
         }
         assert_eq!(from_text("a==="), None);
+        assert_eq!(from_text("ab-d"), None);
     }
 
     #[test]

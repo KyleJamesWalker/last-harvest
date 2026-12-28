@@ -60,6 +60,8 @@ The game's art is private. Commit sprites in the `assets/private` submodule and 
 
 In the previews, drag the 2.5D view to walk around and scroll to move closer. Drag on the map preview to move the sprite, and hold it at the edge to scroll; the 2.5D view follows, and Back to start returns it. Scroll it to zoom. The Night slider in the 2.5D view lights both previews as the game does that long after dusk; the light only changes in the last three minutes before dawn.
 
+The previews stand every page on your own `ground.txt` and `farm.txt` once they are saved, with the sky and props those name. A page whose own pictures leave no room for the props shows without them.
+
 ## Stands
 
 A stand sets how a sprite stands in the 3D view. Pick one under "Stands in 3D as".

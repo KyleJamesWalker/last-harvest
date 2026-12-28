@@ -1,5 +1,7 @@
 //! The editing pane: sprite list, pixel canvas, tools, palette and frames, laid out on a 1024x768 canvas.
 
+use std::rc::Rc;
+
 use last_harvest_game::art::{self, Art};
 use last_harvest_game::detail::Detail;
 use last_harvest_game::worn::{self, Worn};
@@ -803,10 +805,14 @@ pub struct Editor {
     crop: Option<Crop>,
     /// Where the last packing put the crop's other pieces among the surfaces.
     crop_at: Option<usize>,
-    /// Players' props packed for the previews while a map is open, in order: their fields and frame counts.
-    map_props: Vec<maps::MapProp>,
-    /// Each prop the ground and farm were last read with, and its frames.
-    land: Vec<(String, usize)>,
+    /// The players' props packed for the previews, before the page's own pictures, with the farm they stand on.
+    land: Rc<maps::Land>,
+    /// Where they were packed.
+    prop_arts: Vec<Art>,
+    /// The land the game was last given.
+    laid: Rc<maps::Land>,
+    /// Whether the store may hold another land than `land`.
+    land_stale: std::cell::Cell<bool>,
     /// Whether the previews' farm was laid with other props than those set now.
     land_changed: bool,
     playing: bool,
@@ -997,8 +1003,10 @@ impl Editor {
             data_link: None,
             crop: None,
             crop_at: None,
-            map_props: Vec::new(),
-            land: Vec::new(),
+            land: Default::default(),
+            prop_arts: Vec::new(),
+            laid: Default::default(),
+            land_stale: std::cell::Cell::new(true),
             land_changed: false,
             playing: false,
             clock: 0.0,
@@ -1253,6 +1261,17 @@ impl Editor {
     /// Everything to pack for the previews: the frames, then the carving views when carving, with any
     /// floating pixels shown where they would land, then a card's figure.
     pub fn surfaces(&mut self) -> Vec<Frame> {
+        self.find_land();
+        let own = self.page_surfaces();
+        self.land.frames.iter().cloned().chain(own).collect()
+    }
+
+    /// How many of `surfaces` are the farm's props rather than the page's own.
+    pub fn props_packed(&self) -> usize {
+        self.land.frames.len()
+    }
+
+    fn page_surfaces(&mut self) -> Vec<Frame> {
         self.tops_at.clear();
         self.backs_at.clear();
         if self.picturing() {
@@ -1260,16 +1279,7 @@ impl Editor {
             (self.coats_at, self.crop_at) = (None, None);
             return self.picture_surfaces();
         }
-        if self.shows_props() {
-            self.figure_at = None;
-            self.solids_at = None;
-            let (frames, props) = self.prop_surfaces();
-            self.tops_at = maps::tops_at(&props);
-            self.backs_at = maps::backs_at(&props);
-            self.map_props = props;
-            return frames;
-        }
-        if self.data.is_some() || self.sound.is_some() {
+        if self.map.is_some() || self.data.is_some() || self.sound.is_some() {
             self.figure_at = None;
             self.solids_at = None;
             return Vec::new();
@@ -1516,42 +1526,42 @@ impl Editor {
 
     /// The live pictures' Top strips, by place, for the previews.
     pub fn live_tops(&self) -> Vec<Option<Art>> {
-        self.live_with(&self.tops_at)
+        self.live_with(&self.land.tops, &self.tops_at)
     }
 
     /// The live pictures' backs, by place, for the previews.
     pub fn live_backs(&self) -> Vec<Option<Art>> {
-        self.live_with(&self.backs_at)
+        self.live_with(&self.land.backs, &self.backs_at)
     }
 
-    /// By place, the live picture that goes with each of `pairs`' first.
-    fn live_with(&self, pairs: &[(usize, usize)]) -> Vec<Option<Art>> {
-        let mut out = vec![None; self.live.len()];
-        for &(i, picture) in pairs {
-            if let Some(with) = out.get_mut(i) {
-                *with = self.live.get(picture).copied();
+    /// By place, the live picture that goes with each first of the props' pairs, then of the page's `own`.
+    fn live_with(&self, props: &[(usize, usize)], own: &[(usize, usize)]) -> Vec<Option<Art>> {
+        let with = |arts: &[Art], pairs: &[(usize, usize)]| {
+            let mut out = vec![None; arts.len()];
+            for &(i, picture) in pairs {
+                if let Some(with) = out.get_mut(i) {
+                    *with = arts.get(picture).copied();
+                }
             }
-        }
+            out
+        };
+        let mut out = with(&self.prop_arts, props);
+        out.extend(with(&self.live, own));
         out
     }
 
-    pub fn set_live(&mut self, live: Vec<Art>) {
-        let solids = self.solids_at.map_or(Vec::new(), |(k, n)| {
+    /// Takes where `surfaces` were packed, in their order.
+    pub fn set_live(&mut self, mut props: Vec<Art>) {
+        let live = props.split_off(self.props_packed().min(props.len()));
+        self.prop_arts = props;
+        let mut solids = self.solids_at.map_or(Vec::new(), |(k, n)| {
             (0..n)
                 .filter_map(|i| Some((*live.get(i)?, *live.get(k + i)?)))
                 .collect()
         });
-        last_harvest_game::art::set_live_solids(solids);
         self.live = live;
-        if self.shows_props() {
-            self.register_props();
-        } else {
-            // The last page's props name live sprites these have replaced, and so do the ground and farm read with them.
-            last_harvest_game::set_props(Vec::new());
-            if !std::mem::take(&mut self.map_props).is_empty() {
-                self.install_land();
-            }
-        }
+        solids.extend(self.register_props());
+        last_harvest_game::art::set_live_solids(solids);
     }
 
     pub fn title(&self) -> String {
@@ -4923,33 +4933,13 @@ impl Editor {
 
     /// The live sprites' alphas, by place, for the previews: the open sprite's frames, or a map's props' frames.
     pub fn live_alpha(&self) -> Vec<f32> {
-        if self.picturing() {
-            return Vec::new();
-        }
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, _)| {
-                    (0..f.paint.copies()).flat_map(move |_| {
-                        (0..n + copies).map(move |i| {
-                            if i < f.frames as usize {
-                                alpha::of_frame(&f.alpha, i)
-                            } else {
-                                1.0
-                            }
-                        })
-                    })
-                })
-                .collect();
-        }
-        if self.data.is_some() || self.is_card() {
-            return Vec::new();
+        let mut out = self.land.alpha();
+        if self.picturing() || self.map.is_some() || self.data.is_some() || self.is_card() {
+            return out;
         }
         let spec = self.alpha_spec();
-        (0..self.sprite.frames.len())
-            .map(|i| alpha::of_frame(&spec, i))
-            .collect()
+        out.extend((0..self.sprite.frames.len()).map(|i| alpha::of_frame(&spec, i)));
+        out
     }
 
     /// Whether the side pane floats the open sprite: a slab or a figure, but not the player, who always walks.
@@ -5166,40 +5156,23 @@ impl Editor {
 
     /// The live sprites' styles, by place, for the previews: the open sprite's pictures, or a map's props'.
     pub fn live_style(&self) -> Vec<Style> {
-        if self.picturing() {
-            return Vec::new();
+        let mut out = self.land.by_place(|(f, ..)| f.style);
+        if !self.picturing() && self.data.is_none() {
+            out.extend(vec![self.style_shown(); self.live.len()]);
         }
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, _)| {
-                    std::iter::repeat_n(f.style, (n + copies) * f.paint.copies())
-                })
-                .collect();
-        }
-        if self.data.is_some() {
-            return Vec::new();
-        }
-        vec![self.style_shown(); self.live.len()]
+        out
     }
 
     /// The live sprites' details, by place, for the previews: all of a sprite's pictures share its detail, and a map's
     /// props each their own.
     pub fn live_detail(&self) -> Vec<Detail> {
-        if self.picturing() {
-            return self.picture_details();
-        }
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, d)| {
-                    std::iter::repeat_n(*d, (n + copies) * f.paint.copies())
-                })
-                .collect();
-        }
-        vec![self.sprite.detail; self.live.len()]
+        let mut out = self.land.by_place(|&(.., d)| d);
+        out.extend(if self.picturing() {
+            self.picture_details()
+        } else {
+            vec![self.sprite.detail; self.live.len()]
+        });
+        out
     }
 
     /// The first frame Play shows: a player walks through its steps, past the frame it stands in.

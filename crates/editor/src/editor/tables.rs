@@ -574,13 +574,14 @@ impl Editor {
 
     /// Has the game read the store's ground and farm again, now other props are set.
     pub(super) fn install_land(&mut self) {
-        self.install_ground(false);
-        self.read_farm(false);
+        let changed = self.land.texts != self.laid.texts;
+        self.install_ground(changed);
+        self.read_farm(changed);
         self.read_map_farm();
-        let land = self.map_props.iter();
-        let land: Vec<_> = land.map(|(f, n, ..)| (f.id.clone(), *n)).collect();
-        self.land_changed |= land != self.land;
-        self.land = land;
+        let sizes = |l: &maps::Land| l.frames.iter().map(|f| (f.w, f.h)).collect::<Vec<_>>();
+        self.land_changed |=
+            changed || self.land.props != self.laid.props || sizes(&self.land) != sizes(&self.laid);
+        self.laid = self.land.clone();
     }
 
     /// Whether the previews' farm needs laying again since last asked, as the props it stands on are gone.
