@@ -5,7 +5,7 @@ use last_harvest_game::art::{self, ATLAS_H, ATLAS_W};
 use last_harvest_game::data::{self, Data};
 use last_harvest_pack::{ATLAS, Pak, prop};
 
-use crate::editor::{Editor, Incoming};
+use crate::editor::{Editor, Incoming, Went};
 use crate::modstore::Files;
 use crate::store::cards;
 
@@ -223,15 +223,19 @@ fn manifest_of(name: &str, kept: Option<String>) -> (String, String) {
 }
 
 /// Takes in a file as Import does: a pack, a map, a prop, a card, or a picture for the open sky.
-pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) {
+pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) -> Went {
     let one = vec![(name.to_string(), bytes.to_vec())];
     if name.ends_with(".pak") {
         match incoming(bytes, |file| editor.changed_table(file)) {
             Ok(what) if what.is_empty() => {
                 editor.say(format!("{name} holds nothing for a mod editor"));
+                Went::Refused(Vec::new())
             }
             Ok(what) => editor.import_all(name, what),
-            Err(e) => editor.say(format!("{name}: {e}")),
+            Err(e) => {
+                editor.say(format!("{name}: {e}"));
+                Went::Refused(Vec::new())
+            }
         }
     } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
         editor.import_all(
@@ -240,7 +244,7 @@ pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) {
                 maps: one,
                 ..Default::default()
             },
-        );
+        )
     } else if name.ends_with(prop::EXTENSION) {
         editor.import_all(
             name,
@@ -248,11 +252,11 @@ pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) {
                 props: one,
                 ..Default::default()
             },
-        );
+        )
     } else if editor.is_sky() && cards::identify(name, bytes).is_err() {
-        editor.import_sky(name, bytes);
+        editor.import_sky(name, bytes)
     } else {
-        editor.import_card(name, bytes);
+        editor.import_card(name, bytes)
     }
 }
 
