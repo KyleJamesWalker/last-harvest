@@ -20,6 +20,9 @@ const ROWS_H: f32 = 14.0 * ROW_H;
 const WRAP_MOST: usize = 20;
 const VALUE_X: f32 = CANVAS.x + 150.0;
 const VALUE_SIZE: f32 = 18.0;
+/// The size of a line's comment, and how much each more it wraps to adds.
+const NOTE_SIZE: f32 = 12.0;
+const NOTE_H: f32 = 14.0;
 /// Where a line's sprites start, from the page's left edge.
 const PICK_X: f32 = 366.0;
 /// The sprites to pick from, beside the lines: thumbnails across and rows shown, and where they start.
@@ -116,11 +119,18 @@ struct DataRow {
     value: String,
     /// How the value wraps, as `typing::wrap` has it.
     lines: Vec<std::ops::Range<usize>>,
+    /// The line's comment, as it wraps.
+    notes: Vec<String>,
 }
 
 impl DataRow {
+    /// Where the comment starts, below the row's top.
+    fn note_y(&self) -> f32 {
+        ROW_H + self.lines.len().saturating_sub(1) as f32 * WRAP_H - 13.0
+    }
+
     fn h(&self) -> f32 {
-        ROW_H + self.lines.len().saturating_sub(1) as f32 * WRAP_H
+        self.note_y() + 13.0 + self.notes.len().saturating_sub(1) as f32 * NOTE_H
     }
 }
 
@@ -1079,12 +1089,16 @@ impl Editor {
     fn wrapped(&self, d: &DataEdit) -> Vec<DataRow> {
         let (players, skies) = (self.player_ids(), self.sky_names());
         let chosen = |key: &str| choices(d, key, &players, &skies).is_some();
-        let row = |at: usize, value: String, end: f32| {
-            let mut lines = typing::wrap(&value, CANVAS.x + end - 8.0 - VALUE_X, VALUE_SIZE);
+        let row = |at: usize, value: String, comment: &str, end: f32| {
+            let room = CANVAS.x + end - 8.0 - VALUE_X;
+            let mut lines = typing::wrap(&value, room, VALUE_SIZE);
             lines.truncate(WRAP_MOST);
+            let notes = typing::wrap(comment, room, NOTE_SIZE);
+            let notes = notes.iter().map(|l| typing::part(comment, l));
             DataRow {
                 at,
                 y: ROW_TOP,
+                notes: notes.filter(|n| !n.is_empty()).collect(),
                 value,
                 lines,
             }
@@ -1098,9 +1112,9 @@ impl Editor {
         for (at, e) in entries.iter().enumerate() {
             let value = typed(Line::Value).filter(|_| d.typing == Some(at));
             let value = value.unwrap_or_else(|| e.value.clone());
-            rows.push(row(at, value, Self::buttons_x(d, e, chosen)));
+            rows.push(row(at, value, &e.comment, Self::buttons_x(d, e, chosen)));
         }
-        rows.extend(typed(Line::Added).map(|t| row(entries.len(), t, CANVAS.w)));
+        rows.extend(typed(Line::Added).map(|t| row(entries.len(), t, "", CANVAS.w)));
         rows
     }
 
@@ -1828,10 +1842,9 @@ impl Editor {
                 let y = r.y + line as f32 * WRAP_H;
                 c.rect(VALUE_X + x - 2.0, y, 2.0, WRAP_H - 1.0, HOT);
             }
-            if let Some(e) = e.filter(|e| !e.comment.is_empty()) {
-                let note: String = e.comment.chars().take(38).collect();
-                let y = r.y + r.h() - 13.0;
-                c.label(note, VALUE_X, y, 12.0, DIM, Align::Left);
+            for (i, note) in r.notes.iter().enumerate() {
+                let y = r.y + r.note_y() + i as f32 * NOTE_H;
+                c.label(note, VALUE_X, y, NOTE_SIZE, DIM, Align::Left);
             }
         }
         c.label(
@@ -2491,6 +2504,35 @@ mod tests {
             e.key(Key::Enter);
             assert_eq!(value(&e, "blurb").as_deref(), Some(blurb));
             assert!(drawn(&e).contains(blurb), "whole once kept, too");
+        }
+    }
+
+    #[test]
+    fn a_long_comment_shows_whole_clear_of_the_next_line() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for modding in [false, true] {
+            let dir = super::super::tests::tmp().join(format!("long-note-{modding}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut e = super::super::tests::editor_in(&dir, dir.join("art.txt"));
+            if modding {
+                e.set_modding();
+            }
+            e.switch_to("DATA_FARM_LIGHT".into());
+            let d = e.data.as_ref().unwrap();
+            let (entries, rows) = (d.table.entries(&d.section), e.data_rows(d));
+            assert!(rows.iter().any(|r| r.notes.len() > 1));
+            for (i, r) in rows.iter().enumerate() {
+                assert_eq!(r.notes.concat(), entries[r.at].comment);
+                let foot = r.y + r.note_y() + r.notes.len() as f32 * NOTE_H;
+                assert!(
+                    rows.get(i + 1).is_none_or(|n| foot <= n.y + 2.0),
+                    "{}",
+                    r.at
+                );
+            }
+            super::super::tests::buttons_fit(&e);
         }
     }
 
