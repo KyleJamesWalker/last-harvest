@@ -3,6 +3,7 @@
 
 use last_harvest_game::GROUND_LINES;
 use last_harvest_game::art::Art;
+use last_harvest_pack::{ADD, STRINGS};
 
 use crate::table::{self, Table};
 
@@ -389,8 +390,43 @@ impl Editor {
         (last_harvest_game::built_in_table(file) != Some(text.as_str())).then_some(text)
     }
 
+    /// What to keep of a pack's own `parts` for `file`, with the sections added to it here before; None once only the
+    /// whole file says it all.
+    fn part(&self, file: &str, parts: &[(String, String)]) -> Option<String> {
+        let (_, new) = parts.iter().find(|(f, _)| f == file)?;
+        if file == STRINGS {
+            return Some(new.clone());
+        }
+        let before = match self.changed_table(file) {
+            Some(whole) => table::added(file, &self.store.pack_part(file)?, &whole)?,
+            None => String::new(),
+        };
+        Some(table::join_added(file, &before, new))
+    }
+
+    /// A data file the mod changes, by its path in a pack: only the sections it adds or the lines it changes, where the
+    /// game takes those.
+    pub(super) fn table_to_pack(&self, file: &str) -> Option<(String, Vec<u8>)> {
+        let whole = self.changed_table(file)?;
+        let part = self.store.pack_part(file);
+        if file == STRINGS {
+            let as_it_came = part.filter(|p| last_harvest_game::same_strings(p, &whole));
+            let text = last_harvest_game::changed_strings(&as_it_came.unwrap_or(whole));
+            return Some((file.to_string(), text.into_bytes()));
+        }
+        Some(match part.and_then(|p| table::added(file, &p, &whole)) {
+            Some(sections) => (format!("{ADD}{file}"), sections.into_bytes()),
+            None => (file.to_string(), whole.into_bytes()),
+        })
+    }
+
     /// Takes in a pack's data files, by their paths in it, and hands the game the ground and farms they set.
-    pub(super) fn import_tables(&mut self, files: Files, merged: &[String], took: &mut Took) {
+    pub(super) fn import_tables(
+        &mut self,
+        files: Files,
+        parts: &[(String, String)],
+        took: &mut Took,
+    ) {
         let mut texts = Vec::new();
         for (file, bytes) in files {
             match String::from_utf8(bytes) {
@@ -400,10 +436,19 @@ impl Editor {
         }
         let had: Vec<bool> = texts
             .iter()
-            .map(|(f, _)| self.changed_table(f).is_some() && !merged.contains(f))
+            .map(|(f, _)| {
+                let joins = f != STRINGS && parts.iter().any(|(p, _)| p == f);
+                self.changed_table(f).is_some() && !joins
+            })
             .collect();
-        for (((file, _), had), went) in texts.iter().zip(had).zip(self.store.save_tables(&texts)) {
-            match went {
+        let parts: Vec<Option<String>> = texts.iter().map(|(f, _)| self.part(f, parts)).collect();
+        for ((((file, _), had), part), went) in texts
+            .iter()
+            .zip(had)
+            .zip(parts)
+            .zip(self.store.save_tables(&texts))
+        {
+            match went.and_then(|()| self.store.keep_pack_part(file, part.as_deref())) {
                 Ok(()) => {
                     took.one(["data file", "data files"], file.clone());
                     if had {

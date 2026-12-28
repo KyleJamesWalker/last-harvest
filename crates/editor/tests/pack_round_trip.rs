@@ -147,6 +147,7 @@ fn a_pack_opened_and_exported_loses_nothing() {
     comes_back_whole();
     waits_whole_on_unsaved_changes();
     joins_the_work_already_open();
+    added_sections_and_changed_words_go_out_alone();
     says_what_it_leaves_out();
     opens_a_map_on_its_farms_ground();
 }
@@ -252,6 +253,122 @@ fn joins_the_work_already_open() {
     let manifest = std::str::from_utf8(&back[MANIFEST]).unwrap();
     assert_eq!(file, "mine.pak");
     assert!(manifest.contains("id = \"mine\"") && manifest.contains("version = \"0.1\""));
+    drop(e);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A pack that only adds to the game's files and changes some of its words.
+fn adding_pack() -> Files {
+    let mut pack = whole_pack();
+    pack.retain(|p, _| p == MANIFEST || p == "maps/beach.map.txt" || p.starts_with("props/"));
+    for (path, text) in [
+        (
+            "add/ground.txt",
+            "# the pier's\n[d]\nname Sand # soft\nart DIRT\n\n[g]\nname Loose dirt\nart DIRT\n",
+        ),
+        ("add/effects.txt", "[test_shot]\nlength 9\n"),
+        (
+            "add/powerups.txt",
+            "[test_gun]\nkind weapon\nicon WHITE\ndoes gun\nbullet test_shot\n",
+        ),
+        (
+            "strings.txt",
+            "# short\n[menu]\nplay.en Fish\n\n[player]\nfarmer.en Fisher\nfarmer.es Pescador\n",
+        ),
+    ] {
+        pack.insert(path.into(), text.into());
+    }
+    pack
+}
+
+/// The data files the game reads with `files` as its one mod.
+fn loaded(files: &Files) -> BTreeMap<&'static str, String> {
+    let mut game = Pak::from_files(Vec::new());
+    game.overlay(Pak::read(Cursor::new(pak(files))).unwrap())
+        .unwrap();
+    last_harvest_game::TABLES
+        .into_iter()
+        .map(|f| {
+            let text = game.get(f).map(|b| String::from_utf8(b.to_vec()).unwrap());
+            let text = text.unwrap_or_else(|| table(f).to_string());
+            let whole = (f == "strings.txt").then(|| last_harvest_game::whole_strings(&text));
+            (f, whole.map_or(text, Result::unwrap))
+        })
+        .collect()
+}
+
+/// Opens a data page and sets one of its lines.
+fn set(e: &mut Editor, page: &str, line: usize, value: &str) {
+    e.remote("POST", &format!("/open/{page}"), b"");
+    assert!(e.title().contains(page), "{}", e.title());
+    e.remote("POST", "/press", format!("DataEdit({line})").as_bytes());
+    e.set_text(value);
+    e.key(Key::Enter);
+    e.key(Key::Save);
+    assert!(!e.unsaved(), "{}", said(e));
+}
+
+fn added_sections_and_changed_words_go_out_alone() {
+    let (dir, pack) = (folder("adding"), adding_pack());
+    let mut e = editor(&dir);
+    for _ in 0..2 {
+        modpack::import(&mut e, "pier.pak", &pak(&pack));
+        assert!(said(&e).starts_with("Imported"), "{}", said(&e));
+        same(&export(&mut e).1, &pack);
+    }
+    drop(e);
+    let mut e = editor(&dir);
+    let whole = loaded(&pack);
+    let kept = |e: &Editor, f: &str| e.changed_table(f).unwrap_or_else(|| table(f).into());
+    for (file, text) in &whole {
+        assert_eq!(kept(&e, file), *text, "{file} is whole to edit");
+    }
+
+    set(&mut e, "DATA_EFFECTS_TEST_SHOT", 0, "7");
+    let mut want = pack.clone();
+    want.insert("add/effects.txt".into(), "[test_shot]\nlength 7\n".into());
+    let back = export(&mut e).1;
+    same(&back, &want);
+    assert_eq!(loaded(&back)["effects.txt"], kept(&e, "effects.txt"));
+
+    set(&mut e, "DATA_STRINGS_MENU", 2, "Fishing");
+    let back = export(&mut e).1;
+    let words = std::str::from_utf8(&back["strings.txt"]).unwrap();
+    assert!(words.contains("language es ") && words.contains("play.en Fish\n"));
+    assert!(words.contains("farmer.es Pescador\n") && words.lines().count() < 12);
+    assert_eq!(loaded(&back)["strings.txt"], kept(&e, "strings.txt"));
+
+    let one = |id: &str, path: &str, text: &str| {
+        let manifest = last_harvest_pack::mod_manifest(id).into_bytes();
+        let files = [(MANIFEST, manifest), (path, text.into())];
+        pak(&files.map(|(p, b)| (p.to_string(), b)).into())
+    };
+    let salt = one("salt", "add/ground.txt", "[S]\nname Salt\nart DIRT\n");
+    modpack::import(&mut e, "salt.pak", &salt);
+    assert_eq!(said(&e), "Imported ground.txt from salt.pak");
+    let back = export(&mut e).1;
+    let ground = String::from_utf8(back["add/ground.txt"].clone()).unwrap();
+    let was = String::from_utf8(pack["add/ground.txt"].clone()).unwrap();
+    assert_eq!(ground, format!("{was}\n[S]\nname Salt\nart DIRT\n"));
+    assert_eq!(loaded(&back)["ground.txt"], kept(&e, "ground.txt"));
+
+    let games = last_harvest_game::built_in_table("effects.txt").unwrap();
+    let first = games.lines().find_map(|l| l.strip_prefix('[')).unwrap();
+    let page = format!("DATA_EFFECTS_{}", first[..first.len() - 1].to_uppercase());
+    set(&mut e, &page, 0, "9");
+    let back = export(&mut e).1;
+    assert!(
+        !back.contains_key("add/effects.txt"),
+        "a game section changed"
+    );
+    assert_eq!(loaded(&back)["effects.txt"], kept(&e, "effects.txt"));
+    assert!(back.contains_key("add/powerups.txt"));
+
+    let ground = kept(&e, "ground.txt").replace("[d]\nname Sand # soft\nart DIRT\n", "");
+    modpack::import(&mut e, "less.pak", &one("less", "ground.txt", &ground));
+    let back = export(&mut e).1;
+    assert_eq!(back["ground.txt"], ground.into_bytes(), "a section is gone");
+    assert!(!back.contains_key("add/ground.txt"));
     drop(e);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use last_harvest_pack::browser::{
-    MAP_KEY, PACK_MANIFEST_KEY, PACK_NAME_KEY, PROP_KEY, TABLE_KEY, card_key, is_editor_key,
+    MAP_KEY, PACK_MANIFEST_KEY, PACK_NAME_KEY, PACK_PART_KEY, PROP_KEY, TABLE_KEY, card_key,
+    is_editor_key,
 };
 use last_harvest_sound::Pcm;
 
@@ -363,6 +364,18 @@ impl<K: Keep> Store for ModStore<K> {
 
     fn keep_pack_manifest(&self, text: &str) -> Result<(), String> {
         self.keep.set(PACK_MANIFEST_KEY, text)
+    }
+
+    fn pack_part(&self, file: &str) -> Option<String> {
+        self.keep.get(&format!("{PACK_PART_KEY}{file}"))
+    }
+
+    fn keep_pack_part(&self, file: &str, text: Option<&str>) -> Result<(), String> {
+        let key = format!("{PACK_PART_KEY}{file}");
+        match text {
+            Some(t) => self.keep.set(&key, t),
+            None => self.keep.remove(&key),
+        }
     }
 
     fn import_sounds(&self, files: &[(String, Vec<u8>)]) -> Vec<Result<(), String>> {

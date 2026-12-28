@@ -665,7 +665,7 @@ impl Editor {
         } else {
             with
         };
-        files.extend(ground.map(|t| ("ground.txt".to_string(), t.into_bytes())));
+        files.extend(self.table_to_pack("ground.txt"));
         let with = if farm.is_empty() {
             with
         } else {
@@ -729,11 +729,8 @@ impl Editor {
                 ))
             });
         // A data file goes along only where the mod changed it, so the game's own carries on elsewhere.
-        let tables = self.table_files().into_iter().filter_map(|file| {
-            let text = self.store.read_table(&file)?;
-            (last_harvest_game::built_in_table(&file) != Some(text.as_str()))
-                .then(|| (file, text.into_bytes()))
-        });
+        let tables = self.table_files().into_iter();
+        let tables = tables.filter_map(|file| self.table_to_pack(&file));
         maps.chain(props)
             .chain(tables)
             .chain(self.store.sprite_files())
@@ -2370,9 +2367,9 @@ pub(super) mod prop_tests {
         let pak = last_harvest_pack::Pak::read(std::io::Cursor::new(pack.bytes)).unwrap();
         assert_eq!(pak.check_mod(), Ok(()));
         for (file, section) in [
-            ("effects.txt", "[test_shot]"),
+            ("add/effects.txt", "[test_shot]"),
             ("powerups.txt", "[test_gun]"),
-            ("ground.txt", "[k]"),
+            ("add/ground.txt", "[k]"),
         ] {
             let text = std::str::from_utf8(pak.get(file).unwrap()).unwrap();
             assert!(text.contains(section), "{file}");
