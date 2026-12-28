@@ -517,6 +517,7 @@ impl Editor {
             thumbs: Vec::new(),
             shown: (0, 0),
         });
+        page.sure = false;
         let (before, mut unread) = (page.all.len(), Vec::new());
         for (file, bytes) in files {
             let read = if page.all.len() < MOST {
@@ -1431,6 +1432,9 @@ mod tests {
         press(&mut e, PictureAct::Detail(0, 1));
         press(&mut e, PictureAct::Cancel);
         assert!(e.picturing(), "corrections aren't lost to one press");
+        e.add_pictures(vec![png("b.png", &row(1, 16, 16))]);
+        press(&mut e, PictureAct::Cancel);
+        assert!(e.picturing(), "it asks again once more pictures come");
         press(&mut e, PictureAct::Cancel);
         assert!(!e.picturing() && modpack::export_all(&mut e).is_none());
         std::fs::remove_dir_all(dir).unwrap();
