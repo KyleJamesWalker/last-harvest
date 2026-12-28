@@ -32,7 +32,7 @@ const HOLD: f64 = 120.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Gesture {
     Idle,
-    /// A finger on the pixel canvas, not yet known to be a stroke or the first of a pinch.
+    /// A finger on the pixel canvas, or anywhere on a phone, not yet known to be a press or the first of a pinch.
     Waiting {
         id: i32,
         at: [f32; 2],
@@ -71,6 +71,8 @@ struct Web {
     /// per CSS pixel. Pointer positions are on the canvas, so `scroll` turns them into the panes'.
     page: Page,
     scroll: [f32; 2],
+    /// Where the panes were scrolled to before a question scrolled them to itself.
+    before_question: Option<[f32; 2]>,
     dpr: f32,
     last: f64,
     gesture: Gesture,
@@ -153,6 +155,7 @@ impl Web {
         if let Some(pixels) = self.studio.tick(dt) {
             self.renderer.set_art(&self.gl, pixels);
         }
+        self.show_question();
         let px = |v: f32| (v * self.dpr).round() as i32;
         let blank = last_harvest_game::Canvas {
             clear: [0.1, 0.1, 0.12, 1.0],
@@ -316,18 +319,18 @@ impl Web {
             1 => {
                 let (pane, at) = self.locate(p);
                 let editing = pane == Pane::Edit;
-                self.gesture = if editing && self.studio.editor.on_canvas(at) {
-                    Gesture::Waiting {
-                        id,
-                        at: p,
-                        since: now(),
-                    }
-                } else if editing && self.studio.editor.on_list(at) {
+                self.gesture = if editing && self.studio.editor.on_list(at) {
                     self.pointer = p;
                     Gesture::List {
                         id,
                         at: p,
                         moved: false,
+                    }
+                } else if editing && (self.page.scrolls() || self.studio.editor.on_canvas(at)) {
+                    Gesture::Waiting {
+                        id,
+                        at: p,
+                        since: now(),
                     }
                 } else {
                     self.begin(id, p);
@@ -339,8 +342,8 @@ impl Web {
                     self.studio.release();
                 }
                 let (pane, at) = self.locate(self.touches[0].1);
-                let scrolls = self.page.scrolls()
-                    && !(pane == Pane::Edit && self.studio.editor.on_canvas(at));
+                let scrolls =
+                    self.page.scrolls() && !(pane == Pane::Edit && self.studio.editor.zooms(at));
                 self.spread = self.spread_now().unwrap_or_default();
                 self.gesture = Gesture::Pinch { pane, scrolls };
             }
@@ -551,6 +554,22 @@ impl Web {
 
     /// A toolbar button, by its `data-act`.
     fn act(&mut self, act: &str) {
+        let shortcut = match act {
+            "prev-sprite" => Some('k'),
+            "next-sprite" => Some('j'),
+            "prev-frame" => Some('h'),
+            "next-frame" => Some('l'),
+            "search" => Some('/'),
+            "history" => Some('r'),
+            "new" => Some('n'),
+            "play" => Some(' '),
+            "mirror" => Some('m'),
+            _ => None,
+        };
+        if let Some(c) = shortcut {
+            self.studio.editor.shortcut(c);
+            return self.sync_text(true);
+        }
         let k = match act {
             "undo" => Key::Undo,
             "redo" => Key::Redo,
@@ -564,15 +583,6 @@ impl Web {
             "right" => Key::Right,
             "up" => Key::Up,
             "down" => Key::Down,
-            "prev-sprite" => Key::Char('k'),
-            "next-sprite" => Key::Char('j'),
-            "prev-frame" => Key::Char('h'),
-            "next-frame" => Key::Char('l'),
-            "search" => Key::Char('/'),
-            "history" => Key::Char('r'),
-            "new" => Key::Char('n'),
-            "play" => Key::Char(' '),
-            "mirror" => Key::Char('m'),
             "save" => Key::Save,
             "fit" => return self.studio.editor.fit(),
             "palette" => {
@@ -669,12 +679,7 @@ impl Web {
                         .input
                         .style()
                         .set_property("text-transform", if free { "none" } else { "uppercase" });
-                    // Over a data page's heading rather than its first lines.
                     let data = self.studio.editor.on_data_page();
-                    let _ = self
-                        .input
-                        .style()
-                        .set_property("top", if data { "8px" } else { "56px" });
                     self.input
                         .set_placeholder(if data { "Type a value" } else { "Type a name" });
                     self.input.set_hidden(false);
@@ -685,6 +690,7 @@ impl Web {
                     self.input.set_value(&t);
                     self.cursor = None;
                 }
+                self.place_field();
                 let at = self.studio.editor.cursor();
                 if at != self.cursor && !self.composing {
                     self.cursor = at;
@@ -699,10 +705,59 @@ impl Web {
             }
             None if !self.input.hidden() => {
                 self.composing = false;
+                let _ = self.canvas.style().remove_property("margin-top");
                 self.input.set_hidden(true);
                 let _ = self.input.blur();
             }
             None => {}
+        }
+    }
+
+    /// Scrolls a phone's panes to a question as it opens, and back once it is answered.
+    fn show_question(&mut self) {
+        match (self.studio.editor.question_box(), self.before_question) {
+            (Some(q), None) => {
+                let [x, y, w, _] = Studio::panes(self.page.panes)[0];
+                let scale = w / SCREEN_W;
+                let middle = [x + (q.x + q.w / 2.0) * scale, y + (q.y + q.h / 2.0) * scale];
+                self.before_question = Some(self.scroll);
+                self.scroll = self
+                    .page
+                    .clamp([0, 1].map(|i| middle[i] - self.page.view[i] / 2.0));
+            }
+            (None, Some(was)) => {
+                self.before_question = None;
+                self.scroll = self.page.clamp(was);
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts the field over the page's title, which a tap does nothing on, or in a strip above the panes where a phone
+    /// has scrolled the title away. Lower down, an on-screen keyboard would cover it.
+    fn place_field(&self) {
+        const STRIP: f32 = 48.0;
+        let [x, y, w, _] = Studio::panes(self.page.panes)[0];
+        let (scale, room) = (w / SCREEN_W, self.studio.editor.title_room());
+        let left = x + room.x * scale - self.scroll[0];
+        let top = y + room.y * scale - self.scroll[1];
+        let wide = (room.w * scale).min(self.page.view[0] - left);
+        let over = left >= 0.0 && top >= 0.0 && wide >= 200.0;
+        let [left, top, wide, high] = if over {
+            [left, top, wide, room.h * scale]
+        } else {
+            [4.0, 4.0, self.page.view[0] - 8.0, STRIP - 8.0]
+        };
+        let margin = if over { 0.0 } else { STRIP };
+        let _ = (self.canvas.style()).set_property("margin-top", &format!("{margin}px"));
+        let left = left + self.canvas.offset_left() as f32;
+        for (name, v) in [
+            ("left", left),
+            ("top", top),
+            ("width", wide),
+            ("height", high),
+        ] {
+            let _ = self.input.style().set_property(name, &format!("{v}px"));
         }
     }
 
@@ -856,6 +911,7 @@ fn start() -> Result<(), String> {
         document: document.clone(),
         page: Page::fit([1024.0, 768.0]),
         scroll: [0.0; 2],
+        before_question: None,
         dpr: 1.0,
         last: now(),
         gesture: Gesture::Idle,

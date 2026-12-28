@@ -46,6 +46,8 @@ const LIST: Rect = Rect {
     h: 690.0,
 };
 const LIST_ROW: f32 = 22.0;
+/// What a press that needs an open sprite says without one.
+const NONE_OPEN: &str = "Pick a sprite from the list, or press N for a new one";
 const CANVAS: Rect = Rect {
     x: 216.0,
     y: 52.0,
@@ -958,6 +960,17 @@ pub struct Editor {
 /// `size`, or smaller where a button `w` wide wouldn't hold `label` at it.
 fn label_size(label: &str, w: f32, size: f32) -> f32 {
     size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
+}
+
+/// The status line in as few lines as show it at a size to read, `w` wide.
+fn status_lines(text: &str, w: f32) -> Vec<String> {
+    let mut width = text.chars().count();
+    let mut lines = vec![text.to_string()];
+    while lines.len() < 4 && width > 8 && lines.iter().any(|l| label_size(l, w, 18.0) < 14.0) {
+        width -= 1;
+        lines = maps::wrap(text, width);
+    }
+    lines
 }
 
 /// The label of the button that takes what a box asks for.
@@ -1900,7 +1913,10 @@ impl Editor {
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
-        self.status = Some((text.into(), 0.0));
+        let text = text.into();
+        // Shown from age 0 to 4, so a long one starts before 0.
+        let more = (text.chars().count() as f32 / 18.0 - 4.0).max(0.0);
+        self.status = Some((text, -more));
     }
 
     fn remember(&mut self) {
@@ -1916,6 +1932,7 @@ impl Editor {
     fn open(&mut self, name: &str) {
         self.selection = None;
         self.last_dot = None;
+        self.status.take_if(|s| s.0 == NONE_OPEN);
         self.names = self.all_names();
         if self.open_table(name) || self.open_map(name) || self.open_sound(name) {
             return;
@@ -2121,6 +2138,11 @@ impl Editor {
             && !self.none_open()
     }
 
+    /// Whether a pinch at `p` zooms what is drawn there; a page of lines or sounds has nothing to zoom.
+    pub fn zooms(&self, p: [f32; 2]) -> bool {
+        self.on_canvas(p) && self.data.is_none() && self.sound.is_none()
+    }
+
     /// Whether `p` is on a row of the sprite list, or on the cards of the page of pictures.
     pub fn on_list(&self, p: [f32; 2]) -> bool {
         if self.picturing() {
@@ -2161,6 +2183,31 @@ impl Editor {
     /// Whether the text being typed takes any case and spaces, as a card's name does, rather than a sprite name's capitals.
     pub fn free_text(&self) -> bool {
         self.naming.is_some()
+            || match self.ask {
+                Some((Ask::Palette | Ask::Blocks, _)) => true,
+                Some((Ask::Copy | Ask::Farm | Ask::FarmGround, _)) => self.data.is_some(),
+                _ => false,
+            }
+    }
+
+    /// The box of the question that is open over the page.
+    pub fn question_box(&self) -> Option<Rect> {
+        if self.clearing || self.pending.is_some() {
+            return Some(DIALOG);
+        }
+        (self.warning.is_some() || self.ask.is_some()).then_some(ASK_BOX)
+    }
+
+    /// The room the open page's title has, left of the buttons in its row, where nothing is pressed.
+    pub fn title_room(&self) -> Rect {
+        let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
+        let end = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min);
+        Rect {
+            x: LIST.x,
+            y: 4.0,
+            w: end - 8.0 - LIST.x,
+            h: LIST.y - 8.0,
+        }
     }
 
     /// The characters before the cursor, in a line that takes any letters.
@@ -3150,6 +3197,7 @@ impl Editor {
                 }
                 Some(Row::Sprite((name, _))) => {
                     let name = name.clone();
+                    self.typing = false;
                     self.switch_to(name);
                 }
                 None => {}
@@ -3490,7 +3538,7 @@ impl Editor {
 
     fn paste(&mut self) {
         if self.none_open() {
-            return self.say("Pick a sprite from the list, or press N for a new one");
+            return self.say(NONE_OPEN);
         }
         let Some((pixels, x, y)) = self.clipboard.clone() else {
             self.say("Nothing copied yet");
@@ -3649,6 +3697,11 @@ impl Editor {
         if let Action::Picture(a) = a {
             return self.picture_act(a);
         }
+        if a == Action::Save
+            && let Some((line, text)) = self.naming.take()
+        {
+            self.commit_line(line, text);
+        }
         let step = if shift { 8 } else { 1 };
         // A stand's numbers move by a pixel of the sprite's own grid.
         let nudge = step as f32 / f32::from(self.sprite.detail.grid);
@@ -3662,7 +3715,7 @@ impl Editor {
                 | Action::Fps(_)
         );
         if self.none_open() && !any_sprite {
-            return self.say("Pick a sprite from the list, or press N for a new one");
+            return self.say(NONE_OPEN);
         }
         if self.settings_only() && self.map.is_none() && self.data.is_none() && self.sound.is_none()
         {
@@ -4914,7 +4967,7 @@ impl Editor {
             self.say(if sky && kind == Ask::New {
                 format!("{name} is new: frames 1 to 4 are east, south, west and north")
             } else {
-                format!("{name} is new: Save writes it to disk")
+                format!("{name} is new: Save keeps it")
             });
         }
     }
@@ -5443,6 +5496,14 @@ impl Editor {
         );
     }
 
+    /// The shortcut `c` from a button that stands in for its key, which must not type into an open line.
+    pub fn shortcut(&mut self, c: char) {
+        if self.wants_text() {
+            return self.say("Enter keeps what you are typing, Esc drops it");
+        }
+        self.key(Key::Char(c));
+    }
+
     pub fn key(&mut self, key: Key) {
         let key = match key {
             Key::Delete if self.naming.is_none() => Key::Backspace,
@@ -5500,6 +5561,7 @@ impl Editor {
                 Key::Home => self.cursor = 0,
                 Key::End => self.cursor = CURSOR_END,
                 Key::Escape => self.naming = None,
+                Key::Save if !self.picturing() => self.act(Action::Save, false),
                 Key::Enter => {
                     if let Some((line, text)) = self.naming.take() {
                         self.commit_line(line, text);
@@ -6346,7 +6408,7 @@ impl Editor {
         );
     }
 
-    /// The status line, and the unsaved-changes and naming dialogs over everything else.
+    /// The status line, then the open question over everything else.
     fn draw_overlays(&self, c: &mut Canvas) {
         if let Some((text, age)) = &self.status {
             let a = (4.0 - age).clamp(0.0, 1.0);
@@ -6356,20 +6418,32 @@ impl Editor {
                     last_harvest_game::SCREEN_W,
                     last_harvest_game::SCREEN_H,
                 )
+            } else if self.data.is_some() {
+                // Under the help, clear of the buttons at the page's foot.
+                (CANVAS.x, CANVAS.w, last_harvest_game::SCREEN_H)
             } else {
                 (CANVAS.x, CANVAS.w, CANVAS.y + CANVAS.h)
             };
-            c.rect(x, foot - 40.0, w, 40.0, [0.0, 0.0, 0.0, 0.7 * a]);
-            let size = label_size(text, w, 18.0);
-            c.label(
-                text.clone(),
-                x + w / 2.0,
-                foot - 21.0 - size / 2.0,
-                size,
-                [1.0, 1.0, 1.0, a],
-                Align::Center,
-            );
+            let lines = status_lines(text, w);
+            let deep = 22.0 + 18.0 * lines.len() as f32;
+            c.rect(x, foot - deep, w, deep, [0.0, 0.0, 0.0, 0.7 * a]);
+            for (i, line) in lines.into_iter().enumerate() {
+                let size = label_size(&line, w, 18.0);
+                c.label(
+                    line,
+                    x + w / 2.0,
+                    foot - deep + 19.0 + 18.0 * i as f32 - size / 2.0,
+                    size,
+                    [1.0, 1.0, 1.0, a],
+                    Align::Center,
+                );
+            }
         }
+        self.draw_questions(c);
+    }
+
+    /// The unsaved-changes, naming and other dialogs, dimming what is under them.
+    fn draw_questions(&self, c: &mut Canvas) {
         if self.clearing {
             c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.65]);
             let d = DIALOG;
@@ -6525,7 +6599,7 @@ impl Editor {
                 "Width and depth of a box at its foot, such as 6 4; no for nothing; blank for its picture"
                     .to_string()
             } else if self.modding {
-                "Its id: letters, digits and _. PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
+                "PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
             } else {
                 format!(
                     "Start with {} for an enemy card, {} for a player card",
@@ -9588,6 +9662,21 @@ mod tests {
                 .player_speed,
             52.0
         );
+
+        for (typed, by_key) in [("53", true), ("54", false)] {
+            e.act(Action::DataEdit(1), false);
+            e.set_text(typed);
+            if by_key {
+                e.key(Key::Save);
+            } else {
+                e.act(Action::Save, false);
+            }
+            let saved = std::fs::read_to_string(dir.join("tuning.txt")).unwrap();
+            assert!(
+                saved.contains(&format!("speed {typed}")) && e.text().is_none(),
+                "Save keeps the line being typed: {saved}"
+            );
+        }
     }
 
     #[test]
@@ -12726,6 +12815,85 @@ mod tests {
         tap(&mut e, middle(CANVAS));
         assert!(!e.wants_text() && e.filter.is_empty());
         assert_eq!(e.sprite.frames[0].px, px, "the tap only ends the search");
+    }
+
+    #[test]
+    fn a_shortcuts_button_types_nothing_into_an_open_line() {
+        let mut e = editor();
+        e.shortcut('n');
+        assert!(e.ask.is_some() && e.question_box().is_some());
+        type_keys(&mut e, "post");
+        e.shortcut('m');
+        assert_eq!(e.text(), Some("POST"));
+        e.key(Key::Escape);
+        e.shortcut('/');
+        type_keys(&mut e, "car");
+        e.shortcut('n');
+        assert!(e.ask.is_none() && e.filter == "CAR", "{}", e.filter);
+    }
+
+    #[test]
+    fn a_data_pages_status_is_clear_of_its_buttons_and_the_hint_to_open_one_goes() {
+        let mut e = editor_in(&tmp(), tmp().join("art.txt"));
+        e.sprite.name.clear();
+        e.key(Key::Char('m'));
+        e.act(Action::Save, false);
+        assert_eq!(e.said(), Some(NONE_OPEN));
+        e.open("DATA_TUNING_PLAYER");
+        assert_eq!(e.said(), None);
+        let on = [CANVAS.x + 9.0, CANVAS.y + 9.0];
+        assert!(
+            e.on_canvas(on) && !e.zooms(on),
+            "two fingers scroll a phone"
+        );
+
+        let foot = |e: &Editor| {
+            let mut c = Canvas::default();
+            e.draw(&mut c);
+            let y = c.shapes.into_iter().filter_map(|s| match s {
+                last_harvest_game::Shape::Text { text, y, .. } if text.contains("wide") => Some(y),
+                _ => None,
+            });
+            y.fold(f32::MAX, f32::min)
+        };
+        e.say("wide word ".repeat(30));
+        assert!(foot(&e) > CANVAS.y + CANVAS.h, "{}", foot(&e));
+    }
+
+    #[test]
+    fn a_long_status_breaks_into_lines_that_can_be_read() {
+        assert_eq!(status_lines("Saved it", CANVAS.w), ["Saved it"]);
+        let long = "Imported 5 cards, 80 props, 4 data files, 1 map, 33 sounds and 17 changed sprites \
+                    from a_long_pack_name.pak, replacing your big, kid, small, tall and 135 more";
+        let lines = status_lines(long, CANVAS.w);
+        assert_eq!(lines.join(" "), long);
+        let sizes = lines.iter().map(|l| label_size(l, CANVAS.w, 18.0));
+        assert!(sizes.fold(18.0, f32::min) >= 14.0, "{lines:?}");
+
+        let mut e = editor();
+        e.say(long);
+        (0..60).for_each(|_| e.tick(0.1));
+        assert_eq!(
+            e.said(),
+            Some(long),
+            "six seconds are too few to read it in"
+        );
+        (0..60).for_each(|_| e.tick(0.1));
+        assert_eq!(e.said(), None);
+    }
+
+    #[test]
+    fn a_tap_on_a_match_opens_it_and_ends_the_typing() {
+        let mut e = editor();
+        e.key(Key::Char('/'));
+        type_keys(&mut e, "car_v");
+        let row = [LIST.x + 10.0, e.list_top() + 4.0];
+        tap(&mut e, row);
+        assert!(e.wants_text(), "a heading keeps the search going");
+        tap(&mut e, [row[0], row[1] + LIST_ROW]);
+        assert_eq!(e.sprite.name, "CAR_V");
+        assert!(!e.wants_text(), "keys work on the sprite again");
+        assert_eq!(e.filter, "CAR_V", "the matches stay listed");
     }
 
     #[test]

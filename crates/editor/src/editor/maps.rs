@@ -177,6 +177,8 @@ pub(super) struct MapEdit {
     hover: Option<[usize; 2]>,
     undo: Vec<MapSource>,
     redo: Vec<MapSource>,
+    /// The map as the press now held found it.
+    pressed: Option<MapSource>,
     pub dirty: bool,
     /// The map's text as last loaded or saved.
     saved: String,
@@ -218,6 +220,7 @@ impl MapEdit {
             hover: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            pressed: None,
             dirty: false,
             changed: true,
             focus,
@@ -260,7 +263,11 @@ impl MapEdit {
     }
 
     fn remember(&mut self) {
-        self.undo.push(self.src.clone());
+        self.undo_to(self.src.clone());
+    }
+
+    fn undo_to(&mut self, was: MapSource) {
+        self.undo.push(was);
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
         }
@@ -1623,7 +1630,7 @@ impl Editor {
         let Some(at) = m.tile_at(p) else { return };
         m.focus = at;
         m.changed = true;
-        m.remember();
+        m.pressed = Some(m.src.clone());
         match m.tool {
             MapTool::Paint => {
                 m.stroke = true;
@@ -1634,14 +1641,9 @@ impl Editor {
             }
             MapTool::Move => {
                 m.selected = m.prop_at(at);
-                match m.selected {
-                    Some(i) => {
-                        let [x, y, ..] = m.src.props[i].1.rect();
-                        m.grab = Some((i, [at[0] - x, at[1] - y]));
-                    }
-                    None => {
-                        m.undo.pop();
-                    }
+                if let Some(i) = m.selected {
+                    let [x, y, ..] = m.src.props[i].1.rect();
+                    m.grab = Some((i, [at[0] - x, at[1] - y]));
                 }
             }
             MapTool::Prop => {
@@ -1733,11 +1735,13 @@ impl Editor {
                 m.selected = Some(m.src.props.len() - 1);
                 m.edited();
             } else {
-                m.undo.pop();
                 self.say("Drag a fence at least 4 tiles wide and 3 tall");
             }
         }
         let Some(m) = &mut self.map else { return };
+        if let Some(was) = m.pressed.take().filter(|was| *was != m.src) {
+            m.undo_to(was);
+        }
         m.stroke = false;
         m.grab = None;
         m.fence_from = None;
@@ -1891,7 +1895,7 @@ impl Editor {
         }
         let what = match m.tool {
             MapTool::Paint => "Drag to paint; Shift-click: a line".to_string(),
-            MapTool::Move => "Drag a prop or fence to move it; set its HP and cover".to_string(),
+            MapTool::Move => "Drag a prop or fence to move it".to_string(),
             MapTool::Prop => format!(
                 "{}: click to place",
                 picks.get(m.prop).map_or("", |(n, _, _)| n.as_str())
@@ -2049,6 +2053,7 @@ impl Editor {
                 y += 20.0;
             }
         }
+        self.draw_questions(c);
     }
 }
 
@@ -2073,7 +2078,7 @@ pub(super) fn thumbnail(c: &mut Canvas, r: Rect, a: Art, alpha: f32, most: f32) 
 }
 
 /// Breaks `text` into lines of at most `width` characters, between words.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split(' ') {
         let line = lines.last_mut().unwrap();
@@ -2133,6 +2138,63 @@ mod tests {
         let half = TILE * e.map.as_ref().unwrap().scale / 2.0;
         e.mouse_down([p[0] + half, p[1] + half], false, false);
         e.mouse_up();
+    }
+
+    fn new_map(dir: &str) -> Editor {
+        let dir = std::env::temp_dir().join(format!("lh-{dir}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut e = Editor::new(store(&dir), "BARREL");
+        e.act(Action::Ask(Ask::New), false);
+        "map pen".chars().for_each(|ch| e.key(Key::Char(ch)));
+        e.key(Key::Enter);
+        e
+    }
+
+    #[test]
+    fn a_map_draws_the_question_it_asks() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut e = new_map("map-asks");
+        let shows = |e: &Editor, words: &str| {
+            let mut c = Canvas::default();
+            e.draw(&mut c);
+            c.shapes.iter().any(|s| {
+                matches!(s, last_harvest_game::Shape::Text { text, .. } if text.contains(words))
+            })
+        };
+        assert!(!shows(&e, "has unsaved changes"));
+        click(&mut e, [10, 10]);
+        e.switch_to("CORN".into());
+        assert!(shows(&e, "has unsaved changes"));
+        e.key(Key::Escape);
+        e.act(Action::Ask(Ask::New), false);
+        assert!(shows(&e, &e.ask_title(Ask::New)));
+    }
+
+    #[test]
+    fn a_click_that_changes_nothing_takes_no_undo_step() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut e = new_map("map-no-step");
+        let steps = |e: &Editor| {
+            let m = e.map.as_ref().unwrap();
+            (m.undo.len(), m.redo.len())
+        };
+        e.act(Action::MapTool(MapTool::Prop), false);
+        click(&mut e, [10, 10]);
+        click(&mut e, [20, 20]);
+        assert_eq!(steps(&e), (2, 0));
+        e.key(Key::Undo);
+        e.act(Action::MapTool(MapTool::Move), false);
+        click(&mut e, [10, 10]);
+        assert!(e.map.as_ref().unwrap().selected.is_some());
+        e.act(Action::MapTool(MapTool::Erase), false);
+        click(&mut e, [30, 30]);
+        assert_eq!(steps(&e), (1, 1), "neither click changed the map");
+        click(&mut e, [10, 10]);
+        assert_eq!(steps(&e), (2, 0));
     }
 
     #[test]
