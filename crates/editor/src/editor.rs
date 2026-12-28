@@ -801,6 +801,10 @@ pub struct Editor {
     crop_at: Option<usize>,
     /// Players' props packed for the previews while a map is open, in order: their fields and frame counts.
     map_props: Vec<maps::MapProp>,
+    /// Each prop the ground and farm were last read with, and its frames.
+    land: Vec<(String, usize)>,
+    /// Whether the previews' farm was laid with other props than those set now.
+    land_changed: bool,
     playing: bool,
     clock: f32,
     /// An index into `STANDS`.
@@ -983,6 +987,8 @@ impl Editor {
             crop: None,
             crop_at: None,
             map_props: Vec::new(),
+            land: Vec::new(),
+            land_changed: false,
             playing: false,
             clock: 0.0,
             stand: 0,
@@ -1526,8 +1532,11 @@ impl Editor {
         if self.shows_props() {
             self.register_props();
         } else {
-            // The last page's props name live sprites these have replaced.
+            // The last page's props name live sprites these have replaced, and so do the ground and farm read with them.
             last_harvest_game::set_props(Vec::new());
+            if !std::mem::take(&mut self.map_props).is_empty() {
+                self.install_land();
+            }
         }
     }
 

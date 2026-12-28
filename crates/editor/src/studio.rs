@@ -245,13 +245,14 @@ impl Studio {
                 self.showcase.hurt(figure)
             }
         }
+        let land_changed = self.editor.take_land_change();
         if let Some(focus) = self.editor.take_map_change() {
             if let Err(e) = self.showcase.show_map(self.editor.map_source()) {
                 self.editor.say(e);
             }
             self.showcase.look_at(focus);
             self.on_map = true;
-        } else if self.on_map && !self.editor.shows_map() {
+        } else if (self.on_map || land_changed) && !self.editor.shows_map() {
             let _ = self.showcase.show_map(None);
             self.moved = [0.0; 2];
             self.on_map = false;

@@ -551,8 +551,8 @@ impl Editor {
         }
         last_harvest_game::set_props(named);
         last_harvest_game::art::set_live_solids(solids);
-        // A crop of players' props stands only once they are set.
-        self.install_ground(false);
+        // A crop or a farm of players' props stands only once they are set.
+        self.install_land();
         if let Some(m) = &mut self.map {
             m.check();
             m.changed = true;
@@ -1294,9 +1294,20 @@ impl Editor {
         let id = self
             .map_farm
             .clone()
+        if self.read_map_farm() {
+            if let Some(m) = &mut self.map {
+                m.check();
+                m.changed = true;
+            }
+            self.changed = true;
+        }
+    }
+
+    /// Has the game read the map page's farm; false when it lays out with the game's, as before.
+    pub(super) fn read_map_farm(&mut self) -> bool {
             .filter(|id| self.store.farm_ids().contains(id));
         if id.is_none() && !std::mem::take(&mut self.farm_in_use) {
-            return;
+            return false;
         }
         self.farm_in_use = id.is_some();
         let read = |ground| {
@@ -1314,11 +1325,7 @@ impl Editor {
             _ = last_harvest_game::use_farm_text("", None, None);
             self.say(format!("Laying out with the game's farm: {e}"));
         }
-        if let Some(m) = &mut self.map {
-            m.check();
-            m.changed = true;
-        }
-        self.changed = true;
+        true
     }
 
     /// Carries out a map action; false if it isn't one.
