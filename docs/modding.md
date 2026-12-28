@@ -480,7 +480,8 @@ To make it in either editor without typing a line or a sprite's name:
 3. Beside the lines, under **Lines to add**, press **blocks**, **fps** and **edge**. The edge's pictures open; click the shore, then **Done**. A sprite with fewer than 16 frames is refused.
 4. On the `art` line, press **Pick** and click the water.
 5. If the shore turns corners, draw `PROP_SHORE_CORNERS` with 4 frames, each clear but for the shore in one corner of the tile, and add it with **corner**.
-6. Press **Edit** on the `name` line to name the paint button, then **Save**.
+6. For shallows that draw no shore beside the deep water, press **Codes** on their own `edge` line and light `d`.
+7. Press **Edit** on the `name` line to name the paint button, then **Save**.
 
 Once saved, open `PROP_SHORE` or `PROP_SHORE_CORNERS` to fix a frame: a line over the canvas says which sides the one on show is for, such as "Edge of Deep water (ground d): joins N, E; other ground S, W". Draw the shore on the sides of the other ground.
 

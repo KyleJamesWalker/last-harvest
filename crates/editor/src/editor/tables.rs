@@ -22,6 +22,8 @@ const PICK_ACROSS: usize = 4;
 const PICK_ROWS: usize = 8;
 const PICK_TOP: f32 = CANVAS.y + 48.0;
 const PICK_CELL: f32 = 57.0;
+/// The codes an edge can join that show at once, a switch each.
+const CODE_ROWS: usize = 13;
 /// Files whose sections are ids a modder can add to, by copying one; a ground file's are one-character codes.
 const COPYABLE: [&str; 4] = ["powerups.txt", "enemies.txt", "effects.txt", "ground.txt"];
 
@@ -39,6 +41,33 @@ pub(super) struct Pick {
     first: usize,
     /// Each sprite's name, and whether the game would take it there.
     sprites: Vec<(String, bool)>,
+}
+
+/// The other codes a ground's edge can join, beside the lines.
+pub(super) struct Codes {
+    /// The edge line, by its place in the section.
+    row: usize,
+    /// The first code shown.
+    first: usize,
+}
+
+/// An `edge` line's value with `code` joined, or parted if it was.
+fn with_code(value: &str, code: u8) -> String {
+    let mut words = value.split_whitespace();
+    let sprite = words.next().unwrap_or("PATH");
+    let mut codes: String = words.collect();
+    let code = code as char;
+    match codes.contains(code) {
+        true => codes.retain(|c| c != code),
+        false => codes.push(code),
+    }
+    format!("{sprite} {codes}").trim_end().to_string()
+}
+
+/// The codes an `edge` line's value joins.
+fn joined(value: &str) -> Vec<u8> {
+    let codes = value.split_whitespace().skip(1);
+    codes.flat_map(str::bytes).collect()
 }
 
 impl Pick {
@@ -68,11 +97,17 @@ pub(super) struct DataEdit {
     /// For a powerups.txt weapon, what its weapon page shows.
     pub weapon: Option<Weapon>,
     pub pick: Option<Pick>,
+    pub codes: Option<Codes>,
 }
 
 impl DataEdit {
     fn entry(&self, row: usize) -> Option<table::Entry> {
         self.table.entries(&self.section).into_iter().nth(row)
+    }
+
+    /// Closes what is open beside the lines.
+    fn close_beside(&mut self) {
+        (self.pick, self.codes) = (None, None);
     }
 
     /// Why the game would refuse the ground code once `f` changes it, in its own words; None for one it refuses
@@ -466,6 +501,7 @@ impl Editor {
                     redo: Vec::new(),
                     weapon,
                     pick: None,
+                    codes: None,
                 });
                 self.refresh_weapon();
                 self.sprite = Sprite {
@@ -675,7 +711,8 @@ impl Editor {
         if self.sprite.name == name {
             return;
         }
-        (d.first, d.typing, d.pick) = (0, None, None);
+        (d.first, d.typing) = (0, None);
+        d.close_beside();
         d.weapon = weapons::is_weapon(&d.table, &d.section).then(Weapon::new);
         self.sprite.name = name;
         self.naming = None;
@@ -814,11 +851,24 @@ impl Editor {
                 push(CANVAS.x + 428.0, y, 40.0, 30.0, step(row, 1), ">", false);
             } else if sprites_in(&d.file, &e.key) > 0 {
                 let n = sprites_in(&d.file, &e.key);
+                let codes = e.key == "edge";
+                if codes {
+                    push(
+                        CANVAS.x + PICK_X + 34.0,
+                        y,
+                        68.0,
+                        30.0,
+                        Action::DataCodes(row),
+                        "Codes",
+                        d.codes.as_ref().is_some_and(|c| c.row == row),
+                    );
+                }
+                let whole = n == 1 && !codes;
                 for slot in 0..n {
                     push(
                         CANVAS.x + PICK_X + slot as f32 * 34.0,
                         y,
-                        if n == 1 { 102.0 } else { 30.0 },
+                        if whole { 102.0 } else { 30.0 },
                         30.0,
                         Action::DataPick(row, slot),
                         if n == 1 {
@@ -903,12 +953,104 @@ impl Editor {
         }
     }
 
-    /// The sprites to pick from beside the lines, or the lines the ground code lacks.
+    /// Every code but the open one an edge on the page can join, each with its name: the page's own ground, then the
+    /// game's under a farm's, then any the line joins that neither has.
+    fn other_codes(&self, d: &DataEdit, joined: &[u8]) -> Vec<(u8, String)> {
+        let mut out: Vec<(u8, String)> = Vec::new();
+        let mut take = |t: &Table| {
+            for s in t.sections() {
+                let &[code] = s.as_bytes() else { continue };
+                if s != d.section && !out.iter().any(|(c, _)| *c == code) {
+                    let lines = t.entries(&s);
+                    let name = lines.into_iter().find(|e| e.key == "name");
+                    out.push((code, name.map_or(s, |e| e.value)));
+                }
+            }
+        };
+        take(&d.table);
+        let games = [
+            self.store.read_table("ground.txt"),
+            self.store.store_table("ground.txt"),
+        ];
+        for text in games.iter().flatten() {
+            take(&Table::new("ground.txt", text));
+        }
+        for &c in joined {
+            if d.section.as_bytes() != [c] && !out.iter().any(|(o, _)| *o == c) {
+                out.push((c, "no such code".into()));
+            }
+        }
+        out
+    }
+
+    /// A switch for each code the edge can join, a page of them at a time.
+    fn code_buttons(
+        &self,
+        d: &DataEdit,
+        c: &Codes,
+        push: &mut impl FnMut(f32, f32, f32, f32, Action, &str, bool),
+    ) {
+        let on = d.entry(c.row).map_or(Vec::new(), |e| joined(&e.value));
+        let all = self.other_codes(d, &on);
+        for (k, (code, name)) in all.iter().skip(c.first).take(CODE_ROWS).enumerate() {
+            let label = format!("{}  {name}", *code as char);
+            push(
+                SIDE_X,
+                PICK_TOP + k as f32 * ROW_H,
+                SIDE_W,
+                30.0,
+                Action::DataCode(*code),
+                &cut(&label, SIDE_W - 12.0),
+                on.contains(code),
+            );
+        }
+        let y = PICK_TOP + PICK_ROWS as f32 * PICK_CELL + 2.0;
+        if all.len() > CODE_ROWS {
+            for (x, by, l) in [(0.0, -1, "<"), (78.0, 1, ">")] {
+                push(
+                    SIDE_X + x,
+                    y,
+                    74.0,
+                    30.0,
+                    Action::DataPickPage(by),
+                    l,
+                    false,
+                );
+            }
+        }
+        push(
+            SIDE_X + 156.0,
+            y,
+            74.0,
+            30.0,
+            Action::DataPickDone,
+            "Done",
+            false,
+        );
+    }
+
+    /// Scrolls the codes `rows` on, within what there is.
+    fn scroll_codes(&mut self, rows: i32) {
+        let Some(d) = &self.data else { return };
+        let Some(c) = &d.codes else { return };
+        let on = d.entry(c.row).map_or(Vec::new(), |e| joined(&e.value));
+        let last = self.other_codes(d, &on).len().saturating_sub(CODE_ROWS);
+        let first = (c.first as i32 + rows).clamp(0, last as i32) as usize;
+        if let Some(c) = self.data.as_mut().and_then(|d| d.codes.as_mut()) {
+            c.first = first;
+        }
+    }
+
+    /// What is open beside the lines: the sprites to pick from or the codes to join, else the lines the ground code
+    /// lacks.
     fn beside_buttons(
         &self,
         d: &DataEdit,
         push: &mut impl FnMut(f32, f32, f32, f32, Action, &str, bool),
     ) {
+        if let Some(c) = &d.codes {
+            return self.code_buttons(d, c, push);
+        }
         let Some(p) = &d.pick else {
             for (i, l) in offers(d).into_iter().enumerate() {
                 push(
@@ -1012,12 +1154,16 @@ impl Editor {
         };
         pick.scroll((at / PICK_ACROSS) as i32 / PICK_ROWS as i32 * PICK_ROWS as i32);
         if let Some(d) = &mut self.data {
+            d.close_beside();
             d.pick = Some(pick);
         }
     }
 
     /// Scrolls the sprites to pick from over them, else pages the lines.
     pub(super) fn data_wheel(&mut self, p: [f32; 2], by: i32) {
+        if p[0] >= SIDE_X && self.data.as_ref().is_some_and(|d| d.codes.is_some()) {
+            return self.scroll_codes(by);
+        }
         let pick = self.data.as_mut().and_then(|d| d.pick.as_mut());
         match pick.filter(|_| p[0] >= SIDE_X) {
             Some(pick) => pick.scroll(by),
@@ -1118,12 +1264,30 @@ impl Editor {
                     }
                 }
             }
+            Action::DataCodes(row) => {
+                let open = d.codes.as_ref().is_some_and(|c| c.row == row);
+                d.close_beside();
+                d.codes = (!open).then_some(Codes { row, first: 0 });
+            }
+            Action::DataCode(code) => {
+                let Some(row) = d.codes.as_ref().map(|c| c.row) else {
+                    return true;
+                };
+                let Some(e) = d.entry(row) else { return true };
+                let v = with_code(&e.value, code);
+                if let Err(why) = d.try_change(&*self.store, |t, s| t.set(s, row, &v)) {
+                    self.say(why);
+                }
+            }
+            Action::DataPickPage(by) if d.codes.is_some() => {
+                self.scroll_codes(by * CODE_ROWS as i32);
+            }
             Action::DataPickPage(by) => {
                 if let Some(p) = &mut d.pick {
                     p.scroll(by * PICK_ROWS as i32);
                 }
             }
-            Action::DataPickDone => d.pick = None,
+            Action::DataPickDone => d.close_beside(),
             Action::DataSprite(row, by) => {
                 let Some(e) = d.table.entries(&d.section).into_iter().nth(row) else {
                     return true;
@@ -1161,7 +1325,7 @@ impl Editor {
                 self.naming = Some((Line::Value, e.value));
             }
             Action::DataRemove(row) => {
-                d.pick = None;
+                d.close_beside();
                 d.change(|t, s| t.remove(s, row));
             }
             Action::DataAdd => {
@@ -1260,7 +1424,8 @@ impl Editor {
                         std::mem::replace(&mut d.table.text, text),
                         std::mem::replace(&mut d.section, section),
                     ));
-                    (d.dirty, d.typing, d.pick) = (true, None, None);
+                    (d.dirty, d.typing) = (true, None);
+                    d.close_beside();
                     d.first = d
                         .first
                         .min(d.table.entries(&d.section).len().saturating_sub(ROWS));
@@ -1270,7 +1435,12 @@ impl Editor {
             }
             // The page has no pixels for these to change.
             Key::Copy | Key::Cut | Key::Paste => {}
-            Key::Escape if self.data.as_ref().is_some_and(|d| d.pick.is_some()) => {
+            Key::Escape
+                if self
+                    .data
+                    .as_ref()
+                    .is_some_and(|d| d.pick.is_some() || d.codes.is_some()) =>
+            {
                 self.data_act(Action::DataPickDone, false);
             }
             Key::Up => {
@@ -1289,6 +1459,11 @@ impl Editor {
         let mut label = |text: &str, x: f32, y: f32, size: f32, color| {
             c.label(text, x, y, size, color, Align::Left)
         };
+        if d.codes.is_some() {
+            label("The edge joins", SIDE_X, CANVAS.y + 2.0, 20.0, HOT);
+            let hint = "Lit: no edge shows beside it";
+            return label(hint, SIDE_X, CANVAS.y + 27.0, 14.0, DIM);
+        }
         let Some(p) = &d.pick else {
             let offers = offers(d);
             if !offers.is_empty() {
@@ -1607,6 +1782,70 @@ mod tests {
                 lines[1..],
                 ["art GRASS", "cell open", "blocks yes", "fps 4", "edge PATH"]
             );
+        }
+    }
+
+    #[test]
+    fn an_edge_joins_other_codes_by_their_names() {
+        assert_eq!(with_code("PATH", b'w'), "PATH w");
+        assert_eq!(with_code("PATH wg", b'w'), "PATH g");
+        assert_eq!(with_code("PATH w", b'w'), "PATH");
+        for modding in [false, true] {
+            let mut e = on_new_ground(modding, "ground-codes");
+            e.act(Action::DataOffer("edge"), false);
+            act_on(&mut e, "edge", Action::DataCodes);
+            assert!(e.data.as_ref().unwrap().pick.is_none(), "one or the other");
+            super::super::tests::buttons_fit(&e);
+            let lit = |e: &Editor| {
+                let on = e.buttons().into_iter().filter(|b| b.on);
+                on.filter(|b| matches!(b.action, Action::DataCode(_)))
+                    .map(|b| b.label)
+                    .collect::<Vec<_>>()
+            };
+            let press = |e: &mut Editor, label: &str| {
+                let r = e.remote("POST", "/press", label.as_bytes());
+                assert_eq!(r.0, 200, "{label}");
+            };
+            press(&mut e, "g  Grass");
+            press(&mut e, "s  Soil");
+            assert_eq!(value(&e, "edge").as_deref(), Some("PATH gs"));
+            assert_eq!(lit(&e), ["g  Grass", "s  Soil"]);
+            press(&mut e, "g  Grass");
+            assert_eq!(value(&e, "edge").as_deref(), Some("PATH s"));
+            assert!(!e.buttons().iter().any(|b| b.label.starts_with("~  ")));
+            press(&mut e, "Done");
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "{}", said(&e));
+
+            let mut many = String::from("[w]\nname A lagoon with a very long name indeed\n");
+            for c in b'A'..=b'Z' {
+                many += &format!("[{0}]\nname Kind {0}\n", c as char);
+            }
+            many += "[s]\nname Mud\n[x]\nname Shallows\nedge PATH ~?\n";
+            e.store.save_table("farms/kd.ground.txt", &many).unwrap();
+            e.names = e.all_names();
+            e.switch_to("DATA_FARMS_KD_GROUND__78".into());
+            act_on(&mut e, "edge", Action::DataCodes);
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                super::super::tests::buttons_fit(&e);
+                for b in e.buttons() {
+                    if matches!(b.action, Action::DataCode(_)) && !seen.contains(&b.label) {
+                        assert!(last_harvest_game::text_width(&b.label, 18.0) <= SIDE_W);
+                        seen.push(b.label);
+                    }
+                }
+                e.act(Action::DataPickPage(1), false);
+            }
+            assert!(seen[0].starts_with("w  A lagoon") && seen[0].ends_with("..."));
+            for name in ["s  Mud", "g  Grass", "~  Dirt", "?  no such code"] {
+                assert!(seen.iter().any(|s| s == name), "{name}: {seen:?}");
+            }
+            assert!(!seen.iter().any(|s| s == "s  Soil"), "the farm's own name");
+            press(&mut e, "?  no such code");
+            assert_eq!(value(&e, "edge").as_deref(), Some("PATH ~"));
+            e.key(Key::Escape);
+            assert!(e.data.as_ref().unwrap().codes.is_none());
         }
     }
 

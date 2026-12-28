@@ -479,6 +479,10 @@ enum Action {
     /// Turns the sprites to pick from a page back or on.
     DataPickPage(i32),
     DataPickDone,
+    /// Shows the other codes a ground's edge can join, for the line.
+    DataCodes(usize),
+    /// Joins the edge with a code, or parts them.
+    DataCode(u8),
     /// Shows the weapon page's lines as the data page does, or the weapon page again.
     WeaponLines,
     /// Picks the level whose numbers the weapon page steps.
@@ -3637,7 +3641,9 @@ impl Editor {
             | Action::DataPick(..)
             | Action::DataPicked(_)
             | Action::DataPickPage(_)
-            | Action::DataPickDone => {}
+            | Action::DataPickDone
+            | Action::DataCodes(_)
+            | Action::DataCode(_) => {}
             Action::WeaponLines
             | Action::WeaponLevel(_)
             | Action::WeaponMax(_)
