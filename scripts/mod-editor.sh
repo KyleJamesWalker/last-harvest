@@ -16,8 +16,9 @@ cp -R crates/editor/web/vendor "$out/"
 icon editor-32.png "$out/icon.png"
 icon editor-176.png "$out/apple-touch-icon.png"
 icon editor-512.png "$out/icon-512.png"
-# Only the card editor offers itself as an app.
-sed -i.bak 's|<link rel="icon" href="icon.png">|<link rel="icon" href="icon.png"><link rel="manifest" href="manifest.webmanifest">|' "$out/index.html" && rm "$out/index.html.bak"
+# Only the card editor offers itself as an app and keeps its work in the browser.
+sed -i.bak -e 's|<link rel="icon" href="icon.png">|<link rel="icon" href="icon.png"><link rel="manifest" href="manifest.webmanifest">|' -e 's|<body>|<body data-cards>|' "$out/index.html" && rm "$out/index.html.bak"
+grep -q '<body data-cards>' "$out/index.html"
 echo "built $out"
 if [ "${1:-}" = "--remote" ]; then
   exec python3 tools/editor_relay.py "$out" --port 8094 --door "${SPRITE_EDITOR_REMOTE:-8792}"

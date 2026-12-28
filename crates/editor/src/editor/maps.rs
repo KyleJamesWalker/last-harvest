@@ -280,6 +280,11 @@ impl MapEdit {
         self.check();
     }
 
+    pub(super) fn unkept(&mut self) {
+        self.saved.clear();
+        self.dirty = true;
+    }
+
     /// What would keep the game from loading the map as it stands. Like the game, it takes the ground of any farm.
     fn check(&mut self) {
         let file = format!("{}{}", self.id, last_harvest_game::MAP_EXTENSION);
@@ -1891,7 +1896,7 @@ impl Editor {
                 }
                 continue;
             }
-            b.write_label(c, 18.0);
+            b.write_name(c, 18.0);
         }
         let what = match m.tool {
             MapTool::Paint => "Drag to paint; Shift-click: a line".to_string(),
@@ -2047,7 +2052,7 @@ impl Editor {
             c.label(part, CANVAS.x, y, 16.0, color, Align::Left);
             y += 20.0;
         }
-        if let Some((text, _)) = &self.status {
+        if let Some((text, _)) = self.status_now() {
             for part in wrap(text, 70).into_iter().take(2) {
                 c.label(part, CANVAS.x, y + 4.0, 16.0, TEXT, Align::Left);
                 y += 20.0;
@@ -2195,6 +2200,53 @@ mod tests {
         assert_eq!(steps(&e), (1, 1), "neither click changed the map");
         click(&mut e, [10, 10]);
         assert_eq!(steps(&e), (2, 0));
+    }
+
+    #[test]
+    fn a_new_map_left_as_it_was_made_is_still_there() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut e = new_map("map-untouched");
+        assert!(!e.unsaved() && e.names.contains(&("MAP_PEN".into(), true)));
+        e.switch_to("CORN".into());
+        assert_eq!(e.sprite.name, "CORN", "nothing to ask about");
+        e.switch_to("MAP_PEN".into());
+        assert_eq!(e.open_map_id().as_deref(), Some("pen"));
+        assert!(e.map.is_some());
+    }
+
+    #[test]
+    fn a_long_ground_name_keeps_to_its_button_at_a_size_to_read() {
+        let button = |label: &str| Button {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 74.0,
+                h: 30.0,
+            },
+            action: Action::Ground(b'w'),
+            label: label.into(),
+            on: false,
+        };
+        let lines = |label: &str| {
+            let mut c = Canvas::default();
+            button(label).write_name(&mut c, 18.0);
+            let texts = c.shapes.into_iter().filter_map(|s| match s {
+                last_harvest_game::Shape::Text { text, size, .. } => Some((text.to_string(), size)),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>()
+        };
+        assert_eq!(lines("Dirt"), [("Dirt".into(), 18.0)]);
+        let long = lines("Shallows over white sand");
+        assert_eq!(long.len(), 2);
+        assert_eq!(long[0].0, "Shallows");
+        assert!(long[1].0.starts_with("over") && long[1].0.ends_with("..."));
+        for (text, size) in long.iter().chain(&lines("Unbreakableandlong")) {
+            assert_eq!(*size, LABEL_LEAST);
+            assert!(last_harvest_game::text_width(text, *size) <= 74.0, "{text}");
+        }
     }
 
     #[test]

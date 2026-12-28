@@ -95,6 +95,8 @@ struct Web {
     shots: Vec<String>,
     /// Whether the page has the microphone open for the recorder.
     mic: bool,
+    /// Why the last save couldn't be written, for a remote request that waits on it.
+    unkept: Option<String>,
 }
 
 fn now() -> f64 {
@@ -896,10 +898,13 @@ fn start() -> Result<(), String> {
     if let Some(note) = note {
         studio.editor.say(note);
     }
-    studio.hints = [
-        "drag to turn, pinch to move closer",
-        "drag the sprite about, pinch to zoom",
-    ];
+    let touch = window.match_media("(pointer: coarse)").ok().flatten();
+    if touch.is_some_and(|m| m.matches()) {
+        studio.hints = [
+            "drag to turn, pinch to move closer",
+            "drag the sprite about, pinch to zoom",
+        ];
+    }
     let web = Rc::new(RefCell::new(Web {
         studio,
         gl,
@@ -926,6 +931,7 @@ fn start() -> Result<(), String> {
         title: String::new(),
         shots: Vec::new(),
         mic: false,
+        unkept: None,
     }));
     web.borrow_mut().layout();
 
@@ -1074,6 +1080,18 @@ fn start() -> Result<(), String> {
     #[cfg(feature = "modding")]
     listen(
         &window,
+        "lastharvest-unkept",
+        &web,
+        |w, e: &web_sys::CustomEvent| {
+            if let Some(text) = e.detail().as_string() {
+                w.unkept = Some(text.clone());
+                w.studio.editor.say(text);
+            }
+        },
+    );
+    #[cfg(feature = "modding")]
+    listen(
+        &window,
         "lastharvest-sound",
         &web,
         |w, e: &web_sys::CustomEvent| {
@@ -1194,18 +1212,19 @@ fn start() -> Result<(), String> {
 
 /// Calls one of the page's helpers on `window.lastHarvest`.
 pub fn call(method: &str, args: &[JsValue]) {
-    let Some(window) = web_sys::window() else {
-        return;
+    ask(method, args);
+}
+
+/// What one of the page's helpers answers; undefined when it has no such helper.
+pub fn ask(method: &str, args: &[JsValue]) -> JsValue {
+    let answer = || {
+        let window = web_sys::window()?;
+        let helpers = js_sys::Reflect::get(&window, &"lastHarvest".into()).ok()?;
+        let f = js_sys::Reflect::get(&helpers, &method.into()).ok()?;
+        let f = f.dyn_into::<js_sys::Function>().ok()?;
+        f.apply(&helpers, &args.iter().collect()).ok()
     };
-    let Ok(helpers) = js_sys::Reflect::get(&window, &"lastHarvest".into()) else {
-        return;
-    };
-    if let Some(f) = js_sys::Reflect::get(&helpers, &method.into())
-        .ok()
-        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
-    {
-        let _ = f.apply(&helpers, &args.iter().collect());
-    }
+    answer().unwrap_or(JsValue::UNDEFINED)
 }
 
 /// Shows a failure on the page, where a tablet's user can see it.

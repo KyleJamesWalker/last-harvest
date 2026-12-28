@@ -1,5 +1,6 @@
-//! How the card editor keeps its work in the browser's local storage, which the web game on the same site reads
-//! back as a mod: a key per card, prop, map and changed data file, binary files as Base64.
+//! How the card editor keeps its work in the browser, which the web game on the same site reads back as a mod: a key
+//! per card, prop, map and changed data file, binary files as Base64. The keys are in IndexedDB, and in local storage
+//! until the editor next opens where an older one kept them there.
 
 use crate::card::Kind;
 use crate::{ENEMY_CARDS, MAPS, PLAYER_CARDS, PROPS, SPRITES, prop};
@@ -41,7 +42,7 @@ pub fn card_key(kind: Kind, id: &str) -> String {
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// Bytes as Base64, for a store such as the browser's local storage that keeps only text.
+/// Bytes as Base64, for a store that keeps only text.
 pub fn to_text(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -89,7 +90,7 @@ pub fn from_text(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Whether local storage's `key` is something the card editor keeps: a card, prop, map, data file or the pack's name,
+/// Whether `key` is something the card editor keeps: a card, prop, map, data file or the pack's name,
 /// manifest and parts.
 pub fn is_editor_key(key: &str) -> bool {
     [PACK_NAME_KEY, PACK_MANIFEST_KEY].contains(&key)
@@ -106,7 +107,22 @@ pub fn is_editor_key(key: &str) -> bool {
         .any(|p| key.starts_with(p))
 }
 
-/// The editor's work among local storage's `entries`, as the files Export all would pack, by their paths in a pack;
+/// The card editor's work as text by key: `moved` is what it has in IndexedDB, or none while it has all of its work
+/// in local storage still. Once moved, local storage adds only keys an older editor saved since.
+pub fn work(
+    moved: Option<Vec<(String, String)>>,
+    local: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let mut all = moved.unwrap_or_default();
+    for (key, text) in local {
+        if is_editor_key(&key) && !all.iter().any(|(k, _)| *k == key) {
+            all.push((key, text));
+        }
+    }
+    all
+}
+
+/// The editor's work among `entries`, as the files Export all would pack, by their paths in a pack;
 /// other keys are skipped, and an entry that won't decode is noted.
 pub fn editor_files(
     entries: impl IntoIterator<Item = (String, String)>,
@@ -168,6 +184,30 @@ mod tests {
         }
         assert_eq!(from_text("a==="), None);
         assert_eq!(from_text("ab-d"), None);
+    }
+
+    #[test]
+    fn work_is_read_from_where_the_editor_last_kept_it() {
+        let of = |all: &[(&str, &str)]| -> Vec<(String, String)> {
+            let own = |(k, t): &(&str, &str)| (format!("{MAP_KEY}{k}"), t.to_string());
+            all.iter().map(own).collect()
+        };
+        let mut old = of(&[("yard", "old"), ("pen", "old")]);
+        old.push(("last-harvest-save".into(), "the game's".into()));
+        assert_eq!(
+            work(None, old.clone()),
+            of(&[("yard", "old"), ("pen", "old")])
+        );
+        assert_eq!(
+            work(Some(of(&[("yard", "new")])), old.clone()),
+            of(&[("yard", "new"), ("pen", "old")]),
+            "never the older copy of one kept since"
+        );
+        assert_eq!(
+            work(Some(of(&[("yard", "new")])), Vec::new()),
+            of(&[("yard", "new")])
+        );
+        assert!(work(Some(Vec::new()), Vec::new()).is_empty());
     }
 
     #[test]

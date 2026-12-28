@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-wtgar+Fl3DH8xghYohZNBThCjK9Nx7cCFqIWpsU22rE='; style-src 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-v5zzv3HY9I7/Qa0aw5FlQ8qh8xbq4yuuT2nyMzsCMpw='; style-src 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LastHarvest</title>
 <link rel="icon" href="icon.png">
@@ -53,7 +53,9 @@
   The mouse or a finger works the on-screen controls. Gamepads work too.</p>
 </div>
 <script type="module">
-  import init, { run } from "./last-harvest.js";
+  // The query changes with how the card editor keeps its work, so this page never runs with a cached game that looks
+  // for it elsewhere.
+  import init, { run } from "./last-harvest.js?kept=2";
 
   const label = document.getElementById("start-label");
 
@@ -111,7 +113,7 @@
     open.onsuccess = () => {
       const t = open.result.transaction("files", mode);
       const request = use(t.objectStore("files"));
-      t.oncomplete = () => done(request.result);
+      t.oncomplete = () => done(request?.result);
       t.onerror = () => fail(t.error);
       t.onabort = () => fail(t.error);
     };
@@ -122,7 +124,16 @@
   const trying = new URLSearchParams(location.search).has("try");
   const tried = trying ? await files("readonly", s => s.get("try")).catch(() => undefined) : undefined;
   const mods = tried ? [tried] : await files("readonly", s => s.getAll(range(MOD))).catch(() => []);
-  const sounds = (await Promise.all(["sound:", "kit:sound/"].map(p => files("readonly", s => s.getAll(range(p))).catch(() => [])))).flat();
+  // One at a time, as a browser may refuse to hand over everything in one answer.
+  const all = async prefix => {
+    const keys = await files("readonly", s => s.getAllKeys(range(prefix))), found = [];
+    if (keys.length) await files("readonly", s => { for (const k of keys) s.get(k).onsuccess = e => e.target.result && found.push(e.target.result); });
+    return found;
+  };
+  const sounds = (await Promise.all(["sound:", "kit:sound/"].map(p => all(p).catch(() => [])))).flat();
+  // The card editor's work, once it has moved it here from local storage, where the game still looks as well.
+  let lost;
+  const work = await files("readonly", s => s.get("work-moved")).then(moved => moved && all("work:")).catch(e => { lost = e; });
   const tell = problems => { if (trying) opener?.postMessage({ lastHarvestTried: problems }, location.origin); };
   document.querySelector("#start .mods").hidden = trying;
   mods.sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -138,10 +149,12 @@
     return span;
   };
   // The card editor's keys, as crates/pack/src/browser.rs names them; the game lays its work over the added mods.
-  const EDITOR = ["last-harvest-card:", "last-harvest-player:", "last-harvest-prop:", "last-harvest-map:", "last-harvest-table:"];
-  const editor = sounds.some(s => s.key) || Object.keys(localStorage).some(k => EDITOR.some(p => k.startsWith(p)));
+  const EDITOR = ["last-harvest-card:", "last-harvest-player:", "last-harvest-prop:", "last-harvest-map:", "last-harvest-sprite:", "last-harvest-table:"];
+  const local = (() => { try { return Object.keys(localStorage); } catch { return []; } })();
+  const editor = sounds.some(s => s.key) || [...local, ...(work ?? []).map(w => w.key)].some(k => EDITOR.some(p => k.startsWith(p)));
   const chips = mods.map(m => chip(m.name, m.name));
   if (editor) chips.push(chip("Card editor work"));
+  if (lost && local.includes("last-harvest-work-held")) chips.push(chip("Card editor work couldn't be read: reload to try again"));
   if (chips.length) list.replaceChildren(...chips);
   list.addEventListener("click", async e => {
     const name = e.target.closest("[data-drop]")?.dataset.drop;
@@ -166,9 +179,9 @@
   });
 
   try {
-    const [pak] = await Promise.all([download(document.body.dataset.pak), init()]);
+    const [pak] = await Promise.all([download(document.body.dataset.pak), init({ module_or_path: new URL("last-harvest_bg.wasm?kept=2", import.meta.url) })]);
     if (trying && !tried) throw new Error("There is no pack to play here: press Play pack in the card editor");
-    tell(run(pak, mods, sounds, tried?.night));
+    tell(run(pak, mods, sounds, tried?.night, work));
     label.textContent = "Click to start";
   } catch (e) {
     tell([String(e.message ?? e)]);

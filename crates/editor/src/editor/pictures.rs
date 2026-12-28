@@ -29,6 +29,8 @@ const GRID: Rect = Rect {
     w: ACROSS as f32 * (CARD_W + GAP),
     h: DOWN as f32 * (CARD_H + GAP),
 };
+/// How long after the page closes, in seconds, a press on the row its buttons were in is one too many.
+pub(super) const EXTRA_TAP: f32 = 0.6;
 /// Where a card's words and buttons start, beside its picture.
 const SIDE: f32 = 116.0;
 const WORDS_W: f32 = CARD_W - SIDE - 6.0;
@@ -569,6 +571,7 @@ impl Editor {
 
     fn close_pictures(&mut self) {
         self.pictures = None;
+        self.pictures_shut = Some(self.clock);
         self.changed = true;
         self.redraw_map();
     }
@@ -1438,6 +1441,34 @@ mod tests {
         assert!(e.picturing(), "it asks again once more pictures come");
         press(&mut e, PictureAct::Cancel);
         assert!(!e.picturing() && modpack::export_all(&mut e).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tap_too_many_on_cancel_presses_nothing_under_it() {
+        let (mut e, dir) = editor("extra-tap");
+        e.key(Key::Char('n'));
+        e.set_text("PROP_POST");
+        e.key(Key::Enter);
+        let row = |e: &Editor, a: Action| {
+            let r = e.buttons().into_iter().find(|b| b.action == a);
+            r.map(|b| [b.rect.x + b.rect.w / 2.0, b.rect.y + b.rect.h / 2.0])
+        };
+        let save = row(&e, Action::Save).unwrap();
+        let tap = |e: &mut Editor| {
+            e.add_pictures(vec![png("a.png", &super::tests::row(1, 16, 16))]);
+            let p = row(e, Action::Picture(PictureAct::Cancel)).unwrap();
+            e.mouse_down(p, false, false);
+            e.mouse_up();
+            assert!(!e.picturing());
+        };
+        tap(&mut e);
+        e.mouse_down(save, false, false);
+        assert!(e.unsaved(), "a second tap at once");
+        tap(&mut e);
+        e.tick(1.0);
+        e.mouse_down(save, false, false);
+        assert!(!e.unsaved(), "{:?}", e.said());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

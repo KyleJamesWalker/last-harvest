@@ -29,7 +29,7 @@ const SAVE_KEY: &str = "last-harvest-save";
 const RANGE_KEY: &str = "last-harvest-range";
 /// Each kept replay, gzipped and in Base64, under this prefix and its file name.
 const REPLAY_KEY: &str = "last-harvest-replay:";
-/// Local storage holds a few megabytes for the whole site, the card editor's work included.
+/// Local storage holds a few megabytes for the whole site.
 const REPLAYS_KEPT: usize = 5;
 const STATS_MS: f64 = 1000.0;
 const STICK_DEAD: f32 = 0.15;
@@ -990,18 +990,38 @@ fn field(v: &JsValue, k: &str) -> Option<JsValue> {
         .filter(|v| !v.is_undefined())
 }
 
-/// The card editor's saved work on this site, from local storage, as one mod pack, with the sounds the page read from
-/// IndexedDB: the death sounds of its enemy cards and those made on its sound pages. None when there is no work.
-fn editor_mod(sounds: &js_sys::Array, problems: &mut Vec<String>) -> Option<Pak> {
-    use last_harvest_pack::browser;
-    let storage = web_sys::window()?.local_storage().ok()??;
-    let keys: Vec<String> = (0..storage.length().unwrap_or(0))
+/// Everything in the browser's local storage, by key.
+fn local_entries() -> Vec<(String, String)> {
+    let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
+    let Some(storage) = storage else {
+        return Vec::new();
+    };
+    (0..storage.length().unwrap_or(0))
         .filter_map(|i| storage.key(i).ok().flatten())
-        .collect();
-    let entries = keys
-        .into_iter()
-        .filter_map(|k| Some((k.clone(), storage.get_item(&k).ok()??)));
-    let mut files = browser::editor_files(entries, problems);
+        .filter_map(|k| Some((k.clone(), storage.get_item(&k).ok()??)))
+        .collect()
+}
+
+/// The card editor's saved work on this site as one mod pack: `moved`, what the page read of it from IndexedDB, and
+/// what is in local storage still. With it go the sounds the page read: the death sounds of its enemy cards and those
+/// made on its sound pages. None when there is no work.
+fn editor_mod(
+    sounds: &js_sys::Array,
+    moved: Option<js_sys::Array>,
+    problems: &mut Vec<String>,
+) -> Option<Pak> {
+    use last_harvest_pack::browser;
+    let text = |w: &JsValue, k: &str| field(w, k)?.as_string();
+    let moved = moved.map(|all| {
+        let pairs = all.iter();
+        pairs
+            .filter_map(|w| Some((text(&w, "key")?, text(&w, "text")?)))
+            .collect()
+    });
+    let work = browser::work(moved, local_entries());
+    let name = work.iter().find(|(k, _)| k == browser::PACK_NAME_KEY);
+    let name = name.map(|(_, n)| n.clone());
+    let mut files = browser::editor_files(work, problems);
     let made: Vec<(String, Vec<u8>)> = sounds
         .iter()
         .filter_map(|s| {
@@ -1014,10 +1034,7 @@ fn editor_mod(sounds: &js_sys::Array, problems: &mut Vec<String>) -> Option<Pak>
     if files.is_empty() && made.is_empty() {
         return None;
     }
-    let name = storage
-        .get_item(browser::PACK_NAME_KEY)
-        .ok()
-        .flatten()
+    let name = name
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| "Card editor work".into());
     files.push((
@@ -1064,13 +1081,14 @@ const EDITOR_MOD: &str = "card editor";
 /// the player added, as `{name, bytes}`, and the card editor's sounds, as `{id, file, bytes}` for a card's own and
 /// `{key, bytes}` for one made on its sound pages; the card editor's saved work goes over the added packs. With
 /// `night`, a save's text naming a map and player, it plays that night on `mods` alone and keeps nothing. Returns what
-/// was left out, and why.
+/// was left out, and why. `work` is that saved work as `{key, text}`, once the card editor has it in IndexedDB.
 #[wasm_bindgen]
 pub fn run(
     pak: Vec<u8>,
     mods: js_sys::Array,
     sounds: js_sys::Array,
     night: Option<String>,
+    work: Option<js_sys::Array>,
 ) -> Result<Vec<String>, String> {
     std::panic::set_hook(Box::new(|info| {
         fail(&pak::guarded_words(info).unwrap_or_else(|| info.to_string()));
@@ -1094,7 +1112,7 @@ pub fn run(
         }
     }
     if night.is_none()
-        && let Some(p) = editor_mod(&sounds, &mut problems)
+        && let Some(p) = editor_mod(&sounds, work, &mut problems)
     {
         packs.push((EDITOR_MOD.into(), p));
     }

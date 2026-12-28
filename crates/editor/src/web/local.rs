@@ -1,23 +1,24 @@
-//! The mod editor's work in the browser: text in local storage, sounds in IndexedDB. Nothing leaves the page but
-//! what Export hands over.
+//! The mod editor's work in the browser, in IndexedDB, which only answers later: the page reads it all before the
+//! editor starts, and writes each change through. Nothing leaves the page but what Export hands over.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use last_harvest_sound::Pcm;
 use sprite_editor::modstore::{Files, Keep, Kept, ModStore};
 use sprite_editor::store::own::Keyed;
 use wasm_bindgen::JsValue;
-use web_sys::Storage;
 
-/// IndexedDB writes finish later; one that fails says so on the page through `lastharvest-said`.
-pub struct Browser(Storage);
+/// The text kept, by key. One that couldn't be written stays here, so Export all still has it; the page says so
+/// through `lastharvest-unkept`.
+pub struct Browser(RefCell<BTreeMap<String, String>>);
 
-/// Opens the store on what the page read from IndexedDB before the editor started.
+/// Opens the store on what the page read before the editor started.
 pub fn open(games: Files) -> Result<ModStore<Browser>, String> {
     let window = web_sys::window().ok_or("no window")?;
-    let storage = window
-        .local_storage()
-        .ok()
-        .flatten()
-        .ok_or("this browser keeps no local storage")?;
+    if super::ask("writing", &[]).as_bool().is_none() {
+        return Err("This page is from an older version of the editor: reload it".into());
+    }
     let list = |name: &str| {
         js_sys::Reflect::get(&window, &name.into())
             .ok()
@@ -38,62 +39,95 @@ pub fn open(games: Files) -> Result<ModStore<Browser>, String> {
             .filter_map(|s| Some((text(s, "key")?, bytes(s)?)))
             .collect(),
     };
-    Ok(ModStore::new(Browser(storage), kept, games))
+    let work = list("lastHarvestWork")
+        .iter()
+        .filter_map(|w| Some((text(w, "key")?, text(w, "text")?)))
+        .collect();
+    Ok(ModStore::new(Browser(RefCell::new(work)), kept, games))
 }
 
 fn array(bytes: &[u8]) -> JsValue {
     js_sys::Uint8Array::from(bytes).into()
 }
 
+/// Has the page write `fields` under `key`, or drop the key when there are none.
+fn keep(key: String, fields: &[(&str, JsValue)]) {
+    let value = js_sys::Object::new();
+    for (k, v) in fields {
+        let _ = js_sys::Reflect::set(&value, &(*k).into(), v);
+    }
+    match fields {
+        [] => super::call("keep", &[key.into()]),
+        _ => super::call("keep", &[key.into(), value.into()]),
+    }
+}
+
 impl Keyed for Browser {
     fn get(&self, key: &str) -> Option<String> {
-        self.0.get_item(key).ok()?
+        self.0.borrow().get(key).cloned()
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        self.0
-            .set_item(key, value)
-            .map_err(|_| "the browser's storage for this page is full".into())
+        self.0.borrow_mut().insert(key.into(), value.into());
+        keep(
+            format!("work:{key}"),
+            &[("key", key.into()), ("text", value.into())],
+        );
+        Ok(())
     }
 
     fn remove(&self, key: &str) -> Result<(), String> {
-        self.0
-            .remove_item(key)
-            .map_err(|_| "the browser wouldn't remove it".into())
+        if self.0.borrow_mut().remove(key).is_some() {
+            keep(format!("work:{key}"), &[]);
+        }
+        Ok(())
     }
 
     fn keys(&self) -> Vec<String> {
-        let n = self.0.length().unwrap_or(0);
-        (0..n)
-            .filter_map(|i| self.0.key(i).ok().flatten())
-            .collect()
+        self.0.borrow().keys().cloned().collect()
     }
 }
 
 impl Keep for Browser {
     fn put_kit(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
-        super::call("putKit", &[key.into(), array(bytes)]);
+        keep(
+            format!("kit:{key}"),
+            &[("key", key.into()), ("bytes", array(bytes))],
+        );
         Ok(())
     }
 
     fn drop_kit(&self, key: &str) -> Result<(), String> {
-        super::call("dropKit", &[key.into()]);
+        keep(format!("kit:{key}"), &[]);
         Ok(())
     }
 
     fn put_sound(&self, id: &str, file: &str, bytes: &[u8]) -> Result<(), String> {
-        super::call("putSound", &[id.into(), file.into(), array(bytes)]);
+        let fields = [
+            ("id", id.into()),
+            ("file", file.into()),
+            ("bytes", array(bytes)),
+        ];
+        keep(format!("sound:{id}"), &fields);
         Ok(())
     }
 
     fn drop_sound(&self, id: &str) -> Result<(), String> {
-        super::call("dropSound", &[id.into()]);
+        keep(format!("sound:{id}"), &[]);
         Ok(())
     }
 
     fn clear_sounds(&self) -> Result<(), String> {
         super::call("clearSounds", &[]);
         Ok(())
+    }
+
+    fn writing(&self) -> bool {
+        super::ask("writing", &[]).is_truthy()
+    }
+
+    fn unkept(&self, key: &str) -> bool {
+        super::ask("unkept", &[key.into()]).is_truthy()
     }
 
     /// The page encodes it and hands it back with `lastharvest-ogg`.

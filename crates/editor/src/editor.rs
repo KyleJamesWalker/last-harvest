@@ -857,6 +857,8 @@ pub struct Editor {
     land_changed: bool,
     playing: bool,
     clock: f32,
+    /// When the pictures page closed, by `clock`: one tap too many there would press Revert or Save under it.
+    pictures_shut: Option<f32>,
     /// An index into `STANDS`.
     stand: u8,
     /// Which carving view is on the canvas instead of a frame.
@@ -955,11 +957,42 @@ pub struct Editor {
     take_words: std::cell::RefCell<std::collections::HashMap<String, last_harvest_sound::TakeMeta>>,
     /// Where the props that a data file draws list.
     prop_homes: std::cell::RefCell<std::collections::HashMap<String, &'static str>>,
+    /// What each ground code's `name` line calls it, by its name in the list.
+    ground_names: std::cell::RefCell<std::collections::HashMap<String, String>>,
 }
 
 /// `size`, or smaller where a button `w` wide wouldn't hold `label` at it.
 fn label_size(label: &str, w: f32, size: f32) -> f32 {
     size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
+}
+
+/// The smallest a name that doesn't fit is drawn before it is cut short.
+const LABEL_LEAST: f32 = 13.0;
+
+/// `text` cut short with dots after it where it is wider than `room` at `size`.
+fn cut(text: &str, room: f32, size: f32) -> String {
+    let fits = |t: &str| last_harvest_game::text_width(t, size) <= room;
+    if fits(text) {
+        return text.to_string();
+    }
+    let mut kept = text.to_string();
+    while !kept.is_empty() && !fits(&format!("{kept}...")) {
+        kept.pop();
+    }
+    kept + "..."
+}
+
+/// The end of `text`, with dots before it where the whole is wider than `room` at `size`.
+fn cut_front(text: &str, room: f32, size: f32) -> String {
+    let fits = |t: &str| last_harvest_game::text_width(t, size) <= room;
+    if fits(text) {
+        return text.to_string();
+    }
+    let mut kept = text;
+    while !kept.is_empty() && !fits(&format!("...{kept}")) {
+        kept = &kept[kept.chars().next().map_or(0, char::len_utf8)..];
+    }
+    format!("...{kept}")
 }
 
 /// The status line in as few lines as show it at a size to read, `w` wide.
@@ -983,6 +1016,41 @@ fn ask_done(kind: Ask) -> &'static str {
 }
 
 impl Button {
+    /// Writes a long label over two lines where one would be too small to read, cut short where two are.
+    fn write_name(&self, c: &mut Canvas, size: f32) {
+        let r = self.rect;
+        if label_size(&self.label, r.w, size) >= LABEL_LEAST {
+            return self.write_label(c, size);
+        }
+        let room = r.w - 6.0;
+        let mut lines = vec![String::new()];
+        for word in self.label.split(' ') {
+            let line = lines.last_mut().unwrap();
+            let longer = format!("{line} {word}");
+            if line.is_empty() {
+                line.push_str(word);
+            } else if lines.len() == 2
+                || last_harvest_game::text_width(&longer, LABEL_LEAST) <= room
+            {
+                *lines.last_mut().unwrap() = longer;
+            } else {
+                lines.push(word.to_string());
+            }
+        }
+        let high = LABEL_LEAST + 1.0;
+        let top = r.y + (r.h - high * lines.len() as f32) / 2.0;
+        for (i, line) in lines.iter().enumerate() {
+            c.label(
+                cut(line, room, LABEL_LEAST),
+                r.x + r.w / 2.0,
+                top + high * i as f32,
+                LABEL_LEAST,
+                if self.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
+                Align::Center,
+            );
+        }
+    }
+
     fn write_label(&self, c: &mut Canvas, size: f32) {
         let r = self.rect;
         let size = label_size(&self.label, r.w, size);
@@ -1073,6 +1141,7 @@ impl Editor {
             land_changed: false,
             playing: false,
             clock: 0.0,
+            pictures_shut: None,
             stand: 0,
             view: None,
             depth: 12.0,
@@ -1129,6 +1198,7 @@ impl Editor {
             import_asked: false,
             take_words: Default::default(),
             prop_homes: Default::default(),
+            ground_names: Default::default(),
         };
         e.names = e.all_names();
         e.install_ground(false);
@@ -1641,7 +1711,11 @@ impl Editor {
         format!(
             "{}{} - {app}",
             self.shown_name(&self.sprite.name),
-            if self.unsaved() { " *" } else { "" }
+            if self.unsaved() || self.writing() {
+                " *"
+            } else {
+                ""
+            }
         )
     }
 
@@ -1810,6 +1884,59 @@ impl Editor {
     }
 
     /// The words the status line shows now.
+    /// Whether the last save is still being written, so nothing says it is saved yet.
+    pub fn writing(&self) -> bool {
+        self.store.writing()
+    }
+
+    /// The status line and its age, once the save it may tell of is written.
+    fn status_now(&self) -> Option<(&str, f32)> {
+        let (text, age) = self.status.as_ref()?;
+        match self.writing() {
+            true => Some(("Saving...", 0.0)),
+            false => Some((text, *age)),
+        }
+    }
+
+    /// The key the mod editor keeps the open page under, one ending in `/` for a folder of files.
+    fn page_key(&self) -> Option<String> {
+        use last_harvest_pack::browser::{MAP_KEY, PROP_KEY, SPRITE_KEY, TABLE_KEY, card_key};
+        let name = &self.sprite.name;
+        if let Some(id) = self.open_map_id() {
+            return Some(format!("{MAP_KEY}{id}"));
+        }
+        if let Some(d) = &self.data {
+            return Some(format!("{TABLE_KEY}{}", d.file));
+        }
+        if self.sound.is_some() {
+            return self.sound_kept_as();
+        }
+        if let Some(id) = crate::store::props::id(name) {
+            return Some(format!("{PROP_KEY}{id}"));
+        }
+        if let Some((kind, id)) = sprite::card_kind(name).zip(sprite::card_id(name)) {
+            return Some(card_key(kind, &id));
+        }
+        (!name.is_empty()).then(|| format!("{SPRITE_KEY}{name}/"))
+    }
+
+    /// Marks the open page unsaved again where its save couldn't be written.
+    fn mark_unkept(&mut self) {
+        if self.unsaved() || !self.page_key().is_some_and(|k| self.store.unkept(&k)) {
+            return;
+        }
+        if let Some(m) = &mut self.map {
+            m.unkept();
+        } else if let Some(d) = &mut self.data {
+            d.unkept();
+        } else if let Some(s) = &mut self.sound {
+            s.unkept();
+        } else {
+            (self.saved, self.dirty) = (None, true);
+            self.stand_touched = !self.is_card();
+        }
+    }
+
     pub fn said(&self) -> Option<&str> {
         self.status.as_ref().map(|s| &s.0[..])
     }
@@ -2059,7 +2186,9 @@ impl Editor {
         self.clock += dt;
         self.sound_tick();
         self.delete_armed = (self.delete_armed - dt).max(0.0);
-        if let Some((_, age)) = &mut self.status {
+        self.mark_unkept();
+        let writing = self.writing();
+        if let Some((_, age)) = self.status.as_mut().filter(|_| !writing) {
             *age += dt;
             if *age > 4.0 {
                 self.status = None;
@@ -3106,6 +3235,12 @@ impl Editor {
     }
 
     pub fn mouse_down(&mut self, p: [f32; 2], right: bool, shift: bool) {
+        let shut = self
+            .pictures_shut
+            .take_if(|at| self.clock - *at < pictures::EXTRA_TAP);
+        if shut.is_some() && p[1] < CANVAS.y {
+            return;
+        }
         if self.clearing {
             if let Some(&(_, choice)) = CLEAR_CHOICES
                 .iter()
@@ -4639,7 +4774,15 @@ impl Editor {
     fn ask_title(&self, kind: Ask) -> String {
         match (kind, self.modding, &self.data) {
             (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
-            (Ask::New, true, _) => "Name the new enemy card".into(),
+            (Ask::New, true, _) => match self.ask.as_ref().map_or("", |(_, n)| n) {
+                "" => "Name the new card, prop or map",
+                n if n.starts_with(sprite::MAP_PREFIX) => "Name the new map",
+                n if last_harvest_game::map_sky::is_sky(n) => "Name the new sky",
+                n if n.starts_with(last_harvest_game::PROP_PREFIX) => "Name the new prop",
+                n if n.starts_with("PLAYER_") => "Name the new player card",
+                _ => "Name the new enemy card",
+            }
+            .into(),
             (Ask::New, false, _) => "Name the new sprite".into(),
             (Ask::Copy, _, None) => "Name the copy".into(),
             (Ask::Farm, _, _) => "Name the new farm".into(),
@@ -4765,9 +4908,14 @@ impl Editor {
                     .matches(&id, &words)
             })
         };
+        let grounds = self.ground_names.borrow();
+        let ground = |n: &str| {
+            let name = grounds.get(n);
+            name.is_some_and(|g| g.to_ascii_uppercase().replace(' ', "_").contains(&want))
+        };
         self.names
             .iter()
-            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && tagged(n)))
+            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && (tagged(n) || ground(n))))
             .collect()
     }
 
@@ -5765,7 +5913,8 @@ impl Editor {
     /// The open sprite's name, small enough to end before the buttons beside it, with a star while it has unsaved changes.
     pub(crate) fn draw_title(&self, c: &mut Canvas, unsaved: bool) {
         let name = self.shown_name(&self.sprite.name);
-        let title = format!("{name}{}", if unsaved { " *" } else { "" });
+        let star = if unsaved || self.writing() { " *" } else { "" };
+        let title = format!("{name}{star}");
         let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
         let room = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min) - 24.0;
         let size = (room / (title.chars().count() as f32 * TITLE_WIDTH)).min(26.0);
@@ -5931,9 +6080,10 @@ impl Editor {
             } else {
                 ""
             };
-            let count = self.listed().len();
+            let count = self.listed().len().to_string();
+            let room = LIST.w - 24.0 - last_harvest_game::text_width(&count, 15.0);
             c.label(
-                format!("/{}{caret}", self.filter),
+                format!("/{}{caret}", cut_front(&self.filter, room - 18.0, 17.0)),
                 LIST.x + 8.0,
                 LIST.y + 4.0,
                 17.0,
@@ -5941,7 +6091,7 @@ impl Editor {
                 Align::Left,
             );
             c.label(
-                format!("{count}"),
+                count,
                 LIST.x + LIST.w - 8.0,
                 LIST.y + 4.0,
                 15.0,
@@ -5996,9 +6146,12 @@ impl Editor {
                     }
                     let mark = if *saved { "  *" } else { "" };
                     let depth = self.section(name).matches('/').count() as f32;
-                    let label = format!("{}{mark}", self.label(name));
                     let x = LIST.x + 14.0 + INDENT * depth;
-                    let size = label_size(&label, LIST.x + LIST.w - x, 17.0);
+                    let room = LIST.x + LIST.w - x;
+                    let marked = last_harvest_game::text_width(mark, LABEL_LEAST);
+                    let label = cut(&self.label(name), room - 6.0 - marked, LABEL_LEAST);
+                    let label = format!("{label}{mark}");
+                    let size = label_size(&label, room, 17.0);
                     let color = if *saved { HOT } else { TEXT };
                     c.label(label, x, y + 2.0, size, color, Align::Left);
                 }
@@ -6009,6 +6162,9 @@ impl Editor {
     /// How the list shows `name`: in full where a card's part would read as one of the game's own sprites.
     fn label(&self, name: &str) -> String {
         let short = list_label(self.shown_name(name));
+        if let Some(ground) = self.ground_names.borrow().get(name) {
+            return format!("{short} {ground}");
+        }
         if sprite::card_id(name).is_some() && self.names.iter().any(|(n, _)| *n == short) {
             return name.to_string();
         }
@@ -6410,7 +6566,7 @@ impl Editor {
 
     /// The status line, then the open question over everything else.
     fn draw_overlays(&self, c: &mut Canvas) {
-        if let Some((text, age)) = &self.status {
+        if let Some((text, age)) = self.status_now() {
             let a = (4.0 - age).clamp(0.0, 1.0);
             let (x, w, foot) = if self.picturing() {
                 (
@@ -9596,6 +9752,42 @@ mod tests {
                 0
             )
         );
+    }
+
+    #[test]
+    fn the_naming_box_says_what_the_name_would_make() {
+        let mut e = editor();
+        e.set_modding();
+        e.key(Key::Char('n'));
+        for (name, makes) in [
+            ("", "Name the new card, prop or map"),
+            ("ghoul", "Name the new enemy card"),
+            ("player_jo", "Name the new player card"),
+            ("prop_post", "Name the new prop"),
+            ("prop_sky_dusk", "Name the new sky"),
+            ("map_yard", "Name the new map"),
+        ] {
+            e.set_text(name);
+            assert_eq!(e.ask_title(Ask::New), makes, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_long_search_shows_its_end_clear_of_the_count() {
+        let mut e = editor();
+        e.key(Key::Char('/'));
+        e.set_text(&format!("{}end", "wide_".repeat(12)));
+        let mut c = Canvas::default();
+        e.draw(&mut c);
+        let search = c.shapes.iter().find_map(|s| match s {
+            last_harvest_game::Shape::Text { text, size, .. } if text.starts_with('/') => {
+                Some((text.to_string(), *size))
+            }
+            _ => None,
+        });
+        let (text, size) = search.unwrap();
+        assert!(text.starts_with("/...") && text.trim_end_matches('_').ends_with("END"));
+        assert!(last_harvest_game::text_width(&text, size) < LIST.w - 24.0);
     }
 
     #[test]

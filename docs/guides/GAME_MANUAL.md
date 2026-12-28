@@ -512,6 +512,8 @@ The game skips a file that cannot load, and the title screen shows the first rea
 
 The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes enemy cards, player cards, props and maps in a browser, and edits the data files. It keeps your work in the browser until you delete it. It has Undo, but no History.
 
+The title keeps its `*` until your work is on the disk. If the browser can't write it, as when the disk is full, the editor says so, and Export all still has everything. Clearing the browser's data for the site clears your work too, and a private window forgets it when it closes, so Export all what you want to keep. The editor works in one tab at a time: a second one waits until you close the first.
+
 ### Buttons
 
 | Button | What it does |
@@ -621,7 +623,7 @@ Scroll or pinch to zoom. Right-drag or the arrows move the view.
 
 ### The Data pages
 
-Each data file lists under Data, and each section is a page, such as Data > tuning > player. A page shows one line a row, with its comment under it. A long value wraps, so you read it whole.
+Each data file lists under Data, and each section is a page, such as Data > tuning > player. A ground code lists as its character and its name, such as `[g] Grass`, and Search finds it by that name. A page shows one line a row, with its comment under it. A long value wraps, so you read it whole.
 
 | Control | What it does |
 |---|---|
@@ -630,7 +632,7 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Pick | Show the pictures to choose a sprite from, your own props first, for a ground code's `art`, `edge`, `corner` or a piece of its `crop`, a powerup's `icon` or an effect's `art`. Click one to use it, scroll for more, and Done closes them. The game refuses the dim ones there; clicking one says why |
 | Codes | On a ground code's `edge`, a switch for each other code the edge joins, by its name, such as shallows that draw no shore beside deep water. A farm's ground offers the game's codes too |
 | Lines to add | On a ground code, add one of the lines it lacks, set to a value that works |
-| Color | On a farm's `[light]`, open the color beside the lines: a slider for each number, or type it as hex. The square on the button shows it. A slider or a hex color changes only the numbers it moves |
+| Color | On a farm's `[light]`, open the color beside the lines: a slider for each number, or type a new one as hex; left blank, it stays. The square on the button shows it. A slider or a hex color changes only the numbers it moves |
 | Edit | Type any value. The arrows, Home, End, or a click or tap in the text move the cursor; Enter keeps it and Esc leaves it as it was |
 | x, Add line | Remove a line, or add one |
 | Up, Down | Page through a long section |

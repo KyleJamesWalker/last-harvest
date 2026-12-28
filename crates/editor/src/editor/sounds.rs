@@ -129,6 +129,11 @@ pub(super) struct SoundEdit {
 }
 
 impl SoundEdit {
+    pub(super) fn unkept(&mut self) {
+        self.saved.clear();
+        self.dirty = true;
+    }
+
     fn new(page: Page) -> Self {
         Self {
             page,
@@ -859,6 +864,15 @@ impl Editor {
         let note = self.save_sound_page();
         self.names = self.all_names();
         self.say(note);
+    }
+
+    /// The key of what the open page saves.
+    pub(super) fn sound_kept_as(&self) -> Option<String> {
+        match &self.sound.as_ref()?.page {
+            Page::Recorder => None,
+            Page::Take(id) => Some(format!("take/{id}.txt")),
+            Page::Sound(name) => Some(format!("recipe/{name}")),
+        }
     }
 
     /// Saves the open take's words or sound; says how it went.
