@@ -967,7 +967,7 @@ impl Editor {
     /// Whether the previews pack the players' props: on a map, and on a data page that can name one.
     pub(super) fn shows_props(&self) -> bool {
         let named = |d: &super::DataEdit| {
-            ["ground.txt", "powerups.txt", "effects.txt"].contains(&kind(&d.file))
+            ["ground.txt", "farm.txt", "powerups.txt", "effects.txt"].contains(&kind(&d.file))
         };
         !self.picturing() && (self.map.is_some() || self.data.as_ref().is_some_and(named))
     }
