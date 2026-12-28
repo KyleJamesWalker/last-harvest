@@ -41,6 +41,8 @@ pub mod separate;
 pub mod shot;
 pub mod sink;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod trial;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod user_folder;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -87,10 +89,10 @@ pub fn home() -> Option<std::path::PathBuf> {
 }
 
 /// The folder one player's save, replays, screenshots and unsent play stats go in: the one
-/// `user_folder::keep_player_in` named, else `home`.
+/// `user_folder::keep_player_in` named, else `home`; while trying a pack, the trial's.
 pub fn player_home() -> Option<std::path::PathBuf> {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    if let Some(dir) = user_folder::player() {
+    if let Some(dir) = trial::folder().map(Into::into).or_else(user_folder::player) {
         return Some(dir);
     }
     home()

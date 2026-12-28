@@ -622,6 +622,11 @@ impl ApplicationHandler for App {
         }
     }
 
+    #[cfg(feature = "modding")]
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        self.desk.stop_playing();
+    }
+
     fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
         if scripted() {
             self.frame();

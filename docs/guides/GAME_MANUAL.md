@@ -506,7 +506,7 @@ On a computer, drop a mod pack, card, prop or map on the game's window and the g
 The game skips a file that cannot load, and the title screen shows the first reason. Some apps strip a card's text when they save the PNG again, so share the file itself.
 
 - **Android:** choose a folder with Settings > Game folder, such as a new `Last Harvest` folder in `Documents`. The game makes the folders above in it, plus `screenshots/`. New files load at the next start. Until you choose one, the game reads `Android/data/com.kylejameswalker.lastharvest/files/data/`.
-- **Browser:** press Add mod on the start screen and pick a `.pak`. × removes one. On the game's site, your saved card editor work also plays, with no export. Settings > Mod packs turns a pack off without removing it; reload the page to apply.
+- **Browser:** press Add mod on the start screen and pick a `.pak`. × removes one. On the game's site, your saved card editor work also plays, its sounds included, with no export. Settings > Mod packs turns a pack off without removing it; reload the page to apply.
 
 ## The card editor
 
@@ -520,11 +520,23 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | Import | Opens `.enemy.png`, `.player.png`, `.prop.png` and `.map.txt` files, and everything in a `.pak`, which Export all gives back whole. It says first what it left out and why, then how much came in and what it replaced. A pack opened with nothing else saved also gives its name and version to your work. |
 | Export | Downloads the open card's or prop's PNG. On a map, downloads `<id>.pak` with the map and every prop it places. |
 | Export all | Downloads everything as one mod pack for the game's `data/mods`, named by the Pack name field beside it: Thanksgiving downloads `thanksgiving.pak`, which Settings > Mod packs lists as Thanksgiving. Without a name it is `my-cards.pak`. |
+| Play pack | Plays a night with everything you saved, on the open map or as the open player, in another tab. See [Play your pack](#play-your-pack). |
 | Sound | Gives an enemy card its own death sound: an Ogg, WAV or MP3, kept as an Ogg of up to 512 KB |
 | Delete | Removes the open card, prop or map, or a change to the game's own sprite. Press it twice. |
 | New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file, farm and change to the game's sprites, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
 | Game data | Picks your own `game_data.pak`. See [Game data](#game-data). |
 | Help | A short guide to making a card |
+
+### Play your pack
+
+**Play pack** starts a night with your work alone, so you can see a map, an enemy, a player or the light without exporting. Save first: it plays what is saved, and says so when the open page has changes.
+
+- With a map open, the night is on that map. With a player card open, you play as that player. Otherwise it is the farmer on a new farm.
+- Nothing is locked, whatever the pack says.
+- Your other packs stay out, and nothing is kept: your save, records, unlocks and packs stay as they were. Your settings, such as volume and controls, apply.
+- If the game can't use the pack, or leaves part of it out, the editor shows why.
+
+In the browser the game opens in one tab beside the editor, and Play pack again starts it over there. Allow pop-ups if the browser blocks it. On a computer the game opens in its own window, and Play pack again or closing the editor closes it.
 
 ### Make a card
 

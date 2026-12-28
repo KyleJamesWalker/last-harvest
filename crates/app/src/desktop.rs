@@ -21,7 +21,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use last_harvest::platform::Platform;
-use last_harvest::{VERSION, clock, log, output, pak, samples};
+use last_harvest::{VERSION, clock, log, output, pak, samples, trial};
 use last_harvest_game::{
     Buttons, Capture, Game, InputTracker, MAX_TOUCHES, RangeSetup, RawInput, SCREEN_H, SCREEN_W,
     Scene, System, pad, photo,
@@ -119,13 +119,15 @@ impl App {
             .map_or(1, |d| d.as_nanos() as u64);
         last_harvest::use_device_language();
         let mut game = Game::new(seed);
-        game.set_restarts(true);
+        game.set_restarts(trial::folder().is_none());
         let (mut saver, save) = persist::Saver::load();
         let mut platform =
             last_harvest::platform::Hooks::new(platform, last_harvest::player_home());
+        let trying = trial::folder().is_some();
         saver.fetch(platform.backend.as_mut());
-        game.load(save);
-        game.record_replays(last_harvest::replays::info());
+        if !trying {
+            game.record_replays(last_harvest::replays::info());
+        }
         if std::env::var_os("LAST_HARVEST_UNLOCK_ALL").is_some() {
             game.unlock_everything();
         }
@@ -152,9 +154,15 @@ impl App {
                 .and_then(|v| last_harvest::split_views(&v))
                 .unwrap_or(1),
         );
-        if let Some(scene) = std::env::var("LAST_HARVEST_START")
-            .ok()
-            .and_then(|s| Scene::from_name(&s))
+        if trying {
+            trial::start(&mut game, &save);
+        } else {
+            game.load(save);
+        }
+        if !trying
+            && let Some(scene) = std::env::var("LAST_HARVEST_START")
+                .ok()
+                .and_then(|s| Scene::from_name(&s))
         {
             game.open(scene);
         }
@@ -172,7 +180,7 @@ impl App {
         game.set_mouse(!on_device);
         game.set_windowed(!two && !gfx::gaming_mode());
         game.set_quit(true);
-        game.set_captures(true);
+        game.set_captures(!trying);
         game.set_keyboard(!on_device);
         game.set_touch(std::env::var("LAST_HARVEST_TOUCH").map_or(true, |v| v != "off"));
         last_harvest::online::set_up(&mut game);
@@ -818,6 +826,7 @@ impl ApplicationHandler for App {
 const USAGE: &str = "\
 usage: last-harvest [--version | --help]
        last-harvest --export-replay FILE --out OUT.mp4 [options]
+       last-harvest --try FOLDER
 
 Runs the game in two windows, reading data/game_data.pak beside the binary.
 
@@ -825,6 +834,9 @@ Runs the game in two windows, reading data/game_data.pak beside the binary.
   --help     print this
   --export-replay FILE
              write a replay to an MP4 through ffmpeg; --export-replay alone lists its options
+  --try FOLDER
+             play a night on the one pack in FOLDER/mods, on the map and as the player FOLDER/save.txt names, with
+             nothing locked; writes only in FOLDER, and what the pack got wrong in its problems.txt
 
 Environment:
   LAST_HARVEST_PAK         the data pack, instead of data/game_data.pak
@@ -851,18 +863,26 @@ A store build keeps its data/, save and the rest in your user data folder, not b
 ";
 
 /// Runs the desktop and device game with `platform` as its backend, from the command line to exit.
-pub fn run(platform: Box<dyn Platform>) {
-    pak::set_items(platform.items());
+pub fn run(mut platform: Box<dyn Platform>) {
     match std::env::args().nth(1).as_deref() {
         Some("--version") => return println!("{VERSION}"),
         Some("--help" | "-h") => return print!("{USAGE}"),
         Some("--export-replay") => {
             let args: Vec<String> = std::env::args().skip(1).collect();
+            pak::set_items(platform.items());
             if let Err(e) = export::run(&args) {
                 eprintln!("last-harvest: {e}");
                 std::process::exit(2);
             }
             return;
+        }
+        Some("--try") => {
+            let Some(dir) = std::env::args_os().nth(2) else {
+                eprint!("last-harvest: --try needs a folder\n\n{USAGE}");
+                std::process::exit(2);
+            };
+            trial::set_up(dir.into(), &persist::save_path());
+            platform = Box::new(last_harvest::platform::NoOp);
         }
         Some(arg) => {
             eprint!("last-harvest: unknown argument {arg}\n\n{USAGE}");
@@ -870,6 +890,7 @@ pub fn run(platform: Box<dyn Platform>) {
         }
         None => {}
     }
+    pak::set_items(platform.items());
     if let Err(e) = play(platform) {
         log!("error: {e}");
         std::process::exit(1);
@@ -919,7 +940,7 @@ fn play(platform: Box<dyn Platform>) -> Result<(), Box<dyn std::error::Error>> {
         log::unix_now()
     );
     let range = pak::range_setup();
-    let sounds = pak::load_without(&persist::mods_off())?;
+    let sounds = trial::report(pak::load_without(&persist::mods_off()))?;
     let event_loop = EventLoop::new()?;
     event_loop.run_app(&mut App::new(sounds, range, platform))?;
     Ok(())

@@ -215,6 +215,18 @@ CI reads the private submodule with the `ASSETS_DEPLOY_KEY` secret. A pull reque
 | `assets` | The font, the launchers, the data folder README and the Pages site. |
 | `assets/private` | The private submodule: the art, icons, sounds, and test cards, props, maps and mods. |
 
+## Try a pack
+
+`last-harvest --try FOLDER` plays a night on one pack, away from the player's files. The mod editor's Play pack runs it.
+
+| In the folder | Holds |
+|---|---|
+| `mods/` | The pack to lay over the game's data |
+| `save.txt` | The night to start, as save lines: `map=<id>` and `player=<id>`, each optional |
+| `problems.txt` | Written by the game once the data has loaded: a line for each thing it left out, or nothing |
+
+The game takes only the settings from the player's save, opens everything, sends nothing to the store or as play stats, and writes only in the folder. It exits with 1, before it opens a window, when the pack or `game_data.pak` can't be used. In a browser, the game's page opened with `?try` does the same with the pack the card editor left in IndexedDB.
+
 ## Environment variables
 
 ### Game

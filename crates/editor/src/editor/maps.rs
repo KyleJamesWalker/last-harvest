@@ -997,6 +997,11 @@ impl Editor {
         ))
     }
 
+    pub fn open_map_id(&self) -> Option<String> {
+        self.map.as_ref()?;
+        Self::map_id_of(&self.sprite.name)
+    }
+
     /// The open map, for the previews to build.
     pub fn map_source(&self) -> Option<&MapSource> {
         self.map.as_ref().map(|m| &m.src)

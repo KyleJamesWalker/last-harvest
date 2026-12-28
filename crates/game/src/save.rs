@@ -718,6 +718,26 @@ impl Save {
         }
     }
 
+    /// This save's settings for a night on `picks`' map and player that leaves no trace: no progress, and nothing turned
+    /// off.
+    pub fn for_trial(&self, picks: &Save) -> Self {
+        let fresh = Save::default();
+        Self {
+            map: picks.map,
+            player: picks.player,
+            difficulty: picks.difficulty,
+            records: fresh.records,
+            history: fresh.history,
+            daily: fresh.daily,
+            reset: fresh.reset,
+            enemies_off: fresh.enemies_off,
+            mods_off: fresh.mods_off,
+            metrics: fresh.metrics,
+            how_to_seen: true,
+            ..self.clone()
+        }
+    }
+
     /// This save with `other`'s progress folded in, keeping this save's settings: each record the higher of the two,
     /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
     /// reset more often than the other wins outright: its progress replaces the other's. Counters, powerups and runs
