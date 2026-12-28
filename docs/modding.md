@@ -469,6 +469,14 @@ blocks yes
 edge PROP_SHORE
 ```
 
+To make it in either editor without typing a line or a sprite's name:
+
+1. Draw and save the two props: `PROP_DEEP` with the water's frames, and `PROP_SHORE` with 16.
+2. Open Data > ground > `[.]`, press **Copy** and type `d`.
+3. Beside the lines, under **Lines to add**, press **blocks**, **fps** and **edge**. The edge's pictures open; click the shore, then **Done**. A sprite with fewer than 16 frames is refused.
+4. On the `art` line, press **Pick** and click the water.
+5. Press **Edit** on the `name` line to name the paint button, then **Save**.
+
 #### Making a crop
 
 A crop is three sprites stacked down a north-south run of its ground code. Corn is `crop CORN_TOP CORN CORN_BOTTOM`. Its middle is drawn from above, so in 3D it stands `crop_3d CORN_TOP CORN_BOTTOM CORN_BOTTOM`: whole stalks from the side. It sways with `sway 5 3.5`, and stands `tall 3`, over the player's head.
@@ -488,8 +496,8 @@ With `tall N`, each cell stands a column of N cards in 3D. The top card is one o
 To add a crop such as wheat in the card editor:
 
 1. New `PROP_WHEAT_TOP`, `PROP_WHEAT` and `PROP_WHEAT_BOTTOM`, draw each, and save them. A 16-pixel frame fills one tile.
-2. Open Data > ground, open the last code, Add line `[w]`, and save. The new code lists as `[w]`.
-3. Open `[w]` and add `name Wheat`, `art SOIL`, `cell field` and `crop PROP_WHEAT_TOP PROP_WHEAT PROP_WHEAT_BOTTOM`, then save. Add `sway 5 3.5` for wind, `tall 3` for a crop taller than the player, and a `crop_3d` line if a piece drawn for the map looks wrong standing up.
+2. Open Data > ground > `[s]`, the game's soil, press **Copy** and type `w`. Edit its `name` to Wheat.
+3. Under **Lines to add**, press **crop**. Its three pictures show on the line, TOP, MIDDLE and BOTTOM: press each and click its prop, then save. Add `sway` for wind, `tall` for a crop taller than the player, and `crop_3d` if a piece drawn for the map looks wrong standing up.
 4. Open any of the three pieces. A line over the canvas names its place, such as "Crop: north end of a Wheat run (ground w)", and says when it stands only on the map or only in 3D. The previews stand the crop in a small field, with the open piece as drawn: the map with `crop`, the 2.5D view with `crop_3d`, swaying.
 5. Paint Wheat on a map and Export it. The pack carries the map, the three props and the mod's `ground.txt`.
 

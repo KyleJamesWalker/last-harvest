@@ -1657,22 +1657,7 @@ impl Editor {
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
             if let Action::PickProp(i) = b.action {
                 if let Some(a) = picks.get(i).and_then(|(_, _, a)| *a) {
-                    let s = ((r.w - 8.0) / a.w().max(a.h())).min(3.0);
-                    c.rect(
-                        r.x + 2.0,
-                        r.y + 2.0,
-                        r.w - 4.0,
-                        r.h - 4.0,
-                        [0.22, 0.22, 0.25, 1.0],
-                    );
-                    c.art(
-                        a,
-                        r.x + (r.w - a.w() * s) / 2.0,
-                        r.y + (r.h - a.h() * s) / 2.0,
-                        s,
-                        false,
-                        [1.0; 4],
-                    );
+                    thumbnail(c, r, a, 1.0);
                 }
                 continue;
             }
@@ -1833,6 +1818,26 @@ impl Editor {
             }
         }
     }
+}
+
+/// Draws a sprite's frame to fit a picker's button.
+pub(super) fn thumbnail(c: &mut Canvas, r: Rect, a: Art, alpha: f32) {
+    let s = ((r.w - 8.0) / a.w().max(a.h())).min(3.0);
+    c.rect(
+        r.x + 2.0,
+        r.y + 2.0,
+        r.w - 4.0,
+        r.h - 4.0,
+        [0.22, 0.22, 0.25, 1.0],
+    );
+    c.art(
+        a,
+        r.x + (r.w - a.w() * s) / 2.0,
+        r.y + (r.h - a.h() * s) / 2.0,
+        s,
+        false,
+        [1.0, 1.0, 1.0, alpha],
+    );
 }
 
 /// Breaks `text` into lines of at most `width` characters, between words.
