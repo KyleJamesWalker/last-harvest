@@ -599,7 +599,7 @@ Props list under Props as `PROP_<ID>`. The stand, fps, Cover, Broken frame and H
 
 Three props can make a crop, such as wheat, that a ground code grows down a field. A crop's piece says over the canvas where it stands, such as "Crop: north end of a Wheat run (ground w)", and the previews show the crop in a small field. See [Making a crop](../../docs/modding.md#making-a-crop).
 
-Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it.
+Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it. Where the map paints a code that only a farm brings, the line names the farm.
 
 A truck on a map brings its driver, the Collector, and with him the soul harvest. A map without a truck has none.
 

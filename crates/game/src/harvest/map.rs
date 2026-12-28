@@ -13,9 +13,9 @@ pub use farm::parse as parse_farm;
 pub use farm::set as set_farm;
 use farms::with_every_ground;
 pub use farms::{
-    DIR as FARM_DIR, GROUND_END as FARM_GROUND_END, ID_MAX as FARM_ID_MAX, file as farm_file,
-    ids as farm_ids, install as install_farms, of_file as farm_of_file, use_farm, use_farm_text,
-    valid_id as valid_farm_id, with_ground_texts,
+    DIR as FARM_DIR, EveryGround, GROUND_END as FARM_GROUND_END, ID_MAX as FARM_ID_MAX,
+    file as farm_file, ids as farm_ids, install as install_farms, of_file as farm_of_file,
+    use_farm, use_farm_text, valid_id as valid_farm_id, with_ground,
 };
 
 /// Checks a hand-made map as the game loads it: against the ground of every farm installed.

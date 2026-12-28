@@ -548,7 +548,7 @@ In the card editor:
 2. Open a ground code under Data > ground, such as `[c]`, and press **To farm** with the farm's id. The code joins `farms/kd.ground.txt`.
 3. Open it there and change it, or press **Copy** and type one character for a new code, such as `k`. Add the new code to the farm's `crops` line.
 4. On the player card's Stats page, **Plays on the farm** < and > pick it.
-5. On a map, the **Farm** row's < and > pick the farm that painting and **Randomize** use.
+5. On a map, the **Farm** row's < and > pick the farm that painting and **Randomize** use. Step it back to the game's, and a code of the farm's own shows as the game's first ground, as it does for every other player; the line under the map names the farm.
 
 ### effects.txt
 
