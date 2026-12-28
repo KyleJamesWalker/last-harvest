@@ -2198,6 +2198,20 @@ mod tests {
     }
 
     #[test]
+    fn a_new_map_left_as_it_was_made_is_still_there() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut e = new_map("map-untouched");
+        assert!(!e.unsaved() && e.names.contains(&("MAP_PEN".into(), true)));
+        e.switch_to("CORN".into());
+        assert_eq!(e.sprite.name, "CORN", "nothing to ask about");
+        e.switch_to("MAP_PEN".into());
+        assert_eq!(e.open_map_id().as_deref(), Some("pen"));
+        assert!(e.map.is_some());
+    }
+
+    #[test]
     fn a_new_map_paints_places_fences_and_saves() {
         let dir = std::env::temp_dir().join(format!("lh-maps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
