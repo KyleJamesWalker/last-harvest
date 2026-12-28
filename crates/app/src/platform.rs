@@ -107,7 +107,7 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
             crate::pak::items_changed(&platform.items()) || crate::pak::mods_changed(),
         );
         #[cfg(not(target_os = "android"))]
-        game.set_edits_packs(crate::editor::found());
+        game.set_edits_packs(crate::editor::found() && crate::trial::folder().is_none());
     }
     game.set_opens_links(crate::links::can_open());
     game.set_metrics_offered(platform.collects());

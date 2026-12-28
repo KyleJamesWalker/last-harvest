@@ -73,6 +73,8 @@ struct Web {
     canvas: HtmlCanvasElement,
     document: Document,
     overlay: HtmlElement,
+    /// A pack is being tried, and its night waits for the first click or key.
+    night_due: bool,
     /// Held until the first click or key, when the browser lets the page play sound.
     sounds: Option<samples::Files>,
     audio: Option<audio::Audio>,
@@ -269,6 +271,9 @@ impl Web {
             return;
         };
         self.overlay.set_hidden(!self.lost);
+        if std::mem::take(&mut self.night_due) {
+            self.game.open(Scene::Harvest);
+        }
         self.audio = audio::Audio::open(&sounds)
             .inspect_err(|e| web_sys::console::warn_1(&format!("audio disabled: {e}").into()))
             .ok();
@@ -720,8 +725,11 @@ fn start(
     mods: Vec<(String, Pak)>,
     problems: Vec<String>,
     range: Option<RangeSetup>,
+    night: Option<String>,
 ) -> Result<(), String> {
+    let trying = night.is_some();
     let off = web_sys::window()
+        .filter(|_| !trying)
         .and_then(|w| w.local_storage().ok().flatten())
         .and_then(|s| s.get_item(SAVE_KEY).ok().flatten())
         .map(|t| last_harvest_game::mods_off_in(&t))
@@ -758,6 +766,10 @@ fn start(
         .and_then(|s| s.get_item(SAVE_KEY).ok().flatten())
         .map(|t| Save::parse(&t))
         .unwrap_or_default();
+    let (storage, saved) = match night {
+        Some(picks) => (None, saved.for_trial(&Save::parse(&picks))),
+        None => (storage, saved),
+    };
     if let Some(locale) = window.navigator().language() {
         last_harvest_game::set_device_language(&locale);
     }
@@ -769,7 +781,11 @@ fn start(
             .is_some_and(|m| m.matches()),
     );
     game.set_backlights(false);
-    game.record_replays(crate::replays::info());
+    if trying {
+        game.unlock_everything();
+    } else {
+        game.record_replays(crate::replays::info());
+    }
     if let Some(setup) = range {
         game.set_range(setup);
         game.open(Scene::Range);
@@ -808,7 +824,15 @@ fn start(
     show_screens(&canvas, &overlay, phone);
     let web = Rc::new(RefCell::new(Web {
         game,
-        platform: crate::platform::Hooks::new(crate::platform::backend(), None),
+        platform: crate::platform::Hooks::new(
+            if trying {
+                Box::new(crate::platform::NoOp)
+            } else {
+                crate::platform::backend()
+            },
+            None,
+        ),
+        night_due: trying,
         left: false,
         tracker: InputTracker::default(),
         ticker: clock::Ticker::default(),
@@ -966,8 +990,8 @@ fn field(v: &JsValue, k: &str) -> Option<JsValue> {
         .filter(|v| !v.is_undefined())
 }
 
-/// The card editor's saved work on this site, from local storage, as one mod pack, with the death sounds the page
-/// read from IndexedDB for its enemy cards, or none when there is no work.
+/// The card editor's saved work on this site, from local storage, as one mod pack, with the sounds the page read from
+/// IndexedDB: the death sounds of its enemy cards and those made on its sound pages. None when there is no work.
 fn editor_mod(sounds: &js_sys::Array, problems: &mut Vec<String>) -> Option<Pak> {
     use last_harvest_pack::browser;
     let storage = web_sys::window()?.local_storage().ok()??;
@@ -978,7 +1002,16 @@ fn editor_mod(sounds: &js_sys::Array, problems: &mut Vec<String>) -> Option<Pak>
         .into_iter()
         .filter_map(|k| Some((k.clone(), storage.get_item(&k).ok()??)));
     let mut files = browser::editor_files(entries, problems);
-    if files.is_empty() {
+    let made: Vec<(String, Vec<u8>)> = sounds
+        .iter()
+        .filter_map(|s| {
+            let file = field(&s, "key")?.as_string()?;
+            let file = file.strip_prefix("sound/")?;
+            let bytes = js_sys::Uint8Array::new(&field(&s, "bytes")?).to_vec();
+            Some((format!("{}{file}", last_harvest_pack::SOUNDS), bytes))
+        })
+        .collect();
+    if files.is_empty() && made.is_empty() {
         return None;
     }
     let name = storage
@@ -1011,6 +1044,10 @@ fn editor_mod(sounds: &js_sys::Array, problems: &mut Vec<String>) -> Option<Pak>
             ));
         }
     }
+    // As Export all packs them: a card's own death sound wins over one of the same name.
+    let stem = |path: &str| path.rsplit_once('.').map_or(path, |(s, _)| s).to_string();
+    let own: Vec<String> = files.iter().map(|(p, _)| stem(p)).collect();
+    files.extend(made.into_iter().filter(|(p, _)| !own.contains(&stem(p))));
     match pak::read_mod(Ok(Pak::from_files(files))) {
         Ok(p) => Some(p),
         Err(e) => {
@@ -1024,10 +1061,17 @@ fn editor_mod(sounds: &js_sys::Array, problems: &mut Vec<String>) -> Option<Pak>
 const EDITOR_MOD: &str = "card editor";
 
 /// Starts the game on the page's canvas with the bytes of `game_data.pak`, which the page fetches, the mod packs
-/// the player added, as `{name, bytes}`, and the card editor's death sounds, as `{id, file, bytes}`; the card
-/// editor's saved work goes over the added packs.
+/// the player added, as `{name, bytes}`, and the card editor's sounds, as `{id, file, bytes}` for a card's own and
+/// `{key, bytes}` for one made on its sound pages; the card editor's saved work goes over the added packs. With
+/// `night`, a save's text naming a map and player, it plays that night on `mods` alone and keeps nothing. Returns what
+/// was left out, and why.
 #[wasm_bindgen]
-pub fn run(pak: Vec<u8>, mods: js_sys::Array, sounds: js_sys::Array) -> Result<(), String> {
+pub fn run(
+    pak: Vec<u8>,
+    mods: js_sys::Array,
+    sounds: js_sys::Array,
+    night: Option<String>,
+) -> Result<Vec<String>, String> {
     std::panic::set_hook(Box::new(|info| {
         fail(&pak::guarded_words(info).unwrap_or_else(|| info.to_string()));
     }));
@@ -1045,14 +1089,21 @@ pub fn run(pak: Vec<u8>, mods: js_sys::Array, sounds: js_sys::Array) -> Result<(
             js_sys::Uint8Array::new(&bytes).to_vec(),
         ))) {
             Ok(p) => packs.push((name, p)),
+            Err(e) if night.is_some() => return Err(e),
             Err(e) => problems.push(format!("{name}: {e}")),
         }
     }
-    if let Some(p) = editor_mod(&sounds, &mut problems) {
+    if night.is_none()
+        && let Some(p) = editor_mod(&sounds, &mut problems)
+    {
         packs.push((EDITOR_MOD.into(), p));
     }
-    let range = range_asked(&mut problems);
-    start(base, packs, problems, range)
+    let range = night
+        .is_none()
+        .then(|| range_asked(&mut problems))
+        .flatten();
+    start(base, packs, problems, range, night)?;
+    Ok(last_harvest_game::data::load_report().problems.clone())
 }
 
 /// The weapon an editor's Try it left, when the page was opened with `?range`; its section goes over the powerups.

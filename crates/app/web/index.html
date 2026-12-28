@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Nydo/qt4IikZmKpPO/sw8yMT79ghGjTC1bAvVNDqcV0='; style-src 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-wtgar+Fl3DH8xghYohZNBThCjK9Nx7cCFqIWpsU22rE='; style-src 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LastHarvest</title>
 <link rel="icon" href="icon.png">
@@ -24,6 +24,7 @@
   #start .mods { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 0 24px; font-size: 15px; cursor: default; }
   #start .mods button { padding: 4px 10px; font-size: 15px; }
   #start .mods [data-drop] { margin-left: 4px; padding: 2px 8px; border-width: 1px; }
+  #start .mods[hidden] { display: none; }
   #mod-list { display: contents; }
   #start .mod { padding: 4px 4px 4px 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.08); }
   #start .mod:not(:has(button)) { padding-right: 10px; }
@@ -117,8 +118,13 @@
   });
   const range = prefix => IDBKeyRange.bound(prefix, prefix + "\uffff");
   const MOD = "mod:";
-  const mods = await files("readonly", s => s.getAll(range(MOD))).catch(() => []);
-  const sounds = await files("readonly", s => s.getAll(range("sound:"))).catch(() => []);
+  // The card editor's Play pack leaves one pack here, with the map and player to start on; nothing else plays with it.
+  const trying = new URLSearchParams(location.search).has("try");
+  const tried = trying ? await files("readonly", s => s.get("try")).catch(() => undefined) : undefined;
+  const mods = tried ? [tried] : await files("readonly", s => s.getAll(range(MOD))).catch(() => []);
+  const sounds = (await Promise.all(["sound:", "kit:sound/"].map(p => files("readonly", s => s.getAll(range(p))).catch(() => [])))).flat();
+  const tell = problems => { if (trying) opener?.postMessage({ lastHarvestTried: problems }, location.origin); };
+  document.querySelector("#start .mods").hidden = trying;
   mods.sort((a, b) => (a.name < b.name ? -1 : 1));
   const list = document.getElementById("mod-list");
   const chip = (text, drop) => {
@@ -133,7 +139,7 @@
   };
   // The card editor's keys, as crates/pack/src/browser.rs names them; the game lays its work over the added mods.
   const EDITOR = ["last-harvest-card:", "last-harvest-player:", "last-harvest-prop:", "last-harvest-map:", "last-harvest-table:"];
-  const editor = Object.keys(localStorage).some(k => EDITOR.some(p => k.startsWith(p)));
+  const editor = sounds.some(s => s.key) || Object.keys(localStorage).some(k => EDITOR.some(p => k.startsWith(p)));
   const chips = mods.map(m => chip(m.name, m.name));
   if (editor) chips.push(chip("Card editor work"));
   if (chips.length) list.replaceChildren(...chips);
@@ -161,9 +167,11 @@
 
   try {
     const [pak] = await Promise.all([download(document.body.dataset.pak), init()]);
-    run(pak, mods, sounds);
+    if (trying && !tried) throw new Error("There is no pack to play here: press Play pack in the card editor");
+    tell(run(pak, mods, sounds, tried?.night));
     label.textContent = "Click to start";
   } catch (e) {
+    tell([String(e.message ?? e)]);
     label.textContent = "The game couldn't load";
     hint.textContent = String(e.message ?? e);
   }
