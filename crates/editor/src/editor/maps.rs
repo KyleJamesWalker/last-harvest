@@ -137,6 +137,8 @@ pub(super) struct MapEdit {
     undo: Vec<MapSource>,
     redo: Vec<MapSource>,
     pub dirty: bool,
+    /// The map's text as last loaded or saved.
+    saved: String,
     /// The previews need the map built again.
     pub changed: bool,
     /// The tile the previews look at.
@@ -151,6 +153,7 @@ impl MapEdit {
         let focus = src.spawn;
         let mut m = Self {
             id: id.into(),
+            saved: src.to_text(),
             src,
             tool: MapTool::Paint,
             ground: b'g',
@@ -215,7 +218,7 @@ impl MapEdit {
     }
 
     fn edited(&mut self) {
-        self.dirty = true;
+        self.dirty = self.src.to_text() != self.saved;
         self.changed = true;
         self.check();
     }
@@ -977,7 +980,7 @@ impl Editor {
         let text = m.src.to_text();
         match self.store.save_map(&m.id, &text) {
             Ok(()) => {
-                m.dirty = false;
+                (m.saved, m.dirty) = (text, false);
                 let note = match &m.problem {
                     Some(p) => format!(
                         "Saved {}, but the game will leave it out: {p}",
@@ -1606,6 +1609,7 @@ impl Editor {
                 if let Some(prev) = from.pop() {
                     to.push(std::mem::replace(&mut m.src, prev));
                     m.edited();
+                    self.status = None;
                 }
             }
             Key::Save => self.save_map(),

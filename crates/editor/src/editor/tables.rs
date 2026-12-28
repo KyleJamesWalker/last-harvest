@@ -58,6 +58,8 @@ pub(super) struct DataEdit {
     pub section: String,
     pub table: Table,
     pub dirty: bool,
+    /// The file's text as last loaded or saved.
+    saved: String,
     /// The first line shown.
     pub first: usize,
     /// The line whose value is being typed, by its place in the section.
@@ -122,7 +124,7 @@ impl DataEdit {
             self.undo.remove(0);
         }
         self.redo.clear();
-        self.dirty = true;
+        self.dirty = self.table.text != self.saved;
         true
     }
 }
@@ -460,6 +462,7 @@ impl Editor {
                     section,
                     table: t,
                     dirty: false,
+                    saved: text,
                     first: 0,
                     typing: None,
                     undo: Vec::new(),
@@ -1246,7 +1249,7 @@ impl Editor {
         let Some(d) = &mut self.data else { return };
         match self.store.save_table(&d.file, &d.table.text) {
             Ok(()) => {
-                d.dirty = false;
+                (d.saved, d.dirty) = (d.table.text.clone(), false);
                 self.dirty = false;
                 let file = d.file.clone();
                 self.names = self.all_names();
@@ -1280,7 +1283,8 @@ impl Editor {
                         std::mem::replace(&mut d.table.text, text),
                         std::mem::replace(&mut d.section, section),
                     ));
-                    (d.dirty, d.typing, d.pick) = (true, None, None);
+                    d.dirty = d.table.text != d.saved;
+                    (d.typing, d.pick, self.status) = (None, None, None);
                     d.first = d
                         .first
                         .min(d.table.entries(&d.section).len().saturating_sub(ROWS));

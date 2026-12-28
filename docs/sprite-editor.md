@@ -13,6 +13,8 @@ The left pane lists every sprite in the catalog. The right panes show the open s
 
 Save writes each frame to `assets/private/sprites/NAME/0.png`, `1.png` and so on. `LAST_HARVEST_SPRITES` sets another folder.
 
+A star after the name marks unsaved changes. Undoing back to the last save clears it.
+
 - A changed stand goes to the sprite's line in `crates/game/art.txt`, such as `@prop 12`, `@fold 20`, `@slab 10`, `@figure` or `@ground`. A new sprite keeps its stand in `stand.txt` in its folder.
 - A carved sprite keeps `south.png`, `east.png`, and the optional `footprint.png`, `roof.png`, `north.png` and `west.png`, with `carve` in `stand.txt`. A build without them, such as a fresh clone, stands it as a slab.
 - Coats go in `paints.txt`.

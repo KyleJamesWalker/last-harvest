@@ -1660,6 +1660,7 @@ impl Editor {
                     to.push(now);
                     s.set_text(&text);
                     s.touched(clock);
+                    self.status = None;
                 }
             }
             Key::Char(' ') => {
@@ -2702,6 +2703,34 @@ mod tests {
             e.sound.as_ref().unwrap().rec.is_empty(),
             "the recording is spent"
         );
+    }
+
+    #[test]
+    fn undo_back_to_the_save_clears_the_mark_on_a_sound_and_a_take() {
+        let d = dir("undo-saved");
+        let mut e = editor(&d, sprite::RECORDER);
+        e.import_sound("moan.wav", &snd::wav(&Pcm::mono(44_100, bursts(44_100, 1))));
+        super::super::tests::undo_follows_the_save(&mut e, |e, n| {
+            e.commit_sound_line(Line::Tags, &format!("tag{n}"));
+        });
+        e.act(Action::SoundMake, false);
+        e.commit_sound_line(Line::SoundName, "groan");
+        assert!(e.unsaved());
+        let pitch = KINDS.iter().position(|k| k.key == "pitch").unwrap();
+        e.act(Action::SoundAdd(pitch), false);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "a new sound has no save to go back to");
+        e.act(Action::SoundAdd(pitch), false);
+        e.key(Key::Save);
+        e.open("SOUND_GROAN");
+        super::super::tests::undo_follows_the_save(&mut e, |e, n| {
+            let text = format!("pitch {}", n as f32 / 10.0 - 6.0);
+            let last = recipe(e).ops.len() - 1;
+            e.act(Action::SoundEditOp(last), false);
+            e.set_text(&text);
+            e.key(Key::Enter);
+        });
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

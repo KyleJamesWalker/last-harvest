@@ -202,7 +202,7 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sprite {
     pub name: String,
     pub frames: Vec<Frame>,
