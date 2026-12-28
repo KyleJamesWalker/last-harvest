@@ -357,8 +357,41 @@ pub fn export(editor: &mut Editor) -> Option<(String, Vec<u8>)> {
 pub struct Pack {
     pub file: String,
     pub bytes: Vec<u8>,
-    /// What it holds, such as `2 cards and 1 sounds`.
+    /// What it holds, such as `2 cards, 1 map and 3 data files`.
     pub holds: String,
+}
+
+/// How many of each kind of thing a pack of `cards`, `sounds` and the files `extra` holds.
+fn tally(cards: usize, sounds: usize, extra: &Files) -> String {
+    let under = |dir: &str| extra.iter().filter(|(p, _)| p.starts_with(dir)).count();
+    let (maps, props) = (
+        under(last_harvest_pack::MAPS),
+        under(last_harvest_pack::PROPS),
+    );
+    let changes = extra.iter().filter_map(|(p, _)| {
+        p.strip_prefix(last_harvest_pack::SPRITES)?
+            .split('/')
+            .next()
+    });
+    let sprites = changes.collect::<std::collections::BTreeSet<_>>().len();
+    let tables = extra.len() - maps - props - under(last_harvest_pack::SPRITES);
+    let mut parts: Vec<String> = [
+        (cards, "card"),
+        (maps, "map"),
+        (props, "prop"),
+        (sprites, "changed sprite"),
+        (tables, "data file"),
+        (sounds, "sound"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, one)| format!("{n} {one}{}", if n == 1 { "" } else { "s" }))
+    .collect();
+    let last = parts.pop().unwrap_or_default();
+    match parts.is_empty() {
+        true => last,
+        false => format!("{} and {last}", parts.join(", ")),
+    }
 }
 
 /// All the player's work as one pack named as they named it. Says why when there's none.
@@ -376,13 +409,7 @@ pub fn export_all(editor: &mut Editor) -> Option<Pack> {
     let (manifest, file) = manifest_of(&editor.pack_name(), editor.pack_manifest());
     match mod_pack(manifest, &cards, &sounds, &extra) {
         Ok(bytes) => {
-            let mut holds = format!("{} cards", cards.len());
-            if !sounds.is_empty() {
-                holds += &format!(" and {} sounds", sounds.len());
-            }
-            if !extra.is_empty() {
-                holds += &format!(", {} maps, props and data files", extra.len());
-            }
+            let holds = tally(cards.len(), sounds.len(), &extra);
             Some(Pack { file, bytes, holds })
         }
         Err(e) => {
@@ -425,4 +452,37 @@ pub fn night(editor: &mut Editor) -> Option<Night> {
         player.unwrap_or_default()
     );
     Some(Night { pack, picks })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_is_told_by_each_kind_of_thing_in_it() {
+        let files = |paths: &[&str]| -> Files {
+            paths.iter().map(|p| (p.to_string(), Vec::new())).collect()
+        };
+        assert_eq!(tally(1, 0, &files(&[])), "1 card");
+        assert_eq!(
+            tally(
+                0,
+                0,
+                &files(&["sprites/CAR_H/0.png", "sprites/CAR_H/1.png"])
+            ),
+            "1 changed sprite"
+        );
+        let all = [
+            "maps/yard.map.txt",
+            "props/post.prop.png",
+            "props/jar.prop.png",
+            "sprites/CAR_H/0.png",
+            "tuning.txt",
+            "farms/kd.ground.txt",
+        ];
+        assert_eq!(
+            tally(2, 3, &files(&all)),
+            "2 cards, 1 map, 2 props, 1 changed sprite, 2 data files and 3 sounds"
+        );
+    }
 }

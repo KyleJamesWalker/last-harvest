@@ -1891,7 +1891,7 @@ impl Editor {
                 }
                 continue;
             }
-            b.write_label(c, 18.0);
+            b.write_name(c, 18.0);
         }
         let what = match m.tool {
             MapTool::Paint => "Drag to paint; Shift-click: a line".to_string(),
@@ -2209,6 +2209,39 @@ mod tests {
         e.switch_to("MAP_PEN".into());
         assert_eq!(e.open_map_id().as_deref(), Some("pen"));
         assert!(e.map.is_some());
+    }
+
+    #[test]
+    fn a_long_ground_name_keeps_to_its_button_at_a_size_to_read() {
+        let button = |label: &str| Button {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 74.0,
+                h: 30.0,
+            },
+            action: Action::Ground(b'w'),
+            label: label.into(),
+            on: false,
+        };
+        let lines = |label: &str| {
+            let mut c = Canvas::default();
+            button(label).write_name(&mut c, 18.0);
+            let texts = c.shapes.into_iter().filter_map(|s| match s {
+                last_harvest_game::Shape::Text { text, size, .. } => Some((text.to_string(), size)),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>()
+        };
+        assert_eq!(lines("Dirt"), [("Dirt".into(), 18.0)]);
+        let long = lines("Shallows over white sand");
+        assert_eq!(long.len(), 2);
+        assert_eq!(long[0].0, "Shallows");
+        assert!(long[1].0.starts_with("over") && long[1].0.ends_with("..."));
+        for (text, size) in long.iter().chain(&lines("Unbreakableandlong")) {
+            assert_eq!(*size, LABEL_LEAST);
+            assert!(last_harvest_game::text_width(text, *size) <= 74.0, "{text}");
+        }
     }
 
     #[test]

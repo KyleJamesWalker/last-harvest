@@ -152,11 +152,13 @@ impl Editor {
         push: &mut impl FnMut(f32, f32, f32, f32, Action, &str, bool),
     ) {
         let typed = matches!(self.naming, Some((Line::Hex, _)));
-        let label = if typed {
-            format!("Hex {}", self.typed(8))
-        } else {
-            let value = self.live_value(d, t.row).unwrap_or_default();
-            hex(&value).map_or("Type a hex color".into(), |h| format!("Hex {h}"))
+        let now = self.live_value(d, t.row).and_then(|v| hex(&v));
+        let label = match (now, typed) {
+            (Some(now), true) if self.text() == Some("") => {
+                format!("Hex {}  now {now}", self.typed(8))
+            }
+            (_, true) => format!("Hex {}", self.typed(8)),
+            (now, false) => now.map_or("Type a hex color".into(), |h| format!("Hex {h}")),
         };
         push(SIDE_X, HEX_Y, SIDE_W, 34.0, Action::DataHex, &label, typed);
         push(
@@ -170,16 +172,14 @@ impl Editor {
         );
     }
 
-    /// Starts typing the open color as hex, or keeps what is typed when it already is.
+    /// Starts typing a new hex color in place of the open one, or keeps what is typed when it already is.
     pub(super) fn type_hex(&mut self) {
         if let Some((Line::Hex, text)) = self.naming.take() {
             return self.set_hex(&text);
         }
         let Some(d) = &mut self.data else { return };
         d.typing = None;
-        let e = d.tint.as_ref().and_then(|t| d.entry(t.row));
-        let now = e.and_then(|e| hex(&e.value)).unwrap_or_default();
-        (self.naming, self.cursor) = (Some((Line::Hex, now)), CURSOR_END);
+        (self.naming, self.cursor) = (Some((Line::Hex, String::new())), CURSOR_END);
     }
 
     pub(super) fn set_hex(&mut self, text: &str) {
@@ -194,6 +194,7 @@ impl Editor {
         match with_hex(&e.value, n, text) {
             Some(v) if v != e.value => _ = d.change(|t, s| t.set(s, row, &v)),
             Some(_) => {}
+            None if text.is_empty() => {}
             None => self.say("A hex color is six digits, such as FF8800"),
         }
     }
@@ -378,7 +379,12 @@ mod tests {
                     let amount = if n == 4 { " 0.1" } else { "" };
                     assert_eq!(value(&e, &key), format!("1 0.0500 0.502{amount}"));
                     e.act(Action::DataHex, false);
-                    assert_eq!(e.text(), Some("FF0D80"));
+                    assert_eq!(e.text(), Some(""), "a new color needs nothing deleted");
+                    let shown = e
+                        .buttons()
+                        .into_iter()
+                        .find(|b| b.action == Action::DataHex);
+                    assert!(shown.unwrap().label.contains("now FF0D80"));
                     e.key(Key::Enter);
                     assert_eq!(value(&e, &key), format!("1 0.0500 0.502{amount}"));
                     e.act(Action::DataHex, false);

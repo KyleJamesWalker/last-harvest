@@ -857,6 +857,8 @@ pub struct Editor {
     land_changed: bool,
     playing: bool,
     clock: f32,
+    /// When the pictures page closed, by `clock`: one tap too many there would press Revert or Save under it.
+    pictures_shut: Option<f32>,
     /// An index into `STANDS`.
     stand: u8,
     /// Which carving view is on the canvas instead of a frame.
@@ -1014,6 +1016,41 @@ fn ask_done(kind: Ask) -> &'static str {
 }
 
 impl Button {
+    /// Writes a long label over two lines where one would be too small to read, cut short where two are.
+    fn write_name(&self, c: &mut Canvas, size: f32) {
+        let r = self.rect;
+        if label_size(&self.label, r.w, size) >= LABEL_LEAST {
+            return self.write_label(c, size);
+        }
+        let room = r.w - 6.0;
+        let mut lines = vec![String::new()];
+        for word in self.label.split(' ') {
+            let line = lines.last_mut().unwrap();
+            let longer = format!("{line} {word}");
+            if line.is_empty() {
+                line.push_str(word);
+            } else if lines.len() == 2
+                || last_harvest_game::text_width(&longer, LABEL_LEAST) <= room
+            {
+                *lines.last_mut().unwrap() = longer;
+            } else {
+                lines.push(word.to_string());
+            }
+        }
+        let high = LABEL_LEAST + 1.0;
+        let top = r.y + (r.h - high * lines.len() as f32) / 2.0;
+        for (i, line) in lines.iter().enumerate() {
+            c.label(
+                cut(line, room, LABEL_LEAST),
+                r.x + r.w / 2.0,
+                top + high * i as f32,
+                LABEL_LEAST,
+                if self.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
+                Align::Center,
+            );
+        }
+    }
+
     fn write_label(&self, c: &mut Canvas, size: f32) {
         let r = self.rect;
         let size = label_size(&self.label, r.w, size);
@@ -1104,6 +1141,7 @@ impl Editor {
             land_changed: false,
             playing: false,
             clock: 0.0,
+            pictures_shut: None,
             stand: 0,
             view: None,
             depth: 12.0,
@@ -3138,6 +3176,12 @@ impl Editor {
     }
 
     pub fn mouse_down(&mut self, p: [f32; 2], right: bool, shift: bool) {
+        let shut = self
+            .pictures_shut
+            .take_if(|at| self.clock - *at < pictures::EXTRA_TAP);
+        if shut.is_some() && p[1] < CANVAS.y {
+            return;
+        }
         if self.clearing {
             if let Some(&(_, choice)) = CLEAR_CHOICES
                 .iter()
@@ -4671,7 +4715,15 @@ impl Editor {
     fn ask_title(&self, kind: Ask) -> String {
         match (kind, self.modding, &self.data) {
             (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
-            (Ask::New, true, _) => "Name the new enemy card".into(),
+            (Ask::New, true, _) => match self.ask.as_ref().map_or("", |(_, n)| n) {
+                "" => "Name the new card, prop or map",
+                n if n.starts_with(sprite::MAP_PREFIX) => "Name the new map",
+                n if last_harvest_game::map_sky::is_sky(n) => "Name the new sky",
+                n if n.starts_with(last_harvest_game::PROP_PREFIX) => "Name the new prop",
+                n if n.starts_with("PLAYER_") => "Name the new player card",
+                _ => "Name the new enemy card",
+            }
+            .into(),
             (Ask::New, false, _) => "Name the new sprite".into(),
             (Ask::Copy, _, None) => "Name the copy".into(),
             (Ask::Farm, _, _) => "Name the new farm".into(),
@@ -9640,6 +9692,42 @@ mod tests {
                 0
             )
         );
+    }
+
+    #[test]
+    fn the_naming_box_says_what_the_name_would_make() {
+        let mut e = editor();
+        e.set_modding();
+        e.key(Key::Char('n'));
+        for (name, makes) in [
+            ("", "Name the new card, prop or map"),
+            ("ghoul", "Name the new enemy card"),
+            ("player_jo", "Name the new player card"),
+            ("prop_post", "Name the new prop"),
+            ("prop_sky_dusk", "Name the new sky"),
+            ("map_yard", "Name the new map"),
+        ] {
+            e.set_text(name);
+            assert_eq!(e.ask_title(Ask::New), makes, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_long_search_shows_its_end_clear_of_the_count() {
+        let mut e = editor();
+        e.key(Key::Char('/'));
+        e.set_text(&format!("{}end", "wide_".repeat(12)));
+        let mut c = Canvas::default();
+        e.draw(&mut c);
+        let search = c.shapes.iter().find_map(|s| match s {
+            last_harvest_game::Shape::Text { text, size, .. } if text.starts_with('/') => {
+                Some((text.to_string(), *size))
+            }
+            _ => None,
+        });
+        let (text, size) = search.unwrap();
+        assert!(text.starts_with("/...") && text.trim_end_matches('_').ends_with("END"));
+        assert!(last_harvest_game::text_width(&text, size) < LIST.w - 24.0);
     }
 
     #[test]
