@@ -12,6 +12,7 @@ use crate::store::Store;
 mod cards;
 mod coats;
 mod crops;
+mod edges;
 mod maps;
 mod pace;
 mod palette;
@@ -808,6 +809,8 @@ pub struct Editor {
     data_link: Option<String>,
     /// The crop the open sprite is part of, found when it opens.
     crop: Option<Crop>,
+    /// The ground codes whose edge or corner the open sprite is, found when it opens.
+    edges: Vec<edges::EdgeUse>,
     /// Where the last packing put the crop's other pieces among the surfaces.
     crop_at: Option<usize>,
     /// Players' props packed for the previews while a map is open, in order: their fields and frame counts.
@@ -1005,6 +1008,7 @@ impl Editor {
             data: None,
             data_link: None,
             crop: None,
+            edges: Vec::new(),
             crop_at: None,
             map_props: Vec::new(),
             playing: false,
@@ -1075,6 +1079,7 @@ impl Editor {
         e.load_front_style();
         e.load_card_parts();
         e.load_crop();
+        e.load_edges();
         e.pace();
         e.data_link = e.data_link_for(name);
         e.reveal();
@@ -1870,6 +1875,7 @@ impl Editor {
             self.load_front_style();
             self.load_card_parts();
             self.load_crop();
+            self.load_edges();
             self.pace();
             self.stats &= self.is_card();
             self.coats_page &= !self.is_card() && !self.changes_game();
@@ -4772,6 +4778,7 @@ impl Editor {
             self.load_family();
             self.load_front_style();
             self.load_crop();
+            self.load_edges();
             self.undo.clear();
             self.redo.clear();
             self.dirty = true;
@@ -5684,18 +5691,26 @@ impl Editor {
         } else {
             self.draw_canvas(c);
         }
-        if let Some(role) = self
-            .crop_role()
-            .filter(|_| self.browse.is_none() && !self.stats && !self.coats_page)
-        {
+        let roles = self.crop_role().into_iter().chain(self.edge_roles());
+        let covered = self.browse.is_some() || self.stats || self.coats_page;
+        for (i, role) in roles.enumerate().take_while(|_| !covered) {
+            let y = CANVAS.y + 28.0 * i as f32;
+            let size = label_size(&role, CANVAS.w - 10.0, 16.0);
             c.rect(
                 CANVAS.x,
-                CANVAS.y,
-                (role.chars().count() as f32 * 7.6 + 16.0).min(CANVAS.w),
+                y,
+                last_harvest_game::text_width(&role, size) + 16.0,
                 28.0,
                 [0.0, 0.0, 0.0, 0.6],
             );
-            c.label(role, CANVAS.x + 8.0, CANVAS.y + 6.0, 16.0, HOT, Align::Left);
+            c.label(
+                role,
+                CANVAS.x + 8.0,
+                y + 14.0 - size / 2.0,
+                size,
+                HOT,
+                Align::Left,
+            );
         }
         if let Some(b) = &self.browse {
             let commit = &b.commits[b.at];

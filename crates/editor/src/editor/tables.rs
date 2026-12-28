@@ -228,7 +228,7 @@ fn with_word(value: &str, slot: usize, name: &str) -> String {
 }
 
 /// `value` cut short to fit `room` as the page writes one.
-fn cut(value: &str, room: f32) -> String {
+pub(super) fn cut(value: &str, room: f32) -> String {
     let fits = |t: &str| last_harvest_game::text_width(t, 18.0) <= room;
     if fits(value) {
         return value.to_string();

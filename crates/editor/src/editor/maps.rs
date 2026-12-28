@@ -857,7 +857,7 @@ impl Editor {
     }
 
     /// Each farm kept here that has its own ground, with that ground's text.
-    fn farm_grounds(&self) -> Vec<(String, String)> {
+    pub(super) fn farm_grounds(&self) -> Vec<(String, String)> {
         let ground = |id: String| {
             let text = self
                 .store

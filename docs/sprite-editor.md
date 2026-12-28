@@ -134,6 +134,8 @@ It also lists the ones in `assets/private/steam/`, which holds what only the sto
 
 A sprite that a `ground.txt` crop line names shows its place in the crop over the canvas, such as "Crop: north end of a Corn run (ground c)". Data opens that ground code. The line says when the sprite stands only on the map or only in 3D, by the code's `crop_3d` line. The 2.5D view and the map stand the crop in a field 3 tiles wide and 4 deep, in place of the sprite: its top, two middles and its bottom, picked as a map picks them. The map draws `crop`, and the 2.5D view `crop_3d`, `tall` cards high, swaying by `sway`. The open piece shows as drawn, and the other two as saved. See [Making a crop](modding.md#making-a-crop).
 
+A sprite that a `ground.txt` or a farm's ground names as an `edge` or `corner` says over the canvas which sides the frame on show is for, such as "Edge of Sea (ground ~): joins N, E; other ground S, W".
+
 Play and the 2.5D view run each sprite at the game's speed: a zombie's walk by its `speed`, the player's by its steps, a crow's peck, and the `fps` in `effects.txt`, `farm.txt` or a prop. They read `enemies.txt`, `tuning.txt` and the rest as last saved, so a speed changed on a Data page shows the next time the sprite opens. An attack plays at the speed of its swing after a bite; in the game the first half follows how close the zombie is. The fps buttons change only the preview, except on a prop.
 
 The game's own sprites follow the card rules where the game needs them. A zombie's walk and attack take 1 to 8 frames, its flash, hurt and dead parts take 3.

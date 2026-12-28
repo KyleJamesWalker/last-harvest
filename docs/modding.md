@@ -482,6 +482,8 @@ To make it in either editor without typing a line or a sprite's name:
 5. If the shore turns corners, draw `PROP_SHORE_CORNERS` with 4 frames, each clear but for the shore in one corner of the tile, and add it with **corner**.
 6. Press **Edit** on the `name` line to name the paint button, then **Save**.
 
+Once saved, open `PROP_SHORE` or `PROP_SHORE_CORNERS` to fix a frame: a line over the canvas says which sides the one on show is for, such as "Edge of Deep water (ground d): joins N, E; other ground S, W". Draw the shore on the sides of the other ground.
+
 #### Making a crop
 
 A crop is three sprites stacked down a north-south run of its ground code. Corn is `crop CORN_TOP CORN CORN_BOTTOM`. Its middle is drawn from above, so in 3D it stands `crop_3d CORN_TOP CORN_BOTTOM CORN_BOTTOM`: whole stalks from the side. It sways with `sway 5 3.5`, and stands `tall 3`, over the player's head.
