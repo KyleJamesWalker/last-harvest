@@ -600,7 +600,7 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 |---|---|
 | - and + | Step a number |
 | < and > | Step a color through the palette, a powerup's `zone` or `unlock` condition through the ones the game reads, its `player` through the player cards, how a zombie goes down in Data > effects > deaths, or a ground code's `blocks`, `cell` or `joins`, passing over what the game would refuse and saying why |
-| Pick | Show the pictures to choose a sprite from, your own props first, for a ground code's `art`, `edge` or a piece of its `crop`, a powerup's `icon` or an effect's `art`. Click one to use it, scroll for more, and Done closes them. The game refuses the dim ones there; clicking one says why |
+| Pick | Show the pictures to choose a sprite from, your own props first, for a ground code's `art`, `edge`, `corner` or a piece of its `crop`, a powerup's `icon` or an effect's `art`. Click one to use it, scroll for more, and Done closes them. The game refuses the dim ones there; clicking one says why |
 | Lines to add | On a ground code, add one of the lines it lacks, set to a value that works |
 | Edit | Type any value |
 | x, Add line | Remove a line, or add one |

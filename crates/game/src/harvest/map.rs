@@ -30,7 +30,7 @@ pub fn check_farm_codes(f: &farm::Farm) -> Result<(), String> {
 pub(super) use ground::crop_piece;
 pub use ground::{
     LINES as GROUND_LINES, LineKind as GroundLine, Stalk, Sway, parse as parse_ground,
-    set as set_ground,
+    set as set_ground, unloaded as unloaded_ground_props,
 };
 pub use text::{
     BLOCKS_HELP, EXTENSION as MAP_EXTENSION, MAX_SIZE as MAP_MAX, MIN_SIZE as MAP_MIN, MapSource,
@@ -338,6 +338,8 @@ pub struct Map {
     playing: Vec<Option<(&'static [Art], f32)>>,
     /// The edge laid over each cell's ground.
     edges: Vec<Option<Art>>,
+    /// The edge's corner pieces over each cell; empty while no cell has any.
+    corners: Vec<[Option<Art>; 4]>,
     /// Cells nobody walks through.
     solid: Vec<bool>,
     /// Within each solid cell, the box its props fill in half pixels, which is all the player bumps into there, and a second box
@@ -464,6 +466,7 @@ impl Map {
             mainland: Default::default(),
             playing: vec![None; w * h],
             edges: vec![None; w * h],
+            corners: Vec::new(),
             solid: vec![false; w * h],
             shape: vec![[WHOLE, NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -491,6 +494,9 @@ impl Map {
         self.slow[i] = g.slow;
         self.playing[i] = (g.fps > 0.0).then_some((g.art, g.fps));
         self.edges[i] = None;
+        if let Some(c) = self.corners.get_mut(i) {
+            *c = [None; 4];
+        }
         self.barred[i] = g.blocks;
         if g.blocks {
             (self.solid[i], self.shape[i], self.cost[i]) = (true, [WHOLE, NO_BOX], 0);
@@ -1153,13 +1159,14 @@ impl Map {
         (self.ground[i], self.overlay[i])
     }
 
-    /// The ground art one cell shows `t` seconds in, and the edge laid over it.
-    pub fn ground_at(&self, x: usize, y: usize, t: f32) -> (Art, Option<Art>) {
+    /// The ground art one cell shows `t` seconds in, and the edge and corners laid over it.
+    pub fn ground_at(&self, x: usize, y: usize, t: f32) -> (Art, impl Iterator<Item = Art>) {
         let i = self.i(x, y);
         let art = self.playing[i].map_or(self.ground[i], |(frames, fps)| {
             frames[(t.max(0.0) * fps) as usize % frames.len()]
         });
-        (art, self.edges[i])
+        let corners = self.corners.get(i).into_iter().flatten();
+        (art, self.edges[i].iter().chain(corners.flatten()).copied())
     }
 
     /// Plants the ground `code`'s crop on every cell within `reach` tiles of `at`, as a field of north-south rows

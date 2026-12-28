@@ -93,8 +93,8 @@ pub use harvest::{
     TABLES, built_in_table, check_effect_names, check_effect_names_beside, check_map,
     check_map_on_any_farm, check_own_table, check_shot_names, check_table, default_prop_depth,
     farm_file, farm_ids, farm_of_file, map_ground, map_props, parse_prop_blocks, parse_props,
-    prop_blocks_text, set_farm, set_map_ground, table_kind, use_farm, use_farm_text, valid_farm_id,
-    valid_map_id, with_ground_texts,
+    prop_blocks_text, set_farm, set_map_ground, table_kind, unloaded_ground_props, use_farm,
+    use_farm_text, valid_farm_id, valid_map_id, with_ground_texts,
 };
 pub use harvest::{
     DEFAULT_ARM, DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups,

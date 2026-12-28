@@ -208,7 +208,7 @@ fn is_sprite(d: &DataEdit, key: &str) -> bool {
 }
 
 /// How many sprites, at the front of its value, a line has to pick.
-fn sprites_in(file: &str, key: &str) -> usize {
+pub(super) fn sprites_in(file: &str, key: &str) -> usize {
     match (kind(file), key) {
         ("ground.txt", _) => GROUND_LINES
             .iter()
@@ -1480,8 +1480,10 @@ mod tests {
                 for _ in 0..e.data.as_ref().unwrap().table.entries("~").len() {
                     e.act(Action::DataRemove(0), false);
                 }
-                if l.key == "crop_3d" {
-                    e.act(Action::DataOffer("crop"), false);
+                match l.key {
+                    "crop_3d" => e.act(Action::DataOffer("crop"), false),
+                    "corner" => e.act(Action::DataOffer("edge"), false),
+                    _ => {}
                 }
                 let offered = e.buttons().into_iter().any(|b| b.label == l.key);
                 assert!(
