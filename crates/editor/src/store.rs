@@ -76,6 +76,21 @@ pub trait Store {
         Ok(())
     }
 
+    /// The manifest of the pack the work here was opened from.
+    fn pack_manifest(&self) -> Option<String> {
+        None
+    }
+
+    fn keep_pack_manifest(&self, _text: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Takes in a pack's sounds by file name, an enemy card's death sound beside its card; says how each went.
+    fn import_sounds(&self, files: &[(String, Vec<u8>)]) -> Vec<Result<(), String>> {
+        let no = || Err("sounds go in the sounds folder here".into());
+        files.iter().map(|_| no()).collect()
+    }
+
     /// Whether the sound `name` is the game's own, which can be heard here but not edited.
     fn plays_only(&self, _name: &str) -> bool {
         false
@@ -207,6 +222,11 @@ pub trait Store {
 
     fn save_table(&self, _file: &str, _text: &str) -> Result<(), String> {
         Err("the game's data files aren't kept here".into())
+    }
+
+    /// Keeps a pack's data files, each checked beside the others; says how each went.
+    fn save_tables(&self, files: &[(String, String)]) -> Vec<Result<(), String>> {
+        files.iter().map(|(f, t)| self.save_table(f, t)).collect()
     }
 
     /// The farms a player card can pick that are kept here, by id, sorted: each a `farms/<id>.txt`, a

@@ -381,6 +381,42 @@ impl Editor {
         })
     }
 
+    /// A data file the mod changes, as kept here.
+    pub fn changed_table(&self, file: &str) -> Option<String> {
+        let text = self.store.read_table(file)?;
+        (last_harvest_game::built_in_table(file) != Some(text.as_str())).then_some(text)
+    }
+
+    /// Takes in a pack's data files, by their paths in it, and hands the game the ground and farms they set.
+    pub(super) fn import_tables(&mut self, files: Files, merged: &[String], took: &mut Took) {
+        let mut texts = Vec::new();
+        for (file, bytes) in files {
+            match String::from_utf8(bytes) {
+                Ok(text) => texts.push((file, text)),
+                Err(_) => took.left(&file, "not text"),
+            }
+        }
+        let had: Vec<bool> = texts
+            .iter()
+            .map(|(f, _)| self.changed_table(f).is_some() && !merged.contains(f))
+            .collect();
+        for (((file, _), had), went) in texts.iter().zip(had).zip(self.store.save_tables(&texts)) {
+            match went {
+                Ok(()) => {
+                    took.one(["data file", "data files"], file.clone());
+                    if had {
+                        took.replaced.push(file.clone());
+                    }
+                }
+                Err(e) => took.left(file, &e),
+            }
+        }
+        if texts.iter().any(|(f, _)| f == "ground.txt") {
+            self.install_ground(true);
+        }
+        self.install_farm(texts.iter().any(|(f, _)| f == "farm.txt"));
+    }
+
     /// Hands the game the store's `ground.txt` for maps to paint and lay, where it isn't the game's own, or always
     /// with `saved`, just after it is saved.
     pub(super) fn install_ground(&mut self, saved: bool) {

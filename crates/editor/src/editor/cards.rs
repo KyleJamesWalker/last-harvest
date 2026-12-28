@@ -24,135 +24,287 @@ const MIX_COLORS: [Color; 6] = [
 /// Files named and read, as Import hands them over.
 pub type Files = Vec<(String, Vec<u8>)>;
 
-/// An import waiting on the open card's unsaved changes.
-pub struct HeldImport {
-    pub source: String,
+/// What an import brings, by file name; `tables` are data files by their paths in a pack.
+#[derive(Default)]
+pub struct Incoming {
     pub cards: Files,
     pub sounds: Files,
     pub maps: Files,
+    pub tables: Files,
     pub props: Files,
+    /// Changes to the game's own sprites, by their paths in the pack.
+    pub sprites: Files,
+    pub manifest: Option<String>,
+    /// The data files whose added sections are laid into the ones kept here, so they replace nothing.
+    pub merged: Vec<String>,
+    /// Files the editor has no place for, and why.
+    pub left_out: Vec<(String, String)>,
+}
+
+impl Incoming {
+    fn beside_cards(&self) -> bool {
+        let rest = [
+            &self.sounds,
+            &self.maps,
+            &self.tables,
+            &self.props,
+            &self.sprites,
+        ];
+        rest.iter().any(|files| !files.is_empty())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cards.is_empty() && !self.beside_cards() && self.left_out.is_empty()
+    }
+}
+
+/// An import waiting on the open page's unsaved changes.
+pub struct HeldImport {
+    pub source: String,
+    pub what: Incoming,
+}
+
+/// The name of the front of the card in `file`.
+fn card_front(file: &str, bytes: &[u8]) -> Option<String> {
+    let (kind, id) = crate::store::cards::identify(file, bytes).ok()?;
+    Some(sprite::card_names_of(kind, &id)?[0].clone())
+}
+
+/// How an import went.
+#[derive(Default)]
+pub(super) struct Took {
+    /// Each kind of thing, one and several, and what came in of it.
+    kinds: Vec<([&'static str; 2], Vec<String>)>,
+    pub(super) replaced: Vec<String>,
+    /// What didn't come in, and why.
+    left_out: Vec<(String, String)>,
+}
+
+impl Took {
+    fn count(&self) -> usize {
+        self.kinds.iter().map(|(_, names)| names.len()).sum()
+    }
+
+    /// Notes one more of `kind`.
+    pub(super) fn one(&mut self, kind: [&'static str; 2], name: String) {
+        match self.kinds.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, names)) => names.push(name),
+            None => self.kinds.push((kind, vec![name])),
+        }
+    }
+
+    /// Notes what was left out, `why` without the file's name over again.
+    pub(super) fn left(&mut self, file: &str, why: &str) {
+        let why = why.strip_prefix(&format!("{file}:")).unwrap_or(why).trim();
+        self.left_out.push((file.to_string(), why.to_string()));
+    }
+
+    /// What was left out, then how much came in.
+    fn says(&self, source: &str) -> String {
+        let mut said = match &self.left_out[..] {
+            [] => String::new(),
+            [(file, why)] => format!("Left out {file}: {why}. "),
+            all => {
+                let names: Vec<String> = all.iter().map(|(f, _)| f.clone()).collect();
+                let (file, why) = &all[0];
+                format!("Left out {}: {} ({file}: {why}). ", all.len(), some(&names))
+            }
+        };
+        let from = if source.ends_with(".pak") {
+            format!(" from {source}")
+        } else {
+            String::new()
+        };
+        let counts: Vec<String> = self
+            .kinds
+            .iter()
+            .map(|([one, many], names)| match names.len() {
+                1 => format!("1 {one}"),
+                n => format!("{n} {many}"),
+            })
+            .collect();
+        said += &match (&self.kinds[..], counts.split_last()) {
+            (_, None) => format!("Nothing came in from {source}"),
+            ([(_, names)], _) if names.len() == 1 => format!("Imported {}{from}", names[0]),
+            (_, Some((last, []))) => format!("Imported {last}{from}"),
+            (_, Some((last, rest))) => {
+                format!("Imported {} and {last}{from}", rest.join(", "))
+            }
+        };
+        if !self.replaced.is_empty() {
+            said += &format!(", replacing your {}", some(&self.replaced));
+        }
+        said
+    }
+}
+
+/// The first few of `names`, and how many more there are.
+fn some(names: &[String]) -> String {
+    const SHOWN: usize = 4;
+    match names.len().saturating_sub(SHOWN) {
+        0 => names.join(", "),
+        more => format!("{} and {more} more", names[..SHOWN].join(", ")),
+    }
 }
 
 impl Editor {
     /// Takes in a card's PNG, as Import does, and opens it.
     pub fn import_card(&mut self, file: &str, bytes: &[u8]) {
-        self.import_pack(file, vec![(file.to_string(), bytes.to_vec())], Vec::new());
-    }
-
-    /// Takes in `source`'s cards and their death sounds; one that would replace the open card's unsaved changes
-    /// first asks whether to save them.
-    pub fn import_pack(&mut self, source: &str, cards: Files, sounds: Files) {
-        self.import_all(source, cards, sounds, Vec::new(), Vec::new());
-    }
-
-    /// Takes in all `source` brings, as Import does from a mod pack: its props, maps and data files, then its cards
-    /// and their sounds. Unsaved changes that any of it would open over hold the whole lot behind the save dialog.
-    pub fn import_all(
-        &mut self,
-        source: &str,
-        cards: Files,
-        sounds: Files,
-        maps: Files,
-        props: Files,
-    ) {
-        let front = |(file, bytes): &(String, Vec<u8>)| {
-            crate::store::cards::identify(file, bytes)
-                .ok()
-                .and_then(|(kind, id)| sprite::card_names_of(kind, &id))
-                .map(|n| n[0].clone())
+        let what = Incoming {
+            cards: vec![(file.to_string(), bytes.to_vec())],
+            ..Default::default()
         };
+        self.import_all(file, what);
+    }
+
+    /// Takes in all `source` brings, as Import does, opens a card, map or prop of it, and says what was left out and
+    /// how much came in. Unsaved changes that any of it could open over hold the whole lot behind the save dialog.
+    pub fn import_all(&mut self, source: &str, mut what: Incoming) {
         let open = (
             sprite::card_kind(&self.sprite.name),
             sprite::card_id(&self.sprite.name),
         );
-        let over_open = cards
+        let over_open = what
+            .cards
             .iter()
-            .filter_map(front)
+            .filter_map(|(file, bytes)| card_front(file, bytes))
             .any(|f| (sprite::card_kind(&f), sprite::card_id(&f)) == open);
-        let brings_maps = !maps.is_empty() || !props.is_empty();
-        if (over_open || brings_maps) && self.unsaved() {
+        if (over_open || what.beside_cards()) && self.unsaved() {
             self.pending = Some(self.sprite.name.clone());
             self.held_import = Some(HeldImport {
                 source: source.to_string(),
-                cards,
-                sounds,
-                maps,
-                props,
+                what,
             });
             return;
         }
-        if brings_maps {
-            self.import_maps(source, maps, props);
+        let fresh = self.keeps_nothing();
+        let mut took = Took {
+            left_out: std::mem::take(&mut what.left_out),
+            ..Default::default()
+        };
+        let card = self.import_cards(&what.cards, &mut took);
+        let prop = self.import_props(&what.props, &mut took);
+        self.import_tables(what.tables, &what.merged, &mut took);
+        let map = self.import_maps(&what.maps, &mut took);
+        self.import_sounds(&what.sounds, &mut took);
+        self.import_sprites(what.sprites, &mut took);
+        if let Some(text) = what.manifest.filter(|_| took.count() > 0) {
+            self.take_manifest(&text, fresh, &mut took);
         }
-        if cards.is_empty() && brings_maps {
-            return;
+        self.names = self.all_names();
+        match card.or(map).or(prop) {
+            Some(name) if name != self.sprite.name => self.switch_to(name),
+            Some(name) => {
+                self.open(&name);
+                self.reveal();
+            }
+            None if !self.sprite.name.is_empty() && !self.unsaved() => {
+                let name = self.sprite.name.clone();
+                self.open(&name);
+            }
+            None => {}
         }
-        let maps_said = self.status.take().filter(|_| brings_maps).map(|(t, _)| t);
-        self.import_cards(source, &cards);
-        self.import_sounds(&cards, sounds);
-        if let (Some(before), Some((after, _))) = (maps_said, &self.status) {
-            self.say(format!("{before}; {after}"));
-        }
+        self.load_other_cards();
+        self.say(took.says(source));
     }
 
-    /// Takes in each card from `source`, a PNG or a mod pack, opens the last, and says which saved cards it replaced.
-    fn import_cards(&mut self, source: &str, cards: &Files) {
-        let open = (
-            sprite::card_kind(&self.sprite.name),
-            sprite::card_id(&self.sprite.name),
-        );
-        let same = |front: &str| (sprite::card_kind(front), sprite::card_id(front)) == open;
-        let (mut imported, mut replaced, mut failed, mut last) =
-            (Vec::new(), Vec::new(), Vec::new(), None);
+    /// Whether nothing is saved here yet.
+    fn keeps_nothing(&self) -> bool {
+        self.store.all_cards().is_empty()
+            && self.all_maps_and_props().is_empty()
+            && self.store.all_sounds().is_empty()
+            && self.store.take_ids().is_empty()
+    }
+
+    /// Keeps an imported pack's manifest when it is all there is here, or the same pack again, and calls the work by
+    /// its name unless the player has named it.
+    fn take_manifest(&mut self, text: &str, fresh: bool, took: &mut Took) {
+        use crate::modpack::{id_in, name_in};
+        let kept = self.store.pack_manifest();
+        let again = kept.as_deref().is_some_and(|k| id_in(k) == id_in(text));
+        if !fresh && !again {
+            return;
+        }
+        let name = self.pack_name();
+        let unnamed = name.trim().is_empty() || kept.and_then(|k| name_in(&k)) == Some(name);
+        let named = match name_in(text).filter(|_| unnamed) {
+            Some(name) => self.store.keep_pack_name(&name),
+            None => Ok(()),
+        };
+        if let Err(e) = named.and_then(|()| self.store.keep_pack_manifest(text)) {
+            took.left(last_harvest_pack::MANIFEST, &e);
+        }
+        self.named = true;
+    }
+
+    /// Takes in each card; returns the last one's front.
+    fn import_cards(&mut self, cards: &Files, took: &mut Took) -> Option<String> {
+        let mut last = None;
         for (file, bytes) in cards {
-            let front = crate::store::cards::identify(file, bytes)
-                .ok()
-                .and_then(|(kind, id)| sprite::card_names_of(kind, &id))
-                .map(|n| n[0].clone());
-            let existed = front.is_some_and(|f| self.names.iter().any(|(n, _)| *n == f));
+            let existed =
+                card_front(file, bytes).is_some_and(|f| self.names.iter().any(|(n, _)| *n == f));
             match self.store.import_card(file, bytes) {
                 Ok(front) => {
                     let id = sprite::card_id(&front).unwrap_or_default();
+                    took.one(["card", "cards"], format!("{file} as card {id}"));
                     if existed {
-                        replaced.push(id.clone());
+                        took.replaced.push(id);
                     }
-                    imported.push((file.clone(), id));
                     last = Some(front);
                 }
-                Err(e) => failed.push(format!("{file}: {e}")),
+                Err(e) => took.left(file, &e),
             }
         }
-        self.names = self.all_names();
-        if let Some(front) = last {
-            if same(&front) {
-                self.open(&front);
-            } else {
-                self.switch_to(front);
+        last
+    }
+
+    /// Takes in a pack's sounds: a death sound beside its enemy card, the rest on the sound pages.
+    fn import_sounds(&mut self, sounds: &Files, took: &mut Took) {
+        let kept: Vec<String> = self
+            .store
+            .all_sounds()
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect();
+        for ((file, _), went) in sounds.iter().zip(self.store.import_sounds(sounds)) {
+            match went {
+                Ok(()) => {
+                    took.one(["sound", "sounds"], file.clone());
+                    if kept.contains(file) {
+                        took.replaced.push(file.clone());
+                    }
+                }
+                Err(e) => took.left(file, &e),
             }
-            self.reveal();
         }
-        let message = match (&imported[..], &failed[..]) {
-            ([], [only]) if cards.len() == 1 => only.clone(),
-            ([(file, id)], []) => format!(
-                "Imported {file} as card {id}{}",
-                if replaced.is_empty() {
-                    ""
-                } else {
-                    ", replacing your saved one"
+    }
+
+    /// Takes in a pack's changes to the game's own sprites, by their paths in it, one sprite at a time.
+    fn import_sprites(&mut self, files: Files, took: &mut Took) {
+        let mut by_name = std::collections::BTreeMap::<String, Files>::new();
+        for (path, bytes) in files {
+            let rest = path
+                .strip_prefix(last_harvest_pack::SPRITES)
+                .unwrap_or(&path);
+            let name = rest.split('/').next().unwrap_or(rest).to_string();
+            by_name.entry(name).or_default().push((path, bytes));
+        }
+        let kept = self.store.sprite_files();
+        for (name, files) in by_name {
+            let dir = format!("{}{name}/", last_harvest_pack::SPRITES);
+            match self.store.import_sprites(&files) {
+                Ok(_) => {
+                    took.one(
+                        ["changed sprite", "changed sprites"],
+                        format!("a change to {name}"),
+                    );
+                    if kept.iter().any(|(path, _)| path.starts_with(&dir)) {
+                        took.replaced.push(name);
+                    }
                 }
-            ),
-            _ => {
-                let mut m = format!("Imported {} cards from {source}", imported.len());
-                if !replaced.is_empty() {
-                    m += &format!(", replacing your {}", replaced.join(", "));
-                }
-                if let Some(first) = failed.first() {
-                    m += &format!("; {} couldn't: {first}", failed.len());
-                }
-                m
+                Err(e) => took.left(&name, &e),
             }
-        };
-        self.say(message);
+        }
     }
 
     /// Keeps `bytes`, an Ogg or WAV file, as the open enemy card's own death sound, and points the card at it.
@@ -238,41 +390,6 @@ impl Editor {
         self.store.all_sounds()
     }
 
-    /// Keeps the death sounds a mod pack carries for the enemy cards it brought in, `kill-<id>.ogg` or `.wav`.
-    fn import_sounds(&mut self, cards: &Files, sounds: Files) {
-        let ids: Vec<String> = cards
-            .iter()
-            .filter_map(|(file, bytes)| crate::store::cards::identify(file, bytes).ok())
-            .filter(|(k, _)| *k == sprite::CardKind::Enemy)
-            .map(|(_, id)| id)
-            .collect();
-        let kept = sounds
-            .into_iter()
-            .filter(|(file, _)| {
-                file.rsplit_once('.').is_some_and(|(stem, ext)| {
-                    matches!(ext, "ogg" | "wav")
-                        && stem
-                            .strip_prefix("kill-")
-                            .is_some_and(|id| ids.iter().any(|i| i == id))
-                })
-            })
-            .filter(|(file, bytes)| {
-                self.store
-                    .set_card_sound(&file[5..file.rfind('.').unwrap_or(file.len())], file, bytes)
-                    .is_ok()
-            })
-            .count();
-        if kept > 0
-            && let Some((text, _)) = &self.status
-        {
-            self.say(format!(
-                "{text}, and {kept} death sound{}",
-                if kept == 1 { "" } else { "s" }
-            ));
-        }
-        self.load_other_cards();
-    }
-
     /// The open card's file name and PNG as saved, carrying its own death sound, for Export; None with a word why
     /// when there's nothing to give.
     pub fn export_card(&mut self) -> Option<(String, Vec<u8>)> {
@@ -313,9 +430,13 @@ impl Editor {
         Some((file, bytes))
     }
 
+    pub fn card_unsaved(&self) -> bool {
+        self.is_card() && self.unsaved()
+    }
+
     /// Every saved card by file name, for Export all; none, with a word why, while the open card has unsaved changes.
     pub fn all_cards(&mut self) -> Vec<(String, Vec<u8>)> {
-        if self.is_card() && self.unsaved() {
+        if self.card_unsaved() {
             self.say("Save the open card first: Export all gives the saved copies");
             return Vec::new();
         }
@@ -363,22 +484,12 @@ impl Editor {
         self.say(format!("Deleted {what}"));
     }
 
-    /// Takes in a pack's changes to the game's own sprites, by their paths in it, and says how many came in.
-    pub fn import_sprites(&mut self, source: &str, files: Files) {
-        match self.store.import_sprites(&files) {
-            Ok(names) => {
-                self.names = self.all_names();
-                self.say(format!(
-                    "Took in changes to {} of the game's sprites from {source}",
-                    names.len()
-                ));
-            }
-            Err(e) => self.say(format!("{source}: {e}")),
-        }
-    }
-
     pub fn pack_name(&self) -> String {
         self.store.pack_name()
+    }
+
+    pub fn pack_manifest(&self) -> Option<String> {
+        self.store.pack_manifest()
     }
 
     pub fn keep_pack_name(&mut self, name: &str) {
@@ -402,6 +513,8 @@ impl Editor {
             ClearChoice::Clear => match self.store.clear_all() {
                 Ok(()) => {
                     self.close_open();
+                    self.install_ground(true);
+                    self.install_farm(true);
                     self.cleared = true;
                     self.say("Cleared everything: the editor is as new");
                 }
