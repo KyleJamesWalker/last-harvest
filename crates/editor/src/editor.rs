@@ -2332,9 +2332,9 @@ impl Editor {
             );
             if self.own_sound.is_some() {
                 push(
-                    CANVAS.x + 548.0,
+                    CANVAS.x + 120.0,
                     y,
-                    110.0,
+                    90.0,
                     STAT_BUTTON,
                     Action::DropSound,
                     "Drop own",
@@ -8702,6 +8702,7 @@ mod tests {
         let boo = [b"OggS".as_slice(), &[5; 40]].concat();
         assert_eq!(
             e.attach_sound("boo.ogg", &boo).as_deref(),
+        buttons_fit(&e);
             Some("kill-ghoul.ogg"),
             "{}",
             said(&e)

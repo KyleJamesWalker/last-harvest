@@ -1171,7 +1171,7 @@ impl Editor {
             .as_deref()
             .filter(|file| file.starts_with(&format!("{}.", f.sound)));
         c.label(
-            own.map_or(f.sound.clone(), |file| format!("{file}, its own")),
+            own.unwrap_or(&f.sound),
             CANVAS.x + 380.0,
             y + 1.0,
             16.0,
