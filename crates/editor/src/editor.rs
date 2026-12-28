@@ -5676,19 +5676,16 @@ impl Editor {
                         .chars()
                         .take(20 - 2 * depth)
                         .collect();
-                    c.label(
-                        format!("{} {title}", if open { "-" } else { "+" }),
-                        LIST.x + 6.0 + INDENT * depth as f32,
-                        y + 3.0,
-                        15.0,
-                        TEXT,
-                        Align::Left,
-                    );
                     let tally = if saved > 0 {
                         format!("{saved}*  {count}")
                     } else {
                         count.to_string()
                     };
+                    let title = format!("{} {title}", if open { "-" } else { "+" });
+                    let x = LIST.x + 6.0 + INDENT * depth as f32;
+                    let room = LIST.x + LIST.w - 6.0 - last_harvest_game::text_width(&tally, 13.0);
+                    let size = label_size(&title, room - x, 15.0);
+                    c.label(title, x, y + 3.0, size, TEXT, Align::Left);
                     c.label(
                         tally,
                         LIST.x + LIST.w - 6.0,
@@ -5704,14 +5701,11 @@ impl Editor {
                     }
                     let mark = if *saved { "  *" } else { "" };
                     let depth = self.section(name).matches('/').count() as f32;
-                    c.label(
-                        format!("{}{mark}", self.label(name)),
-                        LIST.x + 14.0 + INDENT * depth,
-                        y + 2.0,
-                        17.0,
-                        if *saved { HOT } else { TEXT },
-                        Align::Left,
-                    );
+                    let label = format!("{}{mark}", self.label(name));
+                    let x = LIST.x + 14.0 + INDENT * depth;
+                    let size = label_size(&label, LIST.x + LIST.w - x, 17.0);
+                    let color = if *saved { HOT } else { TEXT };
+                    c.label(label, x, y + 2.0, size, color, Align::Left);
                 }
             }
         }
@@ -6326,7 +6320,8 @@ impl Editor {
                     sprite::PLAYER_CARD_PREFIX
                 )
             };
-            c.label(hint, 512.0, 328.0, 15.0, DIM, Align::Center);
+            let size = label_size(&hint, d.w, 15.0);
+            c.label(hint, 512.0, 328.0, size, DIM, Align::Center);
             let caret = if (self.clock * 2.0) as i32 % 2 == 0 {
                 "_"
             } else {
@@ -8702,12 +8697,12 @@ mod tests {
         let boo = [b"OggS".as_slice(), &[5; 40]].concat();
         assert_eq!(
             e.attach_sound("boo.ogg", &boo).as_deref(),
-        buttons_fit(&e);
             Some("kill-ghoul.ogg"),
             "{}",
             said(&e)
         );
         assert!(drop(&e));
+        buttons_fit(&e);
         let path = dir.join("enemies/ghoul.enemy.png");
         let in_card = |bytes: &[u8]| {
             last_harvest_pack::card::sound(bytes)

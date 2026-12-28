@@ -1315,14 +1315,9 @@ impl Editor {
         let entries = d.table.entries(&d.section);
         for (row, e) in entries.iter().enumerate().skip(d.first).take(ROWS) {
             let y = ROW_TOP + (row - d.first) as f32 * ROW_H;
-            c.label(
-                e.key.clone(),
-                CANVAS.x + 12.0,
-                y + 2.0,
-                18.0,
-                TEXT,
-                Align::Left,
-            );
+            let size = super::label_size(&e.key, 138.0, 18.0);
+            let key = e.key.clone();
+            c.label(key, CANVAS.x + 12.0, y + 2.0, size, TEXT, Align::Left);
             let typed = self
                 .naming
                 .as_ref()
