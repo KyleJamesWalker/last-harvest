@@ -33,6 +33,7 @@ pub mod netplay;
 #[cfg(test)]
 mod netplay_tests;
 pub mod netsync;
+mod note;
 mod online_menu;
 mod osd;
 pub mod pad;
@@ -111,6 +112,7 @@ pub use harvest::{SPRITE_MAX_FRAME, untagged_detail};
 pub use harvest::{SwingShow, outlined, swing_shown};
 pub use input::{Buttons, Input, InputTracker, MAX_TOUCHES, RawInput};
 pub use keys::key_button;
+pub use note::Note;
 pub use pad::PadFamily;
 pub use publish::{Audience, License, OwnPack, PackWords, PublishAsk, Sending};
 pub use save::{
@@ -362,6 +364,7 @@ pub struct Game {
     /// Publishing a pack of the player's own.
     publish: publish::Publish,
     publishes: bool,
+    writing: note::Writing,
     /// The UTC day by the platform's clock; none until a shell sets it.
     today: Option<Day>,
     /// The day's board by its date, as the platform last fetched it.
@@ -465,6 +468,7 @@ impl Game {
             metrics_offered: false,
             publish: Default::default(),
             publishes: false,
+            writing: Default::default(),
             items_offered: false,
             edits_packs: false,
             items_changed: false,
@@ -518,7 +522,29 @@ impl Game {
 
     /// A run is in play with no menu, photo mode or settings over it, so Start pauses it.
     fn run_in_play(&self) -> bool {
-        matches!(&self.state, State::Harvest(h) if self.page != Page::Settings && h.escape() == Buttons::START)
+        matches!(&self.state, State::Harvest(h) if !self.over_run() && h.escape() == Buttons::START)
+    }
+
+    /// Settings or a note is open; during a run it lies over the pause menu.
+    fn over_run(&self) -> bool {
+        matches!(self.page, Page::Settings | Page::Note)
+    }
+
+    fn draw_over_run(&self, c: &mut Canvas) {
+        if self.page == Page::Note {
+            self.draw_note(c);
+        } else {
+            self.draw_settings(c);
+        }
+    }
+
+    /// The input of whoever has `h`'s menu open.
+    fn menu_input<'a>(&'a self, h: &harvest::Harvest, first: &'a Input) -> &'a Input {
+        h.menu_player()
+            .checked_sub(1)
+            .filter(|_| h.views() > 1)
+            .and_then(|o| self.others.get(o))
+            .unwrap_or(first)
     }
 
     /// Drains what the game asked of the platform's hooks; the app hands each to its backend.
@@ -764,7 +790,7 @@ impl Game {
     /// The pad button a keyboard's Esc stands for, so it pauses a run or backs out of a menu and never quits.
     pub fn escape(&self) -> Buttons {
         self.save.controls.physical(match &self.state {
-            State::Harvest(h) if self.page != Page::Settings => h.escape(),
+            State::Harvest(h) if !self.over_run() => h.escape(),
             _ => Buttons::B,
         })
     }
@@ -943,7 +969,7 @@ impl Game {
     fn scope(&self) -> Scope {
         match &self.state {
             State::Title | State::Watch(_) => Scope::Menu,
-            State::Harvest(_) if self.page == Page::Settings => Scope::Menu,
+            State::Harvest(_) if self.over_run() => Scope::Menu,
             State::Harvest(h) => h.scope(),
             State::Gallery(_) | State::Hardware(_) | State::Icon(_) => Scope::Run,
         }
@@ -1220,9 +1246,7 @@ impl Game {
     fn menu_up(&self) -> bool {
         match &self.state {
             State::Title => true,
-            State::Harvest(h) => {
-                self.page == Page::Settings || h.menu_open() || h.choosing() || h.in_photo()
-            }
+            State::Harvest(h) => self.over_run() || h.menu_open() || h.choosing() || h.in_photo(),
             _ => false,
         }
     }
@@ -1297,7 +1321,7 @@ impl Game {
     /// The run wants the pointer captured for mouse-look: play is on, with no menu, pause, cards or settings over it.
     pub fn mouse_look(&self) -> bool {
         !self.paused
-            && self.page != Page::Settings
+            && !self.over_run()
             && matches!(&self.state, State::Harvest(h) if h.mouse_looking() && !h.choosing())
     }
 
@@ -1399,14 +1423,19 @@ impl Game {
                 self.title(input, dt);
                 return;
             }
-            State::Harvest(mut h) if self.page == Page::Settings => {
+            State::Harvest(mut h) if self.over_run() => {
                 let seat = h.menu_player();
                 let theirs = seat
                     .checked_sub(1)
                     .and_then(|o| self.others.get(o).copied())
                     .filter(|_| h.views() > 1);
                 let (seat, input) = theirs.as_ref().map_or((0, input), |i| (seat, i));
-                if self.settings(seat, input, input.touch.filter(|_| input.touch_started)) {
+                let closed = if self.page == Page::Note {
+                    self.note_page(&h, input)
+                } else {
+                    self.settings(seat, input, input.touch.filter(|_| input.touch_started))
+                };
+                if closed {
                     self.page = Page::Main;
                 }
                 self.hold_online(&h, dt);
@@ -1414,8 +1443,14 @@ impl Game {
                 h.set_corner_map(self.save.corner_map);
                 State::Harvest(h)
             }
+            State::Harvest(h) if self.asks_for_note(&h, self.menu_input(&h, input)) => {
+                self.open_note();
+                self.hold_online(&h, dt);
+                State::Harvest(h)
+            }
             State::Harvest(mut h) => {
                 h.set_corner_map(self.save.corner_map);
+                h.set_takes_notes(self.takes_notes());
                 if self.phone.is_some() {
                     h.set_one_screen(true);
                     h.set_touch_aim(self.save.touch_grenades && self.has_touch());
@@ -1618,14 +1653,14 @@ impl Game {
             }
             h.set_canvas(None);
             let owner = h.menu_player();
-            if self.page == Page::Settings
+            if self.over_run()
                 && let Some(c) = std::iter::once(&mut frame.top)
                     .chain(&mut frame.views)
                     .nth(owner)
             {
                 c.anchor([0.5, 0.5]);
                 let family = self.seat_pads.get(owner).copied().flatten();
-                pad::as_seat(family, || self.draw_settings(c));
+                pad::as_seat(family, || self.draw_over_run(c));
             }
             for (canvas, &[.., w, h]) in std::iter::once(&mut frame.top)
                 .chain(&mut frame.views)
@@ -1649,14 +1684,14 @@ impl Game {
             State::Title => self.draw_title(&mut f),
             State::Harvest(h) => {
                 h.draw(&mut f, self.clean());
-                if self.page == Page::Settings && h.views() == 1 {
+                if self.over_run() && h.views() == 1 {
                     let c = if h.one_screen() {
                         &mut f.top
                     } else {
                         &mut f.bottom
                     };
                     c.anchor([0.5, 0.5]);
-                    self.draw_settings(c);
+                    self.draw_over_run(c);
                 }
             }
             State::Gallery(g) => g.draw(&mut f),
@@ -4154,7 +4189,23 @@ mod tests {
         }
         shot(&mut game, "run");
         press(&mut game, Buttons::START);
+        game.set_metrics_offered(true);
+        let shared = game.save.metrics;
+        game.save.metrics = Consent::Yes;
         shot(&mut game, "pause");
+        press(&mut game, Buttons::Y);
+        shot(&mut game, "note");
+        press(&mut game, Buttons::A);
+        game.typed(&"Oh ho. ".repeat(40));
+        shot(&mut game, "note typing");
+        game.typed("\r");
+        shot(&mut game, "note written");
+        for to in [Buttons::UP, Buttons::A] {
+            press(&mut game, to);
+        }
+        shot(&mut game, "note sent");
+        press(&mut game, Buttons::B);
+        game.save.metrics = shared;
         press(&mut game, Buttons::DOWN);
         press(&mut game, Buttons::A);
         shot(&mut game, "run settings");
@@ -4444,6 +4495,55 @@ mod tests {
         assert!(
             crate::save::Save::parse("layout=one\n").corner_map,
             "on in an old save"
+        );
+    }
+
+    #[test]
+    fn a_note_from_the_pause_menu_goes_out_with_its_tags_and_only_when_stats_are_shared() {
+        let mut game = Game::new(1);
+        press(&mut game, Buttons::A);
+        press(&mut game, Buttons::A);
+        press(&mut game, Buttons::START);
+        press(&mut game, Buttons::Y);
+        assert_eq!(game.page, Page::Main, "nothing is shared, so no note");
+        game.set_metrics_offered(true);
+        game.load(Save {
+            metrics: Consent::Yes,
+            ..game.save().clone()
+        });
+        press(&mut game, Buttons::Y);
+        assert_eq!(game.page, Page::Note);
+        press(&mut game, Buttons::UP);
+        press(&mut game, Buttons::A);
+        assert!(game.take_asks().is_empty(), "an empty note stays here");
+        press(&mut game, Buttons::A);
+        assert!(game.wants_text());
+        game.typed("Too many crows\r");
+        assert!(!game.wants_text());
+        press(&mut game, Buttons::DOWN);
+        press(&mut game, Buttons::A);
+        game.draw();
+        press(&mut game, Buttons::UP);
+        press(&mut game, Buttons::UP);
+        press(&mut game, Buttons::A);
+        let asks = game.take_asks();
+        let [Ask::Note(note)] = asks.as_slice() else {
+            panic!("{asks:?}");
+        };
+        assert_eq!(
+            (note.text.as_str(), &*note.tags),
+            ("Too many crows", &["fun"][..])
+        );
+        assert_eq!(
+            (note.told.character.as_str(), note.told.night),
+            ("farmer", "normal")
+        );
+        game.draw();
+        press(&mut game, Buttons::B);
+        assert_eq!(game.page, Page::Main);
+        assert!(
+            matches!(&game.state, State::Harvest(h) if h.menu_open()),
+            "back on the pause menu"
         );
     }
 

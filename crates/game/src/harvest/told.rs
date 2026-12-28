@@ -107,6 +107,16 @@ impl Harvest {
         self.away(self.viewer) || self.bots.iter().any(|(b, _)| *b == self.viewer)
     }
 
+    /// The night as it stands, as `ended` would tell it.
+    pub(crate) fn so_far(&self) -> crate::Run {
+        self.run(false)
+    }
+
+    /// Whether the pause menu offers a note, which only draws: `Game` opens it.
+    pub(crate) fn set_takes_notes(&mut self, on: bool) {
+        self.takes_notes = on;
+    }
+
     pub fn told(&self) -> Told {
         let humans = self.players.len() - self.bots.len().min(self.players.len() - 1);
         let tally = &self.juice.tally;

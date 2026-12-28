@@ -1678,6 +1678,7 @@ pub struct Harvest {
     photo: Option<photo::Photo>,
     saves_photos: bool,
     taps: bool,
+    takes_notes: bool,
     /// The on-screen photo keys show, so the guides name them instead of a pad's buttons.
     touch_keys: bool,
     /// The weapon range, trying one weapon against a ring of zombies.
@@ -2016,6 +2017,7 @@ impl Harvest {
             photo: None,
             saves_photos: false,
             taps: true,
+            takes_notes: false,
             touch_keys: false,
             range: None,
             before: blend::Before::default(),

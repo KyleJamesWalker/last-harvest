@@ -28,9 +28,12 @@ The reports themselves:
 | Night ended | each time a night ends | difficulty, whether you won, how long the night lasted, kills, level reached, damage per second, whether you took a level breaker, and the powerups you ended with, with the damage, kills and time held of each; the character and map you played; whether it was a normal, daily, same-screen or online night and how many people played; whether your own mods or files may have changed it; also a random ID for that night |
 | Fell | with the night's end, for each player who fell | what brought them down, and how far into the night |
 | Cards | with the night's end, for each powerup you were offered | how many times it came up, how many times it was taken, and the level it was first taken at |
+| Note | only when you write one from the pause menu and pick Send | the words you wrote (up to 280 characters) and any tags you picked, with the difficulty, character, map and how far into the night you were |
 | Crash | after the game crashes | the error message and the steps in the game's code that led to it; an error message can contain the name of a folder on your device |
 
 Characters, maps, enemies and powerups that you or a mod made are sent only as "custom", never by name. A night played with others is sent once, by the player hosting it, and covers everyone in it.
+
+I read notes exactly as you wrote them, so please don't put your name or anything private in one. A note is kept for about three months, like every other report.
 
 Play time is sent rounded to the nearest minute. The exact time, the launch count and the total stay in a file next to your save and are deleted when you turn stats off. In a browser nothing is kept between visits, so each visit starts from zero.
 

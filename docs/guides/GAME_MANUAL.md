@@ -122,7 +122,7 @@ A night lasts ten minutes, from dusk to dawn. A bell rings each minute.
 - **More Harvesters:** kill the Harvester, and 30 seconds later two more rise. Every 30 seconds another wave comes, one bigger, up to six, until you get home.
 - **Falling:** if you fall, you rise as one of the dead and lead them to the next farm. With others still standing, you [lead the dead](#leading-the-dead) against them.
 
-The pause menu offers Resume, Settings, Photo mode, New farm and Quit to title.
+The pause menu offers Resume, Settings, Photo mode, New farm and Quit to title. While **Share play stats** is on, Y also opens a page to send me a short note about the night, up to 280 characters, with tags such as Fun or Bug. Leave out your name: I read notes just as you write them.
 
 ### The two screens
 
@@ -326,7 +326,7 @@ The title's bottom screen lists Play, How to play, Settings, Stats, Credits, Onl
 | Mod packs | Each mod pack found, by name, with its file under it. A, Left, Right or a tap turns one on or off. Packs load as the game starts, so a change applies at the next start; until then the page marks each pack it will change, and on a computer Restart now applies it. Where the game comes with the mod editor, Make a pack opens it, and what its Export all makes is ready to turn on after a restart. Where the game's store shares packs, Get more packs opens its page, and on a computer Publish a pack puts one of your own there: choose the file, its title, a few words about it, who sees it and its license: CC BY 4.0 lets others use it if they name you, CC0 lets them use it freely. Publishing it again updates it. Shown only when there are packs, or a store or the mod editor to get them from. |
 | Game folder | Android only. See [Where files go](#where-files-go). |
 | Online relay | The relay online play connects through. See [Online](#online). |
-| Share play stats | Only in builds that can send play stats. Sends play time, how runs end, the character, map, cards and weapons played, and crash reports, with nothing that names you or the device. [What is sent](../../PRIVACY.md#what-is-sent). The game asks once, at first launch; off deletes anything not yet sent. |
+| Share play stats | Only in builds that can send play stats. Sends play time, how runs end, the character, map, cards and weapons played, any notes you write from the pause menu, and crash reports, with nothing that names you or the device. [What is sent](../../PRIVACY.md#what-is-sent). The game asks once, at first launch; off deletes anything not yet sent. |
 | Reset progress | Clears kills, records and found powerups after a second press. Settings stay. With cloud saves, the reset reaches your other devices on their next launch. |
 
 Settings from the pause menu leave out Enemies, Mod packs, Game folder, Online relay and Reset progress. A list longer than the screen scrolls with Up and Down; the Up and Down buttons beside Back page it by touch.

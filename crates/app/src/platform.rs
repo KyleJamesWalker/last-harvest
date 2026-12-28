@@ -154,7 +154,7 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
     for ask in asks {
         match ask {
             Ask::Unlock(id) => platform.unlock(id),
-            Ask::RunEnded(..) => {}
+            Ask::RunEnded(..) | Ask::Note(_) => {}
             Ask::DailyScore(day, score) => platform.submit_daily(&day.key(), score.packed()),
             Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
             Ask::BrowseItems => platform.browse_items(),

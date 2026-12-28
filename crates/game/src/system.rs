@@ -44,6 +44,8 @@ pub enum Ask {
     Unlock(&'static str),
     /// A run ended: how it went, for the play stats the app sends only if the player shares them.
     RunEnded(crate::Run, Box<crate::Told>),
+    /// A player wrote a note about the night, for the play stats too.
+    Note(Box<crate::Note>),
     /// A daily run ended: post its score to its day's board.
     DailyScore(crate::Day, crate::DailyScore),
     /// Fetch the day's board, for `Game::set_daily_board`.

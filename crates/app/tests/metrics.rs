@@ -2,7 +2,7 @@
 
 use last_harvest::platform::{self, Field, Hooks, Recorder};
 use last_harvest_game::sandbox::{self, Plan};
-use last_harvest_game::{Ask, CardCount, Consent, Fall, Game, Run, Save, Told};
+use last_harvest_game::{Ask, CardCount, Consent, Fall, Game, Note, Run, Save, Told};
 
 #[test]
 fn a_night_sends_its_end_and_one_pick_per_powerup_it_ended_with() {
@@ -144,6 +144,36 @@ fn a_death_and_the_cards_go_out_one_report_each() {
         [n(3.0), n(1.0), n(4.0)]
     );
     assert_eq!(of("run_end").field("players").cloned(), n(2.0));
+}
+
+#[test]
+fn a_note_goes_out_with_its_night_but_not_that_nights_id() {
+    let seen = Recorder::new();
+    let mut backend = seen.clone();
+    let mut t = last_harvest::metrics::Telemetry::new(None);
+    let note = Note {
+        text: "Too many crows".into(),
+        tags: vec!["fun", "bug"],
+        told: Told {
+            character: "farmer".into(),
+            ..Told::default()
+        },
+        ..Note::default()
+    };
+    t.frame(
+        Consent::Yes,
+        &[Ask::Note(Box::new(note))],
+        &mut backend,
+        0.0,
+    );
+    let got = seen.delivered();
+    let sent = got.iter().find(|e| e.name == "note").expect("the note");
+    assert_eq!(
+        sent.field("note"),
+        Some(&Field::Text("Too many crows".into()))
+    );
+    assert_eq!(sent.field("tags"), Some(&Field::Text("fun,bug".into())));
+    assert!(sent.field("run_id").is_none());
 }
 
 fn played(metrics: Consent) -> Game {

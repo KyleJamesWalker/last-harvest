@@ -1326,3 +1326,37 @@ fps.en {0} FPS  {1} ms  worst {2}
 fps.es {0} FPS  {1} ms  peor {2}
 charging.en {0}% charging
 charging.es {0}% cargando
+
+[note]
+plea.en I read notes just as you write them. Please leave out your name and anything private.
+plea.es Leo las notas tal como las escribes. No pongas tu nombre ni nada privado, por favor.
+open.en {Y}: send a note
+open.es {Y}: enviar una nota
+title.en A note about this night
+title.es Una nota sobre esta noche
+words.en Your words
+words.es Tus palabras
+empty.en Nothing yet
+empty.es Nada todavía
+fun.en Fun
+fun.es Divertido
+confusing.en Confusing
+confusing.es Confuso
+bug.en Bug
+bug.es Error
+too_strong.en Too strong
+too_strong.es Demasiado fuerte
+too_weak.en Too weak
+too_weak.es Demasiado débil
+yes.en Yes
+yes.es Sí
+no.en No
+no.es No
+send.en Send
+send.es Enviar
+sent.en Thank you!
+sent.es ¡Gracias!
+sent_why.en Your note goes out with your play stats, with nothing that says who you are.
+sent_why.es Tu nota se envía con tus datos de juego, sin nada que diga quién eres.
+back.en Back
+back.es Volver

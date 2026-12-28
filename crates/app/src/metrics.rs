@@ -16,6 +16,7 @@
 //! | `build_pick` | as a run ends, one per powerup the first player ended with | `powerup`, `level`, `difficulty`, `won`, `secs`, `damage`, `kills`, `held_secs` |
 //! | `death` | as a run ends, one per player who fell | `killer` (an enemy's id, `<id>:shot` for what it threw, or `own_blast`), `secs` (when), `character` (the first player's), `map`, `night`, `difficulty`, `won` |
 //! | `card` | as a run ends, one per powerup whose card came up | `powerup`, `offered`, `taken`, `level` (when first taken, 0 for never), `difficulty`, `won`, `secs` |
+//! | `note` | as a player sends one from the pause menu | `note` (up to 280 characters), `tags` (`fun`, `confusing`, `bug`, `too_strong`, `too_weak`, with commas between), `difficulty`, `secs`, `character`, `map`, `night` |
 //!
 //! Anything a mod or the player made goes as `custom`, never by its name. A co-op night is sent once, by the host, and
 //! cards a bot was dealt aren't counted.
@@ -38,7 +39,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use last_harvest_game::{Ask, CardCount, Consent, Fall, Run, Told, Work};
+use last_harvest_game::{Ask, CardCount, Consent, Fall, Note, Run, Told, Work};
 use last_harvest_platform::{Event, Field, Metrics};
 
 pub const SCHEMA: f64 = 1.0;
@@ -151,6 +152,11 @@ impl Telemetry {
             checkpoint = true;
         }
         for ask in asks {
+            if let Ask::Note(n) = ask {
+                self.push(Item::Event(note(n)));
+                self.since_flush = FLUSH_EVERY;
+                checkpoint = true;
+            }
             if let Ask::RunEnded(run, told) = ask {
                 let id = random_id();
                 for e in night(run, told) {
@@ -709,6 +715,19 @@ fn death(run: &Run, told: &Told, fall: &Fall) -> Event {
         ("night", text(told.night)),
     ]);
     event("death", fields)
+}
+
+fn note(n: &Note) -> Event {
+    let fields = vec![
+        ("note", text(&n.text)),
+        ("tags", Field::Text(n.tags.join(","))),
+        ("difficulty", text(n.run.difficulty.key())),
+        ("secs", rounded(n.run.secs.into())),
+        ("character", text(&n.told.character)),
+        ("map", text(&n.told.map)),
+        ("night", text(n.told.night)),
+    ];
+    event("note", fields)
 }
 
 fn card(run: &Run, c: &CardCount) -> Event {
