@@ -280,6 +280,11 @@ impl MapEdit {
         self.check();
     }
 
+    pub(super) fn unkept(&mut self) {
+        self.saved.clear();
+        self.dirty = true;
+    }
+
     /// What would keep the game from loading the map as it stands. Like the game, it takes the ground of any farm.
     fn check(&mut self) {
         let file = format!("{}{}", self.id, last_harvest_game::MAP_EXTENSION);
@@ -2047,7 +2052,7 @@ impl Editor {
             c.label(part, CANVAS.x, y, 16.0, color, Align::Left);
             y += 20.0;
         }
-        if let Some((text, _)) = &self.status {
+        if let Some((text, _)) = self.status_now() {
             for part in wrap(text, 70).into_iter().take(2) {
                 c.label(part, CANVAS.x, y + 4.0, 16.0, TEXT, Align::Left);
                 y += 20.0;

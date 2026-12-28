@@ -17,11 +17,11 @@ Both pages build without the private art: the game with `--no-default-features`,
 The web game is `crates/app/src/web.rs`. It fetches `game_data.pak` from the path in its page's `data-pak` attribute: beside it in the zip, or `../game_data.pak` on Pages.
 
 - **Save:** the browser's local storage, in the `save.txt` format.
-- **Mod packs:** the start overlay's Add mod keeps them in IndexedDB. On the same site, the game also lays the card editor's saved work over them as a mod named `card editor`. It reads that work from local storage by the keys in `crates/pack/src/browser.rs`.
+- **Mod packs:** the start overlay's Add mod keeps them in IndexedDB. On the same site, the game also lays the card editor's saved work over them as a mod named `card editor`. It reads that work from IndexedDB by the keys in `crates/pack/src/browser.rs`, and from local storage until the card editor has moved it.
 - **Screens:** one by default, or two with `?screens=2`.
 - **Not supported:** brightness, rumble, screenshots and the device sensors.
 
-The card editor is the sprite editor's public build. It keeps cards in local storage and the player's own `game_data.pak` in IndexedDB. Its sound conversion uses libvorbis, vendored in `crates/editor/web/vendor/` and fetched on the first conversion only. Its offline copy loads a new release first whenever it can.
+The card editor is the sprite editor's public build. It keeps the player's work and their own `game_data.pak` in IndexedDB. On its first start after an update from a release that kept work in local storage, it copies the work over, reads it back and only then removes the old copy; a start that is cut short leaves the old copy for the next one to finish. Without IndexedDB it keeps work, but no sounds, in local storage. Its sound conversion uses libvorbis, vendored in `crates/editor/web/vendor/` and fetched on the first conversion only. Its offline copy loads a new release first whenever it can.
 
 The Pages site shares its origin, `<owner>.github.io`, with the account's other Pages projects. Any of their pages can read or clear the cards and the game's save, so publish nothing untrusted there.
 

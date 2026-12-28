@@ -1711,7 +1711,11 @@ impl Editor {
         format!(
             "{}{} - {app}",
             self.shown_name(&self.sprite.name),
-            if self.unsaved() { " *" } else { "" }
+            if self.unsaved() || self.writing() {
+                " *"
+            } else {
+                ""
+            }
         )
     }
 
@@ -1880,6 +1884,59 @@ impl Editor {
     }
 
     /// The words the status line shows now.
+    /// Whether the last save is still being written, so nothing says it is saved yet.
+    pub fn writing(&self) -> bool {
+        self.store.writing()
+    }
+
+    /// The status line and its age, once the save it may tell of is written.
+    fn status_now(&self) -> Option<(&str, f32)> {
+        let (text, age) = self.status.as_ref()?;
+        match self.writing() {
+            true => Some(("Saving...", 0.0)),
+            false => Some((text, *age)),
+        }
+    }
+
+    /// The key the mod editor keeps the open page under, one ending in `/` for a folder of files.
+    fn page_key(&self) -> Option<String> {
+        use last_harvest_pack::browser::{MAP_KEY, PROP_KEY, SPRITE_KEY, TABLE_KEY, card_key};
+        let name = &self.sprite.name;
+        if let Some(id) = self.open_map_id() {
+            return Some(format!("{MAP_KEY}{id}"));
+        }
+        if let Some(d) = &self.data {
+            return Some(format!("{TABLE_KEY}{}", d.file));
+        }
+        if self.sound.is_some() {
+            return self.sound_kept_as();
+        }
+        if let Some(id) = crate::store::props::id(name) {
+            return Some(format!("{PROP_KEY}{id}"));
+        }
+        if let Some((kind, id)) = sprite::card_kind(name).zip(sprite::card_id(name)) {
+            return Some(card_key(kind, &id));
+        }
+        (!name.is_empty()).then(|| format!("{SPRITE_KEY}{name}/"))
+    }
+
+    /// Marks the open page unsaved again where its save couldn't be written.
+    fn mark_unkept(&mut self) {
+        if self.unsaved() || !self.page_key().is_some_and(|k| self.store.unkept(&k)) {
+            return;
+        }
+        if let Some(m) = &mut self.map {
+            m.unkept();
+        } else if let Some(d) = &mut self.data {
+            d.unkept();
+        } else if let Some(s) = &mut self.sound {
+            s.unkept();
+        } else {
+            (self.saved, self.dirty) = (None, true);
+            self.stand_touched = !self.is_card();
+        }
+    }
+
     pub fn said(&self) -> Option<&str> {
         self.status.as_ref().map(|s| &s.0[..])
     }
@@ -2129,7 +2186,9 @@ impl Editor {
         self.clock += dt;
         self.sound_tick();
         self.delete_armed = (self.delete_armed - dt).max(0.0);
-        if let Some((_, age)) = &mut self.status {
+        self.mark_unkept();
+        let writing = self.writing();
+        if let Some((_, age)) = self.status.as_mut().filter(|_| !writing) {
             *age += dt;
             if *age > 4.0 {
                 self.status = None;
@@ -5854,7 +5913,8 @@ impl Editor {
     /// The open sprite's name, small enough to end before the buttons beside it, with a star while it has unsaved changes.
     pub(crate) fn draw_title(&self, c: &mut Canvas, unsaved: bool) {
         let name = self.shown_name(&self.sprite.name);
-        let title = format!("{name}{}", if unsaved { " *" } else { "" });
+        let star = if unsaved || self.writing() { " *" } else { "" };
+        let title = format!("{name}{star}");
         let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
         let room = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min) - 24.0;
         let size = (room / (title.chars().count() as f32 * TITLE_WIDTH)).min(26.0);
@@ -6506,7 +6566,7 @@ impl Editor {
 
     /// The status line, then the open question over everything else.
     fn draw_overlays(&self, c: &mut Canvas) {
-        if let Some((text, age)) = &self.status {
+        if let Some((text, age)) = self.status_now() {
             let a = (4.0 - age).clamp(0.0, 1.0);
             let (x, w, foot) = if self.picturing() {
                 (

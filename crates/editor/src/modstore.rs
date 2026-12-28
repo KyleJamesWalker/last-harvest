@@ -28,6 +28,14 @@ pub trait Keep: Keyed {
     fn drop_sound(&self, id: &str) -> Result<(), String>;
     /// Drops every card's sound and every file of the sound pages.
     fn clear_sounds(&self) -> Result<(), String>;
+    /// Whether something given to it is still being written.
+    fn writing(&self) -> bool {
+        false
+    }
+    /// Whether the last write of `key`, or of any key under one that ends in `/`, failed.
+    fn unkept(&self, _key: &str) -> bool {
+        false
+    }
     /// `pcm` as Ogg, or none when it comes later through `Store::swap_ogg` with the same `save`.
     fn ogg(&self, name: &str, pcm: &Pcm, save: u32) -> Result<Option<Vec<u8>>, String>;
 }
@@ -164,6 +172,14 @@ impl<K: Keep> ModStore<K> {
 }
 
 impl<K: Keep> Store for ModStore<K> {
+    fn writing(&self) -> bool {
+        self.keep.writing()
+    }
+
+    fn unkept(&self, key: &str) -> bool {
+        self.keep.unkept(key)
+    }
+
     fn names(&self) -> Vec<(String, bool)> {
         let mut names: Vec<(String, bool)> = [CardKind::Enemy, CardKind::Player]
             .into_iter()
@@ -626,11 +642,22 @@ impl<K: Keep> Store for ModStore<K> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
+    use crate::editor::{Editor, Key};
+
+    /// How a browser's writes are going, which it only knows later.
+    #[derive(Default)]
+    struct Writes {
+        under_way: Cell<bool>,
+        failed: RefCell<Vec<String>>,
+    }
 
     /// Keeps text as the browser does, and hands an Ogg over later.
     #[derive(Default)]
-    pub struct Mem(RefCell<BTreeMap<String, String>>);
+    pub struct Mem(RefCell<BTreeMap<String, String>>, Rc<Writes>);
 
     impl Keyed for Mem {
         fn get(&self, key: &str) -> Option<String> {
@@ -665,9 +692,77 @@ mod tests {
         fn clear_sounds(&self) -> Result<(), String> {
             Ok(())
         }
+        fn writing(&self) -> bool {
+            self.1.under_way.get()
+        }
+        fn unkept(&self, key: &str) -> bool {
+            let failed = self.1.failed.borrow();
+            failed
+                .iter()
+                .any(|k| k == key || key.ends_with('/') && k.starts_with(key))
+        }
         fn ogg(&self, _: &str, _: &Pcm, _: u32) -> Result<Option<Vec<u8>>, String> {
             Ok(None)
         }
+    }
+
+    #[test]
+    fn a_save_is_told_of_once_written_and_a_page_whose_write_failed_stays_unsaved() {
+        if !cfg!(feature = "tileset") {
+            crate::modpack::install_data(None).unwrap();
+        }
+        let mem = Mem::default();
+        let writes = mem.1.clone();
+        let mut e = Editor::new(
+            Box::new(ModStore::new(mem, Kept::default(), Files::new())),
+            "",
+        );
+        e.set_modding();
+        let shows = |e: &Editor, words: &str| {
+            let mut c = last_harvest_game::Canvas::default();
+            e.draw(&mut c);
+            c.shapes.iter().any(|s| {
+                matches!(s, last_harvest_game::Shape::Text { text, .. } if text.contains(words))
+            })
+        };
+        let pages = [
+            ("MAP_YARD", "last-harvest-map:yard"),
+            ("PROP_POST", "last-harvest-prop:post"),
+            ("BITER", "last-harvest-card:biter"),
+        ];
+        for (name, key) in pages {
+            writes.under_way.set(true);
+            e.key(Key::Char('n'));
+            e.set_text(name);
+            e.key(Key::Enter);
+            e.key(Key::Save);
+            e.tick(10.0);
+            assert!(!e.unsaved(), "{name}: {:?}", e.said());
+            assert!(e.title().contains(" *"), "{name}");
+            assert!(shows(&e, "Saving...") && !shows(&e, "Saved"), "{name}");
+            writes.under_way.set(false);
+            e.tick(0.1);
+            assert!(!e.title().contains(" *") && shows(&e, "Saved"), "{name}");
+
+            writes.failed.borrow_mut().push(key.into());
+            e.tick(0.1);
+            assert!(e.unsaved() && e.title().contains(" *"), "{name}");
+            writes.failed.borrow_mut().clear();
+            e.key(Key::Save);
+            e.tick(0.1);
+            assert!(!e.unsaved(), "{name}: {:?}", e.said());
+        }
+        writes.failed.borrow_mut().push(pages[0].1.into());
+        e.tick(0.1);
+        assert!(!e.unsaved(), "another page's failure");
+        e.key(Key::Char('/'));
+        e.set_text("MAP_YARD");
+        e.key(Key::Enter);
+        e.tick(0.1);
+        assert!(
+            e.title().starts_with("MAP_YARD *"),
+            "shown when it opens again"
+        );
     }
 
     fn games() -> Files {

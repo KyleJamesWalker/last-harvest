@@ -512,6 +512,8 @@ The game skips a file that cannot load, and the title screen shows the first rea
 
 The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes enemy cards, player cards, props and maps in a browser, and edits the data files. It keeps your work in the browser until you delete it. It has Undo, but no History.
 
+The title keeps its `*` until your work is on the disk. If the browser can't write it, as when the disk is full, the editor says so, and Export all still has everything. Clearing the browser's data for the site clears your work too, and a private window forgets it when it closes, so Export all what you want to keep. The editor works in one tab at a time: a second one waits until you close the first.
+
 ### Buttons
 
 | Button | What it does |

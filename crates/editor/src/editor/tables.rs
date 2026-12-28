@@ -135,6 +135,11 @@ impl DataRow {
 }
 
 impl DataEdit {
+    pub(super) fn unkept(&mut self) {
+        self.saved.clear();
+        self.dirty = true;
+    }
+
     pub(super) fn entry(&self, row: usize) -> Option<table::Entry> {
         self.table.entries(&self.section).into_iter().nth(row)
     }

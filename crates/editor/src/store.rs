@@ -7,6 +7,14 @@ use last_harvest_sound::Pcm;
 pub trait Store {
     /// Every sprite to choose from, with whether each has a saved copy.
     fn names(&self) -> Vec<(String, bool)>;
+    /// Whether a save that went well so far is still being written.
+    fn writing(&self) -> bool {
+        false
+    }
+    /// Whether what was last saved under one of the mod editor's keys couldn't be written after all.
+    fn unkept(&self, _key: &str) -> bool {
+        false
+    }
     /// A file in a sprite's folder.
     fn read(&self, name: &str, file: &str) -> Option<Vec<u8>>;
     fn save(&self, sprite: &Sprite) -> Result<(), String>;

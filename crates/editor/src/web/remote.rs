@@ -79,8 +79,22 @@ fn answer(web: &Rc<RefCell<Web>>, x: &XmlHttpRequest) {
     if method == "GET" && path == "/shot.png" {
         w.shots.push(id);
     } else {
+        w.unkept = None;
         let r = w.remote(&method, &path, &body);
-        reply(&id, r);
+        drop(w);
+        reply_once_written(web.clone(), id, r);
+    }
+}
+
+/// Sends the reply once what the request saved is written, or why it couldn't be.
+fn reply_once_written(web: Rc<RefCell<Web>>, id: String, r: Reply) {
+    let state = web
+        .try_borrow_mut()
+        .map(|mut w| (w.studio.editor.writing(), w.unkept.take()));
+    match state {
+        Ok((false, None)) => reply(&id, r),
+        Ok((false, Some(why))) => reply(&id, text(507, why)),
+        _ => later(20, move || reply_once_written(web, id, r)),
     }
 }
 
