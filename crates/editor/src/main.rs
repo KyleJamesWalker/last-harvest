@@ -10,6 +10,8 @@ mod hand;
 mod keyboard;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(all(feature = "modding", not(target_arch = "wasm32")))]
+mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod remote;
 #[cfg(not(target_arch = "wasm32"))]

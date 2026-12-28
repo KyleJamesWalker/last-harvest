@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::files::{self, Files, For, Hit};
+use crate::play::Play;
 use crate::remote::Reply;
 use last_harvest_game::{Align, Canvas, text_width};
 use sprite_editor::editor::{Editor, Key};
@@ -27,6 +28,7 @@ enum Act {
     Export,
     Name,
     ExportAll,
+    PlayPack,
     Sound,
     Delete,
     NewPack,
@@ -34,7 +36,7 @@ enum Act {
     Search,
 }
 
-const BAR: [(Act, &str); 9] = [
+const BAR: [(Act, &str); 10] = [
     (Act::Search, "Search"),
     (Act::Import, "Import"),
     (Act::Export, "Export"),
@@ -44,6 +46,7 @@ const BAR: [(Act, &str); 9] = [
     (Act::NewPack, "New pack"),
     (Act::Name, ""),
     (Act::ExportAll, "Export all"),
+    (Act::PlayPack, "Play pack"),
 ];
 
 pub struct Desk {
@@ -58,6 +61,7 @@ pub struct Desk {
     files: Option<Files>,
     /// The folder a pad last picked from.
     last: Option<PathBuf>,
+    play: Play,
 }
 
 /// The folder holding the program, or its app bundle on macOS.
@@ -90,6 +94,7 @@ pub fn open() -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
     let store = disk::open(&work, sounds)?;
     let desk = Desk {
         mods: folder("LAST_HARVEST_MODS", "data/mods"),
+        play: Play::new(&work),
         work,
         name: String::new(),
         typing: false,
@@ -196,7 +201,8 @@ impl Desk {
                 );
             } else {
                 c.rect(x, 6.0, wide, HEIGHT - 12.0, BUTTON);
-                let color = if act == Act::ExportAll { HOT } else { TEXT };
+                let hot = matches!(act, Act::ExportAll | Act::PlayPack);
+                let color = if hot { HOT } else { TEXT };
                 c.label(label, x + wide / 2.0, y, size, color, Align::Center);
             }
         }
@@ -265,6 +271,7 @@ impl Desk {
             Act::Delete => editor.delete_card(),
             Act::NewPack => editor.new_pack(),
             Act::ExportAll => self.export_all(editor),
+            Act::PlayPack => self.play_pack(editor),
             Act::Export => {
                 if let Some((file, bytes)) = modpack::export(editor)
                     && let Some(to) = if pad {
@@ -399,8 +406,27 @@ impl Desk {
         }
     }
 
-    /// Carries out what New pack's dialog asked.
+    fn play_pack(&mut self, editor: &mut Editor) {
+        if let Some(why) = self.play.missing() {
+            return editor.say(why);
+        }
+        if let Some(night) = modpack::night(editor)
+            && let Err(e) = self.play.start(&night)
+        {
+            editor.say(e);
+        }
+    }
+
+    /// Closes the game Play pack started, as the window closes.
+    pub fn stop_playing(&mut self) {
+        self.play.stop();
+    }
+
+    /// Carries out what New pack's dialog asked, and passes on what the game says of the pack it plays.
     pub fn frame(&mut self, editor: &mut Editor) {
+        if let Some(word) = self.play.word() {
+            editor.say(word);
+        }
         if std::mem::take(&mut editor.export_all_asked) {
             self.export_all(editor);
         }
@@ -498,6 +524,7 @@ mod tests {
             closing: false,
             files: None,
             last: None,
+            play: Play::new(&dir.join("work")),
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");
@@ -545,6 +572,7 @@ mod tests {
             closing: false,
             files: None,
             last: None,
+            play: Play::new(&dir.join("work")),
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");
@@ -562,6 +590,11 @@ mod tests {
         let said = String::from_utf8(pressed.2).unwrap();
         assert!(pressed.0 == 200 && said.contains("Export"), "{said}");
         assert_eq!(std::fs::read_dir(&desk.mods).unwrap().count(), 1);
+        let bar = String::from_utf8(desk.remote(&mut e, "GET", "/bar", b"").2).unwrap();
+        assert!(bar.contains("Export all, Play pack\n"), "{bar}");
+        let pressed = desk.remote(&mut e, "POST", "/bar", b"Play pack");
+        let said = String::from_utf8(pressed.2).unwrap();
+        assert!(said.contains("The game isn't beside the editor"), "{said}");
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"").0, 404);
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"Quit").0, 404);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -579,6 +612,7 @@ mod tests {
             closing: false,
             files: None,
             last: None,
+            play: Play::new(&dir.join("work")),
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");

@@ -445,6 +445,12 @@ impl Editor {
         Some((file, bytes))
     }
 
+    pub fn open_player_id(&self) -> Option<String> {
+        let name = &self.sprite.name;
+        (sprite::card_kind(name) == Some(sprite::CardKind::Player))
+            .then(|| sprite::card_id(name))?
+    }
+
     pub fn card_unsaved(&self) -> bool {
         self.is_card() && self.unsaved()
     }

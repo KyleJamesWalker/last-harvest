@@ -295,7 +295,7 @@ pub fn export_all(editor: &mut Editor) -> Option<Pack> {
     }
     let sounds = editor.all_sounds();
     if cards.is_empty() && extra.is_empty() && sounds.is_empty() {
-        editor.say("Nothing is saved to export yet");
+        editor.say("Nothing is saved to make a pack of yet");
         return None;
     }
     let (manifest, file) = manifest_of(&editor.pack_name(), editor.pack_manifest());
@@ -315,4 +315,39 @@ pub fn export_all(editor: &mut Editor) -> Option<Pack> {
             None
         }
     }
+}
+
+/// A night on everything saved, for Play pack.
+pub struct Night {
+    pub pack: Pack,
+    /// A save's text naming the map and player to start with.
+    pub picks: String,
+}
+
+/// The night Play pack starts, on the open map or as the open player card. Says why when there's none: something
+/// unsaved, nothing kept, or a pack the game would refuse.
+pub fn night(editor: &mut Editor) -> Option<Night> {
+    if editor.unsaved() {
+        editor.say("Save first: Play pack plays what is saved");
+        return None;
+    }
+    let pack = export_all(editor)?;
+    let read = Pak::read(std::io::Cursor::new(&pack.bytes[..])).and_then(|p| p.check_mod());
+    if let Err(e) = read {
+        editor.say(format!("The game can't play it: {e}"));
+        return None;
+    }
+    let (map, player) = (editor.open_map_id(), editor.open_player_id());
+    let on = match (&map, &player) {
+        (Some(id), _) => format!(" on {id}"),
+        (_, Some(id)) => format!(" as {id}"),
+        _ => String::new(),
+    };
+    editor.say(format!("Starting a night{on} with {}", pack.holds));
+    let picks = format!(
+        "map={}\nplayer={}\n",
+        map.unwrap_or_default(),
+        player.unwrap_or_default()
+    );
+    Some(Night { pack, picks })
 }
