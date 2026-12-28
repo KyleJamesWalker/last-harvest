@@ -24,6 +24,7 @@ mod remote;
 mod skies;
 mod sounds;
 mod tables;
+mod tints;
 mod weapons;
 
 pub use cards::{Files, Incoming, Went};
@@ -306,6 +307,8 @@ enum Line {
     Value,
     /// A new `key value` line for a data file's section.
     Added,
+    /// A light's color, as hex.
+    Hex,
     /// A take's words.
     Tags,
     Credit,
@@ -337,6 +340,7 @@ impl Line {
             Line::About => last_harvest_game::drawable(c) && c != '#',
             Line::SoundName | Line::TakeBase => c.is_ascii_alphanumeric() || c == '-' || c == '_',
             Line::Picture => c.is_ascii_alphanumeric() || c == '_' || c == ' ',
+            Line::Hex => c.is_ascii_hexdigit() || c == '#',
             Line::Tags | Line::Credit | Line::License | Line::Note => !c.is_control(),
         }
     }
@@ -347,6 +351,7 @@ impl Line {
             Line::About => last_harvest_game::ABOUT_MAX,
             Line::SoundName | Line::TakeBase => 40,
             Line::Picture => last_harvest_game::PLAYER_ID_MAX,
+            Line::Hex => 7,
             Line::Value | Line::Added => 600,
             _ => 300,
         }
@@ -467,6 +472,10 @@ enum Action {
     /// Starts typing the data page's line's value.
     DataEdit(usize),
     DataRemove(usize),
+    /// Opens a light's color beside the lines, or closes it.
+    DataTint(usize),
+    /// Types the open color as hex.
+    DataHex,
     /// Steps the data page's `color` line through the game's palette.
     DataColor(usize, i32),
     /// Steps the data page's line through the words it can give, such as a powerup's `zone` or `unlock`.
@@ -3121,7 +3130,7 @@ impl Editor {
         if self.data.is_some() {
             match self.buttons().into_iter().find(|b| b.rect.contains(p)) {
                 Some(b) => self.act(b.action, shift),
-                None if self.click_typed(p) => {}
+                None if self.click_typed(p) || self.press_tint(p) => {}
                 None => self.naming = None,
             }
             return;
@@ -3236,7 +3245,7 @@ impl Editor {
             return self.map_drag(p);
         }
         if self.data.is_some() {
-            return;
+            return self.slide_tint(p);
         }
         if self.sound.is_some() {
             return self.sound_drag(p);
@@ -3284,6 +3293,7 @@ impl Editor {
 
     pub fn mouse_up(&mut self) {
         self.map_up();
+        self.let_go_of_tint();
         self.sound_up();
         self.stroke = None;
         self.drawing = None;
@@ -3701,6 +3711,8 @@ impl Editor {
             Action::DataStep(..)
             | Action::DataEdit(_)
             | Action::DataRemove(_)
+            | Action::DataTint(_)
+            | Action::DataHex
             | Action::DataColor(..)
             | Action::DataChoice(..)
             | Action::DataSprite(..)
@@ -4910,7 +4922,7 @@ impl Editor {
         let text = text.trim();
         match line {
             Line::Picture => self.name_picture(text),
-            Line::Value | Line::Added => self.commit_data(line, text),
+            Line::Value | Line::Added | Line::Hex => self.commit_data(line, text),
             Line::Tags
             | Line::Credit
             | Line::License

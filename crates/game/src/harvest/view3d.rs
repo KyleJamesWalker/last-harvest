@@ -1279,7 +1279,8 @@ pub fn sky(h: &Harvest) -> Sky {
     fn mix<const N: usize>([a, b]: [[f32; N]; 2], k: f32) -> [f32; N] {
         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
     }
-    let light = super::map::light();
+    let own = h.shown.as_ref().and_then(|s| s.light.as_ref());
+    let light = own.unwrap_or_else(|| super::map::light());
     Sky {
         fog: mix(light.fog, k),
         ambient: mix(light.ambient, k),

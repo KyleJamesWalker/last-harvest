@@ -6,6 +6,7 @@ use last_harvest_game::art::Art;
 
 use crate::table::{self, Table};
 
+use super::tints::{self, Tint};
 use super::weapons::{self, Weapon};
 use super::*;
 
@@ -101,6 +102,7 @@ pub(super) struct DataEdit {
     pub weapon: Option<Weapon>,
     pub pick: Option<Pick>,
     pub codes: Option<Codes>,
+    pub tint: Option<Tint>,
 }
 
 /// A line as the page shows it.
@@ -126,7 +128,7 @@ impl DataEdit {
 
     /// Closes what is open beside the lines.
     fn close_beside(&mut self) {
-        (self.pick, self.codes) = (None, None);
+        (self.pick, self.codes, self.tint) = (None, None, None);
     }
 
     /// Why the game would refuse the ground code once `f` changes it, in its own words; None for one it refuses
@@ -163,6 +165,12 @@ impl DataEdit {
             Some(why) => Err(why),
             None => Ok(self.change(f)),
         }
+    }
+
+    /// Makes one more change to the table within the last step to undo.
+    pub(super) fn change_again(&mut self, f: impl FnOnce(&mut Table, &str) -> bool) {
+        f(&mut self.table, &self.section);
+        self.dirty = true;
     }
 
     /// Makes one change to the table as a step to undo; true if it changed anything.
@@ -521,6 +529,7 @@ impl Editor {
                     weapon,
                     pick: None,
                     codes: None,
+                    tint: None,
                 });
                 self.refresh_weapon();
                 self.sprite = Sprite {
@@ -888,6 +897,16 @@ impl Editor {
                 };
                 push(CANVAS.x + 384.0, y, 40.0, 30.0, step(row, -1), "<", false);
                 push(CANVAS.x + 428.0, y, 40.0, 30.0, step(row, 1), ">", false);
+            } else if tints::tint(d, &e.key).is_some() {
+                push(
+                    CANVAS.x + PICK_X,
+                    y,
+                    102.0,
+                    30.0,
+                    Action::DataTint(row),
+                    "Color",
+                    d.tint.as_ref().is_some_and(|t| t.row == row),
+                );
             } else if sprites_in(&d.file, &e.key) > 0 {
                 let n = sprites_in(&d.file, &e.key);
                 let codes = e.key == "edge";
@@ -998,7 +1017,7 @@ impl Editor {
             318.0
         } else if is_color(d, &e.key) || chosen(&e.key) {
             384.0
-        } else if sprites_in(&d.file, &e.key) > 0 {
+        } else if tints::tint(d, &e.key).is_some() || sprites_in(&d.file, &e.key) > 0 {
             PICK_X
         } else if table::step(&e.value, 1, false).is_some() {
             384.0
@@ -1242,6 +1261,9 @@ impl Editor {
     ) {
         if let Some(c) = &d.codes {
             return self.code_buttons(d, c, push);
+        }
+        if let Some(t) = &d.tint {
+            return self.tint_buttons(d, t, push);
         }
         let Some(p) = &d.pick else {
             for (i, l) in offers(d).into_iter().enumerate() {
@@ -1536,6 +1558,13 @@ impl Editor {
                 d.change(|t, s| t.remove(s, row));
                 self.keep_page_full();
             }
+            Action::DataTint(row) => {
+                let open = d.tint.as_ref().is_some_and(|t| t.row == row);
+                d.close_beside();
+                d.tint = (!open).then_some(Tint::new(row));
+                self.naming = None;
+            }
+            Action::DataHex => self.type_hex(),
             Action::DataAdd => {
                 d.typing = None;
                 (self.naming, self.cursor) = (Some((Line::Added, String::new())), CURSOR_END);
@@ -1588,6 +1617,7 @@ impl Editor {
                     self.show_last_row();
                 }
             }
+            (Line::Hex, _) => self.set_hex(text),
             _ => {}
         }
         self.refresh_weapon();
@@ -1633,7 +1663,10 @@ impl Editor {
                         std::mem::replace(&mut d.section, section),
                     ));
                     (d.dirty, d.typing) = (true, None);
+                    let tint = d.tint.take();
                     d.close_beside();
+                    let key = |t: &Tint| d.entry(t.row).map(|e| e.key);
+                    d.tint = tint.filter(|t| key(t).is_some_and(|k| tints::tint(d, &k).is_some()));
                     self.keep_page_full();
                 }
                 self.show_section();
@@ -1645,7 +1678,7 @@ impl Editor {
                 if self
                     .data
                     .as_ref()
-                    .is_some_and(|d| d.pick.is_some() || d.codes.is_some()) =>
+                    .is_some_and(|d| d.pick.is_some() || d.codes.is_some() || d.tint.is_some()) =>
             {
                 self.data_act(Action::DataPickDone, false);
             }
@@ -1669,6 +1702,9 @@ impl Editor {
             label("The edge joins", SIDE_X, CANVAS.y + 2.0, 20.0, HOT);
             let hint = "Lit: no edge shows beside it";
             return label(hint, SIDE_X, CANVAS.y + 27.0, 14.0, DIM);
+        }
+        if let Some(t) = &d.tint {
+            return self.draw_tint(c, d, t);
         }
         let Some(p) = &d.pick else {
             let offers = offers(d);
@@ -1782,6 +1818,16 @@ impl Editor {
                         Some(a) => maps::thumbnail(c, r, a, if fits { 1.0 } else { 0.3 }, 3.0),
                         None => b.write_label(c, 13.0),
                     }
+                }
+                Action::DataTint(row) => {
+                    let swatch = Rect { w: r.h, ..r };
+                    self.draw_swatch(c, d, row, swatch);
+                    let rest = Rect {
+                        x: r.x + r.h,
+                        w: r.w - r.h,
+                        ..r
+                    };
+                    Button { rect: rest, ..b }.write_label(c, 18.0);
                 }
                 _ => b.write_label(c, 18.0),
             }
