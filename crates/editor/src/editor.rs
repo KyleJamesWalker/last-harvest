@@ -4844,7 +4844,7 @@ impl Editor {
             self.say(if sky && kind == Ask::New {
                 format!("{name} is new: frames 1 to 4 are east, south, west and north")
             } else {
-                format!("{name} is new: Save writes it to disk")
+                format!("{name} is new: Save keeps it")
             });
         }
     }
@@ -6450,7 +6450,7 @@ impl Editor {
                 "Width and depth of a box at its foot, such as 6 4; no for nothing; blank for its picture"
                     .to_string()
             } else if self.modding {
-                "Its id: letters, digits and _. PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
+                "PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
             } else {
                 format!(
                     "Start with {} for an enemy card, {} for a player card",
