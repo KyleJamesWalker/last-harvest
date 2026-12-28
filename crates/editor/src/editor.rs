@@ -2178,6 +2178,31 @@ impl Editor {
     /// Whether the text being typed takes any case and spaces, as a card's name does, rather than a sprite name's capitals.
     pub fn free_text(&self) -> bool {
         self.naming.is_some()
+            || match self.ask {
+                Some((Ask::Palette | Ask::Blocks, _)) => true,
+                Some((Ask::Copy | Ask::Farm | Ask::FarmGround, _)) => self.data.is_some(),
+                _ => false,
+            }
+    }
+
+    /// The box of the question that is open over the page.
+    pub fn question_box(&self) -> Option<Rect> {
+        if self.clearing || self.pending.is_some() {
+            return Some(DIALOG);
+        }
+        (self.warning.is_some() || self.ask.is_some()).then_some(ASK_BOX)
+    }
+
+    /// The room the open page's title has, left of the buttons in its row, where nothing is pressed.
+    pub fn title_room(&self) -> Rect {
+        let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
+        let end = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min);
+        Rect {
+            x: LIST.x,
+            y: 4.0,
+            w: end - 8.0 - LIST.x,
+            h: LIST.y - 8.0,
+        }
     }
 
     /// The characters before the cursor, in a line that takes any letters.
@@ -12791,7 +12816,7 @@ mod tests {
     fn a_shortcuts_button_types_nothing_into_an_open_line() {
         let mut e = editor();
         e.shortcut('n');
-        assert!(e.ask.is_some());
+        assert!(e.ask.is_some() && e.question_box().is_some());
         type_keys(&mut e, "post");
         e.shortcut('m');
         assert_eq!(e.text(), Some("POST"));

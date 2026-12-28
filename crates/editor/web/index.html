@@ -28,8 +28,7 @@
   button.on { background: #f2bf4d; color: #19191e; }
   button.save { background: #6b5a2a; }
   #pack-name { width: 170px; height: 56px; padding: 0 12px; border: 1px solid #5a5a68; border-radius: 8px; background: #26262d; color: inherit; font: inherit; font-size: 18px; }
-  #text { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); width: min(480px, 60vw); height: 48px;
-          font-size: 24px; padding: 0 14px; border: 3px solid #f2bf4d; border-radius: 8px; background: #19191e; color: #f2bf4d;
+  #text { position: absolute; box-sizing: border-box; font-size: 18px; padding: 0 10px; border: 2px solid #f2bf4d; border-radius: 8px; background: #19191e; color: #f2bf4d;
           text-transform: uppercase; }
   #text[hidden], .group[hidden], button[hidden] { display: none; }
   .hold { position: fixed; bottom: calc(10px + env(safe-area-inset-bottom)); width: 90px; height: 90px; border-radius: 45px;
