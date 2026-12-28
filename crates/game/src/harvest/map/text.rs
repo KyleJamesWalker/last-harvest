@@ -788,7 +788,7 @@ impl Map {
         for (what, [x, y]) in [("spawn", src.spawn), ("home", src.home)] {
             if x == 0 || y == 0 || x + 1 >= w || y + 1 >= h || self.solid[self.i(x, y)] {
                 return Err(format!(
-                    "the {what} at {x} {y} is on the edge or under something solid"
+                    "the {what} at {x} {y} is on the edge, under something solid or on ground that blocks"
                 ));
             }
         }
@@ -807,6 +807,10 @@ impl Map {
             standing: vec![None; w * h],
             slow: vec![0.0; w * h],
             ashore: Default::default(),
+            barred: vec![false; w * h],
+            mainland: Default::default(),
+            playing: vec![None; w * h],
+            edges: vec![None; w * h],
             solid: vec![false; w * h],
             shape: vec![[super::WHOLE, super::NO_BOX]; w * h],
             cover: vec![false; w * h],
@@ -847,10 +851,22 @@ impl Map {
                     g
                 };
                 self.ground[i] = laid.tile(x, y, before, after);
-                self.slow[i] = g.slow;
                 if g.cell != Cell::Open {
                     self.cells[i] = g.cell;
                 }
+                self.wade(i, g);
+                // Off the map counts as more of the same, so a sea runs on past the edge.
+                let same = |dx: i32, dy: i32| {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    let inside = (0..w as i32).contains(&nx) && (0..h as i32).contains(&ny);
+                    let k = if inside {
+                        code(nx as usize, ny as usize)
+                    } else {
+                        c
+                    };
+                    k == c || g.joined.contains(&k)
+                };
+                self.edges[i] = g.edge_at([same(0, -1), same(1, 0), same(0, 1), same(-1, 0)]);
                 if let Some(crop) = g.crop {
                     let (up, down) = (code(x, y.wrapping_sub(1)) == c, code(x, y + 1) == c);
                     self.overlay[i] = Some(super::ground::crop_piece(crop, [x, y], up, down));

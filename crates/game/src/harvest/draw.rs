@@ -441,10 +441,11 @@ impl Harvest {
         );
         for ty in ty0..ty1.min(self.map.h) {
             for tx in tx0..tx1.min(self.map.w) {
-                let (ground, overlay) = self.map.tile(tx, ty);
+                let (ground, edge) = self.map.ground_at(tx, ty, self.anim_t());
+                let (_, overlay) = self.map.tile(tx, ty);
                 let (sx, sy) = at(tx as f32 * TILE, ty as f32 * TILE);
                 c.art(ground, sx, sy, scale, false, lit);
-                if let Some(o) = overlay {
+                for o in edge.into_iter().chain(overlay) {
                     c.art(o, sx, sy, scale, false, lit);
                 }
             }
@@ -486,7 +487,7 @@ impl Harvest {
         for z in self
             .burrowed
             .iter()
-            .filter(|z| z.rise == 0.0 && known(z.pos))
+            .filter(|z| z.rise == 0.0 && known(z.pos) && !self.map.barred_at(z.pos))
         {
             let a = super::effects::effects()
                 .mound

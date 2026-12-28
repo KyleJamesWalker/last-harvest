@@ -768,6 +768,22 @@ pub fn check_codes(f: &Farm, ground: &[super::ground::Ground]) -> Result<(), Str
     {
         return Err(format!("no ground code {} in ground.txt", c as char));
     }
+    let walked = [
+        ("ground", f.ground),
+        ("tufted", f.tufted),
+        ("patch", f.patch),
+        ("soil", f.field.soil),
+        ("[road] ground", f.road.ground),
+    ];
+    if let Some((key, c)) = walked
+        .into_iter()
+        .find(|(_, c)| ground.iter().any(|g| g.code == *c && g.blocks))
+    {
+        return Err(format!(
+            "{key} {}: ground that blocks can only be a field's",
+            c as char
+        ));
+    }
     match f.field.crops.iter().find(|(c, _)| {
         !ground
             .iter()

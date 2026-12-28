@@ -1710,13 +1710,20 @@ pub fn scene(h: &Harvest) -> CardScene {
 
     let (cx, cz) = (p.x as i32, p.z as i32);
     let r = VIEW_RADIUS as i32;
-    for ty in (cz - r).max(0)..(cz + r).min(h.map.h as i32) {
-        for tx in (cx - r).max(0)..(cx + r).min(h.map.w as i32) {
+    let last = [h.map.w as i32 - 1, h.map.h as i32 - 1];
+    for ty in cz - r..cz + r {
+        for tx in cx - r..cx + r {
             let corner = Vec3::new(tx as f32, 0.0, ty as f32);
             if !near(corner + Vec3::new(0.5, 0.0, 0.5)) {
                 continue;
             }
-            let (ground, _) = h.map.tile(tx as usize, ty as usize);
+            // Ground that blocks at the map's edge runs on past it, as a sea does.
+            let [mx, my] = [tx.clamp(0, last[0]), ty.clamp(0, last[1])].map(|v| v as usize);
+            let beyond = (mx as i32, my as i32) != (tx, ty);
+            if beyond && !h.map.barred_at([mx, my].map(|v| (v as f32 + 0.5) * TILE)) {
+                continue;
+            }
+            let (ground, edge) = h.map.ground_at(mx, my, h.t);
             faded(&mut cards, ground.alpha(), |cards| {
                 flat(cards, ground, corner.x, corner.z, 0.0, [1.0; 3]);
                 if let Some(Stand::Slab { height, lift }) = ground.stand() {
@@ -1732,7 +1739,13 @@ pub fn scene(h: &Harvest) -> CardScene {
                     );
                 }
             });
-            if let Some(stalk) = h.map.standing(tx as usize, ty as usize) {
+            if let Some(e) = edge.filter(|_| !beyond) {
+                // On the tile's own corners it wins the depth test by coming after it; any lift shows the tile under it.
+                faded(&mut cards, e.alpha(), |cards| {
+                    flat(cards, e, corner.x, corner.z, 0.0, [1.0; 3])
+                });
+            }
+            if let Some(stalk) = h.map.standing(mx, my).filter(|_| !beyond) {
                 // Shearing `up` east leans each card's top while its height holds, so stacked cards meet edge to edge.
                 for (crop, base, east, lean) in
                     stalk.bend(h.t, tx as usize, ty as usize, clear_ends)
@@ -2452,7 +2465,8 @@ pub fn scene(h: &Harvest) -> CardScene {
             },
         );
     }
-    for z in h.burrowed.iter().filter(|z| z.rise == 0.0) {
+    let dug = |z: &&super::Zombie| !h.map.barred_at(z.pos);
+    for z in h.burrowed.iter().filter(|z| z.rise == 0.0).filter(dug) {
         let a = super::effects::effects()
             .mound
             .looping(h.t + z.id as f32 * 0.37);
@@ -2463,7 +2477,12 @@ pub fn scene(h: &Harvest) -> CardScene {
         .tells
         .iter()
         .map(|t| (t.pos, (t.t / TELL_TIME).min(1.0), t.pos[0] as usize))
-        .chain(h.burrowed.iter().map(|z| (z.pos, 1.0, z.id as usize)));
+        .chain(
+            h.burrowed
+                .iter()
+                .filter(dug)
+                .map(|z| (z.pos, 1.0, z.id as usize)),
+        );
     for (pos, k, pick) in mounds {
         let mark = art::BLOOD_STAIN[pick % art::BLOOD_STAIN.len()];
         let q = world([pos[0] - mark.w() / 2.0, pos[1] - mark.h() / 2.0]);

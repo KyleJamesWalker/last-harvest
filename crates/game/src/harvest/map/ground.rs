@@ -50,6 +50,9 @@ pub const TALL_MAX: u8 = 6;
 /// The most of a walker's speed a ground can take.
 pub const SLOW_MAX: f32 = 0.9;
 
+/// The fastest a ground's art can play, in frames a second.
+const FPS_MAX: f32 = 60.0;
+
 /// A crop standing on one cell in 3D: a column of `tall` cards, the `lower` two by turns under a `top`, swaying as one
 /// stalk.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,6 +144,15 @@ pub struct Ground {
     pub tall: u8,
     /// The share of its speed anyone walking on it loses, players and zombies alike.
     pub slow: f32,
+    /// Nobody walks onto it, though shots and whatever flies cross it.
+    pub blocks: bool,
+    /// Frames a second its art plays, every cell in step; 0 for cells that pick between its frames.
+    pub fps: f32,
+    /// Laid over the tile where other ground lies beside it: a frame for each way the same ground joins on its sides,
+    /// as a path's art has.
+    pub edge: Option<&'static [Art]>,
+    /// Other codes its edge joins as it does its own.
+    pub joined: Vec<u8>,
 }
 
 impl Ground {
@@ -157,8 +169,23 @@ impl Ground {
                 }
                 .min(self.art.len() - 1)]
             }
-            None => self.art[(x * 7 + y * 13) % self.art.len()],
+            None => self.still()[(x * 7 + y * 13) % self.still().len()],
         }
+    }
+
+    /// The frames cells pick between: all of them, or the first when they play in turn.
+    pub(super) fn still(&self) -> &'static [Art] {
+        if self.fps > 0.0 {
+            &self.art[..1]
+        } else {
+            self.art
+        }
+    }
+
+    /// The edge over a cell the same ground joins to the north, east, south and west as `joins` says; none within it.
+    pub(super) fn edge_at(&self, joins: [bool; 4]) -> Option<Art> {
+        let mask = (0..4).fold(0, |m, k| m | usize::from(joins[k]) << k);
+        self.edge.filter(|_| mask != 15).map(|e| e[mask])
     }
 
     /// The crop's pieces as they stand in 3D: its `crop_3d`, else its `crop`; none without a crop.
@@ -266,6 +293,10 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 sway: Sway::default(),
                 tall: 1,
                 slow: 0.0,
+                blocks: false,
+                fps: 0.0,
+                edge: None,
+                joined: Vec::new(),
             });
             said.push((None, false));
             continue;
@@ -306,6 +337,42 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 missing.push(value.to_string());
             }
             "art" => g.art = art_of(value)?,
+            "edge" => {
+                let (name, codes) = value
+                    .split_once(char::is_whitespace)
+                    .map_or((value, ""), |(a, c)| (a, c.trim()));
+                if !codes.bytes().all(|c| c.is_ascii_graphic()) {
+                    return Err(format!(
+                        "{n}: edge is a sprite, then the codes it joins with no spaces between"
+                    ));
+                }
+                g.joined = codes.bytes().collect();
+                if name.starts_with(crate::harvest::props::PREFIX) && frames(name).is_none() {
+                    missing.push(name.to_string());
+                    continue;
+                }
+                let e = art_of(name)?;
+                if e.len() < 16 {
+                    return Err(format!(
+                        "{n}: an edge has 16 frames, one for each way its neighbours join"
+                    ));
+                }
+                g.edge = Some(e);
+            }
+            "blocks" => {
+                g.blocks = match value {
+                    "yes" => true,
+                    "no" => false,
+                    _ => return Err(format!("{n}: blocks is yes or no")),
+                }
+            }
+            "fps" => {
+                g.fps = value
+                    .parse()
+                    .ok()
+                    .filter(|f| (0.0..=FPS_MAX).contains(f))
+                    .ok_or_else(|| format!("{n}: fps is 0 to {FPS_MAX} frames a second"))?;
+            }
             "joins" => {
                 g.joins = Some(match value {
                     "across" => Joins::Across,
@@ -377,6 +444,18 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
     }
     if out.iter().any(|g| g.cell == Cell::Path && g.art.len() < 16) {
         return Err("a path's art has 16 frames, one for each way its neighbours join".into());
+    }
+    for g in &out {
+        let laid = matches!(g.cell, Cell::Road | Cell::Path);
+        let code = g.code as char;
+        if g.blocks && laid {
+            return Err(format!("[{code}] blocks, so it can't be a road or a path"));
+        }
+        if g.fps > 0.0 && (g.joins.is_some() || laid) {
+            return Err(format!(
+                "[{code}] has fps, so it can't be a road or a path or have a joins line"
+            ));
+        }
     }
     Ok((out, missing))
 }
@@ -556,6 +635,36 @@ mod tests {
             "neighbours lean at different moments"
         );
         assert!((s.lean(7.25, 10, 4) - s.lean(7.25, 10, 5)).abs() > 1e-3);
+    }
+
+    #[test]
+    fn blocking_moving_and_edged_ground_reads_and_refuses_what_cannot_work() {
+        let plain = &parse("[x]\n").unwrap()[0];
+        assert_eq!((plain.blocks, plain.fps, plain.edge), (false, 0.0, None));
+        let g = &parse("[x]\nart DIRT\nblocks yes\nfps 4\nedge PATH\n").unwrap()[0];
+        assert!(g.blocks && g.fps == 4.0);
+        assert_eq!(
+            g.still(),
+            &art::DIRT[..1],
+            "its frames play, so cells don't pick"
+        );
+        assert_eq!(g.edge_at([true; 4]), None, "nothing within it");
+        assert!(g.joined.is_empty());
+        let g = &parse("[x]\nedge PATH ~w\n").unwrap()[0];
+        assert!(g.edge.is_some() && g.joined == b"~w");
+        assert_eq!(g.edge_at([true, false, false, true]), Some(art::PATH[9]));
+        for (bad, says) in [
+            ("blocks maybe", "2: blocks is yes or no"),
+            ("fps -1", "2: fps is 0 to 60"),
+            ("fps NaN", "2: fps is 0 to 60"),
+            ("edge PATH ~ w", "2: edge is a sprite, then the codes"),
+            ("edge DIRT", "2: an edge has 16 frames"),
+            ("cell road\nblocks yes", "[x] blocks, so"),
+            ("joins across\nfps 2", "[x] has fps, so"),
+        ] {
+            let e = parse(&format!("[x]\n{bad}\n")).unwrap_err();
+            assert!(e.contains(says), "{bad}: {e}");
+        }
     }
 
     #[test]

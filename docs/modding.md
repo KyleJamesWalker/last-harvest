@@ -208,7 +208,7 @@ fence rail 25 4 10 8 gate 4 cover yes
 - **Fences:** `rail` or `picket` around a rectangle, with an optional two-tile gate that many tiles from its left.
 - **Soul harvest:** a `TRUCK` brings its driver, the Collector, who leans on its back. Only a map with a truck has a soul harvest.
 - **Hit points and cover:** `hp` and `cover` on a line override the sprite's own. Zombies chew through what breaks, and shots and blasts break what is cover. A broken prop stops blocking.
-- **Rules:** a ring of trees and bushes always closes the edge. The spawn and home must be open, off the edge, and joined by open ground without breaking anything.
+- **Rules:** a ring of trees and bushes closes the edge, except where its ground [blocks](#ground-that-blocks). The spawn and home must be open, off the edge, and joined by open ground without breaking anything.
 
 ## Mod packs
 
@@ -439,11 +439,35 @@ Each `[c]` section is one single-character ground code. The editors' paint butto
 | `art NAME` | The tile. A tile with several frames picks one by the cell's position. |
 | `joins across`, `joins down` | A run of cells takes the first, middle and last frames |
 | `slow N` | Optional. Players and zombies on foot lose this share of their speed on it, 0 to 0.9, such as 0.4 for mud. A tunneling zombie keeps its speed. Hearts and health on it are pulled from further away to make up for it, and creep to the nearest normal ground at `tuning.txt`'s `[player] drift`. Default: 0. |
+| `blocks yes` | Optional. Nobody on foot walks onto it: deep water, lava, a pit. See [ground that blocks](#ground-that-blocks). |
+| `fps N` | Optional. The tile's frames play in turn, N a second up to 60, with every cell in step. Without it cells pick between them. Not for a road, a path or a tile that `joins`. |
+| `edge NAME CODES` | Optional. A picture laid over the tile where other ground lies beside it, such as a shoreline. It has 16 frames: add 1 where the same code lies to the north, 2 east, 4 south and 8 west. Frame 15, joined all round, never shows. CODES, if given, are other codes it joins too, run together: `edge PROP_SURF d` on shallows draws no edge beside deep water `d`. |
 | `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, or a field the farm grows on |
 | `crop TOP MIDDLE BOTTOM` | A crop on the cell, with TOP at a run's north end. Each is a sprite from the game's art or a `PROP_<ID>`. |
 | `crop_3d TOP MIDDLE BOTTOM` | Optional. The pieces that stand in 3D instead of `crop`'s, for a piece drawn from above. The map always draws `crop`. Needs a `crop` line. |
 | `sway DEGREES SECONDS` | Optional. The crop leans in the wind in 3D, up to DEGREES (0 to 30) each way, once each SECONDS (0.2 to 60). Without it the crop stands still. |
 | `tall N` | Optional. The crop stands N cards high in 3D, 1 to 6. Default: 1. |
+
+#### Ground that blocks
+
+`blocks yes` stops players, zombies and dogs, who walk around it. Knockback stops at its edge.
+
+- **What crosses it:** shots, throws, blasts, crows and drones. It is never cover. A burrower tunnels under it, unseen, and only surfaces on land.
+- **What stays off it:** zombies rise only where they can walk to the players. Hearts, health and chests that land on it, or on land it cuts off, drift to the nearest ground a player can reach.
+- **The map's edge:** painted on the edge, it takes the place of the ring of trees and bushes there, and the 2.5D view carries it on past the edge.
+- **Props** can stand on it. Breaking one never opens the ground under it.
+- **Random farms:** only a `[fields]` `plain` or `crops` code can block, which makes a pond of a field. The farm's other ground can't.
+
+For a sea, give deep water `art` with a few frames and `fps`, an `edge` for its shore, and paint a code with `slow` around it for shallows:
+
+```text
+[d]
+name Deep water
+art PROP_DEEP
+fps 3
+blocks yes
+edge PROP_SHORE
+```
 
 #### Making a crop
 
