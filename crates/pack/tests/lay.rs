@@ -84,3 +84,76 @@ fn what_the_game_would_leave_out_or_not_read_fails() {
         assert!(!dir.join("out.pak").exists(), "{file}");
     }
 }
+
+/// Packs `files` alone with the `mod` command, and gives what it printed as an error when it refused.
+fn pack_mod(name: &str, files: &[(&str, &[u8])]) -> Result<Pak, String> {
+    let dir = std::env::temp_dir().join(format!("lh-mod-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    for (file, bytes) in files {
+        let path = dir.join("mod").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_last-harvest-pack"))
+        .arg("mod")
+        .args(["mod", "out.pak"].map(|p| dir.join(p)))
+        .output()
+        .unwrap();
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    Pak::open(&dir.join("out.pak"))
+}
+
+#[test]
+fn a_whole_powerups_may_name_a_section_the_pack_adds_to_effects() {
+    let powerups = format!(
+        "{}\n[test_gun]\nkind weapon\nicon WHITE\ndoes gun\nbullet test_shot\n",
+        include_str!("../../game/powerups.txt")
+    );
+    let pack = |name, effects: &[u8]| {
+        pack_mod(
+            name,
+            &[
+                (POWERUPS, powerups.as_bytes()),
+                ("add/effects.txt", effects),
+            ],
+        )
+    };
+    assert!(pack("added", b"[test_shot]\nlength 9\n").is_ok());
+    let e = pack("other", b"[other_shot]\nlength 9\n").err().unwrap();
+    assert!(
+        e.contains("bullet test_shot: no [test_shot] in effects.txt"),
+        "{e}"
+    );
+    let e = pack("unread", b"[test_shot]\nlength long\n").err().unwrap();
+    assert!(e.contains("add/effects.txt: 2:"), "{e}");
+}
+
+#[test]
+fn a_path_may_be_a_prop_of_sixteen_frames_and_no_fewer() {
+    let prop = |frames: u32| {
+        last_harvest_pack::prop::write(
+            &format!("[planks]\nframes {frames}\n"),
+            16 * frames,
+            16,
+            &vec![255; (16 * frames * 16 * 4) as usize],
+        )
+        .unwrap()
+    };
+    let ground = b"[=]\nname Planks\nart PROP_PLANKS\ncell path\n";
+    for file in ["add/ground.txt", "farms/pier.ground.txt"] {
+        let pack = |name: &str, frames| {
+            pack_mod(
+                &format!("{name}-{}", file.len()),
+                &[(file, ground), ("props/planks.prop.png", &prop(frames))],
+            )
+        };
+        assert_eq!(pack("whole", 16).err(), None, "{file}");
+        let e = pack("short", 4).err().unwrap();
+        assert!(
+            e.contains("[=] is a path, so its art has 16 frames"),
+            "{file}: {e}"
+        );
+    }
+}

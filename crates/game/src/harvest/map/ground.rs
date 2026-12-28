@@ -259,11 +259,12 @@ pub fn parse(text: &str) -> Result<Vec<Ground>, String> {
 }
 
 /// Reads `ground.txt`, and names each player's prop a tile or crop asks for that isn't loaded; the tile
-/// is then dirt, and the crop is left off.
+/// is then dirt, or the game's own path for a path, and the crop is left off.
 pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), String> {
     let (mut out, mut missing): (Vec<Ground>, Vec<String>) = (Vec::new(), Vec::new());
     // For each code, the line of a crop_3d it says and whether it says a crop.
     let mut said: Vec<(Option<usize>, bool)> = Vec::new();
+    let mut waiting: Vec<u8> = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         let line = raw.trim();
@@ -335,6 +336,7 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 if value.starts_with(crate::harvest::props::PREFIX) && frames(value).is_none() =>
             {
                 missing.push(value.to_string());
+                waiting.push(g.code);
             }
             "art" => g.art = art_of(value)?,
             "edge" => {
@@ -442,12 +444,17 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
     {
         return Err(format!("{n}: crop_3d needs a crop line beside it"));
     }
-    if out.iter().any(|g| g.cell == Cell::Path && g.art.len() < 16) {
-        return Err("a path's art has 16 frames, one for each way its neighbours join".into());
-    }
-    for g in &out {
+    for g in &mut out {
         let laid = matches!(g.cell, Cell::Road | Cell::Path);
         let code = g.code as char;
+        if g.cell == Cell::Path && g.art.len() < 16 {
+            if !waiting.contains(&g.code) {
+                return Err(format!(
+                    "[{code}] is a path, so its art has 16 frames, one for each way its neighbours join"
+                ));
+            }
+            g.art = &art::PATH;
+        }
         if g.blocks && laid {
             return Err(format!("[{code}] blocks, so it can't be a road or a path"));
         }
@@ -475,8 +482,11 @@ pub fn ground() -> &'static [Ground] {
     {
         return g;
     }
-    let (g, missing) =
-        parse_noting(&crate::data::ground()).unwrap_or_else(|e| panic!("ground.txt:{e}"));
+    let (g, missing) = parse_noting(&crate::data::ground()).unwrap_or_else(|e| {
+        crate::data::note(format!("ground.txt:{e}; using the game's own ground.txt"));
+        let own = crate::harvest::built_in_table("ground.txt").unwrap_or_default();
+        parse_noting(own).unwrap_or_else(|e| panic!("ground.txt:{e}"))
+    });
     for name in missing {
         crate::data::note(format!(
             "ground.txt: no prop called {name}, so it is left off"
@@ -837,6 +847,13 @@ mod tests {
         let (tile, gone) = parse_noting("[w]\nart PROP_NOT_LOADED\n").unwrap();
         assert_eq!(gone, ["PROP_NOT_LOADED"]);
         assert_eq!(tile[0].art, &art::DIRT, "dirt until its prop loads");
+        let (path, gone) = parse_noting("[w]\nart PROP_NOT_LOADED\ncell path\n").unwrap();
+        assert_eq!(gone, ["PROP_NOT_LOADED"]);
+        assert_eq!(
+            path[0].art,
+            &art::PATH,
+            "the game's path until its prop loads"
+        );
         assert_eq!(
             missing,
             ["PROP_WHEAT_TOP", "PROP_WHEAT", "PROP_WHEAT_BOTTOM"]

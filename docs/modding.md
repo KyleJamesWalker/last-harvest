@@ -442,7 +442,7 @@ Each `[c]` section is one single-character ground code. The editors' paint butto
 | `blocks yes` | Optional. Nobody on foot walks onto it: deep water, lava, a pit. See [ground that blocks](#ground-that-blocks). |
 | `fps N` | Optional. The tile's frames play in turn, N a second up to 60, with every cell in step. Without it cells pick between them. Not for a road, a path or a tile that `joins`. |
 | `edge NAME CODES` | Optional. A picture laid over the tile where other ground lies beside it, such as a shoreline. It has 16 frames: add 1 where the same code lies to the north, 2 east, 4 south and 8 west. Frame 15, joined all round, never shows. CODES, if given, are other codes it joins too, run together: `edge PROP_SURF d` on shallows draws no edge beside deep water `d`. |
-| `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, or a field the farm grows on |
+| `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, with 16 frames of `art` numbered as for `edge`, or a field the farm grows on |
 | `crop TOP MIDDLE BOTTOM` | A crop on the cell, with TOP at a run's north end. Each is a sprite from the game's art or a `PROP_<ID>`. |
 | `crop_3d TOP MIDDLE BOTTOM` | Optional. The pieces that stand in 3D instead of `crop`'s, for a piece drawn from above. The map always draws `crop`. Needs a `crop` line. |
 | `sway DEGREES SECONDS` | Optional. The crop leans in the wind in 3D, up to DEGREES (0 to 30) each way, once each SECONDS (0.2 to 60). Without it the crop stands still. |
