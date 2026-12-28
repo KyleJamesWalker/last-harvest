@@ -21,7 +21,8 @@ mod sounds;
 mod tables;
 mod weapons;
 
-use cards::HeldImport;
+pub use cards::{Files, Incoming};
+use cards::{HeldImport, Took};
 use crops::Crop;
 use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_PALETTE_ROWS};
 pub use sounds::Playback;
@@ -756,6 +757,8 @@ pub struct Editor {
     pub export_all_asked: bool,
     /// Everything was cleared, for the platform to reset what it shows.
     pub cleared: bool,
+    /// An import may have named the pack, for the platform to show the name.
+    pub named: bool,
     /// Where the last packing put a card's figure among the surfaces, and whether it has dead frames.
     figure_at: Option<(usize, bool)>,
     /// Where the last packing put the frames' 3D copies among the surfaces, and how many there are.
@@ -948,6 +951,7 @@ impl Editor {
             clearing: false,
             export_all_asked: false,
             cleared: false,
+            named: false,
             figure_at: None,
             solids_at: None,
             coats_at: None,
@@ -1044,6 +1048,7 @@ impl Editor {
     /// Makes this the mod editor: names typed for New and Copy are card ids, and there's no history to browse.
     pub fn set_modding(&mut self) {
         self.modding = true;
+        self.names = self.all_names();
         self.load_game_art();
     }
 
@@ -4351,13 +4356,7 @@ impl Editor {
             Choice::Stay => return,
         }
         match held {
-            Some(HeldImport {
-                source,
-                cards,
-                sounds,
-                maps,
-                props,
-            }) => self.import_all(&source, cards, sounds, maps, props),
+            Some(HeldImport { source, what }) => self.import_all(&source, what),
             None => {
                 self.open(&name);
                 self.reveal();
@@ -8424,7 +8423,12 @@ mod tests {
                 .into_bytes(),
         );
         click_pixel(&mut e, 0, 0);
-        e.import_all("mod.pak", vec![other], Vec::new(), vec![map], Vec::new());
+        let what = Incoming {
+            cards: vec![other],
+            maps: vec![map],
+            ..Default::default()
+        };
+        e.import_all("mod.pak", what);
         assert!(
             e.unsaved() && e.pending.is_some() && e.held_import.is_some(),
             "{:?}",
@@ -8442,8 +8446,8 @@ mod tests {
             .map(|(t, _)| t.clone())
             .unwrap_or_default();
         assert!(
-            said.contains("MAP_PAKFARM") && said.contains("other.enemy.png"),
-            "both halves say what came in: {said}"
+            said.starts_with("Imported 1 card and 1 map from mod.pak"),
+            "{said}"
         );
     }
 
@@ -8518,20 +8522,19 @@ mod tests {
         let (one, two) = (read("one"), read("two"));
         std::fs::remove_file(dir.join("enemies/two.enemy.png")).unwrap();
         e.names = e.store.names();
-        e.import_pack(
-            "my-cards.pak",
-            vec![one, two, ("x.enemy.png".into(), b"no".to_vec())],
-            Vec::new(),
-        );
+        let what = Incoming {
+            cards: vec![one, two, ("x.enemy.png".into(), b"no".to_vec())],
+            ..Default::default()
+        };
+        e.import_all("my-cards.pak", what);
         let said = e
             .status
             .as_ref()
             .map(|(t, _)| t.clone())
             .unwrap_or_default();
         assert!(
-            said.starts_with(
-                "Imported 2 cards from my-cards.pak, replacing your one; 1 couldn't: x.enemy.png"
-            ),
+            said.starts_with("Left out x.enemy.png: ")
+                && said.ends_with("Imported 2 cards from my-cards.pak, replacing your one"),
             "{said}"
         );
     }

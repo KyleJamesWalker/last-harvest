@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use last_harvest_pack::browser::{
-    MAP_KEY, PACK_NAME_KEY, PROP_KEY, TABLE_KEY, card_key, is_editor_key,
+    MAP_KEY, PACK_MANIFEST_KEY, PACK_NAME_KEY, PROP_KEY, TABLE_KEY, card_key, is_editor_key,
 };
 use last_harvest_sound::Pcm;
 
@@ -93,6 +93,42 @@ impl<K: Keep> ModStore<K> {
             .collect();
         ids.sort();
         ids
+    }
+
+    /// Keeps a data file the mod changes; one the same as the game's own is dropped, so Export leaves it out.
+    fn put_table(&self, file: &str, text: &str) -> Result<(), String> {
+        let key = format!("{TABLE_KEY}{file}");
+        if last_harvest_game::farm_of_file(file).is_none()
+            && last_harvest_game::built_in_table(file) == Some(text)
+        {
+            return self.keep.remove(&key);
+        }
+        self.keep.set(&key, text)
+    }
+
+    /// Keeps a sound file from a pack in place of the one of its name, `beside` the others it came with.
+    fn put_sound_file(
+        &self,
+        file: &str,
+        bytes: &[u8],
+        beside: &[(String, Vec<u8>)],
+    ) -> Result<(), String> {
+        let (name, ext) = file.rsplit_once('.').unwrap_or((file, ""));
+        if !last_harvest_sound::valid_id(name) {
+            return Err("a sound's name is lowercase letters, digits, - and _".into());
+        }
+        let key = format!("sound/{file}");
+        if self.kit_get(&key).is_some_and(|kept| kept == bytes) {
+            return Ok(());
+        }
+        self.kit_put(&key, bytes)?;
+        self.saves.borrow_mut().1.remove(name);
+        self.kit_drop(&format!("recipe/{name}"))?;
+        let other = format!("{name}.{}", if ext == "ogg" { "wav" } else { "ogg" });
+        if beside.iter().any(|(f, _)| *f == other) {
+            return Ok(());
+        }
+        self.kit_drop(&format!("sound/{other}"))
     }
 
     fn kit_put(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
@@ -282,8 +318,9 @@ impl<K: Keep> Store for ModStore<K> {
         ids.sort();
         let mut out: Vec<(String, Vec<u8>)> =
             ids.iter().filter_map(|id| self.card_sound(id)).collect();
+        let cards: Vec<String> = out.iter().map(|(f, _)| stem(f).to_string()).collect();
         for file in self.kit_names("sound/", "") {
-            if !out.iter().any(|(f, _)| stem(f) == stem(&file))
+            if !cards.iter().any(|c| c == stem(&file))
                 && let Some(bytes) = self.kit_get(&format!("sound/{file}"))
             {
                 out.push((file, bytes));
@@ -294,9 +331,10 @@ impl<K: Keep> Store for ModStore<K> {
 
     fn sound_files(&self) -> Vec<String> {
         let mut out = self.kit_names("sound/", "");
-        out.extend(self.games.iter().map(|(n, _)| n.clone()));
+        let own: Vec<String> = out.iter().map(|f| stem(f).to_string()).collect();
+        let games = self.games.iter().map(|(n, _)| n);
+        out.extend(games.filter(|n| !own.iter().any(|o| o == stem(n))).cloned());
         out.sort();
-        out.dedup();
         out
     }
 
@@ -317,6 +355,43 @@ impl<K: Keep> Store for ModStore<K> {
         } else {
             self.keep.set(PACK_NAME_KEY, name)
         }
+    }
+
+    fn pack_manifest(&self) -> Option<String> {
+        self.keep.get(PACK_MANIFEST_KEY)
+    }
+
+    fn keep_pack_manifest(&self, text: &str) -> Result<(), String> {
+        self.keep.set(PACK_MANIFEST_KEY, text)
+    }
+
+    fn import_sounds(&self, files: &[(String, Vec<u8>)]) -> Vec<Result<(), String>> {
+        let ids = self.ids(CardKind::Enemy);
+        let mut given: Vec<&str> = Vec::new();
+        let mut take = |file: &str, bytes: &[u8]| {
+            let (name, ext) = file.rsplit_once('.').unwrap_or((file, ""));
+            if !matches!(ext, "ogg" | "wav")
+                || last_harvest_pack::card::sound_kind(bytes) != Some(ext)
+            {
+                return Err("it isn't the Ogg or WAV its name says".into());
+            }
+            if self.games.iter().any(|(_, own)| own == bytes) {
+                return Err("it's the game's own sound".into());
+            }
+            let card = name.strip_prefix("kill-");
+            match card.and_then(|id| ids.iter().find(|i| *i == id)) {
+                Some(id) if given.contains(&id.as_str()) => {
+                    Err(format!("the card {id} has one death sound"))
+                }
+                Some(id) => {
+                    self.set_card_sound(id, file, bytes)?;
+                    given.push(id);
+                    Ok(())
+                }
+                None => self.put_sound_file(file, bytes, files),
+            }
+        };
+        files.iter().map(|(f, b)| take(f, b)).collect()
     }
 
     fn plays_only(&self, name: &str) -> bool {
@@ -494,17 +569,45 @@ impl<K: Keep> Store for ModStore<K> {
         )
     }
 
-    /// Keeps a data file the mod changes; one the same as the game's own is dropped, so Export leaves it out.
     fn save_table(&self, file: &str, text: &str) -> Result<(), String> {
         last_harvest_game::check_table(file, text)?;
         last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
-        let key = format!("{TABLE_KEY}{file}");
-        if last_harvest_game::farm_of_file(file).is_none()
-            && last_harvest_game::built_in_table(file) == Some(text)
-        {
-            return self.keep.remove(&key);
+        self.put_table(file, text)
+    }
+
+    fn save_tables(&self, files: &[(String, String)]) -> Vec<Result<(), String>> {
+        let mut checked: Vec<Result<(), String>> = files
+            .iter()
+            .map(|(file, text)| last_harvest_game::check_table(file, text))
+            .collect();
+        // One left out changes what the rest are read beside.
+        loop {
+            let beside = |f: &str| {
+                let brought = files.iter().zip(&checked);
+                let text = brought
+                    .filter(|(_, c)| c.is_ok())
+                    .find(|((n, _), _)| n == f);
+                text.map(|((_, t), _)| t.clone())
+                    .or_else(|| self.read_table(f))
+            };
+            let bad = files
+                .iter()
+                .zip(&checked)
+                .enumerate()
+                .find_map(|(i, (f, c))| {
+                    c.as_ref().ok()?;
+                    let e =
+                        last_harvest_game::check_effect_names_beside(&f.0, &f.1, beside).err()?;
+                    Some((i, e))
+                });
+            let Some((i, e)) = bad else { break };
+            checked[i] = Err(e);
         }
-        self.keep.set(&key, text)
+        files
+            .iter()
+            .zip(checked)
+            .map(|((file, text), c)| c.and_then(|()| self.put_table(file, text)))
+            .collect()
     }
 }
 

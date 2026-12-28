@@ -5,9 +5,12 @@ use last_harvest_game::art::{self, ATLAS_H, ATLAS_W};
 use last_harvest_game::data::{self, Data};
 use last_harvest_pack::{ATLAS, Pak, prop};
 
-use crate::editor::Editor;
+use crate::editor::{Editor, Incoming};
 use crate::modstore::Files;
 use crate::store::cards;
+
+/// The id in the manifest of the game's own data.
+const GAME_DATA: &str = "game_data";
 
 /// Installs the sprite atlas of `pak`, a game_data.pak, or a plain one when there's none or it can't be used; returns
 /// why it couldn't be, and the pack's sounds.
@@ -67,40 +70,78 @@ fn plain_ground() -> Vec<u8> {
     atlas
 }
 
-/// The cards in a mod pack, the sounds beside them, its maps with any data files it changes, and its props, by
-/// file name, then its changes to the game's own sprites by path, for Import.
-pub fn cards_in(bytes: &[u8]) -> Result<(Files, Files, Files, Files, Files), String> {
-    let mut pak = Pak::empty();
-    pak.overlay(Pak::read(std::io::Cursor::new(bytes))?)?;
-    let mut cards = pak.take_dir(last_harvest_pack::ENEMY_CARDS);
-    cards.extend(pak.take_dir(last_harvest_pack::PLAYER_CARDS));
-    let mut maps = pak.take_dir(last_harvest_pack::MAPS);
-    maps.extend(
-        last_harvest_game::TABLES
-            .into_iter()
-            .filter_map(|file| Some((file.to_string(), pak.take(file)?))),
-    );
-    maps.extend(
-        pak.take_dir(last_harvest_pack::FARMS)
-            .into_iter()
-            .map(|(name, bytes)| (format!("{}{name}", last_harvest_pack::FARMS), bytes)),
-    );
-    let sprites = pak
-        .paths()
+/// What a mod pack brings, for Import. Its `add/` sections come as the whole files they make, laid into the ones
+/// `kept` gives.
+pub fn incoming(bytes: &[u8], kept: impl Fn(&str) -> Option<String>) -> Result<Incoming, String> {
+    use last_harvest_pack::{
+        ADD, ATLAS, ENEMY_CARDS, FARMS, FONT, MANIFEST, MAPS, PLAYER_CARDS, PROPS, SOUNDS, SPRITES,
+    };
+    let mut pack = Pak::read(std::io::Cursor::new(bytes))?;
+    if pack.id() == Some(GAME_DATA) {
+        return Err("it's the game's own data, not a mod pack".into());
+    }
+    let mut left_out = Vec::new();
+    // Import says itself what is wrong with a file in one of these.
+    let tried = [ENEMY_CARDS, PLAYER_CARDS, PROPS, MAPS, SOUNDS];
+    let unread: Vec<String> = pack
+        .unread()
         .into_iter()
-        .filter(|p| p.starts_with(last_harvest_pack::SPRITES))
+        .filter(|p| !tried.iter().any(|dir| p.starts_with(dir)))
         .map(String::from)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .filter_map(|p| Some((p.clone(), pak.take(&p)?)))
         .collect();
-    Ok((
+    for path in unread {
+        pack.take(&path);
+        left_out.push((path, "the game reads no such file".to_string()));
+    }
+    for path in [ATLAS, FONT] {
+        if pack.take(path).is_some() {
+            left_out.push((path.to_string(), "this editor can't keep it".to_string()));
+        }
+    }
+    let manifest = pack
+        .get(MANIFEST)
+        .and_then(|b| String::from_utf8(b.to_vec()).ok());
+    let laid: Files = last_harvest_game::ADDABLE
+        .into_iter()
+        .filter(|f| pack.get(&format!("{ADD}{f}")).is_some() && pack.get(f).is_none())
+        .filter_map(|f| Some((f.to_string(), kept(f)?.into_bytes())))
+        .collect();
+    let merged = laid.iter().map(|(f, _)| f.clone()).collect();
+    let mut pak = Pak::from_files(laid);
+    pak.overlay(pack)?;
+    let mut cards = pak.take_dir(ENEMY_CARDS);
+    cards.extend(pak.take_dir(PLAYER_CARDS));
+    let mut tables: Files = last_harvest_game::TABLES
+        .into_iter()
+        .filter_map(|file| Some((file.to_string(), pak.take(file)?)))
+        .collect();
+    let farms = pak.take_dir(FARMS).into_iter();
+    tables.extend(farms.map(|(name, bytes)| (format!("{FARMS}{name}"), bytes)));
+    let (maps, props, sounds) = (
+        pak.take_dir(MAPS),
+        pak.take_dir(PROPS),
+        pak.take_dir(SOUNDS),
+    );
+    let paths: Vec<String> = pak.paths().into_iter().map(String::from).collect();
+    let (mut sprites, mut deeper) = (Files::new(), Vec::new());
+    for path in paths {
+        match pak.take(&path) {
+            Some(bytes) if path.starts_with(SPRITES) => sprites.push((path, bytes)),
+            _ => deeper.push((path, "the game reads no such file".to_string())),
+        }
+    }
+    left_out.extend(deeper);
+    Ok(Incoming {
         cards,
-        pak.take_dir(last_harvest_pack::SOUNDS),
+        sounds,
         maps,
-        pak.take_dir(last_harvest_pack::PROPS),
+        tables,
+        props,
         sprites,
-    ))
+        manifest,
+        merged,
+        left_out,
+    })
 }
 
 /// A mod pack named after `name` holding `files` by their paths in it.
@@ -118,20 +159,18 @@ pub fn pack_of(name: &str, mut files: Files) -> Result<Vec<u8>, String> {
     Ok(out.into_inner())
 }
 
-/// Every card as one mod pack `id` named `name`, enemy cards under `enemies/`, player cards under `players/` and
+/// Every card as one mod pack with `manifest`, enemy cards under `enemies/`, player cards under `players/` and
 /// their death sounds and the sounds made on the sound pages under `sounds/`, ready for the game's data/mods.
 fn mod_pack(
-    id: &str,
-    name: &str,
+    manifest: String,
     cards: &[(String, Vec<u8>)],
     sounds: &[(String, Vec<u8>)],
     extra: &[(String, Vec<u8>)],
 ) -> Result<Vec<u8>, String> {
     use last_harvest_pack::card::Kind;
-    let name = if name.trim().is_empty() { id } else { name };
     let mut files = vec![(
         last_harvest_pack::MANIFEST.to_string(),
-        last_harvest_pack::named_mod_manifest(id, name).into_bytes(),
+        manifest.into_bytes(),
     )];
     for (file, bytes) in cards {
         let dir = match Kind::of(file) {
@@ -152,33 +191,64 @@ fn mod_pack(
     Ok(out.into_inner())
 }
 
+/// What the manifest `text` calls its pack, else its id.
+pub fn name_in(text: &str) -> Option<String> {
+    let pak = manifest_only(text);
+    pak.name().or(pak.id()).map(str::to_string)
+}
+
+pub fn id_in(text: &str) -> Option<String> {
+    manifest_only(text).id().map(str::to_string)
+}
+
+fn manifest_only(text: &str) -> Pak {
+    let file = last_harvest_pack::MANIFEST.to_string();
+    Pak::from_files(vec![(file, text.as_bytes().to_vec())])
+}
+
+/// The manifest and file name for a pack called `name`: those of the pack it was opened from, `kept`, while it goes
+/// by the same name, else new ones at that pack's version.
+fn manifest_of(name: &str, kept: Option<String>) -> (String, String) {
+    use last_harvest_pack::browser::pack_file;
+    let same = |m: &String| name_in(m).is_some_and(|n| n == name.trim());
+    if let Some(m) = kept.as_ref().filter(|m| same(m)) {
+        return (m.clone(), pack_file(&id_in(m).unwrap_or_default()).1);
+    }
+    let (id, file) = pack_file(name);
+    let shown = if name.trim().is_empty() { &id } else { name };
+    let kept = manifest_only(kept.as_deref().unwrap_or_default());
+    let version = kept.version().unwrap_or("1");
+    let text = last_harvest_pack::versioned_mod_manifest(&id, shown, version);
+    (text, file)
+}
+
 /// Takes in a file as Import does: a pack, a map, a prop, a card, or a picture for the open sky.
 pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) {
-    let one = || vec![(name.to_string(), bytes.to_vec())];
-    let none = Vec::new;
+    let one = vec![(name.to_string(), bytes.to_vec())];
     if name.ends_with(".pak") {
-        match cards_in(bytes) {
-            Ok((cards, _, maps, props, sprites))
-                if cards.is_empty() && maps.is_empty() && props.is_empty() =>
-            {
-                if sprites.is_empty() {
-                    editor.say(format!("{name} holds no cards, maps, props or data"));
-                } else {
-                    editor.import_sprites(name, sprites);
-                }
+        match incoming(bytes, |file| editor.changed_table(file)) {
+            Ok(what) if what.is_empty() => {
+                editor.say(format!("{name} holds nothing for a mod editor"));
             }
-            Ok((cards, sounds, maps, props, sprites)) => {
-                if !sprites.is_empty() {
-                    editor.import_sprites(name, sprites);
-                }
-                editor.import_all(name, cards, sounds, maps, props);
-            }
+            Ok(what) => editor.import_all(name, what),
             Err(e) => editor.say(format!("{name}: {e}")),
         }
     } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
-        editor.import_all(name, none(), none(), one(), none());
+        editor.import_all(
+            name,
+            Incoming {
+                maps: one,
+                ..Default::default()
+            },
+        );
     } else if name.ends_with(prop::EXTENSION) {
-        editor.import_all(name, none(), none(), none(), one());
+        editor.import_all(
+            name,
+            Incoming {
+                props: one,
+                ..Default::default()
+            },
+        );
     } else if editor.is_sky() && cards::identify(name, bytes).is_err() {
         editor.import_sky(name, bytes);
     } else {
@@ -216,14 +286,16 @@ pub struct Pack {
 pub fn export_all(editor: &mut Editor) -> Option<Pack> {
     let extra = editor.all_maps_and_props();
     let cards = editor.all_cards();
+    if cards.is_empty() && editor.card_unsaved() {
+        return None;
+    }
     let sounds = editor.all_sounds();
     if cards.is_empty() && extra.is_empty() && sounds.is_empty() {
         editor.say("Nothing is saved to export yet");
         return None;
     }
-    let name = editor.pack_name();
-    let (id, file) = last_harvest_pack::browser::pack_file(&name);
-    match mod_pack(&id, &name, &cards, &sounds, &extra) {
+    let (manifest, file) = manifest_of(&editor.pack_name(), editor.pack_manifest());
+    match mod_pack(manifest, &cards, &sounds, &extra) {
         Ok(bytes) => {
             let mut holds = format!("{} cards", cards.len());
             if !sounds.is_empty() {
