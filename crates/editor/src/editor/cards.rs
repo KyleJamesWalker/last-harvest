@@ -35,8 +35,9 @@ pub struct Incoming {
     /// Changes to the game's own sprites, by their paths in the pack.
     pub sprites: Files,
     pub manifest: Option<String>,
-    /// The data files whose added sections are laid into the ones kept here, so they replace nothing.
-    pub merged: Vec<String>,
+    /// What the pack itself holds of `tables` that come whole: the sections it adds, laid into the file kept here, or
+    /// its lines of `strings.txt`.
+    pub parts: Vec<(String, String)>,
     /// Files the editor has no place for, and why.
     pub left_out: Vec<(String, String)>,
 }
@@ -200,7 +201,7 @@ impl Editor {
         };
         let card = self.import_cards(&what.cards, &mut took);
         let prop = self.import_props(&what.props, &mut took);
-        self.import_tables(what.tables, &what.merged, &mut took);
+        self.import_tables(what.tables, &what.parts, &mut took);
         let map = self.import_maps(&what.maps, &mut took);
         self.import_sounds(&what.sounds, &mut took);
         self.import_sprites(what.sprites, &mut took);

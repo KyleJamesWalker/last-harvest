@@ -123,7 +123,10 @@ pub use sfx::{
     BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx, sound_loops,
 };
 pub use stand::turned;
-pub use strings::{Language, Words, languages, set_device_language};
+pub use strings::{
+    Language, Words, changed as changed_strings, languages, same as same_strings,
+    set_device_language, whole as whole_strings,
+};
 pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
 pub use system::{Ask, Battery, Outputs, System};
 

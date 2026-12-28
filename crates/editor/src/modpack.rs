@@ -71,10 +71,11 @@ fn plain_ground() -> Vec<u8> {
 }
 
 /// What a mod pack brings, for Import. Its `add/` sections come as the whole files they make, laid into the ones
-/// `kept` gives.
+/// `kept` gives, and its `strings.txt` as the whole file its lines make over the game's.
 pub fn incoming(bytes: &[u8], kept: impl Fn(&str) -> Option<String>) -> Result<Incoming, String> {
     use last_harvest_pack::{
         ADD, ATLAS, ENEMY_CARDS, FARMS, FONT, MANIFEST, MAPS, PLAYER_CARDS, PROPS, SOUNDS, SPRITES,
+        STRINGS,
     };
     let mut pack = Pak::read(std::io::Cursor::new(bytes))?;
     if pack.id() == Some(GAME_DATA) {
@@ -101,19 +102,33 @@ pub fn incoming(bytes: &[u8], kept: impl Fn(&str) -> Option<String>) -> Result<I
     let manifest = pack
         .get(MANIFEST)
         .and_then(|b| String::from_utf8(b.to_vec()).ok());
-    let laid: Files = last_harvest_game::ADDABLE
+    let text = |path: &str| Some(std::str::from_utf8(pack.get(path)?).ok()?.to_string());
+    let mut parts: Vec<(String, String)> = last_harvest_game::ADDABLE
         .into_iter()
-        .filter(|f| pack.get(&format!("{ADD}{f}")).is_some() && pack.get(f).is_none())
-        .filter_map(|f| Some((f.to_string(), kept(f)?.into_bytes())))
+        .filter(|f| pack.get(f).is_none())
+        .filter_map(|f| Some((f.to_string(), text(&format!("{ADD}{f}"))?)))
         .collect();
-    let merged = laid.iter().map(|(f, _)| f.clone()).collect();
+    let laid: Files = parts
+        .iter()
+        .filter_map(|(f, _)| Some((f.clone(), kept(f)?.into_bytes())))
+        .collect();
+    let words = text(STRINGS)
+        .and_then(|t| Some((last_harvest_game::whole_strings(&t).ok()?, t)))
+        .map(|(whole, t)| {
+            parts.push((STRINGS.to_string(), t));
+            whole.into_bytes()
+        });
     let mut pak = Pak::from_files(laid);
     pak.overlay(pack)?;
     let mut cards = pak.take_dir(ENEMY_CARDS);
     cards.extend(pak.take_dir(PLAYER_CARDS));
     let mut tables: Files = last_harvest_game::TABLES
         .into_iter()
-        .filter_map(|file| Some((file.to_string(), pak.take(file)?)))
+        .filter_map(|file| {
+            let own = pak.take(file)?;
+            let whole = words.clone().filter(|_| file == STRINGS);
+            Some((file.to_string(), whole.unwrap_or(own)))
+        })
         .collect();
     let farms = pak.take_dir(FARMS).into_iter();
     tables.extend(farms.map(|(name, bytes)| (format!("{FARMS}{name}"), bytes)));
@@ -139,7 +154,7 @@ pub fn incoming(bytes: &[u8], kept: impl Fn(&str) -> Option<String>) -> Result<I
         props,
         sprites,
         manifest,
-        merged,
+        parts,
         left_out,
     })
 }

@@ -85,6 +85,16 @@ pub trait Store {
         Ok(())
     }
 
+    /// What the pack the work came from held of a data file kept whole here: the sections it adds, or its lines of
+    /// `strings.txt`.
+    fn pack_part(&self, _file: &str) -> Option<String> {
+        None
+    }
+
+    fn keep_pack_part(&self, _file: &str, _text: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Takes in a pack's sounds by file name, an enemy card's death sound beside its card; says how each went.
     fn import_sounds(&self, files: &[(String, Vec<u8>)]) -> Vec<Result<(), String>> {
         let no = || Err("sounds go in the sounds folder here".into());

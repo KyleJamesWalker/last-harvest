@@ -37,7 +37,7 @@ impl Language {
 }
 
 /// `strings.txt` as read: its languages, then each one's lines by `section.key`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Strings {
     /// Each language's code and its own name for itself, English first.
     languages: Vec<(String, String)>,
@@ -195,6 +195,181 @@ pub(crate) fn check_whole(text: &str) -> Result<(), String> {
     } else {
         Err(format!(" missing {}", missing.join(", ")))
     }
+}
+
+/// One line of a `strings.txt` that reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Line<'a> {
+    /// A comment or a blank line.
+    Other,
+    Language(&'a str),
+    Heading(&'a str),
+    /// The words for a key of the section above it, in a language.
+    Words {
+        key: &'a str,
+        code: &'a str,
+        words: &'a str,
+    },
+}
+
+fn line_of(raw: &str) -> Line<'_> {
+    let line = raw.split('#').next().unwrap_or("").trim();
+    if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+        return Line::Heading(s);
+    }
+    let Some((name, words)) = line.split_once(char::is_whitespace) else {
+        return Line::Other;
+    };
+    match name.split_once('.') {
+        Some((key, code)) => Line::Words {
+            key,
+            code,
+            words: words.trim(),
+        },
+        None => Line::Language(words.split_whitespace().next().unwrap_or("")),
+    }
+}
+
+/// Each line of `text` with the section it stands in.
+fn lines_of(text: &str) -> impl Iterator<Item = (&str, Line<'_>, &str)> {
+    let mut section = "";
+    text.lines().map(move |raw| {
+        let line = line_of(raw);
+        if let Line::Heading(s) = line {
+            section = s;
+        }
+        (section, line, raw)
+    })
+}
+
+/// The whole `strings.txt` a pack's `text` makes over the game's own, to edit; it reads as `text` does.
+pub fn whole(text: &str) -> Result<String, String> {
+    check(text)?;
+    let words = |text| -> HashMap<String, &str> {
+        lines_of(text)
+            .filter_map(|(section, line, raw)| match line {
+                Line::Words { key, code, .. } => Some((format!("{section}.{key}.{code}"), raw)),
+                Line::Language(code) => Some((code.to_string(), raw)),
+                _ => None,
+            })
+            .collect()
+    };
+    let (theirs, own) = (words(text), words(built_in_text()));
+    let read = parse(text, Some(built_in()))?;
+    let new_english = |key: &str| read.lines[0].get(key) != built_in().lines[0].get(key);
+    let mut out: Vec<String> = Vec::new();
+    for (section, line, raw) in lines_of(built_in_text()) {
+        let id = match line {
+            Line::Words { key, code, .. } => format!("{section}.{key}.{code}"),
+            Line::Language(code) => code.to_string(),
+            _ => String::new(),
+        };
+        match (theirs.get(&id), line) {
+            (Some(raw), _) => out.push(raw.trim().to_string()),
+            (None, Line::Words { key, code, .. })
+                if code != BASE && new_english(&format!("{section}.{key}")) => {}
+            _ => out.push(raw.to_string()),
+        }
+    }
+    let more = |section: &str| -> Vec<String> {
+        let new = lines_of(text).filter(|&(s, line, _)| {
+            s == section
+                && match line {
+                    Line::Words { key, code, .. } => {
+                        !own.contains_key(&format!("{s}.{key}.{code}"))
+                    }
+                    Line::Language(code) => !own.contains_key(code),
+                    _ => false,
+                }
+        });
+        new.map(|(.., raw)| raw.trim().to_string()).collect()
+    };
+    let mut sections = vec![""];
+    for (_, line, _) in lines_of(text) {
+        if let Line::Heading(s) = line
+            && !sections.contains(&s)
+        {
+            sections.push(s);
+        }
+    }
+    for section in sections {
+        let more = more(section);
+        if more.is_empty() {
+            continue;
+        }
+        let start = match section {
+            "" => Some(0),
+            _ => out
+                .iter()
+                .position(|l| line_of(l) == Line::Heading(section)),
+        };
+        let Some(start) = start else {
+            out.extend([String::new(), format!("[{section}]")]);
+            out.extend(more);
+            continue;
+        };
+        let end = (start + 1..out.len())
+            .find(|&i| matches!(line_of(&out[i]), Line::Heading(_)))
+            .unwrap_or(out.len());
+        let last = (start..end).rfind(|&i| line_of(&out[i]) != Line::Other);
+        let at = last.map_or(end, |i| i + 1);
+        out.splice(at..at, more);
+    }
+    let out = out.join("\n") + "\n";
+    same(&out, text)
+        .then_some(out)
+        .ok_or_else(|| "its lines won't lie over the game's".into())
+}
+
+/// `text` without the lines that say what the game already does: its languages and the lines it changes. It reads the
+/// same, and stays as written when every line changes something.
+pub fn changed(text: &str) -> String {
+    let own = built_in();
+    let Ok(read) = parse(text, Some(own)) else {
+        return text.to_string();
+    };
+    let keeps = |section: &str, line: Line| match line {
+        Line::Words { key, code, words } => {
+            let key = format!("{section}.{key}");
+            let was = own.language(code).and_then(|at| own.lines[at].get(&key));
+            was.map(String::as_str) != Some(words)
+                || read.lines[0].get(&key) != own.lines[0].get(&key)
+        }
+        _ => true,
+    };
+    if lines_of(text).all(|(section, line, _)| keeps(section, line)) {
+        return text.to_string();
+    }
+    let games: std::collections::HashSet<&str> = built_in_text().lines().map(str::trim).collect();
+    let mut out = String::new();
+    let mut heading = None;
+    for (section, line, raw) in lines_of(text) {
+        let own_words = !raw.trim().is_empty() && !games.contains(raw.trim());
+        match line {
+            Line::Heading(_) => heading = Some(raw.trim()),
+            Line::Other if !own_words => {}
+            _ if !keeps(section, line) => {}
+            _ => {
+                if let Some(h) = heading.take() {
+                    out += &format!("\n{h}\n");
+                }
+                out += raw.trim();
+                out.push('\n');
+            }
+        }
+    }
+    let out = out.trim_start().to_string();
+    if same(&out, text) {
+        out
+    } else {
+        text.to_string()
+    }
+}
+
+/// Whether two `strings.txt`s read the same over the game's own.
+pub fn same(a: &str, b: &str) -> bool {
+    let read = |t| parse(t, Some(built_in()));
+    matches!((read(a), read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn strings() -> &'static Strings {
@@ -461,6 +636,53 @@ mod tests {
             let key = line.split(' ').next().unwrap();
             assert!(e.contains(&format!("menu.{key}")), "{e}");
         }
+    }
+
+    #[test]
+    fn a_packs_lines_lie_in_the_whole_file_and_come_out_alone() {
+        assert_eq!(
+            changed(built_in_text()),
+            "language en English\nlanguage es Español\n"
+        );
+        let own = "language en English\nlanguage es Español\n";
+        for pack in [
+            // English changes, and drops the Spanish it doesn't bring.
+            "[menu]\nplay.en Farm on # shorter\n",
+            "[menu]\nplay.en Farm on\nplay.es A la granja\n",
+            "[menu]\nplay.es Jugar ya\n",
+            // A new language, a new key and a section of its own.
+            "# ours\nlanguage fr Français\n\n[menu]\nplay.fr Jouer\n\n[ours]\nhi.en Hi\nhi.fr Salut\n",
+            "language es Castellano\n",
+            // The Spanish stays because the pack says it again.
+            "[menu]\nplay.en Farm on\nplay.es Jugar\n",
+        ] {
+            let all = whole(pack).unwrap();
+            assert!(same(&all, pack), "{pack}");
+            assert!(
+                all.lines().count() + 3 > built_in_text().lines().count(),
+                "{pack}"
+            );
+            assert_eq!(changed(pack), pack, "it stays as written");
+            let out = changed(&all);
+            assert!(
+                same(&out, pack) && out.lines().count() < 14,
+                "{pack}: {out}"
+            );
+            assert_eq!(whole(&out).unwrap(), all, "{pack}");
+        }
+        let edited = built_in_text().replacen("play.es Jugar\n", "play.es Jugar ya\n", 1);
+        assert_eq!(
+            changed(&edited),
+            format!("{own}\n[menu]\nplay.es Jugar ya\n")
+        );
+        let edited = built_in_text().replacen("play.en Play\n", "play.en Farm on\n", 1);
+        assert_eq!(
+            changed(&edited),
+            format!("{own}\n[menu]\nplay.en Farm on\nplay.es Jugar\n"),
+            "without its Spanish line the game would drop it"
+        );
+        assert!(whole("[menu]\nplay.en {0}\nplay.es x\n").is_err());
+        assert_eq!(changed("no words"), "no words");
     }
 
     #[test]
