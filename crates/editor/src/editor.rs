@@ -940,6 +940,17 @@ fn label_size(label: &str, w: f32, size: f32) -> f32 {
     size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
 }
 
+/// The status line in as few lines as show it at a size to read, `w` wide.
+fn status_lines(text: &str, w: f32) -> Vec<String> {
+    let mut width = text.chars().count();
+    let mut lines = vec![text.to_string()];
+    while lines.len() < 4 && width > 8 && lines.iter().any(|l| label_size(l, w, 18.0) < 14.0) {
+        width -= 1;
+        lines = maps::wrap(text, width);
+    }
+    lines
+}
+
 /// The label of the button that takes what a box asks for.
 fn ask_done(kind: Ask) -> &'static str {
     match kind {
@@ -6279,16 +6290,20 @@ impl Editor {
             } else {
                 (CANVAS.x, CANVAS.w, CANVAS.y + CANVAS.h)
             };
-            c.rect(x, foot - 40.0, w, 40.0, [0.0, 0.0, 0.0, 0.7 * a]);
-            let size = label_size(text, w, 18.0);
-            c.label(
-                text.clone(),
-                x + w / 2.0,
-                foot - 21.0 - size / 2.0,
-                size,
-                [1.0, 1.0, 1.0, a],
-                Align::Center,
-            );
+            let lines = status_lines(text, w);
+            let deep = 22.0 + 18.0 * lines.len() as f32;
+            c.rect(x, foot - deep, w, deep, [0.0, 0.0, 0.0, 0.7 * a]);
+            for (i, line) in lines.into_iter().enumerate() {
+                let size = label_size(&line, w, 18.0);
+                c.label(
+                    line,
+                    x + w / 2.0,
+                    foot - deep + 19.0 + 18.0 * i as f32 - size / 2.0,
+                    size,
+                    [1.0, 1.0, 1.0, a],
+                    Align::Center,
+                );
+            }
         }
         self.draw_questions(c);
     }
@@ -12650,6 +12665,17 @@ mod tests {
         tap(&mut e, middle(CANVAS));
         assert!(!e.wants_text() && e.filter.is_empty());
         assert_eq!(e.sprite.frames[0].px, px, "the tap only ends the search");
+    }
+
+    #[test]
+    fn a_long_status_breaks_into_lines_that_can_be_read() {
+        assert_eq!(status_lines("Saved it", CANVAS.w), ["Saved it"]);
+        let long = "Imported 5 cards, 80 props, 4 data files, 1 map, 33 sounds and 17 changed sprites \
+                    from a_long_pack_name.pak, replacing your big, kid, small, tall and 135 more";
+        let lines = status_lines(long, CANVAS.w);
+        assert_eq!(lines.join(" "), long);
+        let sizes = lines.iter().map(|l| label_size(l, CANVAS.w, 18.0));
+        assert!(sizes.fold(18.0, f32::min) >= 14.0, "{lines:?}");
     }
 
     #[test]

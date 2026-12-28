@@ -2078,7 +2078,7 @@ pub(super) fn thumbnail(c: &mut Canvas, r: Rect, a: Art, alpha: f32, most: f32) 
 }
 
 /// Breaks `text` into lines of at most `width` characters, between words.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split(' ') {
         let line = lines.last_mut().unwrap();
