@@ -14,7 +14,10 @@ use crate::store::Store;
 mod cards;
 mod coats;
 mod crops;
+mod edges;
 mod maps;
+#[cfg(test)]
+pub(crate) use maps::prop_tests::SETS_PROPS;
 mod pace;
 mod palette;
 mod pictures;
@@ -165,6 +168,17 @@ enum Choice {
     Save,
     Discard,
     Stay,
+}
+
+/// An answer to the question over the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Clear(ClearChoice),
+    Decide(Choice),
+    /// Show what the last save found wrong, or leave it.
+    Warned(bool),
+    /// Take what the box asked for, or close it.
+    Ask(bool),
 }
 
 const TEXT: Color = [0.92, 0.92, 0.95, 1.0];
@@ -469,6 +483,10 @@ enum Action {
     /// Turns the sprites to pick from a page back or on.
     DataPickPage(i32),
     DataPickDone,
+    /// Shows the other codes a ground's edge can join, for the line.
+    DataCodes(usize),
+    /// Joins the edge with a code, or parts them.
+    DataCode(u8),
     /// Shows the weapon page's lines as the data page does, or the weapon page again.
     WeaponLines,
     /// Picks the level whose numbers the weapon page steps.
@@ -803,6 +821,8 @@ pub struct Editor {
     data_link: Option<String>,
     /// The crop the open sprite is part of, found when it opens.
     crop: Option<Crop>,
+    /// The ground codes whose edge or corner the open sprite is, found when it opens.
+    edges: Vec<edges::EdgeUse>,
     /// Where the last packing put the crop's other pieces among the surfaces.
     crop_at: Option<usize>,
     /// The players' props packed for the previews, before the page's own pictures, with the farm they stand on.
@@ -920,6 +940,15 @@ fn label_size(label: &str, w: f32, size: f32) -> f32 {
     size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
 }
 
+/// The label of the button that takes what a box asks for.
+fn ask_done(kind: Ask) -> &'static str {
+    match kind {
+        Ask::Palette => "Load",
+        Ask::Blocks => "Set",
+        _ => "Create",
+    }
+}
+
 impl Button {
     fn write_label(&self, c: &mut Canvas, size: f32) {
         let r = self.rect;
@@ -1002,6 +1031,7 @@ impl Editor {
             data: None,
             data_link: None,
             crop: None,
+            edges: Vec::new(),
             crop_at: None,
             land: Default::default(),
             prop_arts: Vec::new(),
@@ -1077,6 +1107,7 @@ impl Editor {
         e.load_front_style();
         e.load_card_parts();
         e.load_crop();
+        e.load_edges();
         e.pace();
         e.data_link = e.data_link_for(name);
         e.reveal();
@@ -1888,6 +1919,7 @@ impl Editor {
             self.load_front_style();
             self.load_card_parts();
             self.load_crop();
+            self.load_edges();
             self.pace();
             self.stats &= self.is_card();
             self.coats_page &= !self.is_card() && !self.changes_game();
@@ -3649,7 +3681,9 @@ impl Editor {
             | Action::DataPick(..)
             | Action::DataPicked(_)
             | Action::DataPickPage(_)
-            | Action::DataPickDone => {}
+            | Action::DataPickDone
+            | Action::DataCodes(_)
+            | Action::DataCode(_) => {}
             Action::WeaponLines
             | Action::WeaponLevel(_)
             | Action::WeaponMax(_)
@@ -4460,6 +4494,87 @@ impl Editor {
         holds
     }
 
+    /// What comes once the unsaved changes are answered for.
+    fn pending_then(&self, name: &str) -> String {
+        match &self.held_import {
+            Some(held) => format!("importing {}", held.source),
+            None if self.held_new => format!("making {name}"),
+            None => format!("opening {name}"),
+        }
+    }
+
+    fn choice_label(&self, choice: Choice, label: &'static str) -> &'static str {
+        if choice == Choice::Save && self.held_import.is_some() {
+            "Save and import  S"
+        } else {
+            label
+        }
+    }
+
+    /// What the naming box asks.
+    fn ask_title(&self, kind: Ask) -> String {
+        match (kind, self.modding, &self.data) {
+            (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
+            (Ask::New, true, _) => "Name the new enemy card".into(),
+            (Ask::New, false, _) => "Name the new sprite".into(),
+            (Ask::Copy, _, None) => "Name the copy".into(),
+            (Ask::Farm, _, _) => "Name the new farm".into(),
+            (Ask::FarmGround, _, d) => format!(
+                "Which farm paints [{}] its own way?",
+                d.as_ref().map_or("", |d| d.section.as_str())
+            ),
+            (Ask::Palette, _, _) => "Draw from a Lospec palette".into(),
+            (Ask::Blocks, _, _) => "What does it block?".into(),
+        }
+    }
+
+    /// The question over the editor, if one is up, and its answers by their buttons' labels, each with its key after two
+    /// spaces.
+    fn question(&self) -> Option<(String, Vec<(String, Answer)>)> {
+        if self.clearing {
+            let answers = CLEAR_CHOICES.map(|(l, c)| (l.to_string(), Answer::Clear(c)));
+            return Some(("Start a new pack?".into(), answers.into()));
+        }
+        if let Some(name) = &self.pending {
+            let answers =
+                CHOICES.map(|(l, c)| (self.choice_label(c, l).to_string(), Answer::Decide(c)));
+            let what = format!(
+                "{} has unsaved changes. Save them before {}?",
+                self.sprite.name,
+                self.pending_then(name)
+            );
+            return Some((what, answers.into()));
+        }
+        if let Some(w) = &self.warning {
+            let answers = vec![
+                ("Show me  Enter".to_string(), Answer::Warned(true)),
+                ("Leave it  Esc".to_string(), Answer::Warned(false)),
+            ];
+            let what = format!(
+                "Saved, but it won't look right in 3D: {}.",
+                w.lines.join(" ")
+            );
+            return Some((what, answers));
+        }
+        let (kind, _) = self.ask.as_ref()?;
+        let answers = vec![
+            (format!("{}  Enter", ask_done(*kind)), Answer::Ask(true)),
+            ("Cancel  Esc".to_string(), Answer::Ask(false)),
+        ];
+        Some((format!("{}.", self.ask_title(*kind)), answers))
+    }
+
+    fn answer(&mut self, a: Answer) {
+        match a {
+            Answer::Clear(c) => self.decide_clear(c),
+            Answer::Decide(c) => self.decide(c),
+            Answer::Warned(true) => self.show_warned(),
+            Answer::Warned(false) => self.warning = None,
+            Answer::Ask(true) => self.confirm_ask(),
+            Answer::Ask(false) => self.ask = None,
+        }
+    }
+
     fn decide(&mut self, choice: Choice) {
         let Some(name) = self.pending.take() else {
             return;
@@ -4712,6 +4827,7 @@ impl Editor {
             self.load_family();
             self.load_front_style();
             self.load_crop();
+            self.load_edges();
             self.undo.clear();
             self.redo.clear();
             (self.saved, self.dirty) = (None, true);
@@ -5584,18 +5700,26 @@ impl Editor {
         } else {
             self.draw_canvas(c);
         }
-        if let Some(role) = self
-            .crop_role()
-            .filter(|_| self.browse.is_none() && !self.stats && !self.coats_page)
-        {
+        let roles = self.crop_role().into_iter().chain(self.edge_roles());
+        let covered = self.browse.is_some() || self.stats || self.coats_page;
+        for (i, role) in roles.enumerate().take_while(|_| !covered) {
+            let y = CANVAS.y + 28.0 * i as f32;
+            let size = label_size(&role, CANVAS.w - 10.0, 16.0);
             c.rect(
                 CANVAS.x,
-                CANVAS.y,
-                (role.chars().count() as f32 * 7.6 + 16.0).min(CANVAS.w),
+                y,
+                last_harvest_game::text_width(&role, size) + 16.0,
                 28.0,
                 [0.0, 0.0, 0.0, 0.6],
             );
-            c.label(role, CANVAS.x + 8.0, CANVAS.y + 6.0, 16.0, HOT, Align::Left);
+            c.label(
+                role,
+                CANVAS.x + 8.0,
+                y + 14.0 - size / 2.0,
+                size,
+                HOT,
+                Align::Left,
+            );
         }
         if let Some(b) = &self.browse {
             let commit = &b.commits[b.at];
@@ -6225,13 +6349,8 @@ impl Editor {
             let title = format!("{} has unsaved changes", self.sprite.name);
             let size = label_size(&title, d.w - 24.0, 28.0);
             c.label(title, d.x + d.w / 2.0, d.y + 24.0, size, HOT, Align::Center);
-            let then = match &self.held_import {
-                Some(held) => format!("importing {}", held.source),
-                None if self.held_new => format!("making {name}"),
-                None => format!("opening {name}"),
-            };
             c.label(
-                format!("Save them before {then}?"),
+                format!("Save them before {}?", self.pending_then(name)),
                 d.x + d.w / 2.0,
                 d.y + 70.0,
                 22.0,
@@ -6252,13 +6371,8 @@ impl Editor {
                 } else {
                     TEXT
                 };
-                let label = if *choice == Choice::Save && self.held_import.is_some() {
-                    "Save and import  S"
-                } else {
-                    label
-                };
                 c.label(
-                    label,
+                    self.choice_label(*choice, label),
                     r.x + r.w / 2.0,
                     r.y + (r.h - 20.0) / 2.0,
                     20.0,
@@ -6301,20 +6415,14 @@ impl Editor {
             c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.6]);
             let d = ASK_BOX;
             c.rect(d.x, d.y, d.w, d.h, PANEL);
-            let what = match (*kind, self.modding, &self.data) {
-                (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
-                (Ask::New, true, _) => "Name the new enemy card".into(),
-                (Ask::New, false, _) => "Name the new sprite".into(),
-                (Ask::Copy, _, None) => "Name the copy".into(),
-                (Ask::Farm, _, _) => "Name the new farm".into(),
-                (Ask::FarmGround, _, d) => format!(
-                    "Which farm paints [{}] its own way?",
-                    d.as_ref().map_or("", |d| d.section.as_str())
-                ),
-                (Ask::Palette, _, _) => "Draw from a Lospec palette".into(),
-                (Ask::Blocks, _, _) => "What does it block?".into(),
-            };
-            c.label(what, 512.0, 300.0, 24.0, TEXT, Align::Center);
+            c.label(
+                self.ask_title(*kind),
+                512.0,
+                300.0,
+                24.0,
+                TEXT,
+                Align::Center,
+            );
             let hint = if let Some(d) = self.data.as_ref().filter(|_| *kind == Ask::Copy) {
                 if d.file.ends_with("ground.txt") {
                     format!("Its code in {}: one character", d.file)
@@ -6359,12 +6467,10 @@ impl Editor {
                 HOT,
                 Align::Center,
             );
-            let (done, keys) = if *kind == Ask::Palette {
-                ("Load", "Enter to load, Esc or a tap outside to cancel")
-            } else if *kind == Ask::Blocks {
-                ("Set", "Enter to set, Esc or a tap outside to cancel")
-            } else {
-                ("Create", "Enter to create, Esc or a tap outside to cancel")
+            let (done, keys) = match ask_done(*kind) {
+                "Load" => ("Load", "Enter to load, Esc or a tap outside to cancel"),
+                "Set" => ("Set", "Enter to set, Esc or a tap outside to cancel"),
+                done => (done, "Enter to create, Esc or a tap outside to cancel"),
             };
             let (line, ink) = match &self.status {
                 Some((why, age)) if *age < 4.0 => (why.as_str(), WARN),
@@ -6922,6 +7028,7 @@ mod tests {
 
     #[test]
     fn undo_back_to_the_save_clears_the_mark_on_a_sprite_map_and_data_page() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         for modding in [false, true] {
             let dir = tmp().join("undo-saved");
             let _ = std::fs::remove_dir_all(&dir);
@@ -7093,6 +7200,7 @@ mod tests {
 
     #[test]
     fn a_game_figures_still_sprites_generate_from_its_walk() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor_on("SKINNY_HURT");
         assert_eq!(e.built_in_still(), Some(4));
         let front = e.store.load("SKINNY_FRONT").unwrap().frames[0].clone();
@@ -7800,6 +7908,7 @@ mod tests {
 
     #[test]
     fn a_map_opens_on_the_ground_only_the_store_builds_carry() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tmp().join("steam-ground");
         let _ = std::fs::remove_dir_all(&dir);
         for f in ["maps", "steam/add"] {
@@ -11252,6 +11361,7 @@ mod tests {
 
     #[test]
     fn turned_stands_up_the_east_view_alone() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         coarsest(&mut e);
         e.act(Action::Stand(TURNED), false);
@@ -11864,6 +11974,7 @@ mod tests {
 
     #[test]
     fn a_footprint_is_optional_and_carves_from_its_own_outline() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         coarsest(&mut e);
         e.act(Action::Stand(CARVE), false);
@@ -11997,6 +12108,7 @@ mod tests {
 
     #[test]
     fn a_carving_takes_a_top_and_north_and_west_views_of_its_own() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         e.act(Action::Stand(CARVE), false);
         let n = e.sprite.frames.len();
@@ -12770,6 +12882,7 @@ mod tests {
 
     #[test]
     fn a_figures_style_steps_saves_beside_its_frames_and_reaches_its_other_parts() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("style");
         let folder = store().dir.join("SKINNY_FRONT");
         let mut e = Editor::new(Box::new(store()), "SKINNY_FRONT");
@@ -12844,6 +12957,7 @@ mod tests {
 
     #[test]
     fn each_frame_of_a_prop_gets_a_back_that_starts_as_its_front_mirrored_and_saves() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("backs");
         let folder = store().dir.join("SIGN");
         let red = [200, 0, 0, 255];
@@ -12940,6 +13054,7 @@ mod tests {
 
     #[test]
     fn a_top_strip_has_a_row_for_each_pixel_of_depth_and_steps_through_the_ways_to_use_it() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("top-strip");
         let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");
@@ -13019,6 +13134,7 @@ mod tests {
 
     #[test]
     fn a_cards_or_props_depth_saves_as_a_line_of_its_text_with_its_top_strips() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("style-card");
         let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");

@@ -1525,6 +1525,9 @@ mod tests {
 
     #[test]
     fn the_page_covers_an_open_map_or_table_and_gives_it_back() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for name in ["MAP_OLD_FARM", "DATA_GROUND__2E"] {
             let (mut e, dir) = editor(&format!("over-{name}"));
             e.add_pictures(vec![png("a.png", &row(2, 16, 16))]);

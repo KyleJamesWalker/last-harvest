@@ -597,9 +597,9 @@ For a player card, the Stats page sets the name, the about line, and the weapons
 
 Props list under Props as `PROP_<ID>`. The stand, fps, Cover, Broken frame and HP buttons set how the prop stands and breaks.
 
-Three props can make a crop, such as wheat, that a ground code grows down a field. A crop's piece says over the canvas where it stands, such as "Crop: north end of a Wheat run (ground w)", and the previews show the crop in a small field. See [Making a crop](../../docs/modding.md#making-a-crop).
+Three props can make a crop, such as wheat, that a ground code grows down a field. A crop's piece says over the canvas where it stands, such as "Crop: north end of a Wheat run (ground w)", and the previews show the crop in a small field. See [Making a crop](../../docs/modding.md#making-a-crop). A ground code's edge or corner says which sides the frame on show is for, such as "Edge of Deep water (ground d): joins N, E; other ground S, W".
 
-Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it.
+Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it. Where the map paints a code that only a farm brings, the line names the farm.
 
 A truck on a map brings its driver, the Collector, and with him the soul harvest. A map without a truck has none.
 
@@ -628,6 +628,7 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | - and + | Step a number |
 | < and > | Step a color through the palette, a powerup's `zone` or `unlock` condition through the ones the game reads, its `player` through the player cards, how a zombie goes down in Data > effects > deaths, or a ground code's `blocks`, `cell` or `joins`, passing over what the game would refuse and saying why |
 | Pick | Show the pictures to choose a sprite from, your own props first, for a ground code's `art`, `edge`, `corner` or a piece of its `crop`, a powerup's `icon` or an effect's `art`. Click one to use it, scroll for more, and Done closes them. The game refuses the dim ones there; clicking one says why |
+| Codes | On a ground code's `edge`, a switch for each other code the edge joins, by its name, such as shallows that draw no shore beside deep water. A farm's ground offers the game's codes too |
 | Lines to add | On a ground code, add one of the lines it lacks, set to a value that works |
 | Edit | Type any value |
 | x, Add line | Remove a line, or add one |
@@ -638,6 +639,8 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Delete | On a farm's page, press twice to remove that file of the farm |
 | Revert | Go back to the last save |
 | Save | Keep the file, only when the game would read it |
+
+While a ground code's page is open, the previews show a small patch of it as its lines stand, before you save: every edge and corner frame, the codes its edge joins at its ends, moving at its `fps`. A line the game wouldn't read leaves the last patch up, with the reason over it.
 
 A weapon in `powerups.txt` opens as a weapon page:
 
