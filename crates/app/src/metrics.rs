@@ -525,7 +525,7 @@ fn device() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// 16 random hex digits, for ids that are never kept.
+/// 16 random hex digits. An id made for the play stats is never kept.
 pub fn random_id() -> String {
     #[cfg(target_arch = "wasm32")]
     let n = {

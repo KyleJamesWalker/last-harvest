@@ -48,6 +48,7 @@ pub mod scene3d;
 mod sets;
 mod setup;
 mod sfx;
+mod shares;
 mod stand;
 mod strings;
 mod style;
@@ -351,6 +352,10 @@ pub struct Game {
     /// The account to copy progress to and the separate save it would come from, until the player answers.
     separate: Option<(String, Save)>,
     separate_answer: Option<bool>,
+    /// A synced copy that was reset, until the player says whether to reset here too.
+    reset_elsewhere: Option<Save>,
+    /// The save syncs with other devices, so a reset reaches them.
+    syncs: bool,
     /// Play stats are on until the player turns them off: the first launch shows a notice rather than a question.
     metrics_on_by_default: bool,
     /// The play stats notice's checkbox and focus.
@@ -471,6 +476,8 @@ impl Game {
             restarts: false,
             separate: None,
             separate_answer: None,
+            reset_elsewhere: None,
+            syncs: false,
             metrics_on_by_default: false,
             notice: menu::Notice::default(),
             overlay: false,
@@ -625,11 +632,35 @@ impl Game {
         &self.save
     }
 
+    /// Gives the save `id` for its share of the totals, unless it has one.
+    pub fn set_device(&mut self, id: impl FnOnce() -> String) {
+        if self.save.device.is_none() {
+            self.save.device = Some(id()).filter(|id| shares::valid_device(id));
+        }
+    }
+
     /// Folds another copy of the save, such as the cloud's, into this one's progress; this device's settings stay.
     pub fn merge_save(&mut self, other: &Save) {
         self.save = self.save.with_progress_of(other);
         self.how_to_due &= !self.save.how_to_seen;
         self.ask_achievements();
+    }
+
+    /// Folds a synced copy in, unless it was reset and this device still has progress: then the title asks first, and
+    /// this is false until the player answers.
+    pub fn sync_save(&mut self, other: &Save) -> bool {
+        self.syncs = true;
+        if self.save.would_be_reset_by(other) {
+            self.reset_elsewhere = Some(other.clone());
+            return false;
+        }
+        self.merge_save(other);
+        true
+    }
+
+    /// The title still has to ask about a reset on another device, so nothing may be sent to the others yet.
+    pub fn reset_unanswered(&self) -> bool {
+        self.reset_elsewhere.is_some()
     }
 
     /// Has the title ask once whether to copy the progress of `other`, a save kept apart while no account was known,
@@ -1453,24 +1484,18 @@ impl Game {
                     let before = self.progress_over_all();
                     let p = self.progress_at(run.difficulty).after(run);
                     if let Some(r) = self.save.records_mut(run.difficulty) {
-                        (
-                            r.kills,
-                            r.best,
-                            r.best_level,
-                            r.nights,
-                            r.dawns,
-                            r.breakers,
-                            r.breaker_dawns,
-                        ) = (
-                            p.kills,
-                            p.best,
-                            p.best_level,
-                            p.nights,
-                            p.dawns,
-                            p.breakers,
-                            p.breaker_dawns,
-                        );
+                        (r.best, r.best_level) = (p.best, p.best_level);
                     }
+                    self.save.earn(
+                        run.difficulty,
+                        shares::Totals {
+                            kills: p.kills,
+                            nights: p.nights,
+                            dawns: p.dawns,
+                            breakers: p.breakers,
+                            breaker_dawns: p.breaker_dawns,
+                        },
+                    );
                     h.set_opened(self.opened_since(&before));
                     self.save.record(run);
                     if !h.is_client() {
@@ -4138,7 +4163,9 @@ mod tests {
             Page::Setup,
             Page::Share,
             Page::Separate,
+            Page::ResetElsewhere,
         ] {
+            game.reset_elsewhere = Some(Save::default());
             game.separate = Some(("W".repeat(32), Save::default()));
             game.page = page;
             shot(&mut game, &format!("{page:?}"));

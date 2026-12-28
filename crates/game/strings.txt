@@ -114,6 +114,8 @@ reset.en Reset progress
 reset.es Borrar progreso
 press_again.en Press {A} again to erase
 press_again.es Pulsa {A} otra vez para borrar
+press_again_all.en {A} again: erase on all your devices
+press_again_all.es {A} otra vez: borrar en todos tus dispositivos
 on.en On
 on.es Sí
 off.en Off
@@ -455,6 +457,18 @@ restart.es {A} Reiniciar ya
 later.en {B} Later
 later.es {B} Más tarde
 
+[reset]
+title.en Progress was reset
+title.es Se borró el progreso
+why.en It was reset on another of your devices. This one still has:
+why.es Se borró en otro de tus dispositivos. Este todavía tiene:
+how.en Bring it back returns this progress to all your devices and adds what you played since. Reset here too erases it for good.
+how.es Recuperarlo lo devuelve a todos tus dispositivos y suma lo que jugaste después. Borrarlo aquí también lo elimina para siempre.
+back.en {A} Bring it back
+back.es {A} Recuperarlo
+too.en {X} Reset here too
+too.es {X} Borrar aquí
+
 [separate]
 title.en Copy your other progress?
 title.es ¿Copiar tu otro progreso?
@@ -464,8 +478,8 @@ found.en Nights: {0}   Kills: {1}
 found.es Noches: {0}   Bajas: {1}
 ask.en Copy it to {0}?
 ask.es ¿Copiarlo a {0}?
-how.en Nothing this account has is lost. Records and totals keep the higher number. The separate save stays too.
-how.es Esta cuenta no pierde nada. Los récords y totales se quedan con el número más alto. La otra partida no se borra.
+how.en Nothing this account has is lost. Records keep the higher number and totals add up. The separate save stays too.
+how.es Esta cuenta no pierde nada. Los récords se quedan con el número más alto y los totales se suman. La otra partida no se borra.
 yes.en {A} Copy
 yes.es {A} Copiar
 no.en {B} Don't copy
