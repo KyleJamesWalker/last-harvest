@@ -246,7 +246,7 @@ The card editor in a browser opens the same door through `tools/editor_relay.py`
 scripts/mod-editor.sh --remote   # then open http://127.0.0.1:8094/?remote
 ```
 
-Only the page opened with `?remote` answers, and only while it stays open. It adds two calls for its toolbar: `GET /acts` lists the buttons on show, and `POST /act/<name>` presses one by its name, such as `export-all`. `GET /shot.png` pictures the panes, without the toolbar.
+Only the page opened with `?remote` answers, and only while it stays open. It adds two calls for its toolbar: `GET /acts` lists the buttons on show, and `POST /act/<name>` presses one by its name, such as `export-all`. A browser may block the tab `play-pack` opens this way until you allow pop-ups for the page. `GET /shot.png` pictures the panes, without the toolbar.
 
 ## The mod editor in a window
 
@@ -259,6 +259,15 @@ Only the page opened with `?remote` answers, and only while it stays open. It ad
 | `LAST_HARVEST_EDITOR` | `editor` | The player's work, a file for each card, prop, map, data file and sound |
 
 One editor opens a work folder at a time. Export all replaces its own earlier pack, never another of the same name.
+
+**Play pack** starts a night with everything saved, on the open map or as the open player card. It asks you to save first when the open page has changes.
+
+- It runs the `last-harvest` program beside the editor with [`--try`](development.md#try-a-pack), on a temporary folder that holds the pack. No other pack or loose card plays, nothing is locked, and your own save gives only its settings, such as volume and controls.
+- The night keeps nothing: no records, unlocks, play stats, replays or screenshots, and your mods folder isn't touched.
+- The status line shows the game's reason when it can't play the pack, or when it leaves part of it out.
+- One game runs at a time: pressing Play pack again closes the last one, and so does closing the editor. The folder goes with the game, and one that a crash left goes at the next start.
+
+From a source checkout, build both programs with the same profile: `cargo build -p last-harvest`, then the editor.
 
 A gamepad works the whole window, with a keyboard on screen while something is typed:
 

@@ -614,6 +614,15 @@ impl Web {
             "new-pack" => return self.studio.editor.new_pack(),
             #[cfg(feature = "modding")]
             "export-all" => return self.export_all(),
+            #[cfg(feature = "modding")]
+            "play-pack" => {
+                if let Some(night) = modpack::night(&mut self.studio.editor) {
+                    let (name, bytes) = (&night.pack.file[..], &night.pack.bytes[..]);
+                    let bytes = js_sys::Uint8Array::from(bytes).into();
+                    call("playPack", &[name.into(), bytes, night.picks.into()]);
+                }
+                return;
+            }
             "shift" => {
                 self.shift = !self.shift;
                 if let Some(b) = self
