@@ -1643,6 +1643,11 @@ impl Editor {
     /// Where Compare puts each of the family on the canvas, and the shared size of a pixel; None when it's off.
     fn compare_layout(&self) -> Option<(Vec<[f32; 2]>, f32)> {
         if !self.compare || self.view.is_some() || self.family.len() < 2 {
+    /// The words the status line shows now.
+    pub fn said(&self) -> Option<&str> {
+        self.status.as_ref().map(|s| &s.0[..])
+    }
+
             return None;
         }
         let shown: Vec<&Frame> = self

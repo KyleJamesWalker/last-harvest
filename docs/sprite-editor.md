@@ -204,6 +204,7 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | `GET /surface/<pic>`, `PUT /surface/<pic>` | Read or redraw a picture as a PNG of the same size. A picture is a frame number, or `south`, `east`, `footprint`, `top`, `roof`, `north`, `west` or `back`, the back of the frame on show. |
 | `POST /show/<pic>`, `POST /add/<pic>`, `POST /open/<NAME>` | Show a picture, add a carving's optional picture as its + tile does, open another sprite |
 | `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. |
+| `GET /bar`, `POST /bar`, `POST /bar/name` | The desktop mod editor's top bar: read the pack's name, the buttons and what the editor last said; press the button the body names; name the pack |
 | `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |
 | `POST /click?x=&y=`, `POST /drag?x=&y=&x1=&y1=` | Click or drag on canvas pixels with the tool in hand. On an open map, x and y are tiles and the map tool in hand paints, places or erases; press `MapTool(...)` and `Ground(<code>)` to pick them. |
 | `POST /view?yaw=&closer=&night=&right=&down=`, `GET /shot.png` | Turn the 2.5D view, light it as `night` minutes after dusk, and move the sprite over the map by game pixels; a screenshot of the window |

@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::files::{self, Files, For, Hit};
+use crate::remote::Reply;
 use last_harvest_game::{Align, Canvas, text_width};
 use sprite_editor::editor::{Editor, Key};
 use sprite_editor::modstore::ModStore;
@@ -144,6 +145,10 @@ fn layout(w: f32) -> (f32, Vec<(Act, &'static str, f32, f32)>) {
     (size, places)
 }
 
+fn reply(status: u16, text: String) -> Reply {
+    (status, "text/plain; charset=utf-8", text.into_bytes())
+}
+
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let part = path.with_extension("part");
     let mut f = std::fs::File::create(&part)?;
@@ -205,13 +210,56 @@ impl Desk {
             .1
             .into_iter()
             .find(|&(_, _, at, wide)| (at..at + wide).contains(&x));
-        match hit.map(|h| h.0) {
-            Some(Act::Name) => self.typing = true,
-            Some(Act::Search) => editor.key(Key::Char('/')),
-            Some(Act::Delete) => editor.delete_card(),
-            Some(Act::NewPack) => editor.new_pack(),
-            Some(Act::ExportAll) => self.export_all(editor),
-            Some(Act::Export) => {
+        if let Some((act, ..)) = hit {
+            self.act(editor, act, pad);
+        }
+    }
+
+    /// A local agent's requests to the toolbar: `GET /bar` lists it, `POST /bar` presses the button the body names and
+    /// `POST /bar/name` names the pack.
+    pub fn remote(&mut self, editor: &mut Editor, method: &str, path: &str, body: &[u8]) -> Reply {
+        let body = std::str::from_utf8(body).unwrap_or_default().trim();
+        match (method, path) {
+            ("GET", "/bar") => {}
+            ("POST", "/bar/name") => {
+                self.typing = true;
+                self.name.clear();
+                self.type_text(body);
+                self.stop_typing(editor);
+            }
+            ("POST", "/bar") => {
+                let found = BAR
+                    .iter()
+                    .find(|(_, label)| !label.is_empty() && *label == body);
+                let Some(&(act, _)) = found else {
+                    return reply(404, format!("no toolbar button {body:?}"));
+                };
+                self.stop_typing(editor);
+                // As a pad's press: a system file window would wait for a person.
+                self.act(editor, act, true);
+            }
+            _ => return reply(404, "no such request".into()),
+        }
+        let labels: Vec<_> = BAR.iter().map(|b| b.1).filter(|l| !l.is_empty()).collect();
+        let said = editor.said().unwrap_or_default();
+        reply(
+            200,
+            format!(
+                "pack: {}\nbuttons: {}\nsaid: {said}\n",
+                self.name,
+                labels.join(", ")
+            ),
+        )
+    }
+
+    fn act(&mut self, editor: &mut Editor, act: Act, pad: bool) {
+        match act {
+            Act::Name => self.typing = true,
+            Act::Search => editor.key(Key::Char('/')),
+            Act::Delete => editor.delete_card(),
+            Act::NewPack => editor.new_pack(),
+            Act::ExportAll => self.export_all(editor),
+            Act::Export => {
                 if let Some((file, bytes)) = modpack::export(editor)
                     && let Some(to) = if pad {
                         Some(files::unused(&files::downloads(), &file))
@@ -226,10 +274,10 @@ impl Desk {
                     editor.say(said);
                 }
             }
-            Some(Act::Import) if pad => self.list(For::Import),
-            Some(Act::Sound) if pad => self.list(For::Sound),
-            Some(Act::Palette) if pad => self.list(For::Palette),
-            Some(Act::Import) => {
+            Act::Import if pad => self.list(For::Import),
+            Act::Sound if pad => self.list(For::Sound),
+            Act::Palette if pad => self.list(For::Palette),
+            Act::Import => {
                 let asked = rfd::FileDialog::new()
                     .add_filter("Packs, cards, props, maps", For::Import.kinds())
                     .pick_files();
@@ -237,19 +285,18 @@ impl Desk {
                     self.bring(editor, &path);
                 }
             }
-            Some(Act::Sound) => {
+            Act::Sound => {
                 let asked = rfd::FileDialog::new().add_filter("Sounds", For::Sound.kinds());
                 if let Some(path) = asked.pick_file() {
                     self.picked(editor, For::Sound, &path);
                 }
             }
-            Some(Act::Palette) => {
+            Act::Palette => {
                 let asked = rfd::FileDialog::new().add_filter("Palettes", For::Palette.kinds());
                 if let Some(path) = asked.pick_file() {
                     self.picked(editor, For::Palette, &path);
                 }
             }
-            None => {}
         }
     }
 
@@ -469,6 +516,36 @@ mod tests {
             let (_, _, tables, _, _) = modpack::cards_in(&bytes).unwrap();
             assert_eq!(tables, text(&mine));
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_agent_names_the_pack_and_presses_the_bar_but_no_button_it_lacks() {
+        let dir = std::env::temp_dir().join(format!("lh-desk-agent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut desk = Desk {
+            mods: dir.join("mods"),
+            work: dir.join("work"),
+            name: "Before".into(),
+            typing: false,
+            closing: false,
+            files: None,
+            last: None,
+        };
+        let store = disk::open(&desk.work, Vec::new()).unwrap();
+        let mut e = Editor::new(Box::new(store), "");
+        e.set_modding();
+        let named = desk.remote(&mut e, "POST", "/bar/name", b"Old Yard\n");
+        assert_eq!((named.0, e.pack_name()), (200, "Old Yard".to_string()));
+        let own = last_harvest_game::built_in_table("tuning.txt").unwrap();
+        let mine = vec![("tuning.txt".to_string(), format!("{own}\n#").into_bytes())];
+        e.import_all("x", vec![], vec![], mine, vec![]);
+        let pressed = desk.remote(&mut e, "POST", "/bar", b"Export all");
+        let said = String::from_utf8(pressed.2).unwrap();
+        assert!(pressed.0 == 200 && said.contains("Export"), "{said}");
+        assert_eq!(std::fs::read_dir(&desk.mods).unwrap().count(), 1);
+        assert_eq!(desk.remote(&mut e, "POST", "/bar", b"").0, 404);
+        assert_eq!(desk.remote(&mut e, "POST", "/bar", b"Quit").0, 404);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
