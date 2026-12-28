@@ -2307,6 +2307,64 @@ pub(super) mod prop_tests {
     pub static SETS_PROPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn a_pack_with_added_effects_and_a_path_of_a_prop_imports_and_exports_whole() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("lh-path-prop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = crate::disk::open(&dir, Vec::new()).unwrap();
+        let mut e = Editor::new(Box::new(store), "");
+        e.set_modding();
+        let powerups = format!(
+            "{}\n[test_gun]\nkind weapon\nicon WHITE\ndoes gun\nbullet test_shot\n",
+            last_harvest_game::built_in_table("powerups.txt").unwrap()
+        );
+        let planks =
+            last_harvest_pack::prop::write("[planks]\nframes 16\n", 256, 16, &[255; 256 * 16 * 4]);
+        let mut map = last_harvest_game::MapSource::new("Pier", [40, 40]);
+        map.ground[5] = b'k';
+        let files = vec![
+            ("powerups.txt".to_string(), powerups.into_bytes()),
+            (
+                "add/effects.txt".into(),
+                b"[test_shot]\nlength 9\n".to_vec(),
+            ),
+            (
+                "add/ground.txt".into(),
+                b"[k]\nart PROP_PLANKS\ncell path\n".to_vec(),
+            ),
+            ("props/planks.prop.png".into(), planks.unwrap()),
+            ("maps/pier.map.txt".into(), map.to_text().into_bytes()),
+        ];
+        crate::modpack::import(
+            &mut e,
+            "pier.pak",
+            &crate::modpack::pack_of("pier", files).unwrap(),
+        );
+        let said = e.said().unwrap_or_default().to_string();
+        assert!(
+            said.contains("Imported") && !said.contains("left out"),
+            "{said}"
+        );
+        let live = 1..=e.surfaces().len() as u16;
+        e.set_live(live.map(Art).collect());
+        assert!(!e.said().unwrap_or_default().contains("ground.txt:"));
+        let pack = crate::modpack::export_all(&mut e).unwrap();
+        let pak = last_harvest_pack::Pak::read(std::io::Cursor::new(pack.bytes)).unwrap();
+        assert_eq!(pak.check_mod(), Ok(()));
+        for (file, section) in [
+            ("effects.txt", "[test_shot]"),
+            ("powerups.txt", "[test_gun]"),
+            ("ground.txt", "[k]"),
+        ] {
+            let text = std::str::from_utf8(pak.get(file).unwrap()).unwrap();
+            assert!(text.contains(section), "{file}");
+        }
+        last_harvest_game::set_map_ground(last_harvest_game::built_in_table("ground.txt").unwrap())
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_map_exports_every_sprite_its_ground_names_and_a_pack_keeps_the_lines() {
         let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("lh-ground-sprites-{}", std::process::id()));
