@@ -64,6 +64,16 @@ pub struct HeldImport {
     pub what: Incoming,
 }
 
+/// What became of an import, with each file left out and why; `Editor::said` has the words for the player.
+#[derive(Debug, PartialEq)]
+pub enum Went {
+    In,
+    Part(Vec<(String, String)>),
+    /// Held until the open page's unsaved changes are saved or dropped.
+    Waits,
+    Refused(Vec<(String, String)>),
+}
+
 /// The name of the front of the card in `file`.
 fn card_front(file: &str, bytes: &[u8]) -> Option<String> {
     let (kind, id) = crate::store::cards::identify(file, bytes).ok()?;
@@ -149,17 +159,17 @@ fn some(names: &[String]) -> String {
 
 impl Editor {
     /// Takes in a card's PNG, as Import does, and opens it.
-    pub fn import_card(&mut self, file: &str, bytes: &[u8]) {
+    pub fn import_card(&mut self, file: &str, bytes: &[u8]) -> Went {
         let what = Incoming {
             cards: vec![(file.to_string(), bytes.to_vec())],
             ..Default::default()
         };
-        self.import_all(file, what);
+        self.import_all(file, what)
     }
 
     /// Takes in all `source` brings, as Import does, opens a card, map or prop of it, and says what was left out and
     /// how much came in. Unsaved changes that any of it could open over hold the whole lot behind the save dialog.
-    pub fn import_all(&mut self, source: &str, mut what: Incoming) {
+    pub fn import_all(&mut self, source: &str, mut what: Incoming) -> Went {
         let open = (
             sprite::card_kind(&self.sprite.name),
             sprite::card_id(&self.sprite.name),
@@ -175,7 +185,7 @@ impl Editor {
                 source: source.to_string(),
                 what,
             });
-            return;
+            return Went::Waits;
         }
         let fresh = self.keeps_nothing();
         let mut took = Took {
@@ -206,6 +216,11 @@ impl Editor {
         }
         self.load_other_cards();
         self.say(took.says(source));
+        match (took.count(), took.left_out) {
+            (0, left_out) => Went::Refused(left_out),
+            (_, left_out) if left_out.is_empty() => Went::In,
+            (_, left_out) => Went::Part(left_out),
+        }
     }
 
     /// Whether nothing is saved here yet.

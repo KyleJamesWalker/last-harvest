@@ -224,26 +224,18 @@ impl App {
                 if let Some(minutes) = arg("night") {
                     self.studio.set_night(minutes);
                 }
-                let _ = call
-                    .reply
-                    .send((200, "text/plain; charset=utf-8", b"turned".to_vec()));
+                let _ =
+                    call.reply
+                        .send((200, "text/plain; charset=utf-8", b"turned".to_vec(), None));
             } else {
+                let editor = &mut self.studio.editor;
                 #[cfg(feature = "modding")]
-                if call.path.starts_with("/bar") {
-                    let editor = &mut self.studio.editor;
-                    let _ = call.reply.send(self.desk.remote(
-                        editor,
-                        &call.method,
-                        &call.path,
-                        &call.body,
-                    ));
-                    continue;
-                }
-                let _ = call.reply.send(self.studio.editor.remote(
-                    &call.method,
-                    &call.path,
-                    &call.body,
-                ));
+                let reply = self
+                    .desk
+                    .remote(editor, &call.method, &call.path, &call.body);
+                #[cfg(not(feature = "modding"))]
+                let reply = editor.remote(&call.method, &call.path, &call.body);
+                let _ = call.reply.send(reply);
             }
         }
         self.sound.frame(&mut self.studio.editor);
@@ -308,8 +300,15 @@ impl App {
         if !self.shots.is_empty() {
             let size = g.window.inner_size();
             let reply = shot_png(&g.gl, size.width, size.height).map_or_else(
-                |e| (500, "text/plain; charset=utf-8", e.to_string().into_bytes()),
-                |png| (200, "image/png", png),
+                |e| {
+                    (
+                        500,
+                        "text/plain; charset=utf-8",
+                        e.to_string().into_bytes(),
+                        None,
+                    )
+                },
+                |png| (200, "image/png", png, None),
             );
             for to in self.shots.drain(..) {
                 let _ = to.send(reply.clone());
@@ -613,7 +612,7 @@ impl ApplicationHandler for App {
                     .map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 match std::fs::read(&path) {
                     Ok(bytes) if self.studio.editor.is_sky() => {
-                        self.studio.editor.import_sky(&name, &bytes)
+                        self.studio.editor.import_sky(&name, &bytes);
                     }
                     Ok(bytes) => self.studio.editor.import_sound(&name, &bytes),
                     Err(e) => self.studio.editor.say(format!("{name}: {e}")),

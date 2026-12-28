@@ -3,7 +3,7 @@
 use last_harvest_game::art::Art;
 use last_harvest_game::map_sky::{self, AROUND};
 
-use super::Editor;
+use super::{Editor, Went};
 use crate::sprite::{self, Frame};
 
 /// The tallest an imported sky can be, in its own pixels; what is above is cut off.
@@ -57,10 +57,13 @@ impl Editor {
 
     /// Cuts a picture of the whole horizon, east at its left edge, into the open sky's four frames, or into the four
     /// lit by lightning when one of those is on show.
-    pub fn import_sky(&mut self, file: &str, bytes: &[u8]) {
+    pub fn import_sky(&mut self, file: &str, bytes: &[u8]) -> Went {
         let picture = match sprite::decode_png(bytes) {
             Ok(p) => p,
-            Err(e) => return self.say(format!("{file}: {e}")),
+            Err(e) => {
+                self.say(format!("{file}: {e}"));
+                return Went::Refused(Vec::new());
+            }
         };
         let lit = self.frame >= AROUND;
         let [w, h] = if lit {
@@ -90,6 +93,7 @@ impl Editor {
         self.say(format!(
             "Cut {file} into four frames of {w}x{h}, east first and turning south"
         ));
+        Went::In
     }
 }
 

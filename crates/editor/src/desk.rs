@@ -146,7 +146,7 @@ fn layout(w: f32) -> (f32, Vec<(Act, &'static str, f32, f32)>) {
 }
 
 fn reply(status: u16, text: String) -> Reply {
-    (status, "text/plain; charset=utf-8", text.into_bytes())
+    (status, "text/plain; charset=utf-8", text.into_bytes(), None)
 }
 
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -215,9 +215,15 @@ impl Desk {
         }
     }
 
-    /// A local agent's requests to the toolbar: `GET /bar` lists it, `POST /bar` presses the button the body names and
-    /// `POST /bar/name` names the pack.
+    /// A local agent's requests, the toolbar's first: `GET /bar` lists it, `POST /bar` presses the button the body
+    /// names and `POST /bar/name` names the pack.
     pub fn remote(&mut self, editor: &mut Editor, method: &str, path: &str, body: &[u8]) -> Reply {
+        if !path.starts_with("/bar") {
+            if path.starts_with("/import") || path.starts_with("/export") {
+                self.stop_typing(editor);
+            }
+            return editor.remote(method, path, body);
+        }
         let body = std::str::from_utf8(body).unwrap_or_default().trim();
         match (method, path) {
             ("GET", "/bar") => {}
@@ -558,6 +564,34 @@ mod tests {
         assert_eq!(std::fs::read_dir(&desk.mods).unwrap().count(), 1);
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"").0, 404);
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"Quit").0, 404);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_agent_gets_the_pack_under_the_name_being_typed_and_nothing_is_written() {
+        let dir = std::env::temp_dir().join(format!("lh-desk-door-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut desk = Desk {
+            mods: dir.join("mods"),
+            work: dir.join("work"),
+            name: "Old Yard".into(),
+            typing: true,
+            closing: false,
+            files: None,
+            last: None,
+        };
+        let store = disk::open(&desk.work, Vec::new()).unwrap();
+        let mut e = Editor::new(Box::new(store), "");
+        e.set_modding();
+        let own = last_harvest_game::built_in_table("tuning.txt").unwrap();
+        let files = vec![("tuning.txt".to_string(), format!("{own}\n#").into_bytes())];
+        let pack = modpack::pack_of("other.pak", files).unwrap();
+        let took = desk.remote(&mut e, "POST", "/import?name=other.pak", &pack);
+        assert_eq!(took.0, 200, "{}", String::from_utf8_lossy(&took.2));
+        let gave = desk.remote(&mut e, "GET", "/export/all", b"");
+        let file = last_harvest_pack::browser::pack_file("Old Yard").1;
+        assert_eq!((gave.0, gave.3), (200, Some(file)));
+        assert!(!desk.mods.exists() && !desk.work.join(EXPORTED).exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

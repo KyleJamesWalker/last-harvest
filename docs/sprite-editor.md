@@ -209,9 +209,23 @@ Each redraw is one undo step and nothing saves until a save is asked for, so Cmd
 | `POST /show/<pic>`, `POST /add/<pic>`, `POST /open/<NAME>` | Show a picture, add a carving's optional picture as its + tile does, open another sprite |
 | `GET /buttons`, `POST /press` | List every button on show; press one by index, action or a label only it has. `?shift` presses as Shift-click. |
 | `GET /bar`, `POST /bar`, `POST /bar/name` | The desktop mod editor's top bar: read the pack's name, the buttons and what the editor last said; press the button the body names; name the pack |
+| `POST /import?name=<file name>` | Mod editor: take in the pack, card, prop, map or sky picture in the body, as Import does |
+| `GET /export`, `GET /export/all` | Mod editor: the file Export or Export all makes, as saved, its name in `Content-Disposition`. Nothing is written to disk or downloaded. |
 | `POST /key/<key>`, `POST /text` | Send a shortcut by name (`save`, `undo`, `slash`, a letter); type into the field waiting for text |
 | `POST /click?x=&y=`, `POST /drag?x=&y=&x1=&y1=` | Click or drag on canvas pixels with the tool in hand. On an open map, x and y are tiles and the map tool in hand paints, places or erases; press `MapTool(...)` and `Ground(<code>)` to pick them. |
 | `POST /view?yaw=&closer=&night=&right=&down=`, `GET /shot.png` | Turn the 2.5D view, light it as `night` minutes after dusk, and move the sprite over the map by game pixels; a screenshot of the window |
+
+An import answers with a `result` line, what the editor says, and a `left out <file>: <why>` line for each file it couldn't keep:
+
+| Status, result | Means |
+|---|---|
+| 200 `in` | All of it came in |
+| 200 `part` | Some was left out |
+| 202 `waiting` | It is held behind the open page's unsaved changes: `POST /key/s` saves them, `/key/d` drops them and `/key/escape` leaves the file out; the answer's `status` line says how it went |
+| 409 | Not taken: the artist is mid-stroke, or a question is open |
+| 422 `refused` | Nothing in it could be kept |
+
+An export answers 409 while the open work is unsaved and 404 when there is nothing to export. A body may be up to 128 MB; more is refused with 413. The sprite editor refuses both calls, except that an open sky takes a picture for its horizon. In a browser, a sound that doesn't fit the page's storage shows on the status line a moment after the answer.
 
 The sound pages add calls under `/sound/`. Edits through them are undo steps, and none saves a sound. Recording, keeping takes and importing keep takes, as their buttons do. `tools/sound-mcp` wraps these calls as MCP tools; see its [README](../tools/sound-mcp/README.md).
 

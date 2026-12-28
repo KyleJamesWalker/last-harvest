@@ -21,7 +21,7 @@ mod sounds;
 mod tables;
 mod weapons;
 
-pub use cards::{Files, Incoming};
+pub use cards::{Files, Incoming, Went};
 use cards::{HeldImport, Took};
 use crops::Crop;
 use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_PALETTE_ROWS};
@@ -4356,7 +4356,9 @@ impl Editor {
             Choice::Stay => return,
         }
         match held {
-            Some(HeldImport { source, what }) => self.import_all(&source, what),
+            Some(HeldImport { source, what }) => {
+                self.import_all(&source, what);
+            }
             None => {
                 self.open(&name);
                 self.reveal();
