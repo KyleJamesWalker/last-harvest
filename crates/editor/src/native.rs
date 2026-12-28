@@ -532,6 +532,10 @@ impl ApplicationHandler for App {
             }
             Err(e) => {
                 eprintln!("gl: {e}");
+                #[cfg(feature = "modding")]
+                if !scripted() {
+                    crate::desk::refuse(&format!("The graphics didn't start: {e}"));
+                }
                 el.exit();
             }
         }
