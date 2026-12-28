@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-IKU0idf9lVOZHwVNbpEM36A3DmAhmCpp1q8aZElAzEQ='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-BGteIcGdLC5tIzOrAQGV/SO09n1Fqevn6mjA13VSsN4='; style-src 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -114,7 +114,7 @@
       const t = open.result.transaction("files", mode);
       const request = use(t.objectStore("files"));
       t.oncomplete = () => done(request.result);
-      t.onerror = () => fail(t.error);
+      t.onerror = e => fail(e.target.error ?? t.error);
       t.onabort = () => fail(t.error);
     };
   });
@@ -138,6 +138,17 @@
     return new Uint8Array(out.buffer);
   };
   const said = text => window.dispatchEvent(new CustomEvent("lastharvest-said", { detail: text }));
+  // One word for every sound of an import that didn't fit, as each fails on its own.
+  let unkept = [], telling;
+  const notKept = (name, e) => {
+    unkept.push(name);
+    clearTimeout(telling);
+    telling = setTimeout(() => {
+      const more = unkept.length > 4 ? ` and ${unkept.length - 4} more` : "";
+      said(`Not kept: ${unkept.slice(0, 4).join(", ")}${more}: ${quota(e)}. Export all before you leave this page, or it's gone`);
+      unkept = [];
+    }, 300);
+  };
   const starts = (bytes, magic) => [...magic].every((c, i) => bytes[i] === c.charCodeAt(0));
 
   let encoder;
@@ -224,7 +235,7 @@
     },
     // Death sounds keep to IndexedDB, where Safari's 5 MB local storage limit doesn't reach.
     putSound(id, file, bytes) {
-      files("readwrite", s => s.put({ id, file, bytes }, SOUND + id)).catch(e => said(`Couldn't keep ${file}: ${e?.name === "QuotaExceededError" ? "the browser's storage for this page is full" : e}`));
+      files("readwrite", s => s.put({ id, file, bytes }, SOUND + id)).catch(e => notKept(file, e));
     },
     // New pack: every sound, and the weapon setup Try it left for the game; the loaded Game data stays.
     clearSounds() {
@@ -234,7 +245,7 @@
       files("readwrite", s => s.delete(IDBKeyRange.bound(KIT, KIT + "￿"))).catch(e => said(`Couldn't clear the takes: ${e}`));
     },
     putKit(key, bytes) {
-      files("readwrite", s => s.put({ key, bytes }, KIT + key)).catch(e => said(`Couldn't keep ${key}: ${quota(e)}`));
+      files("readwrite", s => s.put({ key, bytes }, KIT + key)).catch(e => notKept(key.replace(/^\w+\//, ""), e));
     },
     dropKit(key) {
       files("readwrite", s => s.delete(KIT + key)).catch(e => said(`Couldn't drop ${key}: ${e}`));

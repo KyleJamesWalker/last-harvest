@@ -398,6 +398,9 @@ impl Desk {
         if std::mem::take(&mut editor.export_all_asked) {
             self.export_all(editor);
         }
+        if std::mem::take(&mut editor.named) {
+            self.start(editor);
+        }
         if std::mem::take(&mut editor.cleared) {
             self.name.clear();
             let _ = std::fs::remove_file(self.work.join(EXPORTED));
@@ -464,6 +467,7 @@ fn with_file(editor: &mut Editor, path: &Path, f: impl FnOnce(&mut Editor, &str,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sprite_editor::editor::Incoming;
 
     #[test]
     fn every_button_fits_the_bar_on_a_small_and_a_large_window() {
@@ -504,7 +508,11 @@ mod tests {
         let own = last_harvest_game::built_in_table("tuning.txt").unwrap();
         let mine = format!("{own}\n# mine\n");
         let text = |t: &str| vec![("tuning.txt".to_string(), t.as_bytes().to_vec())];
-        e.import_all("x", vec![], vec![], text(&mine), vec![]);
+        let what = Incoming {
+            tables: text(&mine),
+            ..Default::default()
+        };
+        e.import_all("x", what);
         std::fs::create_dir_all(&desk.mods).unwrap();
         std::fs::write(&to, "another's").unwrap();
         desk.export_all(&mut e);
@@ -513,8 +521,8 @@ mod tests {
         for _ in 0..2 {
             desk.export_all(&mut e);
             let bytes = std::fs::read(&to).unwrap();
-            let (_, _, tables, _, _) = modpack::cards_in(&bytes).unwrap();
-            assert_eq!(tables, text(&mine));
+            let back = modpack::incoming(&bytes, |_| None).unwrap();
+            assert_eq!(back.tables, text(&mine));
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -539,7 +547,11 @@ mod tests {
         assert_eq!((named.0, e.pack_name()), (200, "Old Yard".to_string()));
         let own = last_harvest_game::built_in_table("tuning.txt").unwrap();
         let mine = vec![("tuning.txt".to_string(), format!("{own}\n#").into_bytes())];
-        e.import_all("x", vec![], vec![], mine, vec![]);
+        let what = Incoming {
+            tables: mine,
+            ..Default::default()
+        };
+        e.import_all("x", what);
         let pressed = desk.remote(&mut e, "POST", "/bar", b"Export all");
         let said = String::from_utf8(pressed.2).unwrap();
         assert!(pressed.0 == 200 && said.contains("Export"), "{said}");
