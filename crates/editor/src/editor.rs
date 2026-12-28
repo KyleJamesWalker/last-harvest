@@ -3595,6 +3595,11 @@ impl Editor {
         if let Action::Picture(a) = a {
             return self.picture_act(a);
         }
+        if a == Action::Save
+            && let Some((line, text)) = self.naming.take()
+        {
+            self.commit_line(line, text);
+        }
         let step = if shift { 8 } else { 1 };
         // A stand's numbers move by a pixel of the sprite's own grid.
         let nudge = step as f32 / f32::from(self.sprite.detail.grid);
@@ -5442,6 +5447,7 @@ impl Editor {
                     name.pop();
                 }
                 Key::Escape => self.naming = None,
+                Key::Save if !self.picturing() => self.act(Action::Save, false),
                 Key::Enter => {
                     if let Some((line, text)) = self.naming.take() {
                         self.commit_line(line, text);
@@ -9539,6 +9545,21 @@ mod tests {
                 .player_speed,
             52.0
         );
+
+        for (typed, by_key) in [("53", true), ("54", false)] {
+            e.act(Action::DataEdit(1), false);
+            e.set_text(typed);
+            if by_key {
+                e.key(Key::Save);
+            } else {
+                e.act(Action::Save, false);
+            }
+            let saved = std::fs::read_to_string(dir.join("tuning.txt")).unwrap();
+            assert!(
+                saved.contains(&format!("speed {typed}")) && e.text().is_none(),
+                "Save keeps the line being typed: {saved}"
+            );
+        }
     }
 
     #[test]
