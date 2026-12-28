@@ -2384,7 +2384,7 @@ pub(super) mod prop_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Held by a test that sets the props every test shares.
+    /// Held by a test that sets the props or the farm every test shares, or packs the live sprites.
     pub static SETS_PROPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
@@ -2594,6 +2594,7 @@ pub(super) mod prop_tests {
 
     #[test]
     fn a_map_of_a_farms_own_ground_names_the_farm_and_isnt_left_out() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("lh-farm-codes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for modding in [false, true] {
@@ -2601,7 +2602,7 @@ pub(super) mod prop_tests {
             if modding {
                 e.set_modding();
             }
-            for (farm, ground) in [("kd", "[K]\nname Cane\n"), ("sea", "[~]\nname Sea\n")] {
+            for (farm, ground) in [("kd", "[K]\nname Cane\n"), ("sea", "[^]\nname Sea\n")] {
                 let file = last_harvest_game::farm_file(farm, true);
                 e.store.save_table(&file, ground).unwrap();
             }
@@ -2640,9 +2641,9 @@ pub(super) mod prop_tests {
             assert!(!e.said().unwrap().contains("leave it out"));
 
             let m = e.map.as_mut().unwrap();
-            m.src.ground[6] = b'~';
+            m.src.ground[6] = b'^';
             m.edited();
-            assert!(says(&e).contains("Only the farms kd, sea have ground K, ~: on any other"));
+            assert!(says(&e).contains("Only the farms kd, sea have ground K, ^: on any other"));
             let m = e.map.as_mut().unwrap();
             m.src.ground[7] = b'?';
             m.edited();
@@ -2658,6 +2659,7 @@ pub(super) mod prop_tests {
 
     #[test]
     fn a_farm_is_made_given_its_own_ground_and_picked_by_a_map_and_a_player() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("lh-farms-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut e = Editor::new(store(&dir), "DATA_FARM_FIELDS");

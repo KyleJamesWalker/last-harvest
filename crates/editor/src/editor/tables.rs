@@ -1668,6 +1668,9 @@ mod tests {
 
     #[test]
     fn an_old_map_zone_steps_as_far() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let zones: Vec<String> = last_harvest_game::powerup_zones()
             .iter()
             .map(|z| z.to_string())
@@ -1728,6 +1731,9 @@ mod tests {
 
     #[test]
     fn every_line_the_game_reads_is_offered_and_starts_from_a_value_it_takes() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for modding in [false, true] {
             let mut e = on_new_ground(modding, "ground-offers");
             for l in &GROUND_LINES {
@@ -1767,6 +1773,9 @@ mod tests {
 
     #[test]
     fn a_water_code_is_made_by_buttons_alone() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for modding in [false, true] {
             let mut e = on_new_ground(modding, "ground-water");
             e.act(Action::DataOffer("blocks"), false);
@@ -1817,6 +1826,9 @@ mod tests {
 
     #[test]
     fn an_edge_joins_other_codes_by_their_names() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         assert_eq!(with_code("PATH", b'w'), "PATH w");
         assert_eq!(with_code("PATH wg", b'w'), "PATH g");
         assert_eq!(with_code("PATH w", b'w'), "PATH");
@@ -1881,6 +1893,9 @@ mod tests {
 
     #[test]
     fn a_copied_ground_code_refuses_one_in_use() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for modding in [false, true] {
             let mut e = on_new_ground(modding, "ground-in-use");
             e.act(Action::Save, false);
@@ -1931,6 +1946,9 @@ mod tests {
 
     #[test]
     fn the_naming_box_says_why_it_refuses() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut e = on_new_ground(true, "ground-why");
         let shown = |e: &Editor| {
             let mut c = Canvas::default();
@@ -1954,6 +1972,9 @@ mod tests {
 
     #[test]
     fn every_data_page_has_new_beside_its_other_buttons() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for modding in [false, true] {
             let mut e = on_new_ground(modding, "data-new-button");
             e.act(Action::Save, false);
@@ -1986,6 +2007,9 @@ mod tests {
 
     #[test]
     fn a_picked_prop_that_isnt_a_tiles_size_says_so() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut e = on_new_ground(true, "ground-size");
         e.act(Action::Save, false);
         for (name, small) in [("PROP_POND", true), ("PROP_REED", false)] {
@@ -2009,6 +2033,9 @@ mod tests {
 
     #[test]
     fn new_over_a_page_opens_what_it_makes_to_draw() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for modding in [false, true] {
             for page in ["DATA_GROUND__7E", "SOUNDS", "MAP_CANE", "CORN"] {
                 let mut e = on_new_ground(modding, "new-over");
@@ -2032,6 +2059,9 @@ mod tests {
 
     #[test]
     fn new_over_unsaved_changes_asks_first() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for modding in [false, true] {
             for name in ["PROP_POND", "MAP_CANE", "PLAYER_CARD_KD_FRONT"] {
                 let mut e = on_new_ground(modding, "new-asks");
@@ -2060,6 +2090,9 @@ mod tests {
 
     #[test]
     fn a_pick_the_game_refuses_says_why_and_keeps_the_line() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut e = on_new_ground(true, "ground-refused");
         let d = e.data.as_mut().unwrap();
         d.change(|t, s| {

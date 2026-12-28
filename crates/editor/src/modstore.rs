@@ -720,7 +720,17 @@ mod tests {
         follows_the_rules(&ModStore::new(Mem::default(), Kept::default(), games()));
         let dir = std::env::temp_dir().join(format!("lh-modstore-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = crate::disk::open(&dir, games()).unwrap();
+        // A process another test starts holds the lock too, until it runs.
+        let open = || {
+            let mut tries = (0..200).map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                crate::disk::open(&dir, games())
+            });
+            let free =
+                |r: &Result<_, String>| !r.as_ref().is_err_and(|e| e.contains("already open"));
+            tries.find(free).unwrap().unwrap()
+        };
+        let store = open();
         follows_the_rules(&store);
         store
             .save_sound("own", "take a", &Pcm::mono(8000, vec![0.2; 4000]))
@@ -732,7 +742,7 @@ mod tests {
         drop(store);
 
         std::fs::write(dir.join("last-harvest-map%3a%59ard.part"), "torn").unwrap();
-        let store = crate::disk::open(&dir, games()).unwrap();
+        let store = open();
         assert_eq!(store.pack_name(), "Old Yard");
         assert_eq!(store.map_ids(), ["Yard", "yard"]);
         assert_eq!(store.read_map("Yard").as_deref(), Some("map"));
@@ -741,7 +751,7 @@ mod tests {
         assert_eq!(store.all_sounds()[0].0, "own.ogg");
         store.clear_all().unwrap();
         drop(store);
-        let store = crate::disk::open(&dir, games()).unwrap();
+        let store = open();
         assert!(store.map_ids().is_empty() && store.take_ids().is_empty());
         assert!(store.all_sounds().is_empty() && store.card_sound("ghoul").is_none());
         drop(store);

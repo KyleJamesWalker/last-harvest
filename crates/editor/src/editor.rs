@@ -14,6 +14,8 @@ mod coats;
 mod crops;
 mod edges;
 mod maps;
+#[cfg(test)]
+pub(crate) use maps::prop_tests::SETS_PROPS;
 mod pace;
 mod palette;
 mod pictures;
@@ -7084,6 +7086,7 @@ mod tests {
 
     #[test]
     fn a_game_figures_still_sprites_generate_from_its_walk() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor_on("SKINNY_HURT");
         assert_eq!(e.built_in_still(), Some(4));
         let front = e.store.load("SKINNY_FRONT").unwrap().frames[0].clone();
@@ -7791,6 +7794,7 @@ mod tests {
 
     #[test]
     fn a_map_opens_on_the_ground_only_the_store_builds_carry() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tmp().join("steam-ground");
         let _ = std::fs::remove_dir_all(&dir);
         for f in ["maps", "steam/add"] {
@@ -11243,6 +11247,7 @@ mod tests {
 
     #[test]
     fn turned_stands_up_the_east_view_alone() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         coarsest(&mut e);
         e.act(Action::Stand(TURNED), false);
@@ -11855,6 +11860,7 @@ mod tests {
 
     #[test]
     fn a_footprint_is_optional_and_carves_from_its_own_outline() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         coarsest(&mut e);
         e.act(Action::Stand(CARVE), false);
@@ -11988,6 +11994,7 @@ mod tests {
 
     #[test]
     fn a_carving_takes_a_top_and_north_and_west_views_of_its_own() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         e.act(Action::Stand(CARVE), false);
         let n = e.sprite.frames.len();
@@ -12761,6 +12768,7 @@ mod tests {
 
     #[test]
     fn a_figures_style_steps_saves_beside_its_frames_and_reaches_its_other_parts() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("style");
         let folder = store().dir.join("SKINNY_FRONT");
         let mut e = Editor::new(Box::new(store()), "SKINNY_FRONT");
@@ -12835,6 +12843,7 @@ mod tests {
 
     #[test]
     fn each_frame_of_a_prop_gets_a_back_that_starts_as_its_front_mirrored_and_saves() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("backs");
         let folder = store().dir.join("SIGN");
         let red = [200, 0, 0, 255];
@@ -12931,6 +12940,7 @@ mod tests {
 
     #[test]
     fn a_top_strip_has_a_row_for_each_pixel_of_depth_and_steps_through_the_ways_to_use_it() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("top-strip");
         let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");
@@ -13010,6 +13020,7 @@ mod tests {
 
     #[test]
     fn a_cards_or_props_depth_saves_as_a_line_of_its_text_with_its_top_strips() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("style-card");
         let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");

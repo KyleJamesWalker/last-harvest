@@ -728,12 +728,14 @@ mod tests {
 
     /// Held by each test that packs the live sprites, which the whole process shares.
     fn packing() -> std::sync::MutexGuard<'static, ()> {
-        static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LIVE.lock().unwrap_or_else(|e| e.into_inner())
+        crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     #[test]
     fn a_tap_on_another_pane_closes_the_naming_box_and_does_nothing_else() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-ask-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -755,6 +757,7 @@ mod tests {
 
     #[test]
     fn the_view_hides_the_player_on_a_tap_and_comes_closer_without_them() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-test-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -779,6 +782,7 @@ mod tests {
 
     #[test]
     fn the_night_slider_sets_the_time_without_turning_the_view() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-night-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -807,6 +811,7 @@ mod tests {
 
     #[test]
     fn a_drag_on_the_map_carries_the_sprite_and_the_switch_puts_it_back() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-move-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -858,6 +863,7 @@ mod tests {
 
     #[test]
     fn a_player_facing_switches_its_grenade_in_the_previews_and_a_barrel_has_no_switch() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-grenade-{}", std::process::id()));
         let store = || {
             Box::new(FsStore {
@@ -885,6 +891,7 @@ mod tests {
 
     #[test]
     fn the_view_steps_a_sprites_depth_and_outline_on_a_tap_in_one_place() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-style-{}", std::process::id()));
         for name in ["SCARECROW", "SKINNY_FRONT"] {
             let store = FsStore {
@@ -1057,11 +1064,11 @@ mod tests {
     #[test]
     fn a_ground_codes_page_shows_a_patch_of_it_as_edited_and_leaves_the_games_ground() {
         let _live = packing();
-        let codes = || {
-            let all = last_harvest_game::map_ground().into_iter();
-            all.map(|(c, _)| c).collect::<Vec<_>>()
+        // Another test's thread may add codes of its own, but never this one.
+        let untouched = || {
+            let all = last_harvest_game::map_ground();
+            all.iter().all(|(c, _)| *c != b'^')
         };
-        let before = codes();
         for modding in [false, true] {
             let dir =
                 std::env::temp_dir().join(format!("studio-patch-{modding}-{}", std::process::id()));
@@ -1075,7 +1082,7 @@ mod tests {
                 catalog: dir.join("art.txt"),
                 cards: dir.join("enemies"),
             };
-            let farm = "[~]\nname Sea\nart DIRT\n";
+            let farm = "[^]\nname Sea\nart DIRT\n";
             crate::store::Store::save_table(&store, "farms/kd.ground.txt", farm).unwrap();
             let mut s = Studio::new(Box::new(store), "BARREL");
             if modding {
@@ -1098,7 +1105,7 @@ mod tests {
                 s.editor.key(Key::Enter);
                 s.tick(0.1);
             };
-            for page in ["DATA_GROUND__67", "DATA_FARMS_KD_GROUND__7E"] {
+            for page in ["DATA_GROUND__67", "DATA_FARMS_KD_GROUND__5E"] {
                 assert_eq!(
                     s.editor.remote("POST", &format!("/open/{page}"), b"").0,
                     200
@@ -1126,13 +1133,13 @@ mod tests {
                     })
                     .collect();
                 assert!(any(&s, deep) && seen[0] != seen[1], "it plays: {seen:?}");
-                assert_eq!(codes(), before);
+                assert!(untouched());
                 s.editor.remote("POST", "/press", b"Revert");
             }
             assert_eq!(s.editor.remote("POST", "/open/BARREL", b"").0, 200);
             s.tick(0.1);
             assert!(!s.on_map && s.patch.is_none());
-            assert_eq!(codes(), before);
+            assert!(untouched());
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -1266,6 +1273,7 @@ mod tests {
 
     #[test]
     fn a_held_press_keeps_its_pane_past_the_edge() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-held-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
