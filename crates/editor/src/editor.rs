@@ -6266,7 +6266,7 @@ impl Editor {
         );
     }
 
-    /// The status line, and the unsaved-changes and naming dialogs over everything else.
+    /// The status line, then the open question over everything else.
     fn draw_overlays(&self, c: &mut Canvas) {
         if let Some((text, age)) = &self.status {
             let a = (4.0 - age).clamp(0.0, 1.0);
@@ -6290,6 +6290,11 @@ impl Editor {
                 Align::Center,
             );
         }
+        self.draw_questions(c);
+    }
+
+    /// The unsaved-changes, naming and other dialogs, dimming what is under them.
+    fn draw_questions(&self, c: &mut Canvas) {
         if self.clearing {
             c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.65]);
             let d = DIALOG;

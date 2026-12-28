@@ -2049,6 +2049,7 @@ impl Editor {
                 y += 20.0;
             }
         }
+        self.draw_questions(c);
     }
 }
 
@@ -2133,6 +2134,38 @@ mod tests {
         let half = TILE * e.map.as_ref().unwrap().scale / 2.0;
         e.mouse_down([p[0] + half, p[1] + half], false, false);
         e.mouse_up();
+    }
+
+    fn new_map(dir: &str) -> Editor {
+        let dir = std::env::temp_dir().join(format!("lh-{dir}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut e = Editor::new(store(&dir), "BARREL");
+        e.act(Action::Ask(Ask::New), false);
+        "map pen".chars().for_each(|ch| e.key(Key::Char(ch)));
+        e.key(Key::Enter);
+        e
+    }
+
+    #[test]
+    fn a_map_draws_the_question_it_asks() {
+        let _held = crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut e = new_map("map-asks");
+        let shows = |e: &Editor, words: &str| {
+            let mut c = Canvas::default();
+            e.draw(&mut c);
+            c.shapes.iter().any(|s| {
+                matches!(s, last_harvest_game::Shape::Text { text, .. } if text.contains(words))
+            })
+        };
+        assert!(!shows(&e, "has unsaved changes"));
+        click(&mut e, [10, 10]);
+        e.switch_to("CORN".into());
+        assert!(shows(&e, "has unsaved changes"));
+        e.key(Key::Escape);
+        e.act(Action::Ask(Ask::New), false);
+        assert!(shows(&e, &e.ask_title(Ask::New)));
     }
 
     #[test]
