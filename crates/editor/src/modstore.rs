@@ -706,11 +706,17 @@ mod tests {
         }
     }
 
+    /// Data for a build without the art, installed once for every test in the process.
+    fn plain_data() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        if !cfg!(feature = "tileset") {
+            ONCE.call_once(|| drop(crate::modpack::install_data(None).unwrap()));
+        }
+    }
+
     #[test]
     fn a_save_is_told_of_once_written_and_a_page_whose_write_failed_stays_unsaved() {
-        if !cfg!(feature = "tileset") {
-            crate::modpack::install_data(None).unwrap();
-        }
+        plain_data();
         let mem = Mem::default();
         let writes = mem.1.clone();
         let mut e = Editor::new(
@@ -822,9 +828,7 @@ mod tests {
 
     #[test]
     fn a_browser_and_a_disk_keep_work_by_the_same_rules() {
-        if !cfg!(feature = "tileset") {
-            crate::modpack::install_data(None).unwrap();
-        }
+        plain_data();
         follows_the_rules(&ModStore::new(Mem::default(), Kept::default(), games()));
         let dir = std::env::temp_dir().join(format!("lh-modstore-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
