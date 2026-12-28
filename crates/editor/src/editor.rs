@@ -3083,6 +3083,7 @@ impl Editor {
                 }
                 Some(Row::Sprite((name, _))) => {
                     let name = name.clone();
+                    self.typing = false;
                     self.switch_to(name);
                 }
                 None => {}
@@ -12651,6 +12652,20 @@ mod tests {
         let dir = tmp().join("tap-naming");
         std::fs::create_dir_all(&dir).unwrap();
         let mut e = editor_in(&dir, dir.join("art.txt"));
+    #[test]
+    fn a_tap_on_a_match_opens_it_and_ends_the_typing() {
+        let mut e = editor();
+        e.key(Key::Char('/'));
+        type_keys(&mut e, "car_v");
+        let row = [LIST.x + 10.0, e.list_top() + 4.0];
+        tap(&mut e, row);
+        assert!(e.wants_text(), "a heading keeps the search going");
+        tap(&mut e, [row[0], row[1] + LIST_ROW]);
+        assert_eq!(e.sprite.name, "CAR_V");
+        assert!(!e.wants_text(), "keys work on the sprite again");
+        assert_eq!(e.filter, "CAR_V", "the matches stay listed");
+    }
+
         e.switch_to("DATA_TUNING_PLAYER".into());
         let value = |e: &Editor| {
             e.data
