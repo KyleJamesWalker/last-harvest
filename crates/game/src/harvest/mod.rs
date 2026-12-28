@@ -32,6 +32,9 @@ mod shapes;
 pub mod showcase;
 mod sight;
 mod tally;
+mod told;
+use told::Foe;
+pub use told::{CardCount, Fall, Told, Work, told_powerup};
 pub mod teammate;
 pub(crate) use draw::powerup_icons;
 pub use highlights::Highlight;
@@ -2715,6 +2718,7 @@ impl Harvest {
     /// Takes a card as the run's pick.
     fn take(&mut self, c: Choice, sounds: &mut Vec<Sfx>) {
         self.card_press = None;
+        self.offer_taken(c.up);
         self.pick(c);
         self.chest = false;
         (self.banishing, self.favoring) = (false, false);
@@ -2752,6 +2756,7 @@ impl Harvest {
         self.banished |= 1 << up;
         let others: Vec<Choice> = (0..3).filter(|&j| j != i).map(|j| choices[j]).collect();
         choices[i] = self.deal(&others, &[]);
+        self.offer([choices[i].up]);
         self.dealt[i] = t;
         sounds.push(Sfx::Slash);
     }
@@ -2915,10 +2920,10 @@ impl Harvest {
             if (pl.revived as f32) < pl.kit.mods.revive {
                 self.revive(p, sounds, flow);
             } else if self.undying {
-                self.juice.tally.book_mut(p).fell.get_or_insert(self.t);
+                self.juice.tally.book_mut(p).fall(self.t);
                 self.players[p].hp = self.players[p].kit.max_hp();
             } else {
-                self.juice.tally.book_mut(p).fell.get_or_insert(self.t);
+                self.juice.tally.book_mut(p).fall(self.t);
                 self.players[p].hp = 0.0;
                 self.players[p].down = Some(0.0);
                 fell = Some(p);
@@ -3404,6 +3409,7 @@ impl Harvest {
                 found: true,
             };
         }
+        self.offer(out.map(|c| c.up));
         out
     }
 
@@ -4243,7 +4249,7 @@ impl Harvest {
 
     /// Spit flies straight until it splashes on the player or on cover, or falls short.
     fn move_spits(&mut self, dt: f32, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
-        let mut hit = vec![0.0f32; self.players.len()];
+        let mut hit = vec![(0.0f32, None); self.players.len()];
         let mut splat = None;
         for s in &mut self.spits {
             s.pos = [s.pos[0] + s.vel[0] * dt, s.pos[1] + s.vel[1] * dt];
@@ -4255,8 +4261,10 @@ impl Harvest {
                 .iter()
                 .position(|p| p.alive() && len(sub(ground, p.pos)) < SPIT_REACH);
             if player.is_some() || self.map.cover_at(ground[0], ground[1]) {
-                if let Some(p) = player {
-                    hit[p] = hit[p].max(s.damage);
+                if let Some(p) = player
+                    && s.damage > hit[p].0
+                {
+                    hit[p] = (s.damage, Some(s.kind));
                 }
                 splat = Some(ground);
                 self.juice.burst(
@@ -4282,9 +4290,10 @@ impl Harvest {
             sounds.push(Sfx::Splat { pan, gain });
             self.hush[6] = 0.12;
         }
-        for (p, hit) in hit.into_iter().enumerate() {
-            if hit > 0.0 && self.players[p].hurt <= 0.0 {
-                self.bitten(p, hit * self.fury * self.difficulty.damage(), sounds, flow);
+        for (p, (hit, by)) in hit.into_iter().enumerate() {
+            if let Some(by) = by.filter(|_| self.players[p].hurt <= 0.0) {
+                let hit = hit * self.fury * self.difficulty.damage();
+                self.bitten(p, hit, Foe::Spit(by), sounds, flow);
             }
         }
     }
@@ -4568,15 +4577,17 @@ impl Harvest {
             let Some((z, hit)) = self.biter(pl.pos) else {
                 continue;
             };
+            let by = Foe::Bite(z.kind);
             if let Some(q) = z.led {
                 self.juice.tally.book_mut(q).bites += 1;
             }
-            self.bitten(p, hit, sounds, flow);
+            self.bitten(p, hit, by, sounds, flow);
         }
     }
 
     /// The player takes `hit`, less armor, and can't be hurt again for a moment.
-    fn bitten(&mut self, p: PlayerId, hit: f32, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
+    fn bitten(&mut self, p: PlayerId, hit: f32, by: Foe, sounds: &mut Vec<Sfx>, flow: &mut Flow) {
+        self.juice.tally.book_mut(p).hit_by = Some(by);
         let pl = &mut self.players[p];
         let hit = (hit - pl.kit.mods.armor).max(1.0);
         pl.hp -= hit;
@@ -4937,6 +4948,7 @@ impl Harvest {
             let hurt = (t.blast_hurt - m.armor).max(1.0);
             let (at, tall) = (own.pos, own.tall());
             self.actor_mut().hp -= hurt;
+            self.juice.tally.book_mut(self.actor).hit_by = Some(Foe::Blast);
             self.juice.popup(at, tall, hurt, Tone::Hurt);
             self.actor_mut().hurt = self.difficulty.hurt_time();
             self.actor_mut().recoil = RECOIL;
@@ -8406,12 +8418,12 @@ mod tests {
             }
             out
         };
-        h.bitten(ME, 1.0, &mut Vec::new(), &mut Flow::default());
+        h.bitten(ME, 1.0, Foe::Blast, &mut Vec::new(), &mut Flow::default());
         let hit = poses(&mut h);
         assert_eq!(hit[0], "recoil");
         assert!(!hit[1..].contains(&"recoil"), "{hit:?}");
         assert!(hit.iter().filter(|p| **p == "flash").count() > 2, "{hit:?}");
-        h.bitten(ME, 1.0, &mut Vec::new(), &mut Flow::default());
+        h.bitten(ME, 1.0, Foe::Blast, &mut Vec::new(), &mut Flow::default());
         h.revive(ME, &mut Vec::new(), &mut Flow::default());
         assert!(!poses(&mut h).contains(&"recoil"), "a revive only blinks");
     }

@@ -87,6 +87,7 @@ pub use harvest::{
     teammate,
 };
 pub use harvest::{CAUSES, Cause, Death, death_in};
+pub use harvest::{CardCount, Fall, Told, Work, told_powerup};
 pub use harvest::{
     CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource,
     PROP_BLOCKS_HELP, PROP_MAX_HP, PropKind, PropLine, PropTough, TABLES, built_in_table,
@@ -1473,7 +1474,7 @@ impl Game {
                     h.set_opened(self.opened_since(&before));
                     self.save.record(run);
                     if !h.is_client() {
-                        self.asks.push(Ask::RunEnded(run));
+                        self.asks.push(Ask::RunEnded(run, Box::new(h.told())));
                     }
                     if let Some(day) = h.daily_day() {
                         self.daily_ended(day, &run);

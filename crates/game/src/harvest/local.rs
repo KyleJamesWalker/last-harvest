@@ -872,7 +872,7 @@ mod tests {
     fn a_bite_buzzes_only_the_bitten_players_pad_and_a_level_up_everyones() {
         let mut h = pair();
         let mut flow = Flow::default();
-        h.bitten(1, 5.0, &mut Vec::new(), &mut flow);
+        h.bitten(1, 5.0, Foe::Blast, &mut Vec::new(), &mut flow);
         assert_eq!(flow.rumble[..2], [None, Some(Rumble::Hit)]);
         let mut flow = Flow::default();
         h.xp = h.next_xp;
@@ -885,7 +885,7 @@ mod tests {
         let mut h = pair();
         h.players[1].pos = [h.players[0].pos[0] + 250.0, h.players[0].pos[1]];
         let mut sounds = Vec::new();
-        h.bitten(1, 5.0, &mut sounds, &mut Flow::default());
+        h.bitten(1, 5.0, Foe::Blast, &mut sounds, &mut Flow::default());
         assert!(sounds.contains(&Sfx::Hurt), "player 2's hurt is heard");
         assert_eq!(
             h.place(h.players[1].pos).1,
@@ -905,7 +905,7 @@ mod tests {
         let mut h = pair().hosting(1);
         h.players[1].pos = [h.players[0].pos[0] + 250.0, h.players[0].pos[1]];
         let mut sounds = Vec::new();
-        h.bitten(1, 5.0, &mut sounds, &mut Flow::default());
+        h.bitten(1, 5.0, Foe::Blast, &mut sounds, &mut Flow::default());
         h.falls(1, &mut sounds);
         assert!(
             !sounds.contains(&Sfx::Hurt) && !sounds.contains(&Sfx::GameOver),

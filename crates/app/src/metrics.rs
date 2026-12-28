@@ -4,7 +4,7 @@
 //! Every event carries `schema` (`SCHEMA`), `version` (the release), `device` (`<os>-<arch>`) and `launch_id`, and no
 //! name or id of the player or the device. `launch_id` is random, made fresh each time the game starts and never kept
 //! past that run of the program, so one launch's events can be read together and no two launches can be tied. A
-//! night's `run_end` and `build_pick`s also share a `run_id`, made fresh for each night. The events:
+//! night's reports also share a `run_id`, made fresh for each night. The events:
 //!
 //! | Event | Sent | Fields |
 //! |---|---|---|
@@ -12,8 +12,13 @@
 //! | `launch` | once a launch, as it starts sharing | `launches`, `lifetime_secs` |
 //! | `playtime` | each `PLAYTIME_CHUNK` seconds the game runs | `secs`, `lifetime_secs` |
 //! | `exit` | at a clean exit, such as Quit, or when a phone puts the game away or a web page is hidden or closed | `secs` (this launch's play), `launches`, `lifetime_secs` |
-//! | `run_end` | as a run ends | `difficulty`, `won`, `secs`, `kills`, `level`, `dps`, `broke`, `build` (`id:level` with spaces between) |
-//! | `build_pick` | as a run ends, one per powerup it ended with | `powerup`, `level`, `difficulty`, `won`, `secs` |
+//! | `run_end` | as a run ends | `difficulty`, `won`, `secs`, `kills`, `level`, `dps`, `broke`, `build` (`id:level` with spaces between), `character`, `map` (`farm` for the generated one), `night` (`normal`, `daily`, `couch` or `online`), `players`, `modded`, `grenade_damage` and `grenade_kills` (barrels' too) |
+//! | `build_pick` | as a run ends, one per powerup the first player ended with | `powerup`, `level`, `difficulty`, `won`, `secs`, `damage`, `kills`, `held_secs` |
+//! | `death` | as a run ends, one per player who fell | `killer` (an enemy's id, `<id>:shot` for what it threw, or `own_blast`), `secs` (when), `character` (the first player's), `map`, `night`, `difficulty`, `won` |
+//! | `card` | as a run ends, one per powerup whose card came up | `powerup`, `offered`, `taken`, `level` (when first taken, 0 for never), `difficulty`, `won`, `secs` |
+//!
+//! Anything a mod or the player made goes as `custom`, never by its name. A co-op night is sent once, by the host, and
+//! cards a bot was dealt aren't counted.
 //!
 //! `launches` counts this install's launches since it began sharing, and `lifetime_secs` its play since then. Play
 //! time is kept to the second on the device but always sent rounded to the nearest minute (`ROUND_SECS`), every
@@ -33,7 +38,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use last_harvest_game::{Ask, Consent, Run};
+use last_harvest_game::{Ask, CardCount, Consent, Fall, Run, Told, Work};
 use last_harvest_platform::{Event, Field, Metrics};
 
 pub const SCHEMA: f64 = 1.0;
@@ -146,10 +151,9 @@ impl Telemetry {
             checkpoint = true;
         }
         for ask in asks {
-            if let Ask::RunEnded(run) = ask {
+            if let Ask::RunEnded(run, told) = ask {
                 let id = random_id();
-                self.push(Item::Event(with_run(run_end(run), &id)));
-                for e in build_picks(run) {
+                for e in night(run, told) {
                     self.push(Item::Event(with_run(e, &id)));
                 }
                 // Players often leave as a run ends, so it doesn't wait for a fuller batch.
@@ -619,51 +623,103 @@ pub fn exit(secs: f64, launches: u64, lifetime: f64) -> Event {
     )
 }
 
-/// The powerups a run ended with, by id, and each one's level.
-fn kit(run: &Run) -> Vec<(&'static str, u8)> {
+/// The powerups a run ended with, by the id the stats may name, and each one's level.
+fn kit(run: &Run) -> Vec<(String, u8)> {
     run.kit
         .iter()
         .flatten()
-        .filter_map(|&(def, level)| Some((last_harvest_game::powerup_id(def as usize)?, level)))
+        .filter_map(|&(def, level)| Some((last_harvest_game::told_powerup(def as usize)?, level)))
         .collect()
 }
 
-pub fn run_end(run: &Run) -> Event {
+/// Everything a night sends as it ends, but its `run_id`.
+pub fn night(run: &Run, told: &Told) -> Vec<Event> {
+    let mut all = vec![run_end(run, told)];
+    all.extend(build_picks(run, told));
+    all.extend(told.falls.iter().map(|f| death(run, told, f)));
+    all.extend(told.cards.iter().map(|c| card(run, c)));
+    all
+}
+
+/// The fields every event of a night starts with.
+fn of_night(run: &Run, secs: u32) -> Vec<(&'static str, Field)> {
+    vec![
+        ("difficulty", Field::Text(run.difficulty.key().into())),
+        ("won", number(u8::from(run.won))),
+        ("secs", rounded(secs.into())),
+    ]
+}
+
+fn text(t: &str) -> Field {
+    Field::Text(t.into())
+}
+
+fn run_end(run: &Run, told: &Told) -> Event {
     let build: Vec<String> = kit(run)
         .into_iter()
         .map(|(id, level)| format!("{id}:{level}"))
         .collect();
-    event(
-        "run_end",
-        vec![
-            ("difficulty", Field::Text(run.difficulty.key().into())),
-            ("won", number(u8::from(run.won))),
-            ("secs", rounded(run.secs.into())),
-            ("kills", number(run.kills)),
-            ("level", number(run.level)),
-            ("dps", number(run.dps)),
-            ("broke", number(u8::from(run.broke))),
-            ("build", Field::Text(build.join(" "))),
-        ],
-    )
+    let mut fields = of_night(run, run.secs);
+    fields.extend([
+        ("kills", number(run.kills)),
+        ("level", number(run.level)),
+        ("dps", number(run.dps)),
+        ("broke", number(u8::from(run.broke))),
+        ("build", Field::Text(build.join(" "))),
+        ("character", text(&told.character)),
+        ("map", text(&told.map)),
+        ("night", text(told.night)),
+        ("players", number(told.players)),
+        ("modded", number(u8::from(told.modded))),
+        ("grenade_damage", number(told.grenades.damage)),
+        ("grenade_kills", number(told.grenades.kills)),
+    ]);
+    event("run_end", fields)
 }
 
-pub fn build_picks(run: &Run) -> Vec<Event> {
+fn build_picks(run: &Run, told: &Told) -> Vec<Event> {
     kit(run)
         .into_iter()
-        .map(|(id, level)| {
-            event(
-                "build_pick",
-                vec![
-                    ("powerup", Field::Text(id.into())),
-                    ("level", number(level)),
-                    ("difficulty", Field::Text(run.difficulty.key().into())),
-                    ("won", number(u8::from(run.won))),
-                    ("secs", rounded(run.secs.into())),
-                ],
-            )
+        .zip(
+            told.kit
+                .iter()
+                .copied()
+                .chain(std::iter::repeat(Work::default())),
+        )
+        .map(|((id, level), work)| {
+            let mut fields = of_night(run, run.secs);
+            fields.extend([
+                ("powerup", Field::Text(id)),
+                ("level", number(level)),
+                ("damage", number(work.damage)),
+                ("kills", number(work.kills)),
+                ("held_secs", rounded(work.held.into())),
+            ]);
+            event("build_pick", fields)
         })
         .collect()
+}
+
+fn death(run: &Run, told: &Told, fall: &Fall) -> Event {
+    let mut fields = of_night(run, fall.secs);
+    fields.extend([
+        ("killer", text(&fall.by)),
+        ("character", text(&told.character)),
+        ("map", text(&told.map)),
+        ("night", text(told.night)),
+    ]);
+    event("death", fields)
+}
+
+fn card(run: &Run, c: &CardCount) -> Event {
+    let mut fields = of_night(run, run.secs);
+    fields.extend([
+        ("powerup", text(&c.powerup)),
+        ("offered", number(c.offered)),
+        ("taken", number(c.taken)),
+        ("level", number(c.first_at)),
+    ]);
+    event("card", fields)
 }
 
 /// A crash report: the release, the device, the panic and a backtrace, cut to `CRASH_MAX` bytes.
@@ -991,7 +1047,12 @@ mod tests {
                 won,
                 ..Default::default()
             };
-            t.frame(Consent::Yes, &[Ask::RunEnded(run)], &mut backend, 0.016);
+            t.frame(
+                Consent::Yes,
+                &[Ask::RunEnded(run, Default::default())],
+                &mut backend,
+                0.016,
+            );
             assert_eq!(backend.0[0].1[..3], ["install", "launch", "run_end"]);
         }
     }
