@@ -818,6 +818,10 @@ pub struct Editor {
     pending: Option<String>,
     /// An import over the open card, held with `pending` until its unsaved changes are saved or dropped.
     held_import: Option<HeldImport>,
+    /// Whether `pending` names something New makes, rather than something to open.
+    held_new: bool,
+    /// The farm To farm asked about replacing a ground code of, until it is confirmed.
+    farm_replace: Option<String>,
     selection: Option<Selection>,
     grab: Option<Grab>,
     /// Rows of the south, east, north and west views cut off by lowering the carving's height, highest first.
@@ -989,6 +993,8 @@ impl Editor {
             warning: None,
             pending: None,
             held_import: None,
+            held_new: false,
+            farm_replace: None,
             selection: None,
             grab: None,
             trimmed: Default::default(),
@@ -3600,7 +3606,13 @@ impl Editor {
                 let now = now.map_or(String::new(), last_harvest_game::prop_blocks_text);
                 self.ask = Some((Ask::Blocks, now));
             }
-            Action::Ask(k) => self.ask = Some((k, String::new())),
+            Action::Ask(_) if self.browse.is_some() => {
+                self.say("Restore this version or go back first")
+            }
+            Action::Ask(k) => {
+                (self.farm_replace, self.status) = (None, None);
+                self.ask = Some((k, String::new()));
+            }
             Action::Save if self.browse.is_some() => {
                 self.say("Restore this version or go back first")
             }
@@ -3627,7 +3639,7 @@ impl Editor {
                         self.load_card_parts();
                         self.changed = true;
                         self.reveal();
-                        let next = if self.is_card() {
+                        let next = if self.is_card() && !self.modding {
                             "Restart the game to load it."
                         } else if self.is_sky() && !matches!(self.sprite.frames.len(), 4 | 8) {
                             "A sky needs 4 frames, or 8 with lightning, before a map can use it."
@@ -4345,11 +4357,23 @@ impl Editor {
         }
     }
 
+    /// Whether New waits to make `name` while the page asks what to do with its unsaved changes.
+    fn holds_new(&mut self, kind: Ask, name: &str) -> bool {
+        let holds = kind == Ask::New && self.unsaved();
+        if holds {
+            self.ask = None;
+            self.pending = Some(name.to_string());
+            self.held_new = true;
+        }
+        holds
+    }
+
     fn decide(&mut self, choice: Choice) {
         let Some(name) = self.pending.take() else {
             return;
         };
         let held = self.held_import.take();
+        let new = std::mem::take(&mut self.held_new);
         match choice {
             Choice::Save => {
                 self.act(Action::Save, false);
@@ -4363,16 +4387,21 @@ impl Editor {
             Choice::Discard => {
                 self.dirty = false;
                 self.stand_touched = false;
-                if held.is_some() && self.unsaved() {
+                if (held.is_some() || new) && self.unsaved() {
                     let open = self.sprite.name.clone();
                     self.open(&open);
                 }
+                self.names = self.all_names();
             }
             Choice::Stay => return,
         }
         match held {
             Some(HeldImport { source, what }) => {
                 self.import_all(&source, what);
+            }
+            None if new => {
+                self.ask = Some((Ask::New, name));
+                self.confirm_ask();
             }
             None => {
                 self.open(&name);
@@ -4517,11 +4546,10 @@ impl Editor {
             self.say("Names start with a letter and use A-Z, 0-9 and _");
         } else if self.names.iter().any(|(n, _)| *n == name) {
             self.say(format!("{name} already exists"));
-        } else if self.map.as_ref().is_some_and(|m| m.dirty) {
-            self.say("Save the map first");
-        } else {
+        } else if !self.holds_new(kind, &name) {
             self.ask = None;
-            self.map = None;
+            (self.map, self.data, self.data_link) = (None, None, None);
+            self.leave_sound();
             let sky = last_harvest_game::map_sky::is_sky(&name);
             let pictures = if kind == Ask::Copy {
                 self.snapshot()
@@ -4575,8 +4603,17 @@ impl Editor {
             };
             restore(&mut self.sprite, pictures);
             self.fit();
-            (self.view, self.stats) = (None, false);
+            (self.view, self.stats, self.coats_page) = (None, false, false);
+            (self.selection, self.last_dot, self.naming, self.coat) = (None, None, None, None);
             self.frame = 0;
+            if kind == Ask::New {
+                self.trimmed = Default::default();
+                self.load_stand();
+            }
+            self.load_game_art();
+            self.load_family();
+            self.load_front_style();
+            self.load_crop();
             self.undo.clear();
             self.redo.clear();
             self.dirty = true;
@@ -6110,16 +6147,12 @@ impl Editor {
             let d = DIALOG;
             c.rect(d.x - 3.0, d.y - 3.0, d.w + 6.0, d.h + 6.0, HOT);
             c.rect(d.x, d.y, d.w, d.h, PANEL);
-            c.label(
-                format!("{} has unsaved changes", self.sprite.name),
-                d.x + d.w / 2.0,
-                d.y + 24.0,
-                28.0,
-                HOT,
-                Align::Center,
-            );
+            let title = format!("{} has unsaved changes", self.sprite.name);
+            let size = label_size(&title, d.w - 24.0, 28.0);
+            c.label(title, d.x + d.w / 2.0, d.y + 24.0, size, HOT, Align::Center);
             let then = match &self.held_import {
                 Some(held) => format!("importing {}", held.source),
+                None if self.held_new => format!("making {name}"),
                 None => format!("opening {name}"),
             };
             c.label(
@@ -6257,7 +6290,12 @@ impl Editor {
             } else {
                 ("Create", "Enter to create, Esc or a tap outside to cancel")
             };
-            c.label(keys, 512.0, 396.0, 15.0, DIM, Align::Center);
+            let (line, ink) = match &self.status {
+                Some((why, age)) if *age < 4.0 => (why.as_str(), WARN),
+                _ => (keys, DIM),
+            };
+            let size = label_size(line, ASK_BOX.w, 15.0);
+            c.label(line, 512.0, 396.0, size, ink, Align::Center);
             for (i, label) in [done, "Cancel"].into_iter().enumerate() {
                 let r = ask_rect(i);
                 c.rect(r.x, r.y, r.w, r.h, if i == 0 { HOT } else { BUTTON });
@@ -6627,6 +6665,13 @@ fn list_label(name: &str) -> String {
     }
     // Under its file's heading, a data section shows by its own name; a ground code by its character.
     if let Some(rest) = name.strip_prefix(sprite::DATA_PREFIX) {
+        if let Some((farm, code)) = rest
+            .strip_prefix("FARMS_")
+            .and_then(|r| r.rsplit_once("_GROUND__"))
+            && let Ok(c) = u8::from_str_radix(code, 16)
+        {
+            return format!("{farm} [{}]", c as char);
+        }
         return match rest.split_once('_').map_or("", |(_, s)| s) {
             "" => "(top of the file)".to_string(),
             s if s.len() == 3 && s.starts_with('_') => u8::from_str_radix(&s[1..], 16)
@@ -9108,9 +9153,15 @@ mod tests {
             (
                 list_label("DATA_GROUND__67"),
                 list_label("DATA_GROUND__47"),
-                list_label("DATA_TUNING_PLAYER")
+                list_label("DATA_TUNING_PLAYER"),
+                list_label("DATA_FARMS_OLD_KD_GROUND__77"),
             ),
-            ("[g]".into(), "[G]".into(), "PLAYER".into())
+            (
+                "[g]".into(),
+                "[G]".into(),
+                "PLAYER".into(),
+                "OLD_KD [w]".into()
+            )
         );
         assert!(
             ["DATA_GROUND__2E", "DATA_GROUND__3D", "DATA_GROUND__67"]

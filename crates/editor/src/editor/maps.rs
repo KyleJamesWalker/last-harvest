@@ -8,7 +8,7 @@ use last_harvest_game::{
 
 use super::*;
 
-const TILE: f32 = 16.0;
+pub(super) const TILE: f32 = 16.0;
 
 /// Files by name, or by their path in a pack.
 type Files = Vec<(String, Vec<u8>)>;
@@ -950,6 +950,9 @@ impl Editor {
         if self.store.read_map(&id).is_some() {
             return self.say(format!("{name} already exists"));
         }
+        if self.holds_new(Ask::New, name) {
+            return;
+        }
         let title: String = id
             .split('_')
             .filter(|w| !w.is_empty())
@@ -980,6 +983,9 @@ impl Editor {
                         "Saved {}, but the game will leave it out: {p}",
                         self.sprite.name
                     ),
+                    None if self.modding => {
+                        format!("Saved {}. Export all to play it.", self.sprite.name)
+                    }
                     None => format!("Saved {}. Restart the game to play it.", self.sprite.name),
                 };
                 self.say(note);
@@ -1388,6 +1394,7 @@ impl Editor {
             }
             Action::NewSky if m.dirty => self.say("Save the map first, then draw its sky"),
             Action::NewSky => {
+                self.status = None;
                 self.ask = Some((Ask::New, format!("{}_", map_sky::OWN)));
             }
             Action::MapSky(d) => {
@@ -2479,6 +2486,12 @@ pub(super) mod prop_tests {
                 .any(|(c, _)| *c == code)
         };
         assert!(!has(b'K'));
+        for (modding, next) in [(true, "Export all"), (false, "Restart the game")] {
+            e.modding = modding;
+            e.act(Action::Save, false);
+            let said = &e.status.as_ref().unwrap().0;
+            assert_eq!(*said, format!("Saved MAP_CANE. {next} to play it."));
+        }
         e.act(Action::MapFarm(1), false);
         let painted = has(b'K');
         e.act(Action::MapFarm(1), false);

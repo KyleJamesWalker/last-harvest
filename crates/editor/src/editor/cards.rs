@@ -823,6 +823,9 @@ impl Editor {
         if self.names.iter().any(|(n, _)| *n == names[0]) {
             return self.say(format!("Card {id} already exists"));
         }
+        if self.holds_new(kind, &names[0]) {
+            return;
+        }
         let parts: Vec<Sprite> = match kind {
             Ask::Copy => {
                 let (Some((from, _)), Some(was)) = (
