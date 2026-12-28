@@ -91,6 +91,7 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
     let platform = hooks.backend.as_mut();
     platform.tick();
     game.set_clock(unix_secs());
+    game.set_device(crate::metrics::random_id);
     while let Some(board) = platform.poll_board() {
         game.set_daily_board(&board.day, board.entries);
     }

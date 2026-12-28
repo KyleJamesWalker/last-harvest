@@ -2,7 +2,7 @@
 
 use last_harvest::cloud::{CloudSave, NAME};
 use last_harvest::platform::{Call, CloudFile, CloudSaves, Recorder};
-use last_harvest_game::{Difficulty, Game, Records, Run, Save};
+use last_harvest_game::{Buttons, Difficulty, Game, Input, Records, Run, Save};
 
 fn run(secs: u32) -> Run {
     Run {
@@ -264,4 +264,54 @@ fn a_fetch_that_never_answers_leaves_the_game_as_it_was_and_the_cloud_untouched(
         seen.cloud(NAME).as_deref(),
         Some(&b"another device's progress"[..])
     );
+}
+
+/// Starts a night late, so standing still ends it soon, and plays it out.
+fn play_a_night(game: &mut Game) {
+    let press = |b| Input {
+        pressed: b,
+        ..Input::default()
+    };
+    game.start_clock(600.0);
+    let nights = |g: &Game| g.save().records(Difficulty::default()).nights;
+    let before = nights(game);
+    for _ in 0..4 {
+        game.update(&press(Buttons::A), 1.0 / 60.0);
+        game.update(&Input::default(), 1.0 / 60.0);
+    }
+    for i in 0..60 * 240 {
+        let b = if i % 30 == 0 {
+            Buttons::A
+        } else {
+            Buttons::default()
+        };
+        game.update(&press(b), 1.0 / 60.0);
+        if nights(game) > before {
+            return;
+        }
+    }
+    panic!("the night never ended");
+}
+
+#[test]
+fn nights_played_apart_on_two_devices_add_up_through_the_cloud() {
+    let fresh = |id: &str| {
+        let mut game = Game::new(1);
+        game.load(Save {
+            how_to_seen: true,
+            ..Save::default()
+        });
+        game.set_device(|| id.into());
+        play_a_night(&mut game);
+        game.save().clone()
+    };
+    let (deck, phone) = (fresh("deck"), fresh("phone"));
+    let mut cloud = Recorder::new();
+    let (_, _, _) = launch(deck.clone(), &mut cloud);
+    let (phone, _, _) = launch(phone, &mut cloud);
+    let (deck, _, _) = launch(deck, &mut cloud);
+    let (again, _, _) = launch(phone.save().clone(), &mut cloud);
+    for game in [&phone, &deck, &again] {
+        assert_eq!(game.save().records(Difficulty::default()).nights, 2);
+    }
 }

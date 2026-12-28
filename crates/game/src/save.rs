@@ -8,6 +8,7 @@ use crate::daily::{Day, Score};
 use crate::harvest::{
     RUN_KIT, Run, found_from_ids, found_ids, off_from_ids, off_ids, powerup_id, powerup_index,
 };
+use crate::shares::{Shares, Totals, valid_device};
 use crate::strings::{Language, tr};
 use crate::tuning::{PRESET_ID_MAX, PRESETS_MAX};
 
@@ -51,6 +52,8 @@ pub struct Save {
     pub records: [(PresetId, Records); RECORD_SLOTS],
     /// How many times progress has been reset; a merge keeps only the progress of the copy reset more often.
     pub reset: u32,
+    /// This save's own random id for its share of the totals; a merge never takes the other copy's.
+    pub device: Option<String>,
     /// Zombie kinds turned off, kept by id.
     pub enemies_off: u64,
     /// The player's look, by id; the farmer's is empty.
@@ -498,6 +501,7 @@ pub struct Records {
     pub found: u64,
     /// Most damage a second over a whole run.
     pub best_dps: u32,
+    pub shares: Shares,
     pub kept: Kept,
 }
 
@@ -528,19 +532,41 @@ impl Records {
         )
     }
 
-    fn max(&self, o: &Records) -> Self {
+    fn totals(&self) -> Totals {
+        Totals {
+            kills: self.kills,
+            nights: self.nights,
+            dawns: self.dawns,
+            breakers: self.breakers,
+            breaker_dawns: self.breaker_dawns,
+        }
+    }
+
+    fn with_totals(self, t: Totals) -> Self {
+        Self {
+            kills: t.kills,
+            nights: t.nights,
+            dawns: t.dawns,
+            breakers: t.breakers,
+            breaker_dawns: t.breaker_dawns,
+            ..self
+        }
+    }
+
+    /// The best of both, with the totals each earned apart added up.
+    fn merged(&self, o: &Records) -> Self {
+        let (shares, totals) =
+            Shares::merge((&self.shares, self.totals()), (&o.shares, o.totals()));
         Self {
             best: self.best.max(o.best),
-            kills: self.kills.max(o.kills),
             best_level: self.best_level.max(o.best_level),
-            nights: self.nights.max(o.nights),
-            dawns: self.dawns.max(o.dawns),
-            breakers: self.breakers.max(o.breakers),
-            breaker_dawns: self.breaker_dawns.max(o.breaker_dawns),
             found: self.found | o.found,
             best_dps: self.best_dps.max(o.best_dps),
+            shares,
             kept: self.kept.max(&o.kept),
+            ..Self::default()
         }
+        .with_totals(totals)
     }
 
     /// Numbers that don't read are left at 0, and whole numbers under words it doesn't know are kept.
@@ -591,6 +617,7 @@ impl Default for Save {
             difficulty: Difficulty::default(),
             records: std::array::from_fn(|_| Default::default()),
             reset: 0,
+            device: None,
             enemies_off: 0,
             player: LookId::default(),
             map: LookId::default(),
@@ -651,6 +678,9 @@ impl Save {
         if self.reset > 0 {
             controls += &format!("reset={}\n", self.reset);
         }
+        if let Some(device) = &self.device {
+            controls += &format!("device={device}\n");
+        }
         match self.metrics {
             Consent::Unasked => {}
             Consent::Yes => controls += "metrics=share\n",
@@ -680,7 +710,10 @@ impl Save {
             self.records
                 .iter()
                 .filter(|(id, _)| id.len > 0)
-                .map(|(id, r)| format!("record.{}={}\n", id.as_str(), r.to_text()))
+                .map(|(id, r)| {
+                    let shares = r.shares.to_text(id.as_str());
+                    format!("record.{}={}\n{shares}", id.as_str(), r.to_text())
+                })
                 .collect::<String>(),
             self.history
                 .iter()
@@ -688,6 +721,18 @@ impl Save {
                 .map(PastRun::to_text)
                 .collect::<String>()
         )
+    }
+
+    /// Sets `d`'s totals to `now`, noting what this device added.
+    pub(crate) fn earn(&mut self, d: Difficulty, now: Totals) {
+        let device = self.device.clone();
+        if let Some(r) = self.records_mut(d) {
+            let was = r.totals();
+            if let Some(device) = device {
+                r.shares.earn(&device, was, now);
+            }
+            *r = r.clone().with_totals(now);
+        }
     }
 
     /// Adds a finished run to the history and the best damage a second.
@@ -718,8 +763,8 @@ impl Save {
         }
     }
 
-    /// This save with `other`'s progress folded in, keeping this save's settings: each record the higher of the two,
-    /// found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
+    /// This save with `other`'s progress folded in, keeping this save's settings: each best the higher of the two, the
+    /// totals added up as `shares` tells, found powerups and the how-to page combined, and `other`'s runs that this history lacks after its own. A copy
     /// reset more often than the other wins outright: its progress replaces the other's. Counters, powerups and runs
     /// this build doesn't know merge the same way, so a counter from a newer build must be one where higher is better.
     /// A run that an older build stripped of powerups is the same run, and keeps the fuller list.
@@ -739,7 +784,8 @@ impl Save {
         }
         for (id, theirs) in other.records.iter().filter(|(id, _)| id.len > 0) {
             if let Some(r) = out.records_kept(id.as_str()) {
-                *r = r.max(theirs);
+                *r = r.merged(theirs);
+                r.shares.trim(self.device.as_deref().unwrap_or_default());
             }
         }
         let mut runs: Vec<PastRun> = self.history.iter().flatten().cloned().collect();
@@ -840,6 +886,7 @@ impl Save {
         let mut how_to = None;
         let (mut volume, mut music, mut effects) = (None, None, None);
         let level = |v: &str| v.parse::<u8>().ok().map(|v| v.min(LEVELS));
+        let mut shares = Vec::new();
         let (mut legacy, mut any_record) = (Records::default(), false);
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             let value = value.trim();
@@ -899,6 +946,12 @@ impl Save {
                         any_record = true;
                     }
                 }
+                key if key.starts_with("share.") => {
+                    if let Some((id, device)) = key["share.".len()..].rsplit_once('.') {
+                        shares.push((id, device, value));
+                    }
+                }
+                "device" => save.device = valid_device(value).then(|| value.to_string()),
                 "how_to" => how_to = Some(value != "due"),
                 "controls" => save.controls = Controls::from_key(value).unwrap_or_default(),
                 "relay" => save.relay = Relay::new(value),
@@ -935,6 +988,16 @@ impl Save {
                 }
                 _ => {}
             }
+        }
+        for (id, device, value) in shares {
+            let slot = save.records.iter_mut().find(|(key, _)| key.as_str() == id);
+            if let Some((_, r)) = slot {
+                r.shares.read(device, value);
+            }
+        }
+        for (_, r) in &mut save.records {
+            r.shares.trim(save.device.as_deref().unwrap_or_default());
+            *r = r.clone().with_totals(r.shares.at_least(r.totals()));
         }
         // A save from before difficulties had their own records earned them on every one it could play.
         if !any_record && legacy != Records::default() {

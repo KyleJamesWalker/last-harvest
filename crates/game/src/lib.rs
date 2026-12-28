@@ -48,6 +48,7 @@ pub mod scene3d;
 mod sets;
 mod setup;
 mod sfx;
+mod shares;
 mod stand;
 mod strings;
 mod style;
@@ -623,6 +624,13 @@ impl Game {
 
     pub fn save(&self) -> &Save {
         &self.save
+    }
+
+    /// Gives the save `id` for its share of the totals, unless it has one.
+    pub fn set_device(&mut self, id: impl FnOnce() -> String) {
+        if self.save.device.is_none() {
+            self.save.device = Some(id()).filter(|id| shares::valid_device(id));
+        }
     }
 
     /// Folds another copy of the save, such as the cloud's, into this one's progress; this device's settings stay.
@@ -1453,24 +1461,18 @@ impl Game {
                     let before = self.progress_over_all();
                     let p = self.progress_at(run.difficulty).after(run);
                     if let Some(r) = self.save.records_mut(run.difficulty) {
-                        (
-                            r.kills,
-                            r.best,
-                            r.best_level,
-                            r.nights,
-                            r.dawns,
-                            r.breakers,
-                            r.breaker_dawns,
-                        ) = (
-                            p.kills,
-                            p.best,
-                            p.best_level,
-                            p.nights,
-                            p.dawns,
-                            p.breakers,
-                            p.breaker_dawns,
-                        );
+                        (r.best, r.best_level) = (p.best, p.best_level);
                     }
+                    self.save.earn(
+                        run.difficulty,
+                        shares::Totals {
+                            kills: p.kills,
+                            nights: p.nights,
+                            dawns: p.dawns,
+                            breakers: p.breakers,
+                            breaker_dawns: p.breaker_dawns,
+                        },
+                    );
                     h.set_opened(self.opened_since(&before));
                     self.save.record(run);
                     if !h.is_client() {
