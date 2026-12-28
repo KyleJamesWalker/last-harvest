@@ -1891,7 +1891,7 @@ impl Editor {
         }
         let what = match m.tool {
             MapTool::Paint => "Drag to paint; Shift-click: a line".to_string(),
-            MapTool::Move => "Drag a prop or fence to move it; set its HP and cover".to_string(),
+            MapTool::Move => "Drag a prop or fence to move it".to_string(),
             MapTool::Prop => format!(
                 "{}: click to place",
                 picks.get(m.prop).map_or("", |(n, _, _)| n.as_str())
