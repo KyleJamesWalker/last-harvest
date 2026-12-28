@@ -458,6 +458,15 @@ enum Action {
     DataPaint(usize),
     DataAdd,
     DataPage(i32),
+    /// Adds the ground line of this name that the page's code lacks.
+    DataOffer(&'static str),
+    /// Opens the sprites to pick from for the data page's line, by which of its sprites, or closes them.
+    DataPick(usize, usize),
+    /// Gives the line the sprite at this place among those to pick from.
+    DataPicked(usize),
+    /// Turns the sprites to pick from a page back or on.
+    DataPickPage(i32),
+    DataPickDone,
     /// Shows the weapon page's lines as the data page does, or the weapon page again.
     WeaponLines,
     /// Picks the level whose numbers the weapon page steps.
@@ -1231,18 +1240,19 @@ impl Editor {
             (self.coats_at, self.crop_at) = (None, None);
             return self.picture_surfaces();
         }
-        if self.data.is_some() || self.sound.is_some() {
+        if self.shows_props() {
             self.figure_at = None;
             self.solids_at = None;
-            return Vec::new();
-        }
-        if self.map.is_some() {
-            self.figure_at = None;
             let (frames, props) = self.prop_surfaces();
             self.tops_at = maps::tops_at(&props);
             self.backs_at = maps::backs_at(&props);
             self.map_props = props;
             return frames;
+        }
+        if self.data.is_some() || self.sound.is_some() {
+            self.figure_at = None;
+            self.solids_at = None;
+            return Vec::new();
         }
         let mut out = self.own_surfaces();
         self.figure_at = None;
@@ -1513,10 +1523,10 @@ impl Editor {
         });
         last_harvest_game::art::set_live_solids(solids);
         self.live = live;
-        if self.map.is_some() && !self.picturing() {
+        if self.shows_props() {
             self.register_props();
         } else {
-            // The last map's props name live sprites these have replaced.
+            // The last page's props name live sprites these have replaced.
             last_harvest_game::set_props(Vec::new());
         }
     }
@@ -3372,7 +3382,7 @@ impl Editor {
         }
         if self.data.is_some() && !LIST.contains(p) {
             if dy != 0.0 {
-                self.act(Action::DataPage(if dy > 0.0 { -1 } else { 1 }), false);
+                self.data_wheel(p, if dy > 0.0 { -1 } else { 1 });
             }
             return;
         }
@@ -3590,7 +3600,12 @@ impl Editor {
             | Action::DataSprite(..)
             | Action::DataPaint(_)
             | Action::DataAdd
-            | Action::DataPage(_) => {}
+            | Action::DataPage(_)
+            | Action::DataOffer(_)
+            | Action::DataPick(..)
+            | Action::DataPicked(_)
+            | Action::DataPickPage(_)
+            | Action::DataPickDone => {}
             Action::WeaponLines
             | Action::WeaponLevel(_)
             | Action::WeaponMax(_)
@@ -4843,7 +4858,7 @@ impl Editor {
         if self.picturing() {
             return Vec::new();
         }
-        if self.map.is_some() {
+        if self.shows_props() {
             return self
                 .map_props
                 .iter()
@@ -5085,7 +5100,7 @@ impl Editor {
         if self.picturing() {
             return Vec::new();
         }
-        if self.map.is_some() {
+        if self.shows_props() {
             return self
                 .map_props
                 .iter()
@@ -5106,7 +5121,7 @@ impl Editor {
         if self.picturing() {
             return self.picture_details();
         }
-        if self.map.is_some() {
+        if self.shows_props() {
             return self
                 .map_props
                 .iter()

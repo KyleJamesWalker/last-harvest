@@ -215,6 +215,11 @@ pub trait Store {
         None
     }
 
+    /// Checks a data file's text as saving it here does; errors name the line.
+    fn check_table(&self, file: &str, text: &str) -> Result<(), String> {
+        last_harvest_game::check_table(file, text)
+    }
+
     fn save_table(&self, _file: &str, _text: &str) -> Result<(), String> {
         Err("the game's data files aren't kept here".into())
     }
@@ -1924,17 +1929,23 @@ mod fs {
             std::fs::read_to_string(add.join(file)).ok()
         }
 
+        fn check_table(&self, file: &str, text: &str) -> Result<(), String> {
+            if self.farm_path(file).is_some() {
+                return last_harvest_game::check_table(file, text);
+            }
+            last_harvest_game::check_own_table(file, text)?;
+            last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))
+        }
+
         /// Writes a data file beside the catalog, which the game's build takes in, once the game would read it as
         /// its own.
         fn save_table(&self, file: &str, text: &str) -> Result<(), String> {
+            self.check_table(file, text)?;
             if let Some(path) = self.farm_path(file) {
-                last_harvest_game::check_table(file, text)?;
                 std::fs::create_dir_all(path.parent().unwrap_or(&self.cards))
                     .map_err(|e| e.to_string())?;
                 return std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()));
             }
-            last_harvest_game::check_own_table(file, text)?;
-            last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
             let path = self.catalog.with_file_name(file);
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
         }

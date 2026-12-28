@@ -444,6 +444,7 @@ Each `[c]` section is one single-character ground code. The editors' paint butto
 | `blocks yes` | Optional. Nobody on foot walks onto it: deep water, lava, a pit. See [ground that blocks](#ground-that-blocks). |
 | `fps N` | Optional. The tile's frames play in turn, N a second up to 60, with every cell in step. Without it cells pick between them. Not for a road, a path or a tile that `joins`. |
 | `edge NAME CODES` | Optional. A picture laid over the tile where other ground lies beside it, such as a shoreline. It has 16 frames: add 1 where the same code lies to the north, 2 east, 4 south and 8 west. Frame 15, joined all round, never shows. CODES, if given, are other codes it joins too, run together: `edge PROP_SURF d` on shallows draws no edge beside deep water `d`. |
+| `corner NAME` | Optional. The edge's inner corners: a picture laid over the tile with the edge where the ground joins on two sides that meet, but other ground lies diagonally between them. It has 4 frames, clockwise: north-east, south-east, south-west and north-west. Without it a jagged shore shows a nick there. It needs an `edge` line and joins the same codes. |
 | `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, or a field the farm grows on |
 | `crop TOP MIDDLE BOTTOM` | A crop on the cell, with TOP at a run's north end. Each is a sprite from the game's art or a `PROP_<ID>`. |
 | `crop_3d TOP MIDDLE BOTTOM` | Optional. The pieces that stand in 3D instead of `crop`'s, for a piece drawn from above. The map always draws `crop`. Needs a `crop` line. |
@@ -469,7 +470,17 @@ art PROP_DEEP
 fps 3
 blocks yes
 edge PROP_SHORE
+corner PROP_SHORE_CORNERS
 ```
+
+To make it in either editor without typing a line or a sprite's name:
+
+1. Draw and save the two props: `PROP_DEEP` with the water's frames, and `PROP_SHORE` with 16.
+2. Open Data > ground > `[.]`, press **Copy** and type `d`.
+3. Beside the lines, under **Lines to add**, press **blocks**, **fps** and **edge**. The edge's pictures open; click the shore, then **Done**. A sprite with fewer than 16 frames is refused.
+4. On the `art` line, press **Pick** and click the water.
+5. If the shore turns corners, draw `PROP_SHORE_CORNERS` with 4 frames, each clear but for the shore in one corner of the tile, and add it with **corner**.
+6. Press **Edit** on the `name` line to name the paint button, then **Save**.
 
 #### Making a crop
 
@@ -490,8 +501,8 @@ With `tall N`, each cell stands a column of N cards in 3D. The top card is one o
 To add a crop such as wheat in the card editor:
 
 1. New `PROP_WHEAT_TOP`, `PROP_WHEAT` and `PROP_WHEAT_BOTTOM`, draw each, and save them. A 16-pixel frame fills one tile.
-2. Open Data > ground, open the last code, Add line `[w]`, and save. The new code lists as `[w]`.
-3. Open `[w]` and add `name Wheat`, `art SOIL`, `cell field` and `crop PROP_WHEAT_TOP PROP_WHEAT PROP_WHEAT_BOTTOM`, then save. Add `sway 5 3.5` for wind, `tall 3` for a crop taller than the player, and a `crop_3d` line if a piece drawn for the map looks wrong standing up.
+2. Open Data > ground > `[s]`, the game's soil, press **Copy** and type `w`. Edit its `name` to Wheat.
+3. Under **Lines to add**, press **crop**. Its three pictures show on the line, TOP, MIDDLE and BOTTOM: press each and click its prop, then save. Add `sway` for wind, `tall` for a crop taller than the player, and `crop_3d` if a piece drawn for the map looks wrong standing up.
 4. Open any of the three pieces. A line over the canvas names its place, such as "Crop: north end of a Wheat run (ground w)", and says when it stands only on the map or only in 3D. The previews stand the crop in a small field, with the open piece as drawn: the map with `crop`, the 2.5D view with `crop_3d`, swaying.
 5. Paint Wheat on a map and Export it. The pack carries the map, the three props and the mod's `ground.txt`.
 

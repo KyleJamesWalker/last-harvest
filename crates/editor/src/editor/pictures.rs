@@ -1055,8 +1055,6 @@ impl Editor {
                 b.write_label(c, 17.0);
                 continue;
             };
-            let inside = [0.22, 0.22, 0.25, 1.0];
-            c.rect(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0, inside);
             let at = page.thumbs.iter().find(|(p, ..)| *p == i);
             let art = at.and_then(|&(_, at, n)| {
                 let k = (self.clock * STILL_FPS) as usize % n.max(1);
@@ -1064,9 +1062,7 @@ impl Editor {
             });
             if let Some(a) = art {
                 let alpha = if page.all[i].out { 0.35 } else { 1.0 };
-                let s = ((r.w - 8.0) / a.w().max(a.h())).min(6.0);
-                let [x, y] = [r.x + (r.w - a.w() * s) / 2.0, r.y + (r.h - a.h() * s) / 2.0];
-                c.art(a, x, y, s, false, [1.0, 1.0, 1.0, alpha]);
+                super::maps::thumbnail(c, r, a, alpha, 6.0);
             }
         }
         self.draw_overlays(c);
@@ -1525,6 +1521,33 @@ mod tests {
         assert!(e.picturing(), "Escape only ends the typing");
         buttons_fit(&e);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_page_covers_an_open_map_or_table_and_gives_it_back() {
+        for name in ["MAP_OLD_FARM", "DATA_GROUND__2E"] {
+            let (mut e, dir) = editor(&format!("over-{name}"));
+            e.add_pictures(vec![png("a.png", &row(2, 16, 16))]);
+            press(&mut e, PictureAct::Keep);
+            if name.starts_with("MAP_") {
+                e.key(Key::Char('n'));
+                e.set_text(name);
+                e.key(Key::Enter);
+            } else {
+                e.open(name);
+            }
+            assert_eq!(e.sprite.name, name);
+            let under = (e.surfaces().len(), e.live_detail().len(), e.buttons().len());
+            assert!(under.0 > 0, "{name} shows the prop");
+            e.add_pictures(vec![png("b.png", &row(1, 16, 16))]);
+            assert_eq!(e.surfaces().len(), 2, "its thumbnail and the picked one");
+            assert!(!e.shows_props() && e.live_alpha().is_empty());
+            buttons_fit(&e);
+            e.key(Key::Escape);
+            let now = (e.surfaces().len(), e.live_detail().len(), e.buttons().len());
+            assert_eq!(now, under, "{name}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
