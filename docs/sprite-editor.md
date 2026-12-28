@@ -200,6 +200,8 @@ The build embeds the private art. The server answers only loopback, private-LAN 
 SPRITE_EDITOR_REMOTE=8792 SPRITE_EDITOR_OPEN=TRUCK cargo run -p sprite-editor
 ```
 
+Add `SPRITE_EDITOR_HIDDEN=1` to run it with no window on screen, for scripts and agents. It never takes focus, plays no sound, opens no microphone and starts no game, and it runs at the usual rate until its process is stopped. Without a free port in `SPRITE_EDITOR_REMOTE` it doesn't start. `GET /shot.png` still shows the window.
+
 Each redraw is one undo step and nothing saves until a save is asked for, so Cmd+Z takes any change back. A redraw waits while you're mid-stroke, have a pasted selection floating, browse history or have a page open, and opening another sprite waits for unsaved changes.
 
 | Call | Does |
