@@ -560,6 +560,14 @@ impl Editor {
         }
         let mut to = Table::new(&file, &self.store.read_table(&file).unwrap_or_default());
         let section = d.section.clone();
+        let text = |t: &Table| Some(t.section_text(&section)?.trim_end().to_string());
+        let own = text(&to);
+        if own.is_some() && own != text(&d.table) && self.farm_replace.as_deref() != Some(id) {
+            self.farm_replace = Some(id.to_string());
+            return self.say(format!(
+                "The farm {id} has its own [{section}]: press Enter again to replace it"
+            ));
+        }
         to.put_section(&d.table, &section);
         if let Err(e) = self.store.save_table(&file, &to.text) {
             return self.say(format!("Not saved: {e}"));
@@ -608,11 +616,10 @@ impl Editor {
                     .all(|b| b.is_ascii_graphic() && b != b'#' && b != b'[' && b != b']'))
         {
             Some("A ground's code is one character, such as k".to_string())
-        } else if ground {
-            None
-        } else if !id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        } else if !ground
+            && !id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         {
             Some("An id uses lowercase letters, digits and _".to_string())
         } else if d.table.sections().iter().any(|s| s == id) {
@@ -695,6 +702,18 @@ impl Editor {
                 a == Action::Save && d.dirty,
             );
         }
+        let new_x = if d.weapon.is_some() || last_harvest_game::farm_of_file(&d.file).is_some() {
+            308.0
+        } else if kind(&d.file) == "farm.txt"
+            || (kind(&d.file) == "ground.txt" && d.section != table::TOP)
+        {
+            410.0
+        } else if Self::copyable(d) {
+            512.0
+        } else {
+            614.0
+        };
+        push(new_x, 8.0, 94.0, 34.0, Action::Ask(Ask::New), "New", false);
         if Self::copyable(d) {
             push(
                 if d.weapon.is_some() { 410.0 } else { 614.0 },
@@ -1088,8 +1107,15 @@ impl Editor {
                 };
                 let Some(e) = d.entry(row) else { return true };
                 let v = with_word(&e.value, slot, &name);
-                if let Err(why) = d.try_change(&*self.store, |t, s| t.set(s, row, &v)) {
-                    self.say(format!("Not {name}: {why}"));
+                let tile = kind(&d.file) == "ground.txt" && !e.key.starts_with("crop");
+                match d.try_change(&*self.store, |t, s| t.set(s, row, &v)) {
+                    Err(why) => self.say(format!("Not {name}: {why}")),
+                    Ok(_) => {
+                        self.status = None;
+                        if tile && let Some(why) = self.off_tile(&name) {
+                            self.say(why);
+                        }
+                    }
                 }
             }
             Action::DataPickPage(by) => {
@@ -1159,6 +1185,22 @@ impl Editor {
         true
     }
 
+    /// Why the prop `name` leaves gaps between tiles or runs over them, when it isn't a tile's size.
+    fn off_tile(&self, name: &str) -> Option<String> {
+        if !name.starts_with(last_harvest_game::PROP_PREFIX) {
+            return None;
+        }
+        let s = self.store.load(name)?;
+        let (f, texels) = (s.frames.first()?, usize::from(s.detail.texels));
+        let side = maps::TILE as usize * texels;
+        ((f.w, f.h) != (side, side)).then(|| {
+            format!(
+                "{name} is {}x{} pixels, and a tile is {side}x{side}: it won't fit",
+                f.w, f.h
+            )
+        })
+    }
+
     /// Writes what was typed into the data page: a line's new value, or a whole new `key value` line.
     pub(super) fn commit_data(&mut self, line: Line, text: &str) {
         let Some(d) = &mut self.data else { return };
@@ -1188,6 +1230,7 @@ impl Editor {
                 self.dirty = false;
                 let file = d.file.clone();
                 self.names = self.all_names();
+                self.reveal();
                 match file.as_str() {
                     "ground.txt" => self.install_ground(true),
                     "farm.txt" => self.install_farm(true),
@@ -1452,6 +1495,12 @@ mod tests {
         e.act(found.action, false);
     }
 
+    fn new(e: &mut Editor, name: &str) {
+        e.key(Key::Char('n'));
+        e.set_text(name);
+        e.key(Key::Enter);
+    }
+
     fn said(e: &Editor) -> &str {
         e.status.as_ref().map_or("", |(t, _)| t)
     }
@@ -1558,6 +1607,185 @@ mod tests {
                 lines[1..],
                 ["art GRASS", "cell open", "blocks yes", "fps 4", "edge PATH"]
             );
+        }
+    }
+
+    #[test]
+    fn a_copied_ground_code_refuses_one_in_use() {
+        for modding in [false, true] {
+            let mut e = on_new_ground(modding, "ground-in-use");
+            e.act(Action::Save, false);
+            let copy = |e: &mut Editor, code: char| {
+                e.act(Action::Ask(Ask::Copy), false);
+                e.key(Key::Char(code));
+                e.key(Key::Enter);
+            };
+            copy(&mut e, 'g');
+            assert_eq!(said(&e), "ground.txt already has [g]");
+            assert!(e.ask.is_some() && !e.unsaved(), "the box waits for another");
+            e.key(Key::Escape);
+
+            let to_farm = |e: &mut Editor| {
+                e.act(Action::Ask(Ask::FarmGround), false);
+                e.set_text("kd");
+                e.key(Key::Enter);
+            };
+            let kept = |e: &Editor| e.store.read_table("farms/kd.ground.txt").unwrap();
+            to_farm(&mut e);
+            to_farm(&mut e);
+            assert!(e.ask.is_none(), "the same lines go in again: {}", said(&e));
+            e.act(Action::DataOffer("fps"), false);
+            let before = kept(&e);
+            to_farm(&mut e);
+            assert_eq!(
+                said(&e),
+                "The farm kd has its own [~]: press Enter again to replace it"
+            );
+            assert_eq!(kept(&e), before);
+            e.key(Key::Enter);
+            assert!(e.ask.is_none() && kept(&e).contains("fps"));
+            e.act(Action::Save, false);
+
+            e.switch_to("DATA_FARMS_KD_GROUND__7E".into());
+            copy(&mut e, '~');
+            assert_eq!(said(&e), "farms/kd.ground.txt already has [~]");
+            e.key(Key::Escape);
+            copy(&mut e, 'g');
+            assert!(
+                e.ask.is_none(),
+                "a farm paints the game's codes its own way"
+            );
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "{}", said(&e));
+        }
+    }
+
+    #[test]
+    fn the_naming_box_says_why_it_refuses() {
+        let mut e = on_new_ground(true, "ground-why");
+        let shown = |e: &Editor| {
+            let mut c = Canvas::default();
+            e.draw(&mut c);
+            c.shapes
+                .into_iter()
+                .filter_map(|s| match s {
+                    last_harvest_game::Shape::Text { text, color, .. } if color == WARN => {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        e.act(Action::Ask(Ask::Copy), false);
+        assert!(shown(&e).is_empty(), "nothing said before counts");
+        e.set_text("g");
+        e.key(Key::Enter);
+        assert_eq!(shown(&e), ["ground.txt already has [g]"]);
+    }
+
+    #[test]
+    fn every_data_page_has_new_beside_its_other_buttons() {
+        for modding in [false, true] {
+            let mut e = on_new_ground(modding, "data-new-button");
+            e.act(Action::Save, false);
+            for ask in [Ask::FarmGround, Ask::Farm] {
+                if ask == Ask::Farm {
+                    e.switch_to("DATA_FARM_FIELDS".into());
+                }
+                e.act(Action::Ask(ask), false);
+                e.set_text("kd");
+                e.key(Key::Enter);
+            }
+            for page in [
+                "DATA_GROUND__2E",
+                "DATA_TUNING_PLAYER",
+                "DATA_TUNING_EASY",
+                "DATA_FARM_FIELDS",
+                "DATA_FARMS_KD_FIELDS",
+                "DATA_FARMS_KD_GROUND__7E",
+                "DATA_POWERUPS_PISTOL",
+                "DATA_EFFECTS_BULLET",
+            ] {
+                e.switch_to(page.into());
+                assert_eq!(e.sprite.name, page);
+                let new = Action::Ask(Ask::New);
+                assert!(e.buttons().iter().any(|b| b.action == new), "{page}");
+                super::super::tests::buttons_fit(&e);
+            }
+        }
+    }
+
+    #[test]
+    fn a_picked_prop_that_isnt_a_tiles_size_says_so() {
+        let mut e = on_new_ground(true, "ground-size");
+        e.act(Action::Save, false);
+        for (name, small) in [("PROP_POND", true), ("PROP_REED", false)] {
+            new(&mut e, name);
+            if small {
+                (0..16).for_each(|_| e.act(Action::Width(-1), false));
+            }
+            e.act(Action::Save, false);
+        }
+        e.switch_to("DATA_GROUND__7E".into());
+        act_on(&mut e, "art", |row| Action::DataPick(row, 0));
+        pick(&mut e, "PROP_POND");
+        assert_eq!(
+            said(&e),
+            "PROP_POND is 16x32 pixels, and a tile is 32x32: it won't fit"
+        );
+        assert_eq!(value(&e, "art").as_deref(), Some("PROP_POND"));
+        pick(&mut e, "PROP_REED");
+        assert_eq!(said(&e), "", "and the last word goes with the next pick");
+    }
+
+    #[test]
+    fn new_over_a_page_opens_what_it_makes_to_draw() {
+        for modding in [false, true] {
+            for page in ["DATA_GROUND__7E", "SOUNDS", "MAP_CANE", "CORN"] {
+                let mut e = on_new_ground(modding, "new-over");
+                e.act(Action::Save, false);
+                new(&mut e, "map cane");
+                e.switch_to(page.into());
+                assert_eq!(e.sprite.name, page);
+                if page == "CORN" {
+                    e.act(Action::Coats, false);
+                }
+                new(&mut e, "prop pond");
+                assert_eq!(e.sprite.name, "PROP_POND", "{page}: {}", said(&e));
+                assert!(e.data.is_none() && e.sound.is_none() && e.map.is_none());
+                assert!(e.on_canvas([CANVAS.x + 9.0, CANVAS.y + 9.0]) && !e.settings_only());
+                e.act(Action::Save, false);
+                assert!(!e.unsaved(), "{page}: {}", said(&e));
+                assert!(e.store.load("PROP_POND").is_some(), "{page}");
+            }
+        }
+    }
+
+    #[test]
+    fn new_over_unsaved_changes_asks_first() {
+        for modding in [false, true] {
+            for name in ["PROP_POND", "MAP_CANE", "PLAYER_CARD_KD_FRONT"] {
+                let mut e = on_new_ground(modding, "new-asks");
+                new(&mut e, name);
+                assert!(e.pending.is_some() && e.data.is_some(), "{name}");
+                e.key(Key::Escape);
+                assert!(e.data.is_some() && e.unsaved(), "Stay keeps the page");
+                new(&mut e, name);
+                e.key(Key::Char('s'));
+                assert_eq!(e.sprite.name, name, "{}", said(&e));
+                let ground = |e: &Editor| e.store.read_table("ground.txt").unwrap();
+                assert!(e.data.is_none() && ground(&e).contains("[~]"));
+
+                e.act(Action::Save, false);
+                e.switch_to("DATA_GROUND__7E".into());
+                e.act(Action::DataOffer("fps"), false);
+                new(&mut e, "prop reed");
+                e.key(Key::Char('d'));
+                assert_eq!(e.sprite.name, "PROP_REED", "{}", said(&e));
+                assert!(e.data.is_none() && !ground(&e).contains("fps 3"));
+                e.key(Key::Char('j'));
+                assert!(e.pending.is_some(), "the new prop asks too");
+            }
         }
     }
 

@@ -634,7 +634,7 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Up, Down | Page through a long section |
 | Copy | Copy the section under a new id, in `powerups.txt`, `enemies.txt` and `effects.txt`, or a ground code under a new one-character code. The id takes lowercase letters, digits and `_`, and Undo takes the copy back |
 | New farm | On a page of `farm.txt` or of a farm, make a new farm from it, for a player card to pick |
-| To farm | On a ground code, put it in a farm's own ground, in place of the farm's code of the same name |
+| To farm | On a ground code, put it in a farm's own ground. It asks before it replaces the farm's code of the same name |
 | Delete | On a farm's page, press twice to remove that file of the farm |
 | Revert | Go back to the last save |
 | Save | Keep the file, only when the game would read it |
