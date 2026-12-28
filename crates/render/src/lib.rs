@@ -290,7 +290,7 @@ impl CardBatch {
         }
         self.veiled = self.order.iter().filter(|o| o.0).count();
         self.order
-            .sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+            .sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
         for &(_, _, i) in &self.order {
             push_card(
                 &mut self.clear,
