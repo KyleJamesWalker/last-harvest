@@ -8,6 +8,75 @@ use crate::sets::PerSet;
 use super::Cell;
 use crate::art::{self, Art};
 
+/// A line a ground code can have, as an editor offers it.
+pub struct LineKind {
+    pub key: &'static str,
+    /// What it sets, in a few words.
+    pub about: &'static str,
+    /// A value the game reads, to start from.
+    pub start: &'static str,
+    /// Every value it takes, for a line that is one of a few.
+    pub choices: &'static [&'static str],
+    /// How many sprites its value opens with.
+    pub sprites: usize,
+}
+
+const fn line(
+    key: &'static str,
+    about: &'static str,
+    start: &'static str,
+    choices: &'static [&'static str],
+    sprites: usize,
+) -> LineKind {
+    LineKind {
+        key,
+        about,
+        start,
+        choices,
+        sprites,
+    }
+}
+
+/// Every line `ground.txt` reads.
+pub const LINES: [LineKind; 12] = [
+    line("name", "the paint button's label", "Ground", &[], 0),
+    line("art", "the tile", "DIRT", &[], 1),
+    line(
+        "cell",
+        "what the cell is",
+        "open",
+        &["open", "road", "path", "field"],
+        0,
+    ),
+    line("blocks", "nobody walks onto it", "yes", &["yes", "no"], 0),
+    line("slow", "speed lost on foot", "0.4", &[], 0),
+    line("fps", "plays the tile's frames", "3", &[], 0),
+    line("edge", "a shoreline over the tile", "PATH", &[], 1),
+    line(
+        "joins",
+        "frames along a run",
+        "across",
+        &["across", "down"],
+        0,
+    ),
+    line(
+        "crop",
+        "stands on it: 3 pieces",
+        "CORN_TOP CORN CORN_BOTTOM",
+        &[],
+        3,
+    ),
+    line(
+        "crop_3d",
+        "the pieces shown in 3D",
+        "CORN_TOP CORN_BOTTOM CORN_BOTTOM",
+        &[],
+        3,
+    ),
+    line("sway", "the crop's lean, and pace", "5 3.5", &[], 0),
+    line("tall", "cards the crop stands", "2", &[], 0),
+];
+
 /// How a run of the same ground lays its art's first, middle and last frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joins {
@@ -308,6 +377,9 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
         let (key, value) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(k, v)| (k, v.trim()));
+        if !LINES.iter().any(|l| l.key == key) {
+            return Err(format!("{n}: {key} isn't something ground says"));
+        }
         let art_of =
             |name: &str| frames(name).ok_or_else(|| format!("{n}: no sprite called {name}"));
         let mut pieces = |what: &str| -> Result<Option<Pieces>, String> {
@@ -430,7 +502,7 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 }
                 g.sway = Sway { degrees, seconds };
             }
-            _ => return Err(format!("{n}: {key} isn't something ground says")),
+            _ => return Err(format!("{n}: nothing reads {key}")),
         }
     }
     if out.is_empty() {
@@ -542,6 +614,30 @@ mod tests {
                 .unwrap_err()
                 .contains("16 frames")
         );
+    }
+
+    #[test]
+    fn every_line_reads_as_offered() {
+        for l in &LINES {
+            let crop = if l.key == "crop_3d" {
+                "crop CORN CORN CORN\n"
+            } else {
+                ""
+            };
+            for value in l.choices.iter().chain([&l.start]) {
+                let art = if *value == "path" { "PATH" } else { "DIRT" };
+                let text = format!("[x]\nart {art}\n{crop}{} {value}\n", l.key);
+                assert!(parse(&text).is_ok(), "{text}{:?}", parse(&text).err());
+            }
+            let header = format!("\n#   {} ", l.key);
+            assert!(
+                crate::harvest::built_in_table("ground.txt")
+                    .unwrap()
+                    .contains(&header),
+                "ground.txt's header leaves out {}",
+                l.key
+            );
+        }
     }
 
     #[test]

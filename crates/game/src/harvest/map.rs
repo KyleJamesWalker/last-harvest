@@ -28,7 +28,10 @@ pub fn check_farm_codes(f: &farm::Farm) -> Result<(), String> {
     farm::check_codes(f, ground::ground())
 }
 pub(super) use ground::crop_piece;
-pub use ground::{Stalk, Sway, parse as parse_ground, set as set_ground};
+pub use ground::{
+    LINES as GROUND_LINES, LineKind as GroundLine, Stalk, Sway, parse as parse_ground,
+    set as set_ground,
+};
 pub use text::{
     BLOCKS_HELP, EXTENSION as MAP_EXTENSION, MAX_SIZE as MAP_MAX, MIN_SIZE as MAP_MIN, MapSource,
     PropKind, PropLine, Tough, blocks_text, check as check_map, ground_codes, parse_blocks,

@@ -76,9 +76,9 @@ use juice::{Corpse, Juice, Particle, Tone};
 pub use map::check_map_on_any_farm;
 pub use map::sky as map_sky;
 pub use map::{
-    BLOCKS_HELP as PROP_BLOCKS_HELP, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, MAP_EXTENSION,
-    MAP_MAX, MAP_MIN, MAX_HP as PROP_MAX_HP, MapSource, PropKind, PropLine, Sway as CropSway,
-    Tough as PropTough, blocks_text as prop_blocks_text, check_map,
+    BLOCKS_HELP as PROP_BLOCKS_HELP, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, GROUND_LINES,
+    GroundLine, MAP_EXTENSION, MAP_MAX, MAP_MIN, MAX_HP as PROP_MAX_HP, MapSource, PropKind,
+    PropLine, Sway as CropSway, Tough as PropTough, blocks_text as prop_blocks_text, check_map,
     default_depth as default_prop_depth, farm_file, farm_ids, farm_of_file,
     ground_codes as map_ground, install_farms, map_props, parse_blocks as parse_prop_blocks,
     parse_props, set_farm, set_ground as set_map_ground, use_farm, use_farm_text, valid_farm_id,
