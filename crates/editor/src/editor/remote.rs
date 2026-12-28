@@ -204,6 +204,7 @@ impl Editor {
         if changed > 0 {
             self.remember();
             *self.surface_mut(s).expect("checked") = new;
+            self.draw_own = true;
             self.say(format!(
                 "An agent redrew {} ({changed} px); Cmd+Z takes it back",
                 surface_name(s)

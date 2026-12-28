@@ -576,7 +576,7 @@ Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a l
 
 A truck on a map brings its driver, the Collector, and with him the soul harvest. A map without a truck has none.
 
-The game's own sprites list under their own headings, such as Buildings and props. Open one to change it in your pack: it opens blank, so draw it anew, or leave it blank to keep the game's frames and change only its stand or **No 3D** colors. **Delete** brings back the game's own. See [the game's own sprites](../../docs/modding.md#the-games-own-sprites).
+The game's own sprites list under their own headings, such as Buildings and props. Open one to change it in your pack. It opens on the game's art, locked, with its settings: how it stands, its depth and outline, and its **No 3D** colors. **Draw my own** gives you a blank canvas to draw it anew, and **Game's art** goes back. **Delete** brings back the game's own. See [the game's own sprites](../../docs/modding.md#the-games-own-sprites).
 
 | Tool | What it does |
 |---|---|

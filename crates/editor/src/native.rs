@@ -228,6 +228,17 @@ impl App {
                     .reply
                     .send((200, "text/plain; charset=utf-8", b"turned".to_vec()));
             } else {
+                #[cfg(feature = "modding")]
+                if call.path.starts_with("/bar") {
+                    let editor = &mut self.studio.editor;
+                    let _ = call.reply.send(self.desk.remote(
+                        editor,
+                        &call.method,
+                        &call.path,
+                        &call.body,
+                    ));
+                    continue;
+                }
                 let _ = call.reply.send(self.studio.editor.remote(
                     &call.method,
                     &call.path,

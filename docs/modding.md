@@ -276,7 +276,7 @@ A pack's `sprites/<NAME>/` folder changes the game's sprite NAME, as the [sprite
 - The game leaves out a folder for a sprite it lacks, or one with a file it doesn't read, keeps the rest of the pack, and the title screen says why. The packer's `mod` command refuses such a folder, and `show` names it.
 - A blank frame beside drawn ones draws blank: give only the frames you drew, in a count that goes into the game's.
 
-The card editor lists the game's sprites under their catalog headings. One opens blank at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw. Save keeps the frames, the Top strip and the backs once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
+The card editor lists the game's sprites under their catalog headings. One opens showing the game's art, locked, with only the settings a pack can change. **Draw my own** swaps it for a blank canvas at the game's size and frame count, never with the game's pixels, so a pack carries only what you draw; **Game's art** goes back. Save keeps the frames, the Top strip and the backs once anything is drawn, the stand, depth and outline when they differ from the game's, and the No 3D colors. Export all packs them, and Delete drops the change.
 
 ## Sounds
 

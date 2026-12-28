@@ -107,6 +107,14 @@ const FIGURE: u8 = 2;
 const GRENADE_Y: f32 = 640.0;
 /// The row that sets a sprite's detail, under the palette and over its stand.
 const DETAIL_Y: f32 = 500.0;
+/// How much higher the stand's rows sit while a game sprite shows only its settings.
+const SETTINGS_UP: f32 = 262.0;
+const DRAW_OWN: Rect = Rect {
+    x: SIDE_X,
+    y: 112.0,
+    w: SIDE_W,
+    h: 36.0,
+};
 /// The row that sets how opaque a sprite's frames draw, under its detail.
 const ALPHA_Y: f32 = 529.0;
 /// The row that floats a slab or figure, or folds a prop.
@@ -413,6 +421,10 @@ enum Action {
     ClearPart,
     /// Clears every pixel of the paint color.
     ClearColor,
+    /// Swaps the game's art, shown for its settings, for a blank canvas to draw on.
+    DrawOwn,
+    /// Drops what's drawn over the game's art.
+    KeepGames,
     /// Steps how many of the open prop's top rows a figure walks through, or the map's selected prop's.
     Open(i32),
     /// Opens the data page section that says how the open sprite plays.
@@ -839,6 +851,12 @@ pub struct Editor {
     mix: Option<Result<last_harvest_game::SpawnMix, String>>,
     /// The public mod editor: every sprite is an enemy card, and cards come and go by Import and Export.
     modding: bool,
+    /// The game's frames of the open sprite, when the mod editor has one of the game's open.
+    game: Vec<Frame>,
+    /// The game's own stand, when it's one a mod can't give and none is chosen.
+    game_stand: Option<Stand>,
+    /// The canvas takes the player's own drawing in place of the game's art.
+    draw_own: bool,
     /// Seconds left for a second press of Delete to go ahead.
     delete_armed: f32,
     /// The farm the map page paints and lays out with, by id; None for the game's.
@@ -985,6 +1003,9 @@ impl Editor {
             front_style: Style::default(),
             mix: None,
             modding: false,
+            game: Vec::new(),
+            game_stand: None,
+            draw_own: false,
             delete_armed: 0.0,
             map_farm: None,
             farm_in_use: false,
@@ -1023,6 +1044,81 @@ impl Editor {
     /// Makes this the mod editor: names typed for New and Copy are card ids, and there's no history to browse.
     pub fn set_modding(&mut self) {
         self.modding = true;
+        self.load_game_art();
+    }
+
+    /// Notes the game's art of the open sprite, and whether the mod draws its own over it.
+    fn load_game_art(&mut self) {
+        let arts = crate::store::own::frames(&self.sprite.name).filter(|_| self.modding);
+        self.game = arts.map_or(Vec::new(), |a| {
+            a.iter().map(|&a| Frame::from_art(a)).collect()
+        });
+        let kept = self
+            .store
+            .read(&self.sprite.name, last_harvest_pack::STAND_FILE)
+            .is_some();
+        self.game_stand = arts
+            .and_then(|a| a.first()?.stand())
+            .filter(|s| !kept && matches!(s, Stand::Carve { .. } | Stand::Turned { .. }));
+        self.draw_own = self.drawn_on();
+    }
+
+    fn drawn_on(&self) -> bool {
+        let s = &self.sprite;
+        let pictures = s
+            .frames
+            .iter()
+            .chain(&s.top)
+            .chain(s.backs.iter().flatten());
+        pictures.into_iter().any(|f| f.px.iter().any(|p| p[3] > 0))
+    }
+
+    /// Whether the mod editor has one of the game's own sprites open.
+    fn changes_game(&self) -> bool {
+        !self.game.is_empty() && !self.none_open()
+    }
+
+    /// Whether the canvas shows the game's art, locked, for its settings alone.
+    fn settings_only(&self) -> bool {
+        self.changes_game() && !self.draw_own
+    }
+
+    /// The frames on show: the sprite's, or the game's while only its settings change.
+    fn pictured(&self) -> &[Frame] {
+        if self.settings_only() {
+            &self.game
+        } else {
+            &self.sprite.frames
+        }
+    }
+
+    fn set_draw_own(&mut self, own: bool) {
+        self.deselect();
+        if !own && self.drawn_on() {
+            self.remember();
+            for f in &mut self.sprite.frames {
+                f.px.fill(CLEAR);
+            }
+            self.sprite.top = None;
+            self.sprite.backs.clear();
+        }
+        self.draw_own = own;
+        self.view = None;
+        self.changed = true;
+        self.say(if own {
+            "Draw it your way: the game keeps its own art until you draw something"
+        } else {
+            "Back to the game's art; Cmd+Z brings your drawing back"
+        });
+    }
+
+    /// The stand as the buttons show it.
+    fn stand_shown(&self) -> u8 {
+        match self.game_stand.filter(|_| self.settings_only()) {
+            Some(Stand::Carve { .. }) => CARVE,
+            Some(_) => TURNED,
+            None => self.stand,
+        }
     }
 
     /// No sprite is open yet: the list waits for a pick, or New.
@@ -1032,6 +1128,9 @@ impl Editor {
 
     /// How the sprite should stand in the previews.
     pub fn stand(&self) -> Stand {
+        if let Some(s) = self.game_stand.filter(|_| self.settings_only()) {
+            return s;
+        }
         let n = self.sprite.frames.len();
         match self.stand {
             0 if self.fold > 0.0 => Stand::Fold { rows: self.fold },
@@ -1135,7 +1234,7 @@ impl Editor {
             let n = self.sprite.frames.len();
             let solids: Vec<Frame> = out[..n]
                 .iter()
-                .zip(&self.sprite.frames)
+                .zip(self.pictured())
                 .map(|(f, drawn)| Frame {
                     px: f
                         .px
@@ -1214,8 +1313,7 @@ impl Editor {
         let top = self.sprite.top.iter().filter(|_| self.stands_whole());
         let back = self.sprite.back(self.frame).filter(|_| self.has_backs());
         let mut out: Vec<Frame> = self
-            .sprite
-            .frames
+            .pictured()
             .iter()
             .chain(views)
             .chain(top)
@@ -1426,7 +1524,7 @@ impl Editor {
         match (self.view, &self.sprite.views) {
             (Some(v), Some(views)) if v < 2 => &views[v],
             (Some(v), _) if v >= 2 => self.picture(v).unwrap_or(&self.sprite.frames[self.frame]),
-            _ => &self.sprite.frames[self.frame],
+            _ => &self.pictured()[self.frame],
         }
     }
 
@@ -1567,6 +1665,11 @@ impl Editor {
         }
     }
 
+    /// The words the status line shows now.
+    pub fn said(&self) -> Option<&str> {
+        self.status.as_ref().map(|s| &s.0[..])
+    }
+
     /// Each picture of the open carving with blocks part filled or cut away by the other views: the picture, as a
     /// frame or a view, its name and how many of each.
     fn carving_faults(&self) -> Vec<Fault> {
@@ -1700,13 +1803,14 @@ impl Editor {
             self.changed = true;
             self.fit();
             self.load_stand();
+            self.load_game_art();
             self.load_family();
             self.load_front_style();
             self.load_card_parts();
             self.load_crop();
             self.pace();
             self.stats &= self.is_card();
-            self.coats_page &= !self.is_card();
+            self.coats_page &= !self.is_card() && !self.changes_game();
             if self.tool == Tool::Grenade && !self.wears_grenade() {
                 self.tool = Tool::Pencil;
             }
@@ -2004,7 +2108,7 @@ impl Editor {
         } else {
             410.0
         };
-        if !self.is_card() && !self.none_open() {
+        if !self.is_card() && !self.none_open() && !self.changes_game() {
             push(
                 coats,
                 8.0,
@@ -2706,7 +2810,62 @@ impl Editor {
             "+",
             false,
         );
+        if self.settings_only() {
+            self.settings_buttons(&mut b);
+        } else if self.changes_game() {
+            b.retain(|b| !matches!(b.action, Action::PaintColor | Action::Stand(CARVE | TURNED)));
+            b.push(Button {
+                rect: Rect {
+                    x: if self.data_link.is_some() {
+                        312.0
+                    } else {
+                        410.0
+                    },
+                    y: 8.0,
+                    w: 94.0,
+                    h: 34.0,
+                },
+                action: Action::KeepGames,
+                label: "Game's art".into(),
+                on: false,
+            });
+        }
         b
+    }
+
+    /// Leaves only what changes the game's sprite without drawing it, its stand moved up into the palette's place.
+    fn settings_buttons(&self, b: &mut Vec<Button>) {
+        let games = self.game_stand.is_some();
+        b.retain(|b| match b.action {
+            Action::Stand(s @ (CARVE | TURNED)) => s == self.stand_shown(),
+            Action::Depth(_) | Action::Float(_) | Action::Fold(_) => !games,
+            Action::Ask(k) => k != Ask::Palette,
+            Action::Revert
+            | Action::Save
+            | Action::Data
+            | Action::ClearIn3d
+            | Action::Stand(_)
+            | Action::Frame(_)
+            | Action::Play => true,
+            _ => false,
+        });
+        for b in b.iter_mut() {
+            match b.action {
+                Action::Stand(s) => {
+                    b.on = s == self.stand_shown();
+                    b.rect.y -= SETTINGS_UP;
+                }
+                Action::Depth(_) | Action::Float(_) | Action::Fold(_) => b.rect.y -= SETTINGS_UP,
+                Action::Play => b.rect.x = CANVAS.x,
+                _ => {}
+            }
+        }
+        b.push(Button {
+            rect: DRAW_OWN,
+            action: Action::DrawOwn,
+            label: "Draw my own".into(),
+            on: true,
+        });
     }
 
     pub fn mouse_down(&mut self, p: [f32; 2], right: bool, shift: bool) {
@@ -2850,6 +3009,12 @@ impl Editor {
         }
         if CANVAS.contains(p) && !self.stats && !self.coats_page && !self.none_open() {
             let (x, y) = self.pixel_at(p);
+            if self.settings_only() {
+                if let Some(c) = self.current().get(x, y).filter(|c| c[3] > 0) {
+                    self.previous_color = std::mem::replace(&mut self.color, c);
+                }
+                return;
+            }
             if self.tool_now() == Tool::Grenade {
                 if !right && self.wears_grenade() {
                     self.place_grenade(x, y, shift);
@@ -3289,6 +3454,28 @@ impl Editor {
         if self.none_open() && !any_sprite {
             return self.say("Pick a sprite from the list, or press N for a new one");
         }
+        if self.settings_only() && self.map.is_none() && self.data.is_none() && self.sound.is_none()
+        {
+            let draws = matches!(
+                a,
+                Action::Tool(_)
+                    | Action::Mirror
+                    | Action::Onion
+                    | Action::Compare
+                    | Action::ClearColor
+                    | Action::AddFrame
+                    | Action::DeleteFrame
+                    | Action::MoveFrame(_)
+                    | Action::AddView(_)
+                    | Action::AddTop
+                    | Action::Width(_)
+                    | Action::Height(_)
+                    | Action::Detail(_)
+            );
+            if draws {
+                return self.say("This is the game's art: press Draw my own to draw over it");
+            }
+        }
         if self.map.is_some() && self.map_act(a, shift) {
             return;
         }
@@ -3491,6 +3678,8 @@ impl Editor {
             }
             Action::Generate => self.generate_part(),
             Action::ClearPart => self.clear_part(),
+            Action::DrawOwn => self.set_draw_own(true),
+            Action::KeepGames => self.set_draw_own(false),
             Action::ClearColor => self.clear_color(),
             Action::ClearIn3d if self.is_card() => {
                 self.say("A card stands as a figure, which keeps every color")
@@ -3888,7 +4077,11 @@ impl Editor {
                     *t = t.resized(w, t.h);
                 }
             }
+            Action::Stand(CARVE | TURNED) if self.changes_game() => {
+                self.say("A pack can stand the game's art as a prop, slab, figure or ground")
+            }
             Action::Stand(s) => {
+                self.game_stand = None;
                 self.stand = s;
                 self.stand_touched = true;
                 self.changed = true;
@@ -4485,6 +4678,7 @@ impl Editor {
     fn takes_detail(&self) -> bool {
         !self.none_open()
             && self.view.is_none()
+            && !self.settings_only()
             && !self.stats
             && !self.coats_page
             && self.map.is_none()
@@ -4549,7 +4743,7 @@ impl Editor {
 
     /// Whether the open sprite takes an alpha: a game sprite or a prop, its frames on show.
     fn takes_alpha(&self) -> bool {
-        self.takes_detail() && !self.is_card()
+        self.takes_detail() && !self.is_card() && !self.changes_game()
     }
 
     /// How opaque the open sprite's frames draw: a prop's `alpha` line, else its `alpha.txt`.
@@ -4862,7 +5056,11 @@ impl Editor {
 
     /// Whether the grenade can be placed on the canvas now: a player's walking facing, its frames on show.
     fn wears_grenade(&self) -> bool {
-        self.player_facing() && self.view.is_none() && !self.stats && !self.coats_page
+        self.player_facing()
+            && self.view.is_none()
+            && !self.stats
+            && !self.coats_page
+            && !self.changes_game()
     }
 
     /// The live frames with where each wears the grenade, and whether the previews show it.
@@ -5106,6 +5304,9 @@ impl Editor {
                 self.copy();
                 self.clear_selection();
             }
+            Key::Paste if self.settings_only() => {
+                self.say("This is the game's art: press Draw my own to draw over it")
+            }
             Key::Paste => self.paste(),
             // As in Photoshop, B again swaps the pencil for the eraser and back.
             Key::Char('b') => self.act(
@@ -5130,7 +5331,7 @@ impl Editor {
                 self.reveal();
             }
             Key::Char('s') => self.act(Action::Tool(Tool::Select), false),
-            Key::Char('m') => self.mirror = !self.mirror,
+            Key::Char('m') => self.act(Action::Mirror, false),
             Key::Char('w') if self.wears_grenade() => self.act(Action::Tool(Tool::Grenade), false),
             Key::Char('o') => self.act(Action::Onion, false),
             Key::Char('c') => self.act(Action::Compare, false),
@@ -5148,6 +5349,7 @@ impl Editor {
                 if let Some(prev) = self.undo.pop() {
                     let now = self.snapshot();
                     restore(&mut self.sprite, prev);
+                    self.draw_own |= self.drawn_on();
                     self.redo.push(now);
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
                     self.changed = true;
@@ -5161,6 +5363,7 @@ impl Editor {
                 if let Some(next) = self.redo.pop() {
                     let now = self.snapshot();
                     restore(&mut self.sprite, next);
+                    self.draw_own |= self.drawn_on();
                     self.undo.push(now);
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
                     self.changed = true;
@@ -5527,40 +5730,56 @@ impl Editor {
             if off { HOT } else { TEXT },
             Align::Left,
         );
-        for (i, bar) in self.bars().iter().enumerate() {
+        if self.settings_only() {
+            self.draw_settings_words(c);
+        } else {
+            for (i, bar) in self.bars().iter().enumerate() {
+                c.label(
+                    ["R", "G", "B"][i],
+                    SIDE_X + 4.0,
+                    bar.y - 2.0,
+                    18.0,
+                    DIM,
+                    Align::Left,
+                );
+                for k in 0..16 {
+                    let mut col = self.color;
+                    col[i] = (k * 17) as u8;
+                    c.rect(
+                        bar.x + k as f32 * bar.w / 16.0,
+                        bar.y,
+                        bar.w / 16.0 + 0.5,
+                        bar.h,
+                        rgba(col),
+                    );
+                }
+                c.rect(
+                    bar.x + self.color[i] as f32 / 255.0 * bar.w - 2.0,
+                    bar.y - 3.0,
+                    4.0,
+                    bar.h + 6.0,
+                    TEXT,
+                );
+            }
+            c.label(self.palette_label(), SIDE_X, 294.0, 16.0, DIM, Align::Left);
+        }
+        let up = if self.settings_only() {
+            SETTINGS_UP
+        } else {
+            0.0
+        };
+        if !self.is_card() && !self.none_open() {
             c.label(
-                ["R", "G", "B"][i],
-                SIDE_X + 4.0,
-                bar.y - 2.0,
-                18.0,
+                "Stands in 3D as",
+                SIDE_X,
+                556.0 - up,
+                16.0,
                 DIM,
                 Align::Left,
             );
-            for k in 0..16 {
-                let mut col = self.color;
-                col[i] = (k * 17) as u8;
-                c.rect(
-                    bar.x + k as f32 * bar.w / 16.0,
-                    bar.y,
-                    bar.w / 16.0 + 0.5,
-                    bar.h,
-                    rgba(col),
-                );
-            }
-            c.rect(
-                bar.x + self.color[i] as f32 / 255.0 * bar.w - 2.0,
-                bar.y - 3.0,
-                4.0,
-                bar.h + 6.0,
-                TEXT,
-            );
-        }
-        c.label(self.palette_label(), SIDE_X, 294.0, 16.0, DIM, Align::Left);
-        if !self.is_card() && !self.none_open() {
-            c.label("Stands in 3D as", SIDE_X, 556.0, 16.0, DIM, Align::Left);
         }
         match self.stand {
-            _ if self.none_open() => {}
+            _ if self.none_open() || self.settings_only() && self.game_stand.is_some() => {}
             0 => {
                 let depth = if self.fold > 0.0 {
                     self.fold
@@ -5570,7 +5789,7 @@ impl Editor {
                 c.label(
                     format!("Depth {depth} px"),
                     SIDE_X,
-                    645.0,
+                    645.0 - up,
                     18.0,
                     TEXT,
                     Align::Left,
@@ -5582,7 +5801,7 @@ impl Editor {
                         "Fold: none".into()
                     },
                     SIDE_X,
-                    676.0,
+                    676.0 - up,
                     18.0,
                     TEXT,
                     Align::Left,
@@ -5592,7 +5811,7 @@ impl Editor {
                 c.label(
                     format!("Height {} px", self.height),
                     SIDE_X,
-                    645.0,
+                    645.0 - up,
                     18.0,
                     TEXT,
                     Align::Left,
@@ -5600,7 +5819,7 @@ impl Editor {
                 c.label(
                     format!("Float {} px", self.lift),
                     SIDE_X,
-                    676.0,
+                    676.0 - up,
                     18.0,
                     TEXT,
                     Align::Left,
@@ -5609,7 +5828,7 @@ impl Editor {
             2 if self.floats() => c.label(
                 format!("Float {} px", self.lift),
                 SIDE_X,
-                676.0,
+                676.0 - up,
                 18.0,
                 TEXT,
                 Align::Left,
@@ -5620,7 +5839,7 @@ impl Editor {
                     self.view_height() as f32 / f32::from(self.sprite.detail.texels)
                 ),
                 SIDE_X,
-                645.0,
+                645.0 - up,
                 18.0,
                 TEXT,
                 Align::Left,
@@ -5628,7 +5847,7 @@ impl Editor {
             TURNED => c.label(
                 format!("Depth {} px", self.depth),
                 SIDE_X,
-                645.0,
+                645.0 - up,
                 18.0,
                 TEXT,
                 Align::Left,
@@ -5703,19 +5922,21 @@ impl Editor {
         let f = self.current();
         if !self.none_open() {
             c.label(
+                format!("{} / {}", self.frame + 1, self.sprite.frames.len()),
+                CANVAS.x + if self.settings_only() { 80.0 } else { 248.0 },
+                704.0,
+                18.0,
+                DIM,
+                Align::Left,
+            );
+        }
+        if !self.none_open() && !self.settings_only() {
+            c.label(
                 format!("{} fps", (self.fps * 10.0).round() / 10.0),
                 SIDE_X,
                 708.0,
                 18.0,
                 TEXT,
-                Align::Left,
-            );
-            c.label(
-                format!("{} / {}", self.frame + 1, self.sprite.frames.len()),
-                CANVAS.x + 248.0,
-                704.0,
-                18.0,
-                DIM,
                 Align::Left,
             );
             c.label(
@@ -5762,13 +5983,37 @@ impl Editor {
             }
         }
 
-        let help = if self.modding {
+        let help = if self.settings_only() {
+            "/: search   J/K: parts   H/L: frames   Space: play   Cmd+S: save"
+        } else if self.modding {
             "/: search   J/K: parts   H/L: frames   T: stats   S: select   Cmd+C/X/V   hold I: pick   Shift-click: line   Cmd+S: save"
         } else {
             "/: search   J/K: sprites   H/L: frames   R: history   S: select   Cmd+C/X/V   hold I: pick   Shift-click: line   Cmd+S: save"
         };
         c.label(help, 12.0, 748.0, 13.0, DIM, Align::Left);
         self.draw_overlays(c);
+    }
+
+    /// Says what a game sprite's settings page is for, beside its art.
+    fn draw_settings_words(&self, c: &mut Canvas) {
+        for (y, size, color, line) in [
+            (52.0, 20.0, HOT, "The game's own art"),
+            (76.0, 15.0, TEXT, "Change its settings here, or"),
+            (92.0, 15.0, TEXT, "draw a new one in its place."),
+            (226.0, 14.0, DIM, "Click the art to pick a color. No 3D"),
+            (242.0, 14.0, DIM, "leaves it out of the 3D view."),
+        ] {
+            c.label(line, SIDE_X, y, size, color, Align::Left);
+        }
+        c.rect(CANVAS.x, CANVAS.y, CANVAS.w, 28.0, [0.0, 0.0, 0.0, 0.6]);
+        c.label(
+            "Settings only: the art is locked",
+            CANVAS.x + 8.0,
+            CANVAS.y + 6.0,
+            16.0,
+            HOT,
+            Align::Left,
+        );
     }
 
     /// The status line, and the unsaved-changes and naming dialogs over everything else.
@@ -10901,6 +11146,67 @@ mod tests {
         assert!(e.store.sprite_files().is_empty(), "{:?}", e.status);
     }
 
+    #[test]
+    fn the_mod_editor_locks_a_game_sprite_to_its_settings_until_asked_to_draw() {
+        let mut e = Editor::new(Box::<OwnOnly>::default(), "");
+        e.set_modding();
+        let names: Vec<String> = e.names.iter().map(|(n, _)| n.clone()).collect();
+        for name in &names {
+            e.open(name);
+            if e.game.is_empty() {
+                continue;
+            }
+            assert!(e.settings_only(), "{name}");
+            let size = |f: &Frame| (f.w, f.h);
+            assert!(
+                e.game.iter().map(size).eq(e.sprite.frames.iter().map(size)),
+                "{name}: the art fills the canvas it stands in for"
+            );
+        }
+        let has = |e: &Editor, a: Action| e.buttons().iter().any(|b| b.action == a);
+        e.open("HOUSE");
+        for a in [
+            Action::Tool(Tool::Pencil),
+            Action::AddFrame,
+            Action::Width(1),
+            Action::Coats,
+            Action::Alpha(1),
+            Action::Ask(Ask::Palette),
+        ] {
+            assert!(!has(&e, a), "{a:?}");
+        }
+        let before = e.sprite.frames.clone();
+        e.key(Key::Char('g'));
+        let middle = [CANVAS.x + CANVAS.w / 2.0, CANVAS.y + CANVAS.h / 2.0];
+        e.mouse_down(middle, false, false);
+        assert_eq!(e.sprite.frames, before, "a click only picks a color");
+        assert!(!e.unsaved());
+
+        e.act(Action::Stand(3), false);
+        e.act(Action::Save, false);
+        let paths = |e: &Editor| -> Vec<String> {
+            e.store.sprite_files().into_iter().map(|(p, _)| p).collect()
+        };
+        assert_eq!(paths(&e), ["sprites/HOUSE/stand.txt"], "{:?}", e.status);
+
+        e.act(Action::DrawOwn, false);
+        assert!(has(&e, Action::Tool(Tool::Pencil)) && has(&e, Action::KeepGames));
+        assert!(has(&e, Action::Data));
+        e.act(Action::Tool(Tool::Pencil), false);
+        click_pixel(&mut e, 0, 0);
+        e.act(Action::Save, false);
+        e.open("CAR_H");
+        e.open("HOUSE");
+        assert!(!e.settings_only(), "a saved drawing opens to draw on");
+        e.act(Action::KeepGames, false);
+        assert!(e.settings_only() && e.unsaved());
+        e.key(Key::Undo);
+        assert!(!e.settings_only(), "Undo brings the drawing back");
+        e.act(Action::KeepGames, false);
+        e.act(Action::Save, false);
+        assert_eq!(paths(&e), ["sprites/HOUSE/stand.txt"], "{:?}", e.status);
+    }
+
     struct Clearable(FsStore, std::rc::Rc<std::cell::Cell<bool>>);
 
     impl crate::store::Store for Clearable {
@@ -12343,6 +12649,7 @@ mod tests {
     fn the_mod_editor_packs_a_back_alone_as_the_game_reads_it() {
         let mut e = Editor::new(Box::<OwnOnly>::default(), "SIGN");
         e.set_modding();
+        e.act(Action::DrawOwn, false);
         e.act(Action::Stand(0), false);
         e.act(Action::Frame(1), false);
         e.act(Action::AddView(BEHIND), false);
