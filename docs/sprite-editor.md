@@ -154,7 +154,7 @@ The Sounds heading in the list holds the recorder, every sound file in `assets/p
 - **Audition** plays the sound six times the way the game plays its cue: a variation picked at random each time, a few percent sharp or flat, over the ambience. Placed pans and fades each play as if from around the player. Plays and Every set the count and spacing. A spacing shorter than the sound overlaps the plays like rapid fire.
 - A sound with no recipe yet plays and auditions as it is. Edit as a take keeps its file as a take and starts a recipe from it.
 
-Save renders the recipe to Ogg. A sound may be at most 30 seconds, the longest the game plays. Delete takes two presses and removes the take, or the sound file and its recipe. The recipe format is in [modding.md](modding.md#making-sounds-in-the-editors).
+Save renders the recipe to Ogg. A sound may be at most 30 seconds, the longest the game plays; `music` and the `ambience` sounds, which stream, may be longer. Delete takes two presses and removes the take, or the sound file and its recipe. The recipe format is in [modding.md](modding.md#making-sounds-in-the-editors).
 
 | Action | Input |
 |---|---|

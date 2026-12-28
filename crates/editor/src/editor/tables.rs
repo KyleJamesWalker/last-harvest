@@ -511,13 +511,33 @@ impl Editor {
     /// Hands the game the store's `farm.txt` for Randomize to lay out, where it isn't the game's own, or always
     /// with `saved`, just after it is saved; then the map page's farm again, over it.
     pub(super) fn install_farm(&mut self, saved: bool) {
+        self.read_farm(saved);
+        self.use_map_farm();
+    }
+
+    fn read_farm(&mut self, saved: bool) {
         if let Some(text) = self.store.read_table("farm.txt")
             && (saved || last_harvest_game::built_in_table("farm.txt") != Some(text.as_str()))
             && let Err(e) = last_harvest_game::set_farm(&text)
         {
             self.say(format!("farm.txt: {e}"));
         }
-        self.use_map_farm();
+    }
+
+    /// Has the game read the store's ground and farm again, now other props are set.
+    pub(super) fn install_land(&mut self) {
+        self.install_ground(false);
+        self.read_farm(false);
+        self.read_map_farm();
+        let land = self.map_props.iter();
+        let land: Vec<_> = land.map(|(f, n, ..)| (f.id.clone(), *n)).collect();
+        self.land_changed |= land != self.land;
+        self.land = land;
+    }
+
+    /// Whether the previews' farm needs laying again since last asked, as the props it stands on are gone.
+    pub fn take_land_change(&mut self) -> bool {
+        std::mem::take(&mut self.land_changed)
     }
 
     /// Makes the farm `id` from the open farm rules, as written, and opens it.
@@ -966,7 +986,7 @@ impl Editor {
     /// Whether the previews pack the players' props: on a map, and on a data page that can name one.
     pub(super) fn shows_props(&self) -> bool {
         let named = |d: &super::DataEdit| {
-            ["ground.txt", "powerups.txt", "effects.txt"].contains(&kind(&d.file))
+            ["ground.txt", "farm.txt", "powerups.txt", "effects.txt"].contains(&kind(&d.file))
         };
         !self.picturing() && (self.map.is_some() || self.data.as_ref().is_some_and(named))
     }
@@ -1338,14 +1358,9 @@ impl Editor {
         let entries = d.table.entries(&d.section);
         for (row, e) in entries.iter().enumerate().skip(d.first).take(ROWS) {
             let y = ROW_TOP + (row - d.first) as f32 * ROW_H;
-            c.label(
-                e.key.clone(),
-                CANVAS.x + 12.0,
-                y + 2.0,
-                18.0,
-                TEXT,
-                Align::Left,
-            );
+            let size = super::label_size(&e.key, 138.0, 18.0);
+            let key = e.key.clone();
+            c.label(key, CANVAS.x + 12.0, y + 2.0, size, TEXT, Align::Left);
             let typed = self
                 .naming
                 .as_ref()

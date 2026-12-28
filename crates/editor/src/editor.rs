@@ -801,6 +801,10 @@ pub struct Editor {
     crop_at: Option<usize>,
     /// Players' props packed for the previews while a map is open, in order: their fields and frame counts.
     map_props: Vec<maps::MapProp>,
+    /// Each prop the ground and farm were last read with, and its frames.
+    land: Vec<(String, usize)>,
+    /// Whether the previews' farm was laid with other props than those set now.
+    land_changed: bool,
     playing: bool,
     clock: f32,
     /// An index into `STANDS`.
@@ -987,6 +991,8 @@ impl Editor {
             crop: None,
             crop_at: None,
             map_props: Vec::new(),
+            land: Vec::new(),
+            land_changed: false,
             playing: false,
             clock: 0.0,
             stand: 0,
@@ -1532,8 +1538,11 @@ impl Editor {
         if self.shows_props() {
             self.register_props();
         } else {
-            // The last page's props name live sprites these have replaced.
+            // The last page's props name live sprites these have replaced, and so do the ground and farm read with them.
             last_harvest_game::set_props(Vec::new());
+            if !std::mem::take(&mut self.map_props).is_empty() {
+                self.install_land();
+            }
         }
     }
 
@@ -2329,9 +2338,9 @@ impl Editor {
             );
             if self.own_sound.is_some() {
                 push(
-                    CANVAS.x + 548.0,
+                    CANVAS.x + 120.0,
                     y,
-                    110.0,
+                    90.0,
                     STAT_BUTTON,
                     Action::DropSound,
                     "Drop own",
@@ -4933,7 +4942,8 @@ impl Editor {
 
     /// The 2.5D view's switches for how the open sprite draws there, at `rect` in that pane, or none if it takes no style.
     pub(crate) fn style_switches(&self) -> Vec<Button> {
-        let paged = self.picturing() || self.map.is_some() || self.data.is_some();
+        let paged =
+            self.picturing() || self.map.is_some() || self.data.is_some() || self.sound.is_some();
         if self.none_open() || paged || !self.stands_whole() {
             return Vec::new();
         }
@@ -5703,19 +5713,16 @@ impl Editor {
                         .chars()
                         .take(20 - 2 * depth)
                         .collect();
-                    c.label(
-                        format!("{} {title}", if open { "-" } else { "+" }),
-                        LIST.x + 6.0 + INDENT * depth as f32,
-                        y + 3.0,
-                        15.0,
-                        TEXT,
-                        Align::Left,
-                    );
                     let tally = if saved > 0 {
                         format!("{saved}*  {count}")
                     } else {
                         count.to_string()
                     };
+                    let title = format!("{} {title}", if open { "-" } else { "+" });
+                    let x = LIST.x + 6.0 + INDENT * depth as f32;
+                    let room = LIST.x + LIST.w - 6.0 - last_harvest_game::text_width(&tally, 13.0);
+                    let size = label_size(&title, room - x, 15.0);
+                    c.label(title, x, y + 3.0, size, TEXT, Align::Left);
                     c.label(
                         tally,
                         LIST.x + LIST.w - 6.0,
@@ -5731,14 +5738,11 @@ impl Editor {
                     }
                     let mark = if *saved { "  *" } else { "" };
                     let depth = self.section(name).matches('/').count() as f32;
-                    c.label(
-                        format!("{}{mark}", self.label(name)),
-                        LIST.x + 14.0 + INDENT * depth,
-                        y + 2.0,
-                        17.0,
-                        if *saved { HOT } else { TEXT },
-                        Align::Left,
-                    );
+                    let label = format!("{}{mark}", self.label(name));
+                    let x = LIST.x + 14.0 + INDENT * depth;
+                    let size = label_size(&label, LIST.x + LIST.w - x, 17.0);
+                    let color = if *saved { HOT } else { TEXT };
+                    c.label(label, x, y + 2.0, size, color, Align::Left);
                 }
             }
         }
@@ -6349,7 +6353,8 @@ impl Editor {
                     sprite::PLAYER_CARD_PREFIX
                 )
             };
-            c.label(hint, 512.0, 328.0, 15.0, DIM, Align::Center);
+            let size = label_size(&hint, d.w, 15.0);
+            c.label(hint, 512.0, 328.0, size, DIM, Align::Center);
             let caret = if (self.clock * 2.0) as i32 % 2 == 0 {
                 "_"
             } else {
@@ -8742,6 +8747,7 @@ mod tests {
             said(&e)
         );
         assert!(drop(&e));
+        buttons_fit(&e);
         let path = dir.join("enemies/ghoul.enemy.png");
         let in_card = |bytes: &[u8]| {
             last_harvest_pack::card::sound(bytes)
