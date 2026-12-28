@@ -419,6 +419,13 @@ impl Desk {
         }
     }
 
+    /// Whether the editor's own line is being typed, which has a cursor to move.
+    pub fn cursor(&self, editor: &Editor) -> Option<usize> {
+        editor
+            .cursor()
+            .filter(|_| self.files.is_none() && !self.typing)
+    }
+
     pub fn type_text(&mut self, text: &str) {
         let more = text.chars().filter(|c| !c.is_control());
         let room = NAME_MAX.saturating_sub(self.name.chars().count());
@@ -427,7 +434,7 @@ impl Desk {
 
     pub fn type_key(&mut self, editor: &mut Editor, key: Key) {
         match key {
-            Key::Backspace => {
+            Key::Backspace | Key::Delete => {
                 self.name.pop();
             }
             Key::Enter | Key::Escape => self.stop_typing(editor),

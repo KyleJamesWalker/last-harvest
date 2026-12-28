@@ -520,11 +520,15 @@ impl Editor {
                 match entries.iter().position(|e| e.key == key) {
                     Some(row) => {
                         d.typing = Some(row);
-                        self.naming = Some((Line::Value, entries[row].value.clone()));
+                        (self.naming, self.cursor) =
+                            (Some((Line::Value, entries[row].value.clone())), CURSOR_END);
                     }
                     None => {
                         d.typing = None;
-                        self.naming = Some((Line::Added, format!("{key} {}", number(own))));
+                        (self.naming, self.cursor) = (
+                            Some((Line::Added, format!("{key} {}", number(own)))),
+                            CURSOR_END,
+                        );
                     }
                 }
             }
@@ -649,13 +653,14 @@ impl Editor {
             );
         }
         let hint = match &self.naming {
-            Some((Line::Value, t)) => format!(
-                "{}: {t}_",
+            Some((Line::Value, _)) => format!(
+                "{}: {}",
                 d.typing
                     .and_then(|r| d.table.entries(&d.section).get(r).map(|e| e.key.clone()))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                self.typed(40)
             ),
-            Some((Line::Added, t)) => format!("New line: {t}_"),
+            Some((Line::Added, _)) => format!("New line: {}", self.typed(40)),
             _ => match &levels {
                 Err(e) => format!(
                     "The game won't read it:{}",

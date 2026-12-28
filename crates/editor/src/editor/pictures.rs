@@ -705,7 +705,7 @@ impl Editor {
             );
             let naming = matches!(self.naming, Some((Line::Picture, _))) && page.naming == i;
             let name = match &self.naming {
-                Some((_, typed)) if naming => format!("{typed}_"),
+                Some(_) if naming => self.typed(40),
                 _ => p.id().to_string(),
             };
             let x = r.x + SIDE;
@@ -780,7 +780,8 @@ impl Editor {
                 match a {
                     PictureAct::Name(_) => {
                         page.naming = i;
-                        self.naming = Some((Line::Picture, p.id().to_string()));
+                        (self.naming, self.cursor) =
+                            (Some((Line::Picture, p.id().to_string())), CURSOR_END);
                     }
                     PictureAct::Frames(_, by) => {
                         let to = |n: &usize| p.facts.splits(*n);

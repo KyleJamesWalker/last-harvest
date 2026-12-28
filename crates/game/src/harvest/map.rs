@@ -12,6 +12,7 @@ pub mod sky;
 mod text;
 pub use farm::parse as parse_farm;
 pub use farm::set as set_farm;
+pub use farm::{LIGHT_COLORS, Light};
 use farms::with_every_ground;
 pub use farms::{
     DIR as FARM_DIR, EveryGround, GROUND_END as FARM_GROUND_END, ID_MAX as FARM_ID_MAX,

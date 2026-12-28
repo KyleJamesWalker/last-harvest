@@ -774,13 +774,8 @@ impl Editor {
     fn draw_lines(&self, c: &mut Canvas) {
         const ABOUT_ACROSS: usize = 66;
         let x = CANVAS.x + 20.0;
-        let caret = if (self.clock * 2.0) as i32 % 2 == 0 {
-            "_"
-        } else {
-            " "
-        };
         let typed = |line: Line| match &self.naming {
-            Some((l, t)) if *l == line => (format!("{t}{caret}"), HOT),
+            Some((l, t)) if *l == line => (self.typed(t.chars().count() + 1), HOT),
             _ => (self.card_line(line).unwrap_or_default(), TEXT),
         };
         let (name, ink) = typed(Line::Name);

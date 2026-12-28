@@ -127,6 +127,10 @@ pub struct Studio {
     on_map: bool,
     /// The ground code whose patch the previews show in place of a map, while its data page is open.
     patch: Option<Patch>,
+    /// The light on the open data page, as edited.
+    light: Option<Lit>,
+    /// Whether the color last opened there is the dawn's, with the time of night it was opened at and the time it set.
+    turned: Option<(bool, f32, f32)>,
     /// The quarter of the horizon the view last turned to, for a sky.
     quarter: Option<usize>,
 }
@@ -154,6 +158,8 @@ impl Studio {
             grenade: true,
             on_map: false,
             patch: None,
+            light: None,
+            turned: None,
             quarter: None,
         }
     }
@@ -262,6 +268,7 @@ impl Studio {
             self.moved = [0.0; 2];
             (self.on_map, self.patch) = (false, None);
         }
+        self.show_light();
         self.showcase.lie(self.editor.lying_figure());
         self.showcase.show_crop(self.editor.crop_preview());
         self.showcase
@@ -322,8 +329,58 @@ impl Studio {
         });
     }
 
-    /// What the map pane says of the patch it shows.
+    /// Sees the previews in the light on the data page as it stands, by the time of night of the color being set. One the
+    /// game wouldn't read leaves the last that it would.
+    fn show_light(&mut self) {
+        let Some(text) = self.editor.light_text() else {
+            if self.light.take().is_some() {
+                self.showcase.show_light(None);
+            }
+            if let Some((_, was, set)) = self.turned.take()
+                && self.night == set
+            {
+                self.night = was;
+            }
+            return;
+        };
+        let page = &self.editor.sprite.name;
+        if self.light.as_ref().is_some_and(|l| l.page != *page) {
+            self.light = None;
+            self.showcase.show_light(None);
+        }
+        if self.light.as_ref().is_none_or(|l| l.text != text) {
+            let fault = match last_harvest_game::Light::read(&text) {
+                Ok(light) => {
+                    self.showcase.show_light(Some(light));
+                    None
+                }
+                Err(e) => Some(
+                    e.split_once(": ")
+                        .map_or(e.clone(), |(_, why)| why.to_string()),
+                ),
+            };
+            let page = page.clone();
+            self.light = Some(Lit { page, text, fault });
+        }
+        let Some(dawn) = self.editor.sets_dawn() else {
+            return;
+        };
+        if self.turned.is_none_or(|(to, ..)| to != dawn) {
+            let was = self.turned.map_or(self.night, |(_, was, _)| was);
+            let night = if dawn { night_minutes() } else { 0.0 };
+            self.set_night(night);
+            self.turned = Some((dawn, was, self.night));
+        }
+    }
+
+    /// What the map pane says of the patch or the light it shows.
     fn patch_label(&self) -> Option<String> {
+        if let Some(l) = &self.light {
+            return Some(match &l.fault {
+                None => "The light as edited".into(),
+                Some(why) => format!("The light before the last change: {why}"),
+            });
+        }
         let p = self.patch.as_ref()?;
         let code = p.code as char;
         Some(match (&p.fault, p.shown) {
@@ -694,6 +751,14 @@ impl Studio {
             }
         }
     }
+}
+
+/// A farm's light on its data page, as the previews last read it.
+struct Lit {
+    page: String,
+    text: String,
+    /// Why the game wouldn't read the text.
+    fault: Option<String>,
 }
 
 /// The ground code the previews show a patch of.
@@ -1230,6 +1295,77 @@ mod tests {
             s.tick(0.1);
             assert!(!s.on_map && s.patch.is_none());
             assert!(untouched());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_light_page_lights_the_previews_as_typed_and_leaves_the_games_light() {
+        let _live = packing();
+        for modding in [false, true] {
+            let dir =
+                std::env::temp_dir().join(format!("studio-light-{modding}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let store = FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            };
+            let farm = last_harvest_game::built_in_table("farm.txt").unwrap();
+            let kd = farm.replace("\nfog 0.07 0.08 0.12", "\nfog 0.9 0.5 0.1");
+            assert_ne!(kd, farm);
+            crate::store::Store::save_table(&store, "farms/kd.txt", &kd).unwrap();
+            let mut s = Studio::new(Box::new(store), "BARREL");
+            if modding {
+                s.editor.set_modding();
+            }
+            s.set_night(2.0);
+            s.tick(0.1);
+            let fog = |s: &Studio| s.canvases()[1].cards.as_ref().unwrap().fog;
+            let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.001);
+            let games = fog(&s);
+            for (page, own) in [
+                ("DATA_FARM_LIGHT", games),
+                ("DATA_FARMS_KD_LIGHT", [0.9, 0.5, 0.1]),
+            ] {
+                let post = |s: &mut Studio, path: &str, body: &str| {
+                    let (status, _, said, _) = s.editor.remote("POST", path, body.as_bytes());
+                    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&said));
+                    s.tick(0.1);
+                };
+                post(&mut s, &format!("/open/{page}"), "");
+                assert!(near(fog(&s), own), "{page}");
+                assert!(!s.editor.unsaved());
+                post(&mut s, "/press", "DataEdit(0)");
+                assert_eq!(s.night, 0.0, "a night's color shows at night");
+                post(&mut s, "/text", "0.2 0.4 0.6");
+                assert!(near(fog(&s), [0.2, 0.4, 0.6]), "before Enter");
+                post(&mut s, "/text", "0.2 0.4");
+                assert!(near(fog(&s), [0.2, 0.4, 0.6]), "the last that reads stays");
+                assert!(s.patch_label().unwrap().contains("fog is RED GREEN BLUE"));
+                post(&mut s, "/key/escape", "");
+                assert!(near(fog(&s), own), "{page}");
+                post(&mut s, "/press", "DataTint(1)");
+                post(&mut s, "/press", "DataHex");
+                post(&mut s, "/text", "FF0033");
+                assert_eq!(s.night, night_minutes(), "a dawn's color shows at dawn");
+                assert!(near(fog(&s), [1.0, 0.0, 0.2]));
+                post(&mut s, "/key/enter", "");
+                assert!(s.editor.unsaved() && near(fog(&s), [1.0, 0.0, 0.2]));
+                s.set_night(0.0);
+                s.tick(0.1);
+                assert!(near(fog(&s), own), "the slider still moves");
+                post(&mut s, "/press", "Revert");
+                post(&mut s, "/open/BARREL", "");
+                assert!(near(fog(&s), games), "{page}");
+                assert!(s.light.is_none() && s.patch_label().is_none());
+                assert_eq!(s.night, 0.0, "a time set by hand stays");
+                post(&mut s, &format!("/open/{page}"), "");
+                s.set_night(2.0);
+                post(&mut s, "/press", "DataTint(1)");
+                post(&mut s, "/open/BARREL", "");
+                assert_eq!(s.night, 2.0, "one the page set goes back");
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

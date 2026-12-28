@@ -1366,7 +1366,7 @@ impl Editor {
                     return true;
                 };
                 s.typing = Some(row);
-                self.naming = Some((Line::OpText, line));
+                (self.naming, self.cursor) = (Some((Line::OpText, line)), CURSOR_END);
             }
             Action::SoundOpPage(by) => {
                 let n = s.recipe.as_ref().map_or(0, |r| r.ops.len());
@@ -1416,7 +1416,10 @@ impl Editor {
                         .to_string(),
                     _ => String::new(),
                 };
-                self.naming = Some((Line::SoundName, next_variant(&suggest, &self.sound_taken())));
+                (self.naming, self.cursor) = (
+                    Some((Line::SoundName, next_variant(&suggest, &self.sound_taken()))),
+                    CURSOR_END,
+                );
             }
             Action::SoundKeepSel => self.keep_selection(),
             Action::SoundKeep(whole) => self.keep_takes(whole),
@@ -1492,7 +1495,7 @@ impl Editor {
                     _ => String::new(),
                 };
                 s.typing = None;
-                self.naming = Some((line, text));
+                (self.naming, self.cursor) = (Some((line, text)), CURSOR_END);
             }
             Action::SoundImport => {
                 if self.modding || cfg!(target_arch = "wasm32") {
@@ -1843,24 +1846,16 @@ impl Editor {
                         Align::Left,
                     );
                 }
-                let typed = self.naming.as_ref().and_then(|(l, t)| match l {
-                    Line::TakeBase => Some(("Name new takes", t)),
-                    Line::Tags => Some(("Tag new takes", t)),
+                let typed = self.naming.as_ref().and_then(|(l, _)| match l {
+                    Line::TakeBase => Some("Name new takes"),
+                    Line::Tags => Some("Tag new takes"),
                     _ => None,
                 });
-                if let Some((what, t)) = typed {
+                if let Some(what) = typed {
                     let y = LINE_TOP + 4.0 * 26.0 + 10.0;
                     c.rect(CANVAS.x + 4.0, y - 4.0, CANVAS.w - 8.0, 30.0, BUTTON);
-                    let shown: String = t
-                        .chars()
-                        .rev()
-                        .take(40)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect();
                     c.label(
-                        format!("{what}: {shown}_"),
+                        format!("{what}: {}", self.typed(40)),
                         CANVAS.x + 12.0,
                         y,
                         18.0,
@@ -1896,7 +1891,7 @@ impl Editor {
                     );
                     let typed = self.naming.as_ref().filter(|(l, _)| l == line);
                     let value = match (typed, line) {
-                        (Some((_, t)), _) => format!("{t}_"),
+                        (Some(_), _) => self.typed(46),
                         (None, Line::Tags) => s.meta.tags.join(" "),
                         (None, Line::Credit) => s.meta.credit.clone(),
                         (None, Line::License) => s.meta.license.clone(),
@@ -1961,7 +1956,7 @@ impl Editor {
                             .as_ref()
                             .filter(|(l, _)| *l == Line::OpText && s.typing == Some(row));
                         let text = match typed {
-                            Some((_, t)) => format!("{t}_"),
+                            Some(_) => self.typed(26),
                             None => op.summary(),
                         };
                         let text: String = text.chars().take(26).collect();

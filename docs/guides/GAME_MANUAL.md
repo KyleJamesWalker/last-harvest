@@ -621,7 +621,7 @@ Scroll or pinch to zoom. Right-drag or the arrows move the view.
 
 ### The Data pages
 
-Each data file lists under Data, and each section is a page, such as Data > tuning > player. A page shows one line a row, with its comment under it.
+Each data file lists under Data, and each section is a page, such as Data > tuning > player. A page shows one line a row, with its comment under it. A long value wraps, so you read it whole.
 
 | Control | What it does |
 |---|---|
@@ -630,7 +630,8 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Pick | Show the pictures to choose a sprite from, your own props first, for a ground code's `art`, `edge`, `corner` or a piece of its `crop`, a powerup's `icon` or an effect's `art`. Click one to use it, scroll for more, and Done closes them. The game refuses the dim ones there; clicking one says why |
 | Codes | On a ground code's `edge`, a switch for each other code the edge joins, by its name, such as shallows that draw no shore beside deep water. A farm's ground offers the game's codes too |
 | Lines to add | On a ground code, add one of the lines it lacks, set to a value that works |
-| Edit | Type any value |
+| Color | On a farm's `[light]`, open the color beside the lines: a slider for each number, or type it as hex. The square on the button shows it. A slider or a hex color changes only the numbers it moves |
+| Edit | Type any value. The arrows, Home, End, or a click or tap in the text move the cursor; Enter keeps it and Esc leaves it as it was |
 | x, Add line | Remove a line, or add one |
 | Up, Down | Page through a long section |
 | Copy | Copy the section under a new id, in `powerups.txt`, `enemies.txt` and `effects.txt`, or a ground code under a new one-character code. The id takes lowercase letters, digits and `_`, and Undo takes the copy back |
@@ -641,6 +642,8 @@ Each data file lists under Data, and each section is a page, such as Data > tuni
 | Save | Keep the file, only when the game would read it |
 
 While a ground code's page is open, the previews show a small patch of it as its lines stand, before you save: every edge and corner frame, the codes its edge joins at its ends, moving at its `fps`. A line the game wouldn't read leaves the last patch up, with the reason over it.
+
+While a `[light]` page is open, the previews are seen in its light as you type it, before you save. Opening a color turns the Night slider to dusk, or to dawn for a `dawn_` color; slide it to see the time between. `ambient` and `lantern` go past 1, the mark on their sliders, which is brighter than a hex color or the square can show.
 
 A weapon in `powerups.txt` opens as a weapon page:
 
