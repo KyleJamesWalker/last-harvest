@@ -12648,11 +12648,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_on_no_button_drops_a_line_being_typed() {
-        let dir = tmp().join("tap-naming");
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut e = editor_in(&dir, dir.join("art.txt"));
-    #[test]
     fn a_tap_on_a_match_opens_it_and_ends_the_typing() {
         let mut e = editor();
         e.key(Key::Char('/'));
@@ -12666,6 +12661,11 @@ mod tests {
         assert_eq!(e.filter, "CAR_V", "the matches stay listed");
     }
 
+    #[test]
+    fn a_tap_on_no_button_drops_a_line_being_typed() {
+        let dir = tmp().join("tap-naming");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut e = editor_in(&dir, dir.join("art.txt"));
         e.switch_to("DATA_TUNING_PLAYER".into());
         let value = |e: &Editor| {
             e.data
