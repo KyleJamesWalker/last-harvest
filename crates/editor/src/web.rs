@@ -32,7 +32,7 @@ const HOLD: f64 = 120.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Gesture {
     Idle,
-    /// A finger on the pixel canvas, not yet known to be a stroke or the first of a pinch.
+    /// A finger on the pixel canvas, or anywhere on a phone, not yet known to be a press or the first of a pinch.
     Waiting {
         id: i32,
         at: [f32; 2],
@@ -319,18 +319,18 @@ impl Web {
             1 => {
                 let (pane, at) = self.locate(p);
                 let editing = pane == Pane::Edit;
-                self.gesture = if editing && self.studio.editor.on_canvas(at) {
-                    Gesture::Waiting {
-                        id,
-                        at: p,
-                        since: now(),
-                    }
-                } else if editing && self.studio.editor.on_list(at) {
+                self.gesture = if editing && self.studio.editor.on_list(at) {
                     self.pointer = p;
                     Gesture::List {
                         id,
                         at: p,
                         moved: false,
+                    }
+                } else if editing && (self.page.scrolls() || self.studio.editor.on_canvas(at)) {
+                    Gesture::Waiting {
+                        id,
+                        at: p,
+                        since: now(),
                     }
                 } else {
                     self.begin(id, p);
