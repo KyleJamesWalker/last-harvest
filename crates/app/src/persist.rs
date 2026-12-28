@@ -79,7 +79,7 @@ pub struct Saver {
     cloud: CloudSave,
 }
 
-fn save_path() -> PathBuf {
+pub fn save_path() -> PathBuf {
     std::env::var_os("LAST_HARVEST_SAVE")
         .map_or_else(|| player_home().join("save.txt"), PathBuf::from)
 }
@@ -201,7 +201,9 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Appends each panic, with a backtrace, to `crash.log` before the default hook prints it.
 pub fn install_crash_log() {
-    let path = home().join("crash.log");
+    let path = last_harvest::trial::folder()
+        .map_or_else(home, PathBuf::from)
+        .join("crash.log");
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let words = last_harvest::pak::guarded_words(info);
@@ -282,7 +284,7 @@ mod tests {
     }
 
     use last_harvest::platform::Recorder;
-    use last_harvest_game::Difficulty;
+    use last_harvest_game::{Buttons, Difficulty, Input};
 
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lh-{name}-{}", std::process::id()));
@@ -371,6 +373,15 @@ mod tests {
         assert_eq!(cloud_kills(&seen), 0);
 
         let (mut b, mut b_game) = launch(&b_path, &mut cloud, true);
+        assert_eq!(kills(&b_game), 50, "kept until the player answers");
+        for pressed in [Buttons::default(), Buttons::X] {
+            let input = Input {
+                pressed,
+                ..Input::default()
+            };
+            b_game.update(&input, 0.02);
+        }
+        assert!(b.sync(&mut b_game, &mut cloud));
         assert_eq!(kills(&b_game), 0, "the other device's reset comes over");
         assert_eq!(b_game.save().music, 9, "this device's settings stay");
         assert_eq!(

@@ -21,7 +21,8 @@ mod sounds;
 mod tables;
 mod weapons;
 
-use cards::HeldImport;
+pub use cards::{Files, Incoming, Went};
+use cards::{HeldImport, Took};
 use crops::Crop;
 use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_PALETTE_ROWS};
 pub use sounds::Playback;
@@ -450,6 +451,15 @@ enum Action {
     DataPaint(usize),
     DataAdd,
     DataPage(i32),
+    /// Adds the ground line of this name that the page's code lacks.
+    DataOffer(&'static str),
+    /// Opens the sprites to pick from for the data page's line, by which of its sprites, or closes them.
+    DataPick(usize, usize),
+    /// Gives the line the sprite at this place among those to pick from.
+    DataPicked(usize),
+    /// Turns the sprites to pick from a page back or on.
+    DataPickPage(i32),
+    DataPickDone,
     /// Shows the weapon page's lines as the data page does, or the weapon page again.
     WeaponLines,
     /// Picks the level whose numbers the weapon page steps.
@@ -756,6 +766,8 @@ pub struct Editor {
     pub export_all_asked: bool,
     /// Everything was cleared, for the platform to reset what it shows.
     pub cleared: bool,
+    /// An import may have named the pack, for the platform to show the name.
+    pub named: bool,
     /// Where the last packing put a card's figure among the surfaces, and whether it has dead frames.
     figure_at: Option<(usize, bool)>,
     /// Where the last packing put the frames' 3D copies among the surfaces, and how many there are.
@@ -948,6 +960,7 @@ impl Editor {
             clearing: false,
             export_all_asked: false,
             cleared: false,
+            named: false,
             figure_at: None,
             solids_at: None,
             coats_at: None,
@@ -1044,6 +1057,7 @@ impl Editor {
     /// Makes this the mod editor: names typed for New and Copy are card ids, and there's no history to browse.
     pub fn set_modding(&mut self) {
         self.modding = true;
+        self.names = self.all_names();
         self.load_game_art();
     }
 
@@ -1208,18 +1222,19 @@ impl Editor {
     pub fn surfaces(&mut self) -> Vec<Frame> {
         self.tops_at.clear();
         self.backs_at.clear();
-        if self.data.is_some() || self.sound.is_some() {
+        if self.shows_props() {
             self.figure_at = None;
             self.solids_at = None;
-            return Vec::new();
-        }
-        if self.map.is_some() {
-            self.figure_at = None;
             let (frames, props) = self.prop_surfaces();
             self.tops_at = maps::tops_at(&props);
             self.backs_at = maps::backs_at(&props);
             self.map_props = props;
             return frames;
+        }
+        if self.data.is_some() || self.sound.is_some() {
+            self.figure_at = None;
+            self.solids_at = None;
+            return Vec::new();
         }
         let mut out = self.own_surfaces();
         self.figure_at = None;
@@ -1487,10 +1502,10 @@ impl Editor {
         });
         last_harvest_game::art::set_live_solids(solids);
         self.live = live;
-        if self.map.is_some() {
+        if self.shows_props() {
             self.register_props();
         } else {
-            // The last map's props name live sprites these have replaced.
+            // The last page's props name live sprites these have replaced.
             last_harvest_game::set_props(Vec::new());
         }
     }
@@ -3320,7 +3335,7 @@ impl Editor {
         }
         if self.data.is_some() && !LIST.contains(p) {
             if dy != 0.0 {
-                self.act(Action::DataPage(if dy > 0.0 { -1 } else { 1 }), false);
+                self.data_wheel(p, if dy > 0.0 { -1 } else { 1 });
             }
             return;
         }
@@ -3535,7 +3550,12 @@ impl Editor {
             | Action::DataSprite(..)
             | Action::DataPaint(_)
             | Action::DataAdd
-            | Action::DataPage(_) => {}
+            | Action::DataPage(_)
+            | Action::DataOffer(_)
+            | Action::DataPick(..)
+            | Action::DataPicked(_)
+            | Action::DataPickPage(_)
+            | Action::DataPickDone => {}
             Action::WeaponLines
             | Action::WeaponLevel(_)
             | Action::WeaponMax(_)
@@ -4351,13 +4371,9 @@ impl Editor {
             Choice::Stay => return,
         }
         match held {
-            Some(HeldImport {
-                source,
-                cards,
-                sounds,
-                maps,
-                props,
-            }) => self.import_all(&source, cards, sounds, maps, props),
+            Some(HeldImport { source, what }) => {
+                self.import_all(&source, what);
+            }
             None => {
                 self.open(&name);
                 self.reveal();
@@ -4781,7 +4797,7 @@ impl Editor {
 
     /// The live sprites' alphas, by place, for the previews: the open sprite's frames, or a map's props' frames.
     pub fn live_alpha(&self) -> Vec<f32> {
-        if self.map.is_some() {
+        if self.shows_props() {
             return self
                 .map_props
                 .iter()
@@ -5019,7 +5035,7 @@ impl Editor {
 
     /// The live sprites' styles, by place, for the previews: the open sprite's pictures, or a map's props'.
     pub fn live_style(&self) -> Vec<Style> {
-        if self.map.is_some() {
+        if self.shows_props() {
             return self
                 .map_props
                 .iter()
@@ -5037,7 +5053,7 @@ impl Editor {
     /// The live sprites' details, by place, for the previews: all of a sprite's pictures share its detail, and a map's
     /// props each their own.
     pub fn live_detail(&self) -> Vec<Detail> {
-        if self.map.is_some() {
+        if self.shows_props() {
             return self
                 .map_props
                 .iter()
@@ -7154,7 +7170,7 @@ mod tests {
     }
 
     /// Fails if any two of the editor's buttons overlap or one leaves the pane.
-    fn buttons_fit(e: &Editor) {
+    pub(super) fn buttons_fit(e: &Editor) {
         let b = e.buttons();
         for x in &b {
             assert!(
@@ -8424,7 +8440,12 @@ mod tests {
                 .into_bytes(),
         );
         click_pixel(&mut e, 0, 0);
-        e.import_all("mod.pak", vec![other], Vec::new(), vec![map], Vec::new());
+        let what = Incoming {
+            cards: vec![other],
+            maps: vec![map],
+            ..Default::default()
+        };
+        e.import_all("mod.pak", what);
         assert!(
             e.unsaved() && e.pending.is_some() && e.held_import.is_some(),
             "{:?}",
@@ -8442,8 +8463,8 @@ mod tests {
             .map(|(t, _)| t.clone())
             .unwrap_or_default();
         assert!(
-            said.contains("MAP_PAKFARM") && said.contains("other.enemy.png"),
-            "both halves say what came in: {said}"
+            said.starts_with("Imported 1 card and 1 map from mod.pak"),
+            "{said}"
         );
     }
 
@@ -8518,20 +8539,19 @@ mod tests {
         let (one, two) = (read("one"), read("two"));
         std::fs::remove_file(dir.join("enemies/two.enemy.png")).unwrap();
         e.names = e.store.names();
-        e.import_pack(
-            "my-cards.pak",
-            vec![one, two, ("x.enemy.png".into(), b"no".to_vec())],
-            Vec::new(),
-        );
+        let what = Incoming {
+            cards: vec![one, two, ("x.enemy.png".into(), b"no".to_vec())],
+            ..Default::default()
+        };
+        e.import_all("my-cards.pak", what);
         let said = e
             .status
             .as_ref()
             .map(|(t, _)| t.clone())
             .unwrap_or_default();
         assert!(
-            said.starts_with(
-                "Imported 2 cards from my-cards.pak, replacing your one; 1 couldn't: x.enemy.png"
-            ),
+            said.starts_with("Left out x.enemy.png: ")
+                && said.ends_with("Imported 2 cards from my-cards.pak, replacing your one"),
             "{said}"
         );
     }

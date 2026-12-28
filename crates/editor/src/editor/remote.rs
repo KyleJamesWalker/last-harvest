@@ -1,17 +1,22 @@
 //! Requests from a local agent to read and redraw the open sprite, or paint the open map, while its artist watches.
 //! Each redraw is one undo step and nothing saves: the artist keeps or drops it.
 
-use super::{Action, BEHIND, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST};
+use super::sounds::query;
+use super::{
+    Action, BEHIND, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST, Went,
+};
+use crate::modpack;
 use crate::sprite::{self, Frame};
 
-/// A reply: status, content type and body.
-pub type Reply = (u16, &'static str, Vec<u8>);
+/// A reply: status, content type and body, and the body's file name when it is a file to keep.
+pub type Reply = (u16, &'static str, Vec<u8>, Option<String>);
 
 fn text(status: u16, body: impl Into<String>) -> Reply {
     (
         status,
         "text/plain; charset=utf-8",
         body.into().into_bytes(),
+        None,
     )
 }
 
@@ -94,6 +99,8 @@ fn path_query_has(path: &str, flag: &str) -> bool {
     path.split_once('?')
         .is_some_and(|(_, q)| q.split('&').any(|p| p == flag))
 }
+
+const NO_PACKS: &str = "this is the game's own sprite editor; packs, cards, props and maps go in and out of the mod editor";
 
 impl Editor {
     fn surface(&self, s: Surface) -> Option<&Frame> {
@@ -352,6 +359,104 @@ impl Editor {
         text(200, self.remote_state())
     }
 
+    /// Why nothing can be taken in now, if it can't.
+    fn import_busy(&self) -> Option<&'static str> {
+        if self.drawing.is_some() || self.stroke.is_some() {
+            Some("the artist is mid-stroke; try again")
+        } else if self.selection.as_ref().is_some_and(|s| s.float.is_some()) {
+            Some("a selection is floating; the artist places or drops it first")
+        } else if self.browse.is_some() {
+            Some("the artist is browsing history")
+        } else if self.wants_mic() {
+            Some("the recorder is recording; stop it first")
+        } else if self.pending.is_some()
+            || self.ask.is_some()
+            || self.naming.is_some()
+            || self.warning.is_some()
+            || self.clearing
+        {
+            Some("a question or a name being typed waits for an answer first")
+        } else {
+            None
+        }
+    }
+
+    /// Takes in the file in `body` under the name the query gives, as Import does.
+    fn remote_import(&mut self, path: &str, body: &[u8]) -> Reply {
+        let Some(name) = query(path, "name").filter(|n| {
+            !n.is_empty() && !n.contains(['/', '\\']) && !n.chars().any(char::is_control)
+        }) else {
+            return text(
+                400,
+                "name the file: POST /import?name=<file name>, with its bytes as the body",
+            );
+        };
+        if !self.modding && !self.is_sky() {
+            return text(
+                404,
+                format!("{NO_PACKS}, or open a sky to give it a picture"),
+            );
+        }
+        if let Some(why) = self.import_busy() {
+            return text(409, why);
+        }
+        let went = if self.modding {
+            modpack::import(self, &name, body)
+        } else {
+            self.import_sky(&name, body)
+        };
+        if went == Went::Waits {
+            return text(
+                202,
+                format!(
+                    "result waiting\nsaid {name} waits for {}'s unsaved changes: send the key s to save them, d to drop them, or escape to leave the file out\n",
+                    self.sprite.name
+                ),
+            );
+        }
+        let (status, result, left_out) = match went {
+            Went::Part(left_out) => (200, "part", left_out),
+            Went::Refused(left_out) => (422, "refused", left_out),
+            Went::In | Went::Waits => (200, "in", Vec::new()),
+        };
+        let left_out: String = left_out
+            .iter()
+            .map(|(file, why)| format!("left out {file}: {why}\n"))
+            .collect();
+        let said = self.said().unwrap_or_default();
+        text(status, format!("result {result}\nsaid {said}\n{left_out}"))
+    }
+
+    /// The bytes Export, or Export all, hands the player.
+    fn remote_export(&mut self, all: bool) -> Reply {
+        if !self.modding {
+            return text(404, NO_PACKS);
+        }
+        self.status = None;
+        let made = if all {
+            modpack::export_all(self).map(|pack| {
+                self.say(format!("Gave an agent {} as {}", pack.holds, pack.file));
+                (pack.file, pack.bytes)
+            })
+        } else {
+            modpack::export(self)
+        };
+        match made {
+            Some((file, bytes)) => {
+                let kind = if file.ends_with(".png") {
+                    "image/png"
+                } else {
+                    "application/octet-stream"
+                };
+                (200, kind, bytes, Some(file))
+            }
+            None => text(
+                if self.unsaved() { 409 } else { 404 },
+                self.said().unwrap_or("nothing of it is saved to export"),
+            ),
+        }
+    }
+
     /// Answers one request from the remote door: read the open sprite, redraw one of its pictures, show one, or
     /// open another sprite when nothing is unsaved.
     pub fn remote(&mut self, method: &str, path: &str, body: &[u8]) -> Reply {
@@ -361,7 +466,7 @@ impl Editor {
         match (method, parts.as_slice()) {
             ("GET", ["state"]) => text(200, self.remote_state()),
             ("GET", ["surface", s]) => match surface(s).and_then(|s| self.surface(s)) {
-                Some(f) => (200, "image/png", sprite::encode_png(f)),
+                Some(f) => (200, "image/png", sprite::encode_png(f), None),
                 None => text(404, "the open sprite has no such picture"),
             },
             ("PUT", ["surface", s]) => match (self.remote_busy(), surface(s)) {
@@ -460,7 +565,13 @@ impl Editor {
                     text(404, "no such sprite")
                 }
             }
-            (_, ["sound", rest @ ..]) => self.sound_remote(method, rest, path_full, body),
+            ("POST", ["import"]) => self.remote_import(path_full, body),
+            ("GET", ["export"]) => self.remote_export(false),
+            ("GET", ["export", "all"]) => self.remote_export(true),
+            (_, ["sound", rest @ ..]) => {
+                let (status, kind, bytes) = self.sound_remote(method, rest, path_full, body);
+                (status, kind, bytes, None)
+            }
             _ => text(404, "no such call"),
         }
     }
@@ -481,7 +592,7 @@ mod tests {
         let before = e.sprite.frames[0].clone();
         let mut f = before.clone();
         f.px[0] = [0xE8, 0xD2, 0x7A, 255];
-        let (status, _, body) = e.remote("PUT", "/surface/0.png", &png_of(&f));
+        let (status, _, body, _) = e.remote("PUT", "/surface/0.png", &png_of(&f));
         assert_eq!(
             (status, String::from_utf8(body).unwrap()),
             (200, "1 px changed".into())
@@ -534,7 +645,7 @@ mod tests {
             state.contains(&format!("surfaces 0={}x{}", f.w, f.h)) && state.contains("showing 0"),
             "{state}"
         );
-        let (status, kind, png) = e.remote("GET", "/surface/0.png", &[]);
+        let (status, kind, png, _) = e.remote("GET", "/surface/0.png", &[]);
         assert_eq!((status, kind), (200, "image/png"));
         assert_eq!(&sprite::decode_png(&png).unwrap(), &e.sprite.frames[0]);
         assert_eq!(e.remote("GET", "/surface/9", &[]).0, 404);
@@ -702,5 +813,156 @@ mod tests {
         assert_eq!(e.remote("POST", "/open/GRASS", &[]).0, 409);
         assert_eq!(e.sprite.name, "BARREL");
         assert_eq!(e.remote("POST", "/open/../x", &[]).0, 404);
+    }
+
+    fn mod_editor(tag: &str) -> (Editor, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("lh-door-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut e = Editor::new(Box::new(crate::disk::open(&dir, Vec::new()).unwrap()), "");
+        e.set_modding();
+        (e, dir)
+    }
+
+    fn sign() -> Vec<u8> {
+        last_harvest_pack::prop::write("[sign]\nframes 1\n", 16, 16, &[255; 16 * 16 * 4]).unwrap()
+    }
+
+    fn pack(more: &[(&str, &[u8])]) -> Vec<u8> {
+        let tuning = last_harvest_game::built_in_table("tuning.txt").unwrap();
+        let mut files = vec![
+            (
+                "tuning.txt".to_string(),
+                format!("{tuning}\n# mine\n").into_bytes(),
+            ),
+            ("props/sign.prop.png".to_string(), sign()),
+        ];
+        files.extend(more.iter().map(|(p, b)| (p.to_string(), b.to_vec())));
+        modpack::pack_of("pier.pak", files).unwrap()
+    }
+
+    fn files_in(bytes: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut pak = last_harvest_pack::Pak::read(std::io::Cursor::new(bytes)).unwrap();
+        let paths: Vec<String> = pak.paths().into_iter().map(String::from).collect();
+        let take = |p: String| (p.clone(), pak.take(&p).unwrap());
+        paths.into_iter().map(take).collect()
+    }
+
+    fn said(r: &Reply) -> String {
+        String::from_utf8(r.2.clone()).unwrap()
+    }
+
+    #[test]
+    fn a_pack_goes_in_and_comes_back_as_import_and_export_do_it() {
+        let (mut e, dir) = mod_editor("whole");
+        assert_eq!(e.remote("GET", "/export/all", &[]).0, 404, "nothing kept");
+        let all = pack(&[]);
+        let r = e.remote("POST", "/import?name=night%20pier.pak", &all);
+        assert!(
+            r.0 == 200
+                && said(&r).starts_with("result in\nsaid Imported ")
+                && said(&r).contains("night pier.pak"),
+            "{}",
+            said(&r)
+        );
+        let (status, kind, bytes, file) = e.remote("GET", "/export/all", &[]);
+        assert_eq!(
+            (status, kind, file.as_deref()),
+            (200, "application/octet-stream", Some("pier.pak"))
+        );
+        assert_eq!(files_in(&bytes), files_in(&all));
+        let (status, kind, bytes, file) = e.remote("GET", "/export", &[]);
+        assert_eq!(
+            (status, kind, file.as_deref()),
+            (200, "image/png", Some("sign.prop.png"))
+        );
+        assert_eq!(bytes, sign());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_editor_cant_take_says_what_was_left_out() {
+        let (mut e, dir) = mod_editor("refused");
+        let r = e.remote("POST", "/import?name=torn.pak", b"PK torn");
+        assert!(
+            r.0 == 422 && said(&r).starts_with("result refused\nsaid torn.pak: "),
+            "{}",
+            said(&r)
+        );
+        let r = e.remote("POST", "/import?name=x.enemy.png", b"nope");
+        assert!(
+            r.0 == 422 && said(&r).contains("\nleft out x.enemy.png: "),
+            "{}",
+            said(&r)
+        );
+        for name in ["", "?name=", "?name=..%2Fx.pak", "?name=C:%5Cx.pak"] {
+            let r = e.remote("POST", &format!("/import{name}"), &pack(&[]));
+            assert_eq!(r.0, 400, "{name}");
+        }
+        assert_eq!(
+            e.remote("GET", "/export/all", &[]).0,
+            404,
+            "nothing came in"
+        );
+        let odd = pack(&[("README.md", b"hello")]);
+        let r = e.remote("POST", "/import?name=odd.pak", &odd);
+        assert!(
+            r.0 == 200
+                && said(&r).starts_with("result part\n")
+                && said(&r).contains("\nleft out README.md: "),
+            "{}",
+            said(&r)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_remote_import_waits_for_unsaved_work_and_an_export_asks_for_a_save() {
+        let (mut e, dir) = mod_editor("held");
+        e.key(Key::Char('n'));
+        e.set_text("PROP_POST");
+        e.key(Key::Enter);
+        assert!(e.unsaved());
+        let r = e.remote("GET", "/export", &[]);
+        assert!(
+            r.0 == 409 && said(&r).contains("Save the prop first"),
+            "{}",
+            said(&r)
+        );
+        let r = e.remote("POST", "/import?name=pier.pak", &pack(&[]));
+        assert!(
+            r.0 == 202 && said(&r).starts_with("result waiting\n"),
+            "{}",
+            said(&r)
+        );
+        assert_eq!(
+            e.remote("POST", "/import?name=pier.pak", &pack(&[])).0,
+            409,
+            "one import waits at a time"
+        );
+        assert_eq!(e.remote("GET", "/export/all", &[]).0, 409);
+        let state = said(&e.remote("POST", "/key/s", &[]));
+        assert!(state.contains("status Imported "), "{state}");
+        let files = files_in(&e.remote("GET", "/export/all", &[]).2);
+        assert!(
+            files.contains_key("props/post.prop.png") && files.contains_key("props/sign.prop.png")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_games_own_editor_gives_out_nothing_and_takes_no_pack() {
+        let mut e = editor();
+        for (method, path) in [
+            ("POST", "/import?name=pier.pak"),
+            ("GET", "/export"),
+            ("GET", "/export/all"),
+        ] {
+            let r = e.remote(method, path, &pack(&[]));
+            assert!(
+                r.0 == 404 && said(&r).contains("the game's own sprite editor"),
+                "{}",
+                said(&r)
+            );
+        }
     }
 }

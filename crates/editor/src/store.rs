@@ -76,6 +76,21 @@ pub trait Store {
         Ok(())
     }
 
+    /// The manifest of the pack the work here was opened from.
+    fn pack_manifest(&self) -> Option<String> {
+        None
+    }
+
+    fn keep_pack_manifest(&self, _text: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Takes in a pack's sounds by file name, an enemy card's death sound beside its card; says how each went.
+    fn import_sounds(&self, files: &[(String, Vec<u8>)]) -> Vec<Result<(), String>> {
+        let no = || Err("sounds go in the sounds folder here".into());
+        files.iter().map(|_| no()).collect()
+    }
+
     /// Whether the sound `name` is the game's own, which can be heard here but not edited.
     fn plays_only(&self, _name: &str) -> bool {
         false
@@ -200,8 +215,18 @@ pub trait Store {
         None
     }
 
+    /// Checks a data file's text as saving it here does; errors name the line.
+    fn check_table(&self, file: &str, text: &str) -> Result<(), String> {
+        last_harvest_game::check_table(file, text)
+    }
+
     fn save_table(&self, _file: &str, _text: &str) -> Result<(), String> {
         Err("the game's data files aren't kept here".into())
+    }
+
+    /// Keeps a pack's data files, each checked beside the others; says how each went.
+    fn save_tables(&self, files: &[(String, String)]) -> Vec<Result<(), String>> {
+        files.iter().map(|(f, t)| self.save_table(f, t)).collect()
     }
 
     /// The farms a player card can pick that are kept here, by id, sorted: each a `farms/<id>.txt`, a
@@ -1904,17 +1929,23 @@ mod fs {
             std::fs::read_to_string(add.join(file)).ok()
         }
 
+        fn check_table(&self, file: &str, text: &str) -> Result<(), String> {
+            if self.farm_path(file).is_some() {
+                return last_harvest_game::check_table(file, text);
+            }
+            last_harvest_game::check_own_table(file, text)?;
+            last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))
+        }
+
         /// Writes a data file beside the catalog, which the game's build takes in, once the game would read it as
         /// its own.
         fn save_table(&self, file: &str, text: &str) -> Result<(), String> {
+            self.check_table(file, text)?;
             if let Some(path) = self.farm_path(file) {
-                last_harvest_game::check_table(file, text)?;
                 std::fs::create_dir_all(path.parent().unwrap_or(&self.cards))
                     .map_err(|e| e.to_string())?;
                 return std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()));
             }
-            last_harvest_game::check_own_table(file, text)?;
-            last_harvest_game::check_effect_names_beside(file, text, |f| self.read_table(f))?;
             let path = self.catalog.with_file_name(file);
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
         }

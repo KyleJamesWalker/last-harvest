@@ -1,6 +1,9 @@
 //! The data page: one section of one of the game's data files, such as `tuning.txt`'s [player], a line at a time.
 //! Each section lists as its own sprite name, `DATA_TUNING_PLAYER`, under a heading for its file.
 
+use last_harvest_game::GROUND_LINES;
+use last_harvest_game::art::Art;
+
 use crate::table::{self, Table};
 
 use super::weapons::{self, Weapon};
@@ -12,12 +15,42 @@ const ROW_TOP: f32 = CANVAS.y + 48.0;
 const ROW_H: f32 = 34.0;
 /// Characters of a value that fit before the buttons.
 const VALUE_CHARS: usize = 24;
+/// Where a line's sprites start, from the page's left edge.
+const PICK_X: f32 = 366.0;
+/// The sprites to pick from, beside the lines: thumbnails across and rows shown, and where they start.
+const PICK_ACROSS: usize = 4;
+const PICK_ROWS: usize = 8;
+const PICK_TOP: f32 = CANVAS.y + 48.0;
+const PICK_CELL: f32 = 57.0;
 /// Files whose sections are ids a modder can add to, by copying one; a ground file's are one-character codes.
 const COPYABLE: [&str; 4] = ["powerups.txt", "enemies.txt", "effects.txt", "ground.txt"];
 
 /// The kind of data file `file` is, a farm's by what it replaces: `farm.txt` or `ground.txt`.
 fn kind(file: &str) -> &str {
     last_harvest_game::table_kind(file).unwrap_or(file)
+}
+
+/// The sprites to pick from for one of a line's.
+pub(super) struct Pick {
+    /// The line, by its place in the section, and which of its sprites.
+    row: usize,
+    slot: usize,
+    /// The first row of thumbnails shown.
+    first: usize,
+    /// Each sprite's name, and whether the game would take it there.
+    sprites: Vec<(String, bool)>,
+}
+
+impl Pick {
+    /// Moves the thumbnails `rows` rows on, or back for fewer than none, within what there is.
+    fn scroll(&mut self, rows: i32) {
+        let last = self
+            .sprites
+            .len()
+            .div_ceil(PICK_ACROSS)
+            .saturating_sub(PICK_ROWS);
+        self.first = (self.first as i32 + rows).clamp(0, last as i32) as usize;
+    }
 }
 
 pub(super) struct DataEdit {
@@ -34,9 +67,50 @@ pub(super) struct DataEdit {
     pub redo: Vec<(String, String)>,
     /// For a powerups.txt weapon, what its weapon page shows.
     pub weapon: Option<Weapon>,
+    pub pick: Option<Pick>,
 }
 
 impl DataEdit {
+    fn entry(&self, row: usize) -> Option<table::Entry> {
+        self.table.entries(&self.section).into_iter().nth(row)
+    }
+
+    /// Why the game would refuse the ground code once `f` changes it, in its own words; None for one it refuses
+    /// already, and for any other file, which only a save checks.
+    fn refusal(
+        &self,
+        store: &dyn crate::store::Store,
+        f: impl FnOnce(&mut Table, &str) -> bool,
+    ) -> Option<String> {
+        if kind(&self.file) != "ground.txt" {
+            return None;
+        }
+        // One code reads alone, so another's mistake isn't blamed on this change.
+        let mut t = Table::new(&self.file, &self.table.section_text(&self.section)?);
+        store.check_table(&self.file, &t.text).ok()?;
+        f(&mut t, &self.section);
+        let e = store.check_table(&self.file, &t.text).err()?;
+        let why = e.strip_prefix(&format!("{}:", self.file)).unwrap_or(&e);
+        Some(
+            why.trim_start_matches(|c: char| c.is_ascii_digit())
+                .trim_start_matches(':')
+                .trim()
+                .to_string(),
+        )
+    }
+
+    /// Makes one change as `change` does, or says why the game would refuse it.
+    fn try_change(
+        &mut self,
+        store: &dyn crate::store::Store,
+        f: impl Fn(&mut Table, &str) -> bool,
+    ) -> Result<bool, String> {
+        match self.refusal(store, &f) {
+            Some(why) => Err(why),
+            None => Ok(self.change(f)),
+        }
+    }
+
     /// Makes one change to the table as a step to undo; true if it changed anything.
     pub(super) fn change(&mut self, f: impl FnOnce(&mut Table, &str) -> bool) -> bool {
         let before = self.table.text.clone();
@@ -84,6 +158,10 @@ fn choices(d: &DataEdit, key: &str, players: &[String], skies: &[String]) -> Opt
         }
         (file, "sky") if d.section == "farm" && kind(file) == "farm.txt" => Some(skies.to_vec()),
         ("tuning.txt", "kit") if is_difficulty(d) => words(&["easy", "normal", "hard"]),
+        (file, _) if kind(file) == "ground.txt" => GROUND_LINES
+            .iter()
+            .find(|l| l.key == key && !l.choices.is_empty())
+            .and_then(|l| words(l.choices)),
         _ => None,
     }
 }
@@ -127,6 +205,68 @@ fn is_paintable(name: &str) -> bool {
 /// Whether a line names one of a shot style's sprites, which step through the sprites.
 fn is_sprite(d: &DataEdit, key: &str) -> bool {
     d.file == "effects.txt" && last_harvest_game::SHOT_SPRITES.contains(&key)
+}
+
+/// How many sprites, at the front of its value, a line has to pick.
+pub(super) fn sprites_in(file: &str, key: &str) -> usize {
+    match (kind(file), key) {
+        ("ground.txt", _) => GROUND_LINES
+            .iter()
+            .find(|l| l.key == key)
+            .map_or(0, |l| l.sprites),
+        ("powerups.txt", "icon") | ("effects.txt", "art") => 1,
+        _ => 0,
+    }
+}
+
+/// `value` with its `slot`th word made `name`, short values filled out with it.
+fn with_word(value: &str, slot: usize, name: &str) -> String {
+    let mut words: Vec<&str> = value.split_whitespace().collect();
+    words.resize(words.len().max(slot + 1), name);
+    words[slot] = name;
+    words.join(" ")
+}
+
+/// `value` cut short to fit `room` as the page writes one.
+fn cut(value: &str, room: f32) -> String {
+    let fits = |t: &str| last_harvest_game::text_width(t, 18.0) <= room;
+    if fits(value) {
+        return value.to_string();
+    }
+    let mut kept = value.to_string();
+    while !kept.is_empty() && !fits(&format!("{kept}...")) {
+        kept.pop();
+    }
+    kept + "..."
+}
+
+/// A sprite's first frame: the game's, or a player's prop's as packed for the previews.
+fn picture(name: &str) -> Option<Art> {
+    if name.starts_with(last_harvest_game::PROP_PREFIX) {
+        let props = last_harvest_game::named_props();
+        return props
+            .iter()
+            .find(|p| p.name == name)?
+            .frames
+            .first()
+            .copied();
+    }
+    let (_, frames) = last_harvest_game::art::ALL
+        .iter()
+        .find(|(n, _)| *n == name)?;
+    frames.first().copied()
+}
+
+/// The ground lines the open code hasn't, when the page is one.
+fn offers(d: &DataEdit) -> Vec<&'static last_harvest_game::GroundLine> {
+    if kind(&d.file) != "ground.txt" || d.section == table::TOP {
+        return Vec::new();
+    }
+    let have = d.table.entries(&d.section);
+    GROUND_LINES
+        .iter()
+        .filter(|l| !have.iter().any(|e| e.key == l.key))
+        .collect()
 }
 
 /// The list name for a section of a data file: `DATA_POWERUPS_PISTOL`, or `DATA_POWERUPS` for the lines before
@@ -241,6 +381,42 @@ impl Editor {
         })
     }
 
+    /// A data file the mod changes, as kept here.
+    pub fn changed_table(&self, file: &str) -> Option<String> {
+        let text = self.store.read_table(file)?;
+        (last_harvest_game::built_in_table(file) != Some(text.as_str())).then_some(text)
+    }
+
+    /// Takes in a pack's data files, by their paths in it, and hands the game the ground and farms they set.
+    pub(super) fn import_tables(&mut self, files: Files, merged: &[String], took: &mut Took) {
+        let mut texts = Vec::new();
+        for (file, bytes) in files {
+            match String::from_utf8(bytes) {
+                Ok(text) => texts.push((file, text)),
+                Err(_) => took.left(&file, "not text"),
+            }
+        }
+        let had: Vec<bool> = texts
+            .iter()
+            .map(|(f, _)| self.changed_table(f).is_some() && !merged.contains(f))
+            .collect();
+        for (((file, _), had), went) in texts.iter().zip(had).zip(self.store.save_tables(&texts)) {
+            match went {
+                Ok(()) => {
+                    took.one(["data file", "data files"], file.clone());
+                    if had {
+                        took.replaced.push(file.clone());
+                    }
+                }
+                Err(e) => took.left(file, &e),
+            }
+        }
+        if texts.iter().any(|(f, _)| f == "ground.txt") {
+            self.install_ground(true);
+        }
+        self.install_farm(texts.iter().any(|(f, _)| f == "farm.txt"));
+    }
+
     /// Hands the game the store's `ground.txt` for maps to paint and lay, where it isn't the game's own, or always
     /// with `saved`, just after it is saved.
     pub(super) fn install_ground(&mut self, saved: bool) {
@@ -289,6 +465,7 @@ impl Editor {
                     undo: Vec::new(),
                     redo: Vec::new(),
                     weapon,
+                    pick: None,
                 });
                 self.refresh_weapon();
                 self.sprite = Sprite {
@@ -491,7 +668,7 @@ impl Editor {
         if self.sprite.name == name {
             return;
         }
-        (d.first, d.typing) = (0, None);
+        (d.first, d.typing, d.pick) = (0, None, None);
         d.weapon = weapons::is_weapon(&d.table, &d.section).then(Weapon::new);
         self.sprite.name = name;
         self.naming = None;
@@ -616,6 +793,25 @@ impl Editor {
                 };
                 push(CANVAS.x + 384.0, y, 40.0, 30.0, step(row, -1), "<", false);
                 push(CANVAS.x + 428.0, y, 40.0, 30.0, step(row, 1), ">", false);
+            } else if sprites_in(&d.file, &e.key) > 0 {
+                let n = sprites_in(&d.file, &e.key);
+                for slot in 0..n {
+                    push(
+                        CANVAS.x + PICK_X + slot as f32 * 34.0,
+                        y,
+                        if n == 1 { 102.0 } else { 30.0 },
+                        30.0,
+                        Action::DataPick(row, slot),
+                        if n == 1 {
+                            "Pick"
+                        } else {
+                            ["Top", "Middle", "Bottom"][slot]
+                        },
+                        d.pick
+                            .as_ref()
+                            .is_some_and(|p| (p.row, p.slot) == (row, slot)),
+                    );
+                }
             } else if table::step(&e.value, 1, false).is_some() {
                 push(
                     CANVAS.x + 384.0,
@@ -665,6 +861,7 @@ impl Editor {
             "Add line",
             self.naming.as_ref().is_some_and(|(l, _)| *l == Line::Added),
         );
+        self.beside_buttons(d, push);
         if entries.len() > ROWS {
             push(
                 CANVAS.x + 440.0,
@@ -687,6 +884,128 @@ impl Editor {
         }
     }
 
+    /// The sprites to pick from beside the lines, or the lines the ground code lacks.
+    fn beside_buttons(
+        &self,
+        d: &DataEdit,
+        push: &mut impl FnMut(f32, f32, f32, f32, Action, &str, bool),
+    ) {
+        let Some(p) = &d.pick else {
+            for (i, l) in offers(d).into_iter().enumerate() {
+                push(
+                    SIDE_X,
+                    ROW_TOP + i as f32 * ROW_H,
+                    72.0,
+                    30.0,
+                    Action::DataOffer(l.key),
+                    l.key,
+                    false,
+                );
+            }
+            return;
+        };
+        let now = d.entry(p.row).map(|e| e.value).unwrap_or_default();
+        let now = now.split_whitespace().nth(p.slot);
+        let shown = p.sprites.iter().enumerate();
+        for (k, (i, (name, _))) in shown
+            .skip(p.first * PICK_ACROSS)
+            .take(PICK_ACROSS * PICK_ROWS)
+            .enumerate()
+        {
+            push(
+                SIDE_X + (k % PICK_ACROSS) as f32 * PICK_CELL,
+                PICK_TOP + (k / PICK_ACROSS) as f32 * PICK_CELL,
+                PICK_CELL - 4.0,
+                PICK_CELL - 4.0,
+                Action::DataPicked(i),
+                name,
+                now == Some(name.as_str()),
+            );
+        }
+        let y = PICK_TOP + PICK_ROWS as f32 * PICK_CELL + 2.0;
+        push(SIDE_X, y, 74.0, 30.0, Action::DataPickPage(-1), "<", false);
+        push(
+            SIDE_X + 78.0,
+            y,
+            74.0,
+            30.0,
+            Action::DataPickPage(1),
+            ">",
+            false,
+        );
+        push(
+            SIDE_X + 156.0,
+            y,
+            74.0,
+            30.0,
+            Action::DataPickDone,
+            "Done",
+            false,
+        );
+    }
+
+    /// Whether the previews pack the players' props: on a map, and on a data page that can name one.
+    pub(super) fn shows_props(&self) -> bool {
+        self.map.is_some()
+            || self.data.as_ref().is_some_and(|d| {
+                ["ground.txt", "powerups.txt", "effects.txt"].contains(&kind(&d.file))
+            })
+    }
+
+    /// Opens the sprites to pick from for the line's `slot`th: the player's props, then the game's ground, then the
+    /// rest, those the game would refuse there last.
+    fn open_pick(&mut self, row: usize, slot: usize) {
+        let Some(d) = &self.data else { return };
+        let Some(e) = d.entry(row) else { return };
+        let props = self.names.iter().map(|(n, _)| n.as_str()).filter(|n| {
+            n.starts_with(last_harvest_game::PROP_PREFIX)
+                && !n.starts_with(last_harvest_game::map_sky::OWN)
+        });
+        let games = last_harvest_game::art::ALL
+            .iter()
+            .map(|(n, _)| *n)
+            .filter(|n| *n != "SCRATCH");
+        let ground = kind(&d.file) == "ground.txt";
+        let home = sprite::section("DIRT");
+        let fits = |n: &str| {
+            let value = with_word(&e.value, slot, n);
+            d.refusal(&*self.store, |t, s| t.set(s, row, &value))
+                .is_none()
+        };
+        let mut sprites: Vec<(String, bool)> = props
+            .chain(games)
+            .map(|n| (n.to_string(), fits(n)))
+            .collect();
+        sprites.sort_by_key(|(n, fits)| {
+            let prop = n.starts_with(last_harvest_game::PROP_PREFIX);
+            (!fits, !prop, ground && sprite::section(n) != home)
+        });
+        let now = e.value.split_whitespace().nth(slot);
+        let at = sprites
+            .iter()
+            .position(|(n, _)| Some(n.as_str()) == now)
+            .unwrap_or(0);
+        let mut pick = Pick {
+            row,
+            slot,
+            first: 0,
+            sprites,
+        };
+        pick.scroll((at / PICK_ACROSS) as i32 / PICK_ROWS as i32 * PICK_ROWS as i32);
+        if let Some(d) = &mut self.data {
+            d.pick = Some(pick);
+        }
+    }
+
+    /// Scrolls the sprites to pick from over them, else pages the lines.
+    pub(super) fn data_wheel(&mut self, p: [f32; 2], by: i32) {
+        let pick = self.data.as_mut().and_then(|d| d.pick.as_mut());
+        match pick.filter(|_| p[0] >= SIDE_X) {
+            Some(pick) => pick.scroll(by),
+            None => self.act(Action::DataPage(by), false),
+        }
+    }
+
     pub(super) fn data_act(&mut self, a: Action, shift: bool) -> bool {
         if self.weapon_act(a, shift) {
             return true;
@@ -700,8 +1019,10 @@ impl Editor {
                 let Some(e) = d.table.entries(&d.section).into_iter().nth(row) else {
                     return true;
                 };
-                if let Some(v) = table::step(&e.value, by, shift) {
-                    d.change(|t, s| t.set(s, row, &v));
+                if let Some(v) = table::step(&e.value, by, shift)
+                    && let Err(why) = d.try_change(&*self.store, |t, s| t.set(s, row, &v))
+                {
+                    self.say(why);
                 }
             }
             Action::DataColor(row, by) => {
@@ -723,9 +1044,60 @@ impl Editor {
                 let Some(words) = choices(d, &e.key, &players, &skies) else {
                     return true;
                 };
-                let v = step_choice(&e.key, &e.value, &words, by);
-                d.change(|t, s| t.set(s, row, &v));
+                // A value the game would refuse is passed over, so the ones past it stay in reach.
+                let mut why = None;
+                for k in 1..words.len() as i32 {
+                    let v = step_choice(&e.key, &e.value, &words, by * k);
+                    match d.try_change(&*self.store, |t, s| t.set(s, row, &v)) {
+                        Ok(_) => break,
+                        Err(e) => _ = why.get_or_insert(format!("Not {v}: {e}")),
+                    }
+                }
+                if let Some(why) = why {
+                    self.say(why);
+                }
             }
+            Action::DataOffer(key) => {
+                let Some(l) = GROUND_LINES.iter().find(|l| l.key == key) else {
+                    return true;
+                };
+                match d.try_change(&*self.store, |t, s| t.add(s, l.key, l.start)) {
+                    Err(why) => self.say(why),
+                    Ok(_) => {
+                        let row = d.table.entries(&d.section).len() - 1;
+                        d.first = d.first.max((row + 1).saturating_sub(ROWS));
+                        if l.sprites > 0 {
+                            self.open_pick(row, 0);
+                        }
+                    }
+                }
+            }
+            Action::DataPick(row, slot) => {
+                let open = d.pick.take().map(|p| (p.row, p.slot));
+                if open != Some((row, slot)) {
+                    self.open_pick(row, slot);
+                }
+            }
+            Action::DataPicked(i) => {
+                let Some((row, slot, name)) = d
+                    .pick
+                    .as_ref()
+                    .and_then(|p| Some((p.row, p.slot, p.sprites.get(i)?.0.clone())))
+                else {
+                    return true;
+                };
+                let Some(e) = d.entry(row) else { return true };
+                let v = with_word(&e.value, slot, &name);
+                if let Err(why) = d.try_change(&*self.store, |t, s| t.set(s, row, &v)) {
+                    self.say(format!("Not {name}: {why}"));
+                }
+            }
+            Action::DataPickPage(by) => {
+                if let Some(p) = &mut d.pick {
+                    p.scroll(by * PICK_ROWS as i32);
+                }
+            }
+            Action::DataPickDone => d.pick = None,
             Action::DataSprite(row, by) => {
                 let Some(e) = d.table.entries(&d.section).into_iter().nth(row) else {
                     return true;
@@ -763,6 +1135,7 @@ impl Editor {
                 self.naming = Some((Line::Value, e.value));
             }
             Action::DataRemove(row) => {
+                d.pick = None;
                 d.change(|t, s| t.remove(s, row));
             }
             Action::DataAdd => {
@@ -844,7 +1217,7 @@ impl Editor {
                         std::mem::replace(&mut d.table.text, text),
                         std::mem::replace(&mut d.section, section),
                     ));
-                    (d.dirty, d.typing) = (true, None);
+                    (d.dirty, d.typing, d.pick) = (true, None, None);
                     d.first = d
                         .first
                         .min(d.table.entries(&d.section).len().saturating_sub(ROWS));
@@ -854,6 +1227,9 @@ impl Editor {
             }
             // The page has no pixels for these to change.
             Key::Copy | Key::Cut | Key::Paste => {}
+            Key::Escape if self.data.as_ref().is_some_and(|d| d.pick.is_some()) => {
+                self.data_act(Action::DataPickDone, false);
+            }
             Key::Up => {
                 self.data_act(Action::DataPage(-1), false);
             }
@@ -863,6 +1239,36 @@ impl Editor {
             _ => return false,
         }
         true
+    }
+
+    /// The words beside the lines: what the sprites are for, or what each line offered does.
+    fn draw_beside(&self, c: &mut Canvas, d: &DataEdit) {
+        let mut label = |text: &str, x: f32, y: f32, size: f32, color| {
+            c.label(text, x, y, size, color, Align::Left)
+        };
+        let Some(p) = &d.pick else {
+            let offers = offers(d);
+            if !offers.is_empty() {
+                label("Lines to add", SIDE_X, CANVAS.y + 12.0, 20.0, HOT);
+            }
+            for (i, l) in offers.into_iter().enumerate() {
+                let y = ROW_TOP + i as f32 * ROW_H + 8.0;
+                label(l.about, SIDE_X + 78.0, y, 13.0, DIM);
+            }
+            return;
+        };
+        let Some(e) = d.entry(p.row) else { return };
+        let what = match sprites_in(&d.file, &e.key) {
+            3 => format!("{}: {}", e.key, ["top", "middle", "bottom"][p.slot]),
+            _ => e.key.clone(),
+        };
+        label(&what, SIDE_X, CANVAS.y + 2.0, 20.0, HOT);
+        let hint = if p.sprites.iter().any(|(_, fits)| !fits) {
+            "Dim: the game won't take it here"
+        } else {
+            "Click a picture to use it"
+        };
+        label(hint, SIDE_X, CANVAS.y + 27.0, 14.0, DIM);
     }
 
     pub(super) fn draw_data(&self, c: &mut Canvas, d: &DataEdit) {
@@ -913,6 +1319,7 @@ impl Editor {
                         .collect::<String>(),
                     "_"
                 ),
+                None if sprites_in(&d.file, &e.key) > 0 => cut(&e.value, PICK_X - 158.0),
                 None if e.value.chars().count() > VALUE_CHARS => format!(
                     "{}...",
                     e.value.chars().take(VALUE_CHARS - 3).collect::<String>()
@@ -954,8 +1361,38 @@ impl Editor {
         for b in self.buttons() {
             let r = b.rect;
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
-            b.write_label(c, 18.0);
+            match b.action {
+                Action::DataPick(row, slot) => {
+                    let value = entries.get(row).map_or("", |e| e.value.as_str());
+                    let art = value.split_whitespace().nth(slot).and_then(picture);
+                    let square = Rect { w: r.h, ..r };
+                    if let Some(a) = art {
+                        maps::thumbnail(c, square, a, 1.0);
+                    }
+                    if r.w > r.h {
+                        let rest = Rect {
+                            x: r.x + r.h,
+                            w: r.w - r.h,
+                            ..r
+                        };
+                        Button { rect: rest, ..b }.write_label(c, 18.0);
+                    }
+                }
+                Action::DataPicked(i) => {
+                    let fits = d
+                        .pick
+                        .as_ref()
+                        .and_then(|p| p.sprites.get(i))
+                        .is_some_and(|(_, fits)| *fits);
+                    match picture(&b.label) {
+                        Some(a) => maps::thumbnail(c, r, a, if fits { 1.0 } else { 0.3 }),
+                        None => b.write_label(c, 13.0),
+                    }
+                }
+                _ => b.write_label(c, 18.0),
+            }
         }
+        self.draw_beside(c, d);
         let help = "Edit: type a value, Enter keeps it   -/+: step a number, Shift by ten   Up/Down: page   Cmd+S: save";
         c.label(
             help,
@@ -990,5 +1427,226 @@ mod tests {
         assert_eq!(step_choice("zone", "map", &zones, -1), "behind");
         assert_eq!(step_choice("zone", "map", &zones, 1), "ahead");
         assert_eq!(step_choice("zone", "far", &zones, -1), "behind");
+    }
+
+    fn act_on(e: &mut Editor, key: &str, a: impl Fn(usize) -> Action) {
+        let d = e.data.as_ref().unwrap();
+        let row = d
+            .table
+            .entries(&d.section)
+            .iter()
+            .position(|e| e.key == key);
+        e.act(a(row.unwrap_or_else(|| panic!("no {key} line"))), false);
+    }
+
+    fn value(e: &Editor, key: &str) -> Option<String> {
+        let d = e.data.as_ref().unwrap();
+        let line = d.table.entries(&d.section).into_iter();
+        line.into_iter().find(|e| e.key == key).map(|e| e.value)
+    }
+
+    fn pick(e: &mut Editor, name: &str) {
+        let found = e.buttons().into_iter().find(|b| b.label == name);
+        let found = found.unwrap_or_else(|| panic!("{name} isn't on show"));
+        assert!(matches!(found.action, Action::DataPicked(_)));
+        e.act(found.action, false);
+    }
+
+    fn said(e: &Editor) -> &str {
+        e.status.as_ref().map_or("", |(t, _)| t)
+    }
+
+    /// The editor on a new code of its own, `~`, as a mod has it when `modding`.
+    fn on_new_ground(modding: bool, name: &str) -> Editor {
+        let dir = super::super::tests::tmp().join(format!("{name}-{modding}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut e = super::super::tests::editor_in(&dir, dir.join("art.txt"));
+        if modding {
+            e.set_modding();
+        }
+        e.switch_to("DATA_GROUND__2E".into());
+        e.act(Action::Ask(Ask::Copy), false);
+        e.set_text("~");
+        e.key(Key::Enter);
+        e
+    }
+
+    #[test]
+    fn every_line_the_game_reads_is_offered_and_starts_from_a_value_it_takes() {
+        for modding in [false, true] {
+            let mut e = on_new_ground(modding, "ground-offers");
+            for l in &GROUND_LINES {
+                for _ in 0..e.data.as_ref().unwrap().table.entries("~").len() {
+                    e.act(Action::DataRemove(0), false);
+                }
+                match l.key {
+                    "crop_3d" => e.act(Action::DataOffer("crop"), false),
+                    "corner" => e.act(Action::DataOffer("edge"), false),
+                    _ => {}
+                }
+                let offered = e.buttons().into_iter().any(|b| b.label == l.key);
+                assert!(
+                    offered || e.data.as_ref().unwrap().pick.is_some(),
+                    "{}",
+                    l.key
+                );
+                e.act(Action::DataOffer(l.key), false);
+                assert_eq!(value(&e, l.key).as_deref(), Some(l.start), "{}", said(&e));
+                super::super::tests::buttons_fit(&e);
+                e.act(Action::Save, false);
+                assert!(!e.unsaved(), "{}: {}", l.key, said(&e));
+                let entry = e.data.as_ref().unwrap().table.entries("~");
+                let last = entry.last().unwrap();
+                assert!(
+                    l.sprites == sprites_in("ground.txt", l.key)
+                        && (l.sprites > 0
+                            || l.choices.len() > 1
+                            || ["name", "sway"].contains(&l.key)
+                            || table::step(&last.value, 1, false).is_some()),
+                    "{} has a control of its own",
+                    l.key
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_water_code_is_made_by_buttons_alone() {
+        for modding in [false, true] {
+            let mut e = on_new_ground(modding, "ground-water");
+            e.act(Action::DataOffer("blocks"), false);
+            e.act(Action::DataOffer("fps"), false);
+            act_on(&mut e, "fps", |row| Action::DataStep(row, 1));
+            act_on(&mut e, "art", |row| Action::DataPick(row, 0));
+            super::super::tests::buttons_fit(&e);
+            pick(&mut e, "GRASS");
+            e.act(Action::DataOffer("edge"), false);
+            assert!(
+                e.data.as_ref().unwrap().pick.is_some(),
+                "the edge picks next"
+            );
+            pick(&mut e, "PATH");
+            e.key(Key::Escape);
+            assert!(e.data.as_ref().unwrap().pick.is_none());
+            let before = e.data.as_ref().unwrap().table.text.clone();
+            act_on(&mut e, "cell", |row| Action::DataChoice(row, 1));
+            assert_eq!(value(&e, "cell").as_deref(), Some("field"));
+            assert_eq!(
+                said(&e),
+                "Not road: [~] blocks, so it can't be a road or a path"
+            );
+            e.key(Key::Undo);
+            assert_eq!(
+                e.data.as_ref().unwrap().table.text,
+                before,
+                "one step undoes it"
+            );
+            act_on(&mut e, "blocks", |row| Action::DataChoice(row, 1));
+            assert_eq!(value(&e, "blocks").as_deref(), Some("no"));
+            act_on(&mut e, "blocks", |row| Action::DataChoice(row, 1));
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "{}", said(&e));
+            let saved = e.store.read_table("ground.txt").unwrap();
+            let water = Table::new("ground.txt", &saved);
+            let lines: Vec<String> = water
+                .entries("~")
+                .into_iter()
+                .map(|e| format!("{} {}", e.key, e.value))
+                .collect();
+            assert_eq!(
+                lines[1..],
+                ["art GRASS", "cell open", "blocks yes", "fps 4", "edge PATH"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_pick_the_game_refuses_says_why_and_keeps_the_line() {
+        let mut e = on_new_ground(true, "ground-refused");
+        let d = e.data.as_mut().unwrap();
+        d.change(|t, s| {
+            t.add(s, "edge", "PATH .g") && t.add(s, "crop", "CORN_TOP CORN CORN_BOTTOM")
+        });
+        act_on(&mut e, "edge", |row| Action::DataPick(row, 0));
+        let sprites = &e.data.as_ref().unwrap().pick.as_ref().unwrap().sprites;
+        let at = |n: &str| sprites.iter().position(|(s, _)| s == n).unwrap();
+        let (dirt, path) = (at("DIRT"), at("PATH"));
+        assert!(!sprites[dirt].1 && sprites[path].1 && path < dirt);
+        e.act(Action::DataPicked(dirt), false);
+        assert_eq!(
+            said(&e),
+            "Not DIRT: an edge has 16 frames, one for each way its neighbours join"
+        );
+        assert_eq!(value(&e, "edge").as_deref(), Some("PATH .g"));
+        assert_eq!(with_word("PATH .g", 0, "PROP_SHORE"), "PROP_SHORE .g");
+        act_on(&mut e, "crop", |row| Action::DataPick(row, 1));
+        pick(&mut e, "SPROUTS");
+        assert_eq!(
+            value(&e, "crop").as_deref(),
+            Some("CORN_TOP SPROUTS CORN_BOTTOM")
+        );
+        e.act(Action::DataOffer("fps"), false);
+        act_on(&mut e, "fps", Action::DataRemove);
+        act_on(&mut e, "crop", Action::DataRemove);
+        e.act(Action::DataOffer("crop_3d"), false);
+        assert_eq!(said(&e), "crop_3d needs a crop line beside it");
+        let shown = e.remote("GET", "/buttons", b"").2;
+        assert!(
+            String::from_utf8(shown)
+                .unwrap()
+                .contains("DataOffer(\"crop_3d\")")
+        );
+        assert_eq!(e.remote("POST", "/press", b"tall").0, 200);
+        assert_eq!(value(&e, "tall").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn a_data_page_picks_a_players_own_prop_by_its_frames() {
+        let _held = super::super::maps::prop_tests::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for modding in [false, true] {
+            let dir = super::super::tests::tmp().join(format!("ground-props-{modding}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("props")).unwrap();
+            for (id, n) in [("shore", 16), ("deep", 2)] {
+                let text = format!("[{id}]\nframes {n}");
+                let png =
+                    last_harvest_pack::prop::write(&text, 4 * n as u32, 4, &vec![255; 64 * n]);
+                std::fs::write(dir.join(format!("props/{id}.prop.png")), png.unwrap()).unwrap();
+            }
+            let store = crate::store::FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            };
+            let mut e = Editor::new(Box::new(store), "");
+            if modding {
+                e.set_modding();
+            }
+            e.open("DATA_GROUND__2E");
+            let n = e.surfaces().len();
+            assert_eq!((n, e.live_detail().len()), (18, 18));
+            e.set_live((1..=18).map(Art).collect());
+            act_on(&mut e, "art", |row| Action::DataPick(row, 0));
+            pick(&mut e, "PROP_DEEP");
+            assert_eq!(value(&e, "art").as_deref(), Some("PROP_DEEP"));
+            assert_eq!(picture("PROP_DEEP"), Some(Art(1)));
+            e.act(Action::DataOffer("edge"), false);
+            pick(&mut e, "PROP_SHORE");
+            let sprites = &e.data.as_ref().unwrap().pick.as_ref().unwrap().sprites;
+            let deep = sprites.iter().position(|(n, _)| n == "PROP_DEEP").unwrap();
+            e.act(Action::DataPicked(deep), false);
+            assert!(said(&e).contains("an edge has 16 frames"), "{}", said(&e));
+            assert_eq!(value(&e, "edge").as_deref(), Some("PROP_SHORE"));
+            e.act(Action::Save, false);
+            assert!(!e.unsaved(), "{}", said(&e));
+            last_harvest_game::set_props(Vec::new());
+            last_harvest_game::set_map_ground(
+                last_harvest_game::built_in_table("ground.txt").unwrap(),
+            )
+            .unwrap();
+        }
     }
 }

@@ -8,6 +8,76 @@ use crate::sets::PerSet;
 use super::Cell;
 use crate::art::{self, Art};
 
+/// A line a ground code can have, as an editor offers it.
+pub struct LineKind {
+    pub key: &'static str,
+    /// What it sets, in a few words.
+    pub about: &'static str,
+    /// A value the game reads, to start from.
+    pub start: &'static str,
+    /// Every value it takes, for a line that is one of a few.
+    pub choices: &'static [&'static str],
+    /// How many sprites its value opens with.
+    pub sprites: usize,
+}
+
+const fn line(
+    key: &'static str,
+    about: &'static str,
+    start: &'static str,
+    choices: &'static [&'static str],
+    sprites: usize,
+) -> LineKind {
+    LineKind {
+        key,
+        about,
+        start,
+        choices,
+        sprites,
+    }
+}
+
+/// Every line `ground.txt` reads.
+pub const LINES: [LineKind; 13] = [
+    line("name", "the paint button's label", "Ground", &[], 0),
+    line("art", "the tile", "DIRT", &[], 1),
+    line(
+        "cell",
+        "what the cell is",
+        "open",
+        &["open", "road", "path", "field"],
+        0,
+    ),
+    line("blocks", "nobody walks onto it", "yes", &["yes", "no"], 0),
+    line("slow", "speed lost on foot", "0.4", &[], 0),
+    line("fps", "plays the tile's frames", "3", &[], 0),
+    line("edge", "a shoreline over the tile", "PATH", &[], 1),
+    line("corner", "the edge's inner corners", "PATH", &[], 1),
+    line(
+        "joins",
+        "frames along a run",
+        "across",
+        &["across", "down"],
+        0,
+    ),
+    line(
+        "crop",
+        "stands on it: 3 pieces",
+        "CORN_TOP CORN CORN_BOTTOM",
+        &[],
+        3,
+    ),
+    line(
+        "crop_3d",
+        "the pieces shown in 3D",
+        "CORN_TOP CORN_BOTTOM CORN_BOTTOM",
+        &[],
+        3,
+    ),
+    line("sway", "the crop's lean, and pace", "5 3.5", &[], 0),
+    line("tall", "cards the crop stands", "2", &[], 0),
+];
+
 /// How a run of the same ground lays its art's first, middle and last frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joins {
@@ -151,6 +221,9 @@ pub struct Ground {
     /// Laid over the tile where other ground lies beside it: a frame for each way the same ground joins on its sides,
     /// as a path's art has.
     pub edge: Option<&'static [Art]>,
+    /// Laid over the tile with the edge where the ground joins on both sides of a corner but not across it: a frame for
+    /// each corner, clockwise from the north-east.
+    pub corner: Option<&'static [Art]>,
     /// Other codes its edge joins as it does its own.
     pub joined: Vec<u8>,
 }
@@ -186,6 +259,21 @@ impl Ground {
     pub(super) fn edge_at(&self, joins: [bool; 4]) -> Option<Art> {
         let mask = (0..4).fold(0, |m, k| m | usize::from(joins[k]) << k);
         self.edge.filter(|_| mask != 15).map(|e| e[mask])
+    }
+
+    /// The corner pieces over a cell, given how it joins as `edge_at` takes it and whether it `joins_across` each corner,
+    /// clockwise from the north-east.
+    pub(super) fn corners_at(
+        &self,
+        joins: [bool; 4],
+        joins_across: impl Fn(usize) -> bool,
+    ) -> [Option<Art>; 4] {
+        let pieces = self.edge.and(self.corner);
+        std::array::from_fn(|k| {
+            pieces
+                .filter(|_| joins[k] && joins[(k + 1) % 4] && !joins_across(k))
+                .map(|p| p[k])
+        })
     }
 
     /// The crop's pieces as they stand in 3D: its `crop_3d`, else its `crop`; none without a crop.
@@ -258,10 +346,18 @@ pub fn parse(text: &str) -> Result<Vec<Ground>, String> {
     parse_noting(text).map(|(g, _)| g)
 }
 
+/// The players' props `text`, a `ground.txt`, asks for that aren't loaded.
+pub fn unloaded(text: &str) -> Vec<String> {
+    parse_noting(text)
+        .map(|(_, missing)| missing)
+        .unwrap_or_default()
+}
+
 /// Reads `ground.txt`, and names each player's prop a tile or crop asks for that isn't loaded; the tile
 /// is then dirt, and the crop is left off.
 pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), String> {
     let (mut out, mut missing): (Vec<Ground>, Vec<String>) = (Vec::new(), Vec::new());
+    let (mut corners, mut edged): (Vec<(usize, u8)>, Vec<u8>) = (Vec::new(), Vec::new());
     // For each code, the line of a crop_3d it says and whether it says a crop.
     let mut said: Vec<(Option<usize>, bool)> = Vec::new();
     for (i, raw) in text.lines().enumerate() {
@@ -296,6 +392,7 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 blocks: false,
                 fps: 0.0,
                 edge: None,
+                corner: None,
                 joined: Vec::new(),
             });
             said.push((None, false));
@@ -308,6 +405,9 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
         let (key, value) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(k, v)| (k, v.trim()));
+        if !LINES.iter().any(|l| l.key == key) {
+            return Err(format!("{n}: {key} isn't something ground says"));
+        }
         let art_of =
             |name: &str| frames(name).ok_or_else(|| format!("{n}: no sprite called {name}"));
         let mut pieces = |what: &str| -> Result<Option<Pieces>, String> {
@@ -347,6 +447,7 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                     ));
                 }
                 g.joined = codes.bytes().collect();
+                edged.push(g.code);
                 if name.starts_with(crate::harvest::props::PREFIX) && frames(name).is_none() {
                     missing.push(name.to_string());
                     continue;
@@ -358,6 +459,25 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                     ));
                 }
                 g.edge = Some(e);
+            }
+            "corner" => {
+                if value.contains(char::is_whitespace) {
+                    return Err(format!(
+                        "{n}: corner is one sprite; it joins the codes its edge does"
+                    ));
+                }
+                corners.push((n, g.code));
+                if value.starts_with(crate::harvest::props::PREFIX) && frames(value).is_none() {
+                    missing.push(value.to_string());
+                    continue;
+                }
+                let c = art_of(value)?;
+                if c.len() < 4 {
+                    return Err(format!(
+                        "{n}: a corner has 4 frames: north-east, south-east, south-west and north-west"
+                    ));
+                }
+                g.corner = Some(c);
             }
             "blocks" => {
                 g.blocks = match value {
@@ -430,11 +550,14 @@ pub(super) fn parse_noting(text: &str) -> Result<(Vec<Ground>, Vec<String>), Str
                 }
                 g.sway = Sway { degrees, seconds };
             }
-            _ => return Err(format!("{n}: {key} isn't something ground says")),
+            _ => return Err(format!("{n}: nothing reads {key}")),
         }
     }
     if out.is_empty() {
         return Err("no ground".into());
+    }
+    if let Some((n, _)) = corners.iter().find(|(_, code)| !edged.contains(code)) {
+        return Err(format!("{n}: corner needs an edge line beside it"));
     }
     if let Some(n) = said
         .iter()
@@ -542,6 +665,30 @@ mod tests {
                 .unwrap_err()
                 .contains("16 frames")
         );
+    }
+
+    #[test]
+    fn every_line_reads_as_offered() {
+        for l in &LINES {
+            let beside = match l.key {
+                "crop_3d" => "crop CORN CORN CORN\n",
+                "corner" => "edge PATH\n",
+                _ => "",
+            };
+            for value in l.choices.iter().chain([&l.start]) {
+                let art = if *value == "path" { "PATH" } else { "DIRT" };
+                let text = format!("[x]\nart {art}\n{beside}{} {value}\n", l.key);
+                assert!(parse(&text).is_ok(), "{text}{:?}", parse(&text).err());
+            }
+            let header = format!("\n#   {} ", l.key);
+            assert!(
+                crate::harvest::built_in_table("ground.txt")
+                    .unwrap()
+                    .contains(&header),
+                "ground.txt's header leaves out {}",
+                l.key
+            );
+        }
     }
 
     #[test]
@@ -664,6 +811,50 @@ mod tests {
         ] {
             let e = parse(&format!("[x]\n{bad}\n")).unwrap_err();
             assert!(e.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn corners_show_where_both_sides_join_but_not_the_ground_across() {
+        let g = &parse("[x]\ncorner PATH\nedge PATH ~\n").unwrap()[0];
+        let at = |joins, across: [bool; 4]| g.corners_at(joins, |k| across[k]);
+        let all = [0, 1, 2, 3].map(|k| Some(art::PATH[k]));
+        assert_eq!(at([true; 4], [false; 4]), all);
+        assert_eq!(at([true; 4], [true; 4]), [None; 4], "the middle of a sea");
+        for (k, piece) in all.into_iter().enumerate() {
+            let mut only = [None; 4];
+            only[k] = piece;
+            assert_eq!(at([true; 4], std::array::from_fn(|c| c != k)), only);
+            let mut sides = [false; 4];
+            (sides[k], sides[(k + 1) % 4]) = (true, true);
+            assert_eq!(at(sides, [false; 4]), only, "beside an edge");
+            sides[k] = false;
+            assert_eq!(at(sides, [false; 4]), [None; 4], "the edge closes it");
+        }
+        let plain = &parse("[x]\nedge PATH\n").unwrap()[0];
+        assert_eq!(plain.corners_at([true; 4], |_| false), [None; 4]);
+
+        for (bad, says) in [
+            ("edge PATH\ncorner DIRT", "3: a corner has 4 frames"),
+            ("edge PATH\ncorner NOPE", "3: no sprite called NOPE"),
+            ("edge PATH ~\ncorner PATH ~", "3: corner is one sprite"),
+            ("corner PATH", "2: corner needs an edge"),
+            ("corner PATH\n[y]\nedge PATH", "2: corner needs an edge"),
+        ] {
+            let e = parse(&format!("[x]\n{bad}\n")).unwrap_err();
+            assert!(e.contains(says), "{bad}: {e}");
+        }
+        for (lines, gone) in [
+            ("edge PATH\ncorner PROP_GONE", "PROP_GONE"),
+            ("edge PROP_GONE\ncorner PATH", "PROP_GONE"),
+        ] {
+            let (g, missing) = parse_noting(&format!("[x]\n{lines}\n")).unwrap();
+            assert_eq!(missing, [gone]);
+            assert_eq!(
+                g[0].corners_at([true; 4], |_| false),
+                [None; 4],
+                "left off until its prop loads: {lines}"
+            );
         }
     }
 

@@ -33,6 +33,8 @@ pub(crate) enum Page {
     /// The first launch's question, share play stats and crash reports or not; or, where they are on by default, the
     /// notice that says so.
     Share,
+    /// Another device reset the progress: whether to reset here too or bring it back everywhere.
+    ResetElsewhere,
     /// Whether to copy progress made while no account was known into this account's save.
     Separate,
     /// The daily night: its lock or its start, today's best and the day's board.
@@ -258,6 +260,14 @@ pub(crate) fn hide_run(c: &mut Canvas) {
     c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, NIGHT);
 }
 
+fn nights_and_kills(save: &crate::Save) -> String {
+    let sum = |of: fn(&crate::save::Records) -> u32| {
+        let all = save.records.iter().map(|(_, r)| of(r));
+        all.fold(0, u32::saturating_add)
+    };
+    trf("separate.found", &[&sum(|r| r.nights), &sum(|r| r.kills)])
+}
+
 /// Row `i` of `n`, which shrink to fit above the Back button.
 pub(crate) fn setting_row(i: usize, n: usize) -> [f32; 4] {
     let h = SET_H.min((BACK[1] - 8.0 - SET_TOP) / n.max(1) as f32);
@@ -410,6 +420,10 @@ impl Game {
             self.page = Page::Share;
             return;
         }
+        if self.page == Page::Main && self.reset_elsewhere.is_some() {
+            self.page = Page::ResetElsewhere;
+            return;
+        }
         if self.page == Page::Main && self.separate.is_some() {
             self.page = Page::Separate;
             return;
@@ -493,6 +507,7 @@ impl Game {
             Page::Setup => self.setup_page(input, tapped),
             Page::Share => self.share_page(input, tapped),
             Page::Separate => self.separate_page(input, tapped),
+            Page::ResetElsewhere => self.reset_elsewhere_page(input, tapped),
             Page::Daily => self.daily_page(input, tapped),
         }
     }
@@ -532,6 +547,30 @@ impl Game {
         self.page = Page::Main;
         self.sounds
             .push(if copy { Sfx::MenuOpen } else { Sfx::MenuBack });
+    }
+
+    /// A brings the progress back on every device, X resets here too. B does neither, so leaving a menu can't erase it.
+    fn reset_elsewhere_page(&mut self, input: &Input, tapped: Option<[f32; 2]>) {
+        let hit = |button, rect| {
+            input.pressed.contains(button) || tapped.is_some_and(|p| inside(p, rect))
+        };
+        let back = hit(Buttons::A, SHARE_YES);
+        if !back && !hit(Buttons::X, SHARE_NO) {
+            return;
+        }
+        if let Some(other) = self.reset_elsewhere.take() {
+            self.save = if back {
+                self.save.brought_back(&other)
+            } else {
+                crate::Save {
+                    device: None,
+                    ..self.save.with_progress_of(&other)
+                }
+            };
+            self.ask_achievements();
+        }
+        self.page = Page::Main;
+        self.sounds.push(Sfx::MenuOpen);
     }
 
     /// The notice that stats are on: OK, in focus, keeps what the checkbox above it says, which starts checked. The
@@ -1085,6 +1124,7 @@ impl Game {
             Page::Setup => self.draw_setup(c),
             Page::Share => self.draw_share(c),
             Page::Separate => self.draw_separate(c),
+            Page::ResetElsewhere => self.draw_reset_elsewhere(c),
             Page::Daily => self.draw_daily(c),
             Page::Dropped => self.draw_dropped(c),
             Page::Publish => self.draw_publish(c),
@@ -1174,6 +1214,25 @@ impl Game {
         button(c, NOTICE_OK, tr("share.ok"), !on_box);
     }
 
+    fn draw_reset_elsewhere(&self, c: &mut Canvas) {
+        let mid = SCREEN_W / 2.0;
+        c.clear = NIGHT;
+        self.draw_night(c, [924.0, 84.0], 1.0, 620.0, false);
+        let [x, y, w, _] = SHARE_PANEL;
+        c.rect(x, y, w, 480.0, [0.08, 0.08, 0.1, 0.8]);
+        let room = w - 60.0;
+        let center = Align::Center;
+        fit_label(c, tr("reset.title"), mid, 48.0, 52.0, room, WHITE, center);
+        let why = tr("reset.why");
+        wrap_label(c, why, mid, y + 16.0, 32.0, room, 3, WHITE, center);
+        let has = nights_and_kills(&self.save);
+        fit_label(c, &has, mid, y + 156.0, 36.0, room, HOT, center);
+        let how = tr("reset.how");
+        wrap_label(c, how, mid, y + 236.0, 28.0, room, 5, DIM, center);
+        button(c, SHARE_YES, tr("reset.back"), true);
+        button(c, SHARE_NO, tr("reset.too"), false);
+    }
+
     fn draw_separate(&self, c: &mut Canvas) {
         let Some((account, other)) = &self.separate else {
             return;
@@ -1184,11 +1243,7 @@ impl Game {
         let [x, y, w, _] = SHARE_PANEL;
         c.rect(x, y, w, 480.0, [0.08, 0.08, 0.1, 0.8]);
         c.label(tr("separate.title"), mid, 48.0, 52.0, WHITE, Align::Center);
-        let sum = |of: fn(&crate::save::Records) -> u32| {
-            let all = other.records.iter().map(|(_, r)| of(r));
-            all.fold(0, u32::saturating_add)
-        };
-        let found = trf("separate.found", &[&sum(|r| r.nights), &sum(|r| r.kills)]);
+        let found = nights_and_kills(other);
         wrap_label(
             c,
             tr("separate.why"),
@@ -1338,7 +1393,11 @@ impl Game {
             let armed = s == Setting::Reset && self.reset_armed > 0.0;
             let red = [1.0, 0.45, 0.4, 1.0];
             let name = if armed {
-                pad::menu_hint(tr("settings.press_again"))
+                pad::menu_hint(if self.syncs {
+                    tr("settings.press_again_all")
+                } else {
+                    tr("settings.press_again")
+                })
             } else {
                 s.name().to_string()
             };

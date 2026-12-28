@@ -380,7 +380,8 @@ impl Editor {
         sounds.sort();
         sounds.dedup();
         let mut out = vec![(sprite::RECORDER.to_string(), false)];
-        out.extend(sounds.iter().map(|s| (sound_name(s), recipes.contains(s))));
+        let own = |s: &String| recipes.contains(s) || (self.modding && !self.store.plays_only(s));
+        out.extend(sounds.iter().map(|s| (sound_name(s), own(s))));
         out.extend(self.store.take_ids().iter().map(|id| (take_name(id), true)));
         out
     }
@@ -2125,7 +2126,7 @@ fn draw_wave(
 }
 
 /// A query's value, with %XX and + decoded.
-fn query(path: &str, key: &str) -> Option<String> {
+pub(super) fn query(path: &str, key: &str) -> Option<String> {
     let q = path.split_once('?')?.1;
     let raw = q
         .split('&')
@@ -2935,7 +2936,7 @@ mod tests {
         let d = dir("door");
         let mut e = editor(&d, sprite::RECORDER);
         let body =
-            |r: (u16, &'static str, Vec<u8>)| (r.0, String::from_utf8_lossy(&r.2).into_owned());
+            |r: super::super::remote::Reply| (r.0, String::from_utf8_lossy(&r.2).into_owned());
         let wav = d.join("growl.wav");
         std::fs::write(&wav, snd::wav(&Pcm::mono(8000, bursts(8000, 2)))).unwrap();
         let (status, state) = body(e.remote(

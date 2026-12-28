@@ -108,6 +108,10 @@ fn every_screen(text: TextSize) -> Vec<(String, Canvas)> {
     game.page = Page::Separate;
     shot(&mut game, "separate save");
     game.separate = None;
+    game.reset_elsewhere = Some(Save::default());
+    game.page = Page::ResetElsewhere;
+    shot(&mut game, "reset elsewhere");
+    game.reset_elsewhere = None;
     game.page = Page::Main;
     let every = [
         Inside::Enemies,

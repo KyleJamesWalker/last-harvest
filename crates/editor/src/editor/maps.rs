@@ -599,7 +599,7 @@ impl Editor {
                 table
                     .entries(&code)
                     .into_iter()
-                    .filter(|e| ["art", "crop", "edge"].contains(&e.key.as_str()))
+                    .filter(|e| super::tables::sprites_in("ground.txt", &e.key) > 0)
             });
             placed.extend(crops.flat_map(|e| {
                 e.value
@@ -737,80 +737,100 @@ impl Editor {
             .collect()
     }
 
-    /// Takes in props, then maps, by file name, as Import does from a `.map.txt`, a `.prop.png` or a pack's
-    /// `maps/` and `props/`; opens the first map, else the first prop, and says what came in and what didn't.
-    pub fn import_maps(&mut self, source: &str, maps: Files, props: Files) {
-        if self.unsaved() {
-            return self.say("Save or revert first: Import opens what it brings in");
-        }
-        let (mut took, mut problems, mut first) = (Vec::new(), Vec::new(), None);
-        for (file, bytes) in &props {
-            let read = last_harvest_pack::prop::read(file, bytes).and_then(|p| {
-                last_harvest_game::prop_fields(&p.text).map_err(|e| format!("{file}: {e}"))
-            });
-            match read.and_then(|f| self.store.put_prop(&f.id, bytes).map(|()| f.id)) {
+    /// Takes in props by file name; returns the first.
+    pub(super) fn import_props(&mut self, props: &Files, took: &mut Took) -> Option<String> {
+        let mut first = None;
+        for (file, bytes) in props {
+            let read = last_harvest_pack::prop::read(file, bytes)
+                .and_then(|p| last_harvest_game::prop_fields(&p.text));
+            let id = read.map(|f| f.id);
+            let kept = |id: &String| self.store.prop_bytes(id).is_some();
+            let existed = id.as_ref().is_ok_and(kept);
+            match id.and_then(|id| self.store.put_prop(&id, bytes).map(|()| id)) {
                 Ok(id) => {
-                    took.push(crate::store::props::name(&id));
-                    first.get_or_insert(crate::store::props::name(&id));
+                    let name = crate::store::props::name(&id);
+                    took.one(["prop", "props"], name.clone());
+                    if existed {
+                        took.replaced.push(name.clone());
+                    }
+                    first.get_or_insert(name);
                 }
-                Err(e) => problems.push(e),
+                Err(e) => took.left(file, &e),
             }
         }
-        let (tables, maps): (Files, Files) = maps
-            .into_iter()
-            .partition(|(file, _)| last_harvest_game::table_kind(file).is_some());
-        for (file, bytes) in tables {
-            let saved = String::from_utf8(bytes)
-                .map_err(|_| format!("{file} is not text"))
-                .and_then(|t| self.store.save_table(&file, &t));
-            match saved {
-                Ok(()) => took.push(file),
-                Err(e) => problems.push(e),
-            }
-        }
-        let mut first_map = None;
-        for (file, bytes) in &maps {
+        first
+    }
+
+    /// Takes in maps by file name, as written, which may paint the ground of any farm kept here; returns the first.
+    pub(super) fn import_maps(&mut self, maps: &Files, took: &mut Took) -> Option<String> {
+        let mut first = None;
+        for (file, bytes) in maps {
             let id = file
                 .strip_suffix(last_harvest_game::MAP_EXTENSION)
                 .unwrap_or(file);
-            let read = std::str::from_utf8(bytes)
-                .map_err(|_| format!("{file}: not text"))
-                .and_then(|t| {
-                    MapSource::parse(t)
-                        .map(|s| s.to_text())
-                        .map_err(|e| format!("{file}: {e}"))
+            let kept = std::str::from_utf8(bytes)
+                .map_err(|_| "not text".to_string())
+                .and_then(|text| {
+                    if !last_harvest_game::valid_map_id(id) {
+                        return Err("a map's file name is lowercase letters, digits and _".into());
+                    }
+                    self.parse_map(text)?;
+                    let existed = self.store.read_map(id).is_some();
+                    self.store.save_map(id, text).map(|()| existed)
                 });
-            match read.and_then(|text| {
-                if last_harvest_game::valid_map_id(id) {
-                    self.store.save_map(id, &text)
-                } else {
-                    Err(format!(
-                        "{file}: a map's file name is lowercase letters, digits and _"
-                    ))
-                }
-            }) {
-                Ok(()) => {
+            match kept {
+                Ok(existed) => {
                     let name = format!("{}{}", sprite::MAP_PREFIX, id.to_ascii_uppercase());
-                    took.push(name.clone());
-                    first_map.get_or_insert(name);
+                    took.one(["map", "maps"], name.clone());
+                    if existed {
+                        took.replaced.push(name.clone());
+                    }
+                    first.get_or_insert(name);
                 }
-                Err(e) => problems.push(e),
+                Err(e) => took.left(file, &e),
             }
         }
-        self.names = self.all_names();
-        if let Some(name) = first_map.or(first) {
-            self.open(&name);
-            self.reveal();
-        }
-        let took = if took.is_empty() {
-            format!("Nothing came in from {source}")
-        } else {
-            format!("Imported {} from {source}", took.join(", "))
+        first
+    }
+
+    /// Reads a map that paints the game's ground or any farm's kept here.
+    fn parse_map(&self, text: &str) -> Result<MapSource, String> {
+        MapSource::parse(text).or_else(|e| {
+            let grounds: Vec<String> = self.farm_grounds().into_iter().map(|(_, t)| t).collect();
+            last_harvest_game::with_ground_texts(&grounds, || MapSource::parse(text)).map_err(|_| e)
+        })
+    }
+
+    /// Each farm kept here that has its own ground, with that ground's text.
+    fn farm_grounds(&self) -> Vec<(String, String)> {
+        let ground = |id: String| {
+            let text = self
+                .store
+                .read_table(&last_harvest_game::farm_file(&id, true))?;
+            Some((id, text))
         };
-        let note = problems.first().map_or(String::new(), |p| {
-            format!("; left out {}: {p}", problems.len())
-        });
-        self.say(format!("{took}{note}"));
+        self.store
+            .farm_ids()
+            .into_iter()
+            .filter_map(ground)
+            .collect()
+    }
+
+    /// Paints with the farm whose ground the map `text` needs, where the farm in use doesn't have it.
+    fn pick_map_farm(&mut self, text: &str) {
+        if MapSource::parse(text).is_ok() {
+            return;
+        }
+        let was = self.map_farm.clone();
+        for (id, _) in self.farm_grounds() {
+            self.map_farm = Some(id);
+            self.use_map_farm();
+            if MapSource::parse(text).is_ok() {
+                return;
+            }
+        }
+        self.map_farm = was;
+        self.use_map_farm();
     }
 
     pub(super) fn map_id_of(name: &str) -> Option<String> {
@@ -878,7 +898,8 @@ impl Editor {
         let Some(text) = self.store.read_map(&id) else {
             return false;
         };
-        match MapSource::parse(&text) {
+        self.pick_map_farm(&text);
+        match self.parse_map(&text) {
             Ok(src) => self.start_map(name, &id, src),
             Err(e) => self.say(format!("{name} can't be opened: {e}")),
         }
@@ -974,6 +995,11 @@ impl Editor {
             [m.cam[0] - CANVAS.x / m.scale, m.cam[1] - CANVAS.y / m.scale],
             m.scale,
         ))
+    }
+
+    pub fn open_map_id(&self) -> Option<String> {
+        self.map.as_ref()?;
+        Self::map_id_of(&self.sprite.name)
     }
 
     /// The open map, for the previews to build.
@@ -1657,22 +1683,7 @@ impl Editor {
             c.rect(r.x, r.y, r.w, r.h, if b.on { HOT } else { BUTTON });
             if let Action::PickProp(i) = b.action {
                 if let Some(a) = picks.get(i).and_then(|(_, _, a)| *a) {
-                    let s = ((r.w - 8.0) / a.w().max(a.h())).min(3.0);
-                    c.rect(
-                        r.x + 2.0,
-                        r.y + 2.0,
-                        r.w - 4.0,
-                        r.h - 4.0,
-                        [0.22, 0.22, 0.25, 1.0],
-                    );
-                    c.art(
-                        a,
-                        r.x + (r.w - a.w() * s) / 2.0,
-                        r.y + (r.h - a.h() * s) / 2.0,
-                        s,
-                        false,
-                        [1.0; 4],
-                    );
+                    thumbnail(c, r, a, 1.0);
                 }
                 continue;
             }
@@ -1833,6 +1844,26 @@ impl Editor {
             }
         }
     }
+}
+
+/// Draws a sprite's frame to fit a picker's button.
+pub(super) fn thumbnail(c: &mut Canvas, r: Rect, a: Art, alpha: f32) {
+    let s = ((r.w - 8.0) / a.w().max(a.h())).min(3.0);
+    c.rect(
+        r.x + 2.0,
+        r.y + 2.0,
+        r.w - 4.0,
+        r.h - 4.0,
+        [0.22, 0.22, 0.25, 1.0],
+    );
+    c.art(
+        a,
+        r.x + (r.w - a.w() * s) / 2.0,
+        r.y + (r.h - a.h() * s) / 2.0,
+        s,
+        false,
+        [1.0, 1.0, 1.0, alpha],
+    );
 }
 
 /// Breaks `text` into lines of at most `width` characters, between words.
@@ -2261,6 +2292,51 @@ pub(super) mod prop_tests {
     pub static SETS_PROPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn a_map_exports_every_sprite_its_ground_names_and_a_pack_keeps_the_lines() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("lh-ground-sprites-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mod_editor = |dir: &std::path::Path| {
+            let mut e = Editor::new(Box::new(crate::disk::open(dir, Vec::new()).unwrap()), "");
+            e.set_modding();
+            e
+        };
+        let mut e = mod_editor(&dir);
+        for (id, n) in [("shore", 16), ("nook", 4), ("stalk", 1)] {
+            let text = format!("[{id}]\nframes {n}\n");
+            let png = last_harvest_pack::prop::write(&text, 4 * n as u32, 4, &vec![255; 64 * n]);
+            e.store.put_prop(id, &png.unwrap()).unwrap();
+        }
+        let sea = "[~]\nname Sea\nart SOIL\nedge PROP_SHORE w\ncorner PROP_NOOK\ncrop CORN CORN CORN\ncrop_3d CORN PROP_STALK CORN\n";
+        let own = last_harvest_game::built_in_table("ground.txt").unwrap();
+        e.store
+            .save_table("ground.txt", &format!("{own}\n{sea}"))
+            .unwrap();
+        new(&mut e, "map coast");
+        e.map.as_mut().unwrap().src.ground[5] = b'~';
+        let (name, files) = e.export_map().unwrap();
+        let bytes = crate::modpack::pack_of(&name, files).unwrap();
+
+        let mut fresh = mod_editor(&dir.join("elsewhere"));
+        crate::modpack::import(&mut fresh, &name, &bytes);
+        let live = 1..=fresh.surfaces().len() as u16;
+        fresh.set_live(live.map(Art).collect());
+        let again = crate::modpack::export_all(&mut fresh).unwrap();
+        for bytes in [bytes, again.bytes] {
+            let pak = last_harvest_pack::Pak::read(std::io::Cursor::new(bytes)).unwrap();
+            assert_eq!(pak.check_mod(), Ok(()));
+            for id in ["shore", "nook", "stalk"] {
+                assert!(pak.get(&format!("props/{id}.prop.png")).is_some(), "{id}");
+            }
+            let ground = std::str::from_utf8(pak.get("ground.txt").unwrap()).unwrap();
+            assert!(ground.contains("edge PROP_SHORE w\ncorner PROP_NOOK\n"));
+        }
+        last_harvest_game::set_props(Vec::new());
+        last_harvest_game::set_map_ground(own).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_map_with_a_players_prop_exports_and_imports_whole() {
         let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("lh-props-{}", std::process::id()));
@@ -2348,7 +2424,12 @@ pub(super) mod prop_tests {
                 .map(|(f, b)| (f[dir.len()..].to_string(), b.clone()))
                 .collect::<Vec<_>>()
         };
-        fresh.import_maps("beacon_farm.pak", take("maps/"), take("props/"));
+        let what = Incoming {
+            maps: take("maps/"),
+            props: take("props/"),
+            ..Default::default()
+        };
+        fresh.import_all("beacon_farm.pak", what);
         assert_eq!(fresh.sprite.name, "MAP_BEACON_FARM", "the map opens");
         assert!(
             other.join("props/beacon.prop.png").exists()
