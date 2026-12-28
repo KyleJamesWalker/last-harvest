@@ -46,6 +46,8 @@ const LIST: Rect = Rect {
     h: 690.0,
 };
 const LIST_ROW: f32 = 22.0;
+/// What a press that needs an open sprite says without one.
+const NONE_OPEN: &str = "Pick a sprite from the list, or press N for a new one";
 const CANVAS: Rect = Rect {
     x: 216.0,
     y: 52.0,
@@ -1930,6 +1932,7 @@ impl Editor {
     fn open(&mut self, name: &str) {
         self.selection = None;
         self.last_dot = None;
+        self.status.take_if(|s| s.0 == NONE_OPEN);
         self.names = self.all_names();
         if self.open_table(name) || self.open_map(name) || self.open_sound(name) {
             return;
@@ -3505,7 +3508,7 @@ impl Editor {
 
     fn paste(&mut self) {
         if self.none_open() {
-            return self.say("Pick a sprite from the list, or press N for a new one");
+            return self.say(NONE_OPEN);
         }
         let Some((pixels, x, y)) = self.clipboard.clone() else {
             self.say("Nothing copied yet");
@@ -3682,7 +3685,7 @@ impl Editor {
                 | Action::Fps(_)
         );
         if self.none_open() && !any_sprite {
-            return self.say("Pick a sprite from the list, or press N for a new one");
+            return self.say(NONE_OPEN);
         }
         if self.settings_only() && self.map.is_none() && self.data.is_none() && self.sound.is_none()
         {
@@ -6385,6 +6388,9 @@ impl Editor {
                     last_harvest_game::SCREEN_W,
                     last_harvest_game::SCREEN_H,
                 )
+            } else if self.data.is_some() {
+                // Under the help, clear of the buttons at the page's foot.
+                (CANVAS.x, CANVAS.w, last_harvest_game::SCREEN_H)
             } else {
                 (CANVAS.x, CANVAS.w, CANVAS.y + CANVAS.h)
             };
@@ -12794,6 +12800,29 @@ mod tests {
         type_keys(&mut e, "car");
         e.shortcut('n');
         assert!(e.ask.is_none() && e.filter == "CAR", "{}", e.filter);
+    }
+
+    #[test]
+    fn a_data_pages_status_is_clear_of_its_buttons_and_the_hint_to_open_one_goes() {
+        let mut e = editor_in(&tmp(), tmp().join("art.txt"));
+        e.sprite.name.clear();
+        e.key(Key::Char('m'));
+        e.act(Action::Save, false);
+        assert_eq!(e.said(), Some(NONE_OPEN));
+        e.open("DATA_TUNING_PLAYER");
+        assert_eq!(e.said(), None);
+
+        let foot = |e: &Editor| {
+            let mut c = Canvas::default();
+            e.draw(&mut c);
+            let y = c.shapes.into_iter().filter_map(|s| match s {
+                last_harvest_game::Shape::Text { text, y, .. } if text.contains("wide") => Some(y),
+                _ => None,
+            });
+            y.fold(f32::MAX, f32::min)
+        };
+        e.say("wide word ".repeat(30));
+        assert!(foot(&e) > CANVAS.y + CANVAS.h, "{}", foot(&e));
     }
 
     #[test]
