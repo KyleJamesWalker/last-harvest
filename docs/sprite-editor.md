@@ -13,6 +13,8 @@ The left pane lists every sprite in the catalog. The right panes show the open s
 
 Save writes each frame to `assets/private/sprites/NAME/0.png`, `1.png` and so on. `LAST_HARVEST_SPRITES` sets another folder.
 
+A star after the name marks unsaved changes. Undoing back to the last save clears it.
+
 - A changed stand goes to the sprite's line in `crates/game/art.txt`, such as `@prop 12`, `@fold 20`, `@slab 10`, `@figure` or `@ground`. A new sprite keeps its stand in `stand.txt` in its folder.
 - A carved sprite keeps `south.png`, `east.png`, and the optional `footprint.png`, `roof.png`, `north.png` and `west.png`, with `carve` in `stand.txt`. A build without them, such as a fresh clone, stands it as a slab.
 - Coats go in `paints.txt`.
@@ -57,6 +59,8 @@ The game's art is private. Commit sprites in the `assets/private` submodule and 
 | Screenshot the window | F12, into `target/` |
 
 In the previews, drag the 2.5D view to walk around and scroll to move closer. Drag on the map preview to move the sprite, and hold it at the edge to scroll; the 2.5D view follows, and Back to start returns it. Scroll it to zoom. The Night slider in the 2.5D view lights both previews as the game does that long after dusk; the light only changes in the last three minutes before dawn.
+
+The previews stand every page on your own `ground.txt` and `farm.txt` once they are saved, with the sky and props those name. A page whose own pictures leave no room for the props shows without them.
 
 ## Stands
 
@@ -201,6 +205,8 @@ The build embeds the private art. The server answers only loopback, private-LAN 
 ```sh
 SPRITE_EDITOR_REMOTE=8792 SPRITE_EDITOR_OPEN=TRUCK cargo run -p sprite-editor
 ```
+
+Add `SPRITE_EDITOR_HIDDEN=1` to run it with no window on screen, for scripts and agents. It never takes focus, plays no sound, opens no microphone and starts no game, and it runs at the usual rate until its process is stopped. Without a free port in `SPRITE_EDITOR_REMOTE` it doesn't start. `GET /shot.png` still shows the window.
 
 Each redraw is one undo step and nothing saves until a save is asked for, so Cmd+Z takes any change back. A redraw waits while you're mid-stroke, have a pasted selection floating, browse history or have a page open, and opening another sprite waits for unsaved changes. While a question is up, `/press` on anything but its answers, and `/open`, answer 409 and say what waits; its keys still answer it.
 

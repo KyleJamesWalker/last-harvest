@@ -431,15 +431,18 @@ impl Studio {
             if self.atlas.len() < sheets {
                 self.atlas.resize(sheets, 0);
             }
-            for row in 0..f.h {
-                for col in 0..f.w {
-                    let i = ((y + row) * all_w + x + col) * 4;
-                    self.atlas[i..i + 4].copy_from_slice(&f.px[row * f.w + col]);
-                }
+            for (row, px) in f.px.chunks_exact(f.w.max(1)).enumerate() {
+                let i = ((y + row) * all_w + x) * 4;
+                self.atlas[i..i + f.w * 4].copy_from_slice(px.as_flattened());
             }
             rects.push([x as u16, y as u16, f.w as u16, f.h as u16]);
         }
         if rects.len() < surfaces.len() {
+            let props = self.editor.props_packed();
+            if (1..surfaces.len()).contains(&props) {
+                self.editor.crowd_out_props();
+                return self.pack();
+            }
             self.editor
                 .say("Too big to preview whole: the frames and views are more than the texture has room for");
         }
@@ -1061,6 +1064,93 @@ mod tests {
         assert_eq!(s.editor.remote("POST", "/open/MAP_YARD", b"").0, 200);
         s.tick(0.1);
         assert!(frames("PROP_BIG2").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn any_page_stands_on_the_packs_own_farm_unless_its_pictures_need_the_room() {
+        use crate::store::Store;
+        let _live = packing();
+        let dir = std::env::temp_dir().join(format!("studio-land-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("props")).unwrap();
+        let keep = |id: &str, frames: u32, side: u32| {
+            let sheet = [200, 40, 40, 255].repeat((frames * side * side) as usize);
+            let text = format!("[{id}]\nframes {frames}\n");
+            let png = last_harvest_pack::prop::write(&text, frames * side, side, &sheet).unwrap();
+            std::fs::write(dir.join(format!("props/{id}.prop.png")), png).unwrap();
+        };
+        keep("sand", 1, 16);
+        keep("spare", 1, 16);
+        // As many as fill the texture but for less than one more's frames.
+        let fit = |w: u16, h: u16| (usize::from(w) + 1) / 201 * ((usize::from(h) + 1) / 201);
+        let [.., w, h] = art::SCRATCH.rect();
+        let (across, down) = (ATLAS_W as u16, art::ATLAS_H as u16);
+        let sheets = fit(across, down - art::unused_top() - 1) + fit(across, down);
+        let bigs = (fit(w, h) + sheets) / 16;
+        (0..bigs).for_each(|k| keep(&format!("big{k}"), 16, 200));
+        let store = FsStore {
+            dir: dir.join("sprites"),
+            catalog: dir.join("art.txt"),
+            cards: dir.join("enemies"),
+        };
+        let own = store.read_table("ground.txt").unwrap();
+        let sandy = own.replacen("art DIRT\n", "art PROP_SAND\n", 1);
+        assert_ne!(sandy, own);
+        let codes = ('A'..='Z').filter(|c| !own.contains(&format!("[{c}]")));
+        let more = codes.take(bigs).enumerate();
+        let more = more.map(|(k, c)| format!("\n[{c}]\nname Big\nart PROP_BIG{k}\ncell open\n"));
+        let sandy = sandy + &more.collect::<String>();
+        store.save_table("ground.txt", &sandy).unwrap();
+        let mut s = Studio::new(Box::new(store), "BARREL");
+        let sand = || {
+            let all = last_harvest_game::named_props();
+            all.iter()
+                .find(|p| p.name == "PROP_SAND")
+                .map(|p| p.frames[0])
+        };
+        let lays_sand = |s: &mut Studio, page: &str| {
+            assert_eq!(
+                s.editor.remote("POST", &format!("/open/{page}"), b"").0,
+                200
+            );
+            s.tick(0.1);
+            let [_, _, map] = s.canvases();
+            sand().is_some_and(|sand| {
+                map.shapes
+                    .iter()
+                    .any(|q| matches!(q, last_harvest_game::Shape::Art { art, .. } if *art == sand))
+            })
+        };
+        for page in ["BARREL", "PROP_SPARE", "PROP_SAND", "HOUSE"] {
+            assert!(lays_sand(&mut s, page), "{page}");
+            assert_eq!(
+                s.editor.props_packed(),
+                1 + 16 * bigs,
+                "only what the farm names"
+            );
+        }
+        let open = s.editor.shown()[0].rect();
+        assert_ne!(
+            Some(open),
+            sand().map(|a| a.rect()),
+            "beside the farm's props"
+        );
+        s.editor.remote("POST", "/click?x=3&y=3", b"");
+        s.tick(0.1);
+        assert_eq!(
+            s.editor.props_packed(),
+            1 + 16 * bigs,
+            "a stroke keeps them"
+        );
+        s.editor.key(Key::Undo);
+
+        assert!(!lays_sand(&mut s, "PROP_BIG0"), "it needs their room");
+        assert_eq!((s.editor.props_packed(), sand()), (0, None));
+        assert_eq!(s.editor.shown()[0].rect()[2..], [200; 2]);
+        assert!(lays_sand(&mut s, "BARREL"), "and gives it back");
+        last_harvest_game::set_map_ground(&own).unwrap();
+        last_harvest_game::set_props(Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

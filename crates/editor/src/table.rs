@@ -192,6 +192,31 @@ impl Table {
         true
     }
 
+    /// Puts `section` as `from` has it where this table has its own, or at the end without one.
+    fn lay_section(&mut self, from: &Table, section: &str) {
+        let Some((start, end)) = self.span(section) else {
+            self.put_section(from, section);
+            return;
+        };
+        let text = from.section_text(section).unwrap_or_default();
+        self.rewrite(|lines| {
+            let mut new: Vec<String> = text.trim_end().lines().map(str::to_string).collect();
+            if end < lines.len() {
+                new.push(String::new());
+            }
+            lines.splice(start - 1..end, new);
+        });
+    }
+
+    /// Every section with its lines, without the blank ones after them.
+    fn parts(&self) -> Vec<(String, String)> {
+        let text = |s: &String| self.section_text(s).unwrap_or_default();
+        self.sections()
+            .into_iter()
+            .map(|s| (s.clone(), text(&s).trim_end().to_string()))
+            .collect()
+    }
+
     pub fn remove(&mut self, section: &str, at: usize) -> bool {
         let Some(e) = self.entries(section).into_iter().nth(at) else {
             return false;
@@ -201,6 +226,41 @@ impl Table {
         });
         true
     }
+}
+
+/// The sections of a pack's `first` with `more`'s laid over them, as a game lays one pack over another.
+pub fn join_added(file: &str, first: &str, more: &str) -> String {
+    if first.trim().is_empty() {
+        return more.to_string();
+    }
+    let (mut out, more) = (Table::new(file, first), Table::new(file, more));
+    for (section, text) in more.parts() {
+        if !out.parts().contains(&(section.clone(), text)) {
+            out.lay_section(&more, &section);
+        }
+    }
+    out.text
+}
+
+/// The sections that lay `whole` over the game's own `file`: those a pack `brought`, as written, but for the ones
+/// changed since, and any new ones. None when only a whole file says what `whole` does.
+pub fn added(file: &str, brought: &str, whole: &str) -> Option<String> {
+    let own = last_harvest_game::built_in_table(file)?;
+    let lay = |sections: &str| {
+        let laid = last_harvest_game::table_with(file, own, sections).ok()?;
+        Some(Table::new(file, &laid).parts())
+    };
+    let (laid, whole) = (lay(brought)?, Table::new(file, whole));
+    let mut out = Table::new(file, brought);
+    let ours = out.sections();
+    for (section, text) in whole.parts() {
+        match laid.iter().find(|(s, _)| *s == section) {
+            Some((_, was)) if *was == text => {}
+            Some(_) if !ours.contains(&section) => return None,
+            _ => out.lay_section(&whole, &section),
+        }
+    }
+    (lay(&out.text)? == whole.parts()).then_some(out.text)
 }
 
 /// A number one step up or down: by 1 for whole numbers, else by its last decimal place; Shift steps ten times as far.
@@ -219,6 +279,44 @@ mod put_tests {
         );
         assert_eq!(to.text, "[c]\nname Corn\n\n[k]\nname Sugar\n");
         assert!(!to.put_section(&from, "q"));
+    }
+
+    #[test]
+    fn added_sections_stay_added_until_the_games_own_change() {
+        let own = last_harvest_game::built_in_table("effects.txt").unwrap();
+        let lay = |t: &str| last_harvest_game::table_with("effects.txt", own, t).unwrap();
+        let brought = "# mine\n[test_a]\nlength 9 # long\n\n\n[test_b]\nlength 4\n";
+        let whole = lay(brought);
+        let added = |whole: &str| added("effects.txt", brought, whole);
+        assert_eq!(added(&whole).as_deref(), Some(brought), "as it came");
+
+        let mut t = Table::new("effects.txt", &whole);
+        assert!(t.set("test_a", 0, "7") && t.copy("test_b", "test_c"));
+        let out = added(&t.text).unwrap();
+        assert_eq!(
+            out,
+            "# mine\n[test_a]\nlength 7 # long\n\n[test_b]\nlength 4\n\n[test_c]\nlength 4\n"
+        );
+        assert_eq!(Table::new("", &lay(&out)).parts(), t.parts());
+
+        let gone = whole.replace("[test_b]\nlength 4\n", "");
+        assert_eq!(added(&gone), None, "a section is gone");
+        let first = &t.sections()[1];
+        let mut t = Table::new("effects.txt", &whole);
+        assert!(t.add(first, "length", "3"));
+        assert_eq!(added(&t.text), None, "one of the game's changed");
+    }
+
+    #[test]
+    fn a_second_packs_sections_join_the_firsts() {
+        let join = |a, b| join_added("ground.txt", a, b);
+        assert_eq!(join("", "# b\n[k]\nart A\n"), "# b\n[k]\nart A\n");
+        let two = "# a\n[j]\nart J\n\n[k]\nart A\n";
+        assert_eq!(join(two, two), two, "the same pack again");
+        assert_eq!(
+            join(two, "[j]\nart B\n[l]\nart L\n"),
+            "# a\n[j]\nart B\n\n[k]\nart A\n\n[l]\nart L\n"
+        );
     }
 }
 

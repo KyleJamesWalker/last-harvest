@@ -66,6 +66,8 @@ pub struct Desk {
     /// The folder a pad last picked from.
     last: Option<PathBuf>,
     play: Play,
+    /// Out of sight, so it starts no game.
+    hidden: bool,
 }
 
 /// The folder holding the program, or its app bundle on macOS.
@@ -84,7 +86,7 @@ fn folder(var: &str, beside: &str) -> PathBuf {
 }
 
 /// Opens the player's work and installs the game's data for the previews; also returns a word on how that went.
-pub fn open() -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
+pub fn open(hidden: bool) -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
     let pak = folder("LAST_HARVEST_PAK", "data/game_data.pak");
     let found = std::fs::read(&pak).ok();
     let missing = found.is_none().then(|| {
@@ -106,6 +108,7 @@ pub fn open() -> Result<(Desk, ModStore<disk::Disk>, Option<String>), String> {
         files: None,
         dropped: Vec::new(),
         last: None,
+        hidden,
     };
     Ok((desk, store, note.or(missing)))
 }
@@ -447,6 +450,9 @@ impl Desk {
     }
 
     fn play_pack(&mut self, editor: &mut Editor) {
+        if self.hidden {
+            return editor.say(crate::native::NO_GAME);
+        }
         if let Some(why) = self.play.missing() {
             return editor.say(why);
         }
@@ -594,6 +600,7 @@ mod tests {
             dropped: Vec::new(),
             last: None,
             play: Play::new(&dir.join("work")),
+            hidden: false,
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");
@@ -643,6 +650,7 @@ mod tests {
             dropped: Vec::new(),
             last: None,
             play: Play::new(&dir.join("work")),
+            hidden: false,
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");
@@ -694,6 +702,7 @@ mod tests {
             dropped: Vec::new(),
             last: None,
             play: Play::new(&dir.join("work")),
+            hidden: false,
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");
@@ -716,6 +725,10 @@ mod tests {
         let pressed = desk.remote(&mut e, "POST", "/bar", b"Play pack");
         let said = String::from_utf8(pressed.2).unwrap();
         assert!(said.contains("The game isn't beside the editor"), "{said}");
+        desk.hidden = true;
+        let pressed = desk.remote(&mut e, "POST", "/bar", b"Play pack");
+        let said = String::from_utf8(pressed.2).unwrap();
+        assert!(said.contains(crate::native::NO_GAME), "{said}");
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"").0, 404);
         assert_eq!(desk.remote(&mut e, "POST", "/bar", b"Quit").0, 404);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -735,6 +748,7 @@ mod tests {
             dropped: Vec::new(),
             last: None,
             play: Play::new(&dir.join("work")),
+            hidden: false,
         };
         let store = disk::open(&desk.work, Vec::new()).unwrap();
         let mut e = Editor::new(Box::new(store), "");

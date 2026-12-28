@@ -3,6 +3,7 @@
 
 use last_harvest_game::GROUND_LINES;
 use last_harvest_game::art::Art;
+use last_harvest_pack::{ADD, STRINGS};
 
 use crate::table::{self, Table};
 
@@ -91,6 +92,8 @@ pub(super) struct DataEdit {
     pub section: String,
     pub table: Table,
     pub dirty: bool,
+    /// The file's text as last loaded or saved.
+    saved: String,
     /// The first line shown.
     pub first: usize,
     /// The line whose value is being typed, by its place in the section.
@@ -170,7 +173,7 @@ impl DataEdit {
     /// Makes one more change to the table within the last step to undo.
     pub(super) fn change_again(&mut self, f: impl FnOnce(&mut Table, &str) -> bool) {
         f(&mut self.table, &self.section);
-        self.dirty = true;
+        self.dirty = self.table.text != self.saved;
     }
 
     /// Makes one change to the table as a step to undo; true if it changed anything.
@@ -184,7 +187,7 @@ impl DataEdit {
             self.undo.remove(0);
         }
         self.redo.clear();
-        self.dirty = true;
+        self.dirty = self.table.text != self.saved;
         true
     }
 }
@@ -449,8 +452,43 @@ impl Editor {
         (last_harvest_game::built_in_table(file) != Some(text.as_str())).then_some(text)
     }
 
+    /// What to keep of a pack's own `parts` for `file`, with the sections added to it here before; None once only the
+    /// whole file says it all.
+    fn part(&self, file: &str, parts: &[(String, String)]) -> Option<String> {
+        let (_, new) = parts.iter().find(|(f, _)| f == file)?;
+        if file == STRINGS {
+            return Some(new.clone());
+        }
+        let before = match self.changed_table(file) {
+            Some(whole) => table::added(file, &self.store.pack_part(file)?, &whole)?,
+            None => String::new(),
+        };
+        Some(table::join_added(file, &before, new))
+    }
+
+    /// A data file the mod changes, by its path in a pack: only the sections it adds or the lines it changes, where the
+    /// game takes those.
+    pub(super) fn table_to_pack(&self, file: &str) -> Option<(String, Vec<u8>)> {
+        let whole = self.changed_table(file)?;
+        let part = self.store.pack_part(file);
+        if file == STRINGS {
+            let as_it_came = part.filter(|p| last_harvest_game::same_strings(p, &whole));
+            let text = last_harvest_game::changed_strings(&as_it_came.unwrap_or(whole));
+            return Some((file.to_string(), text.into_bytes()));
+        }
+        Some(match part.and_then(|p| table::added(file, &p, &whole)) {
+            Some(sections) => (format!("{ADD}{file}"), sections.into_bytes()),
+            None => (file.to_string(), whole.into_bytes()),
+        })
+    }
+
     /// Takes in a pack's data files, by their paths in it, and hands the game the ground and farms they set.
-    pub(super) fn import_tables(&mut self, files: Files, merged: &[String], took: &mut Took) {
+    pub(super) fn import_tables(
+        &mut self,
+        files: Files,
+        parts: &[(String, String)],
+        took: &mut Took,
+    ) {
         let mut texts = Vec::new();
         for (file, bytes) in files {
             match String::from_utf8(bytes) {
@@ -460,10 +498,19 @@ impl Editor {
         }
         let had: Vec<bool> = texts
             .iter()
-            .map(|(f, _)| self.changed_table(f).is_some() && !merged.contains(f))
+            .map(|(f, _)| {
+                let joins = f != STRINGS && parts.iter().any(|(p, _)| p == f);
+                self.changed_table(f).is_some() && !joins
+            })
             .collect();
-        for (((file, _), had), went) in texts.iter().zip(had).zip(self.store.save_tables(&texts)) {
-            match went {
+        let parts: Vec<Option<String>> = texts.iter().map(|(f, _)| self.part(f, parts)).collect();
+        for ((((file, _), had), part), went) in texts
+            .iter()
+            .zip(had)
+            .zip(parts)
+            .zip(self.store.save_tables(&texts))
+        {
+            match went.and_then(|()| self.store.keep_pack_part(file, part.as_deref())) {
                 Ok(()) => {
                     took.one(["data file", "data files"], file.clone());
                     if had {
@@ -522,6 +569,7 @@ impl Editor {
                     section,
                     table: t,
                     dirty: false,
+                    saved: text,
                     first: 0,
                     typing: None,
                     undo: Vec::new(),
@@ -590,13 +638,14 @@ impl Editor {
 
     /// Has the game read the store's ground and farm again, now other props are set.
     pub(super) fn install_land(&mut self) {
-        self.install_ground(false);
-        self.read_farm(false);
+        let changed = self.land.texts != self.laid.texts;
+        self.install_ground(changed);
+        self.read_farm(changed);
         self.read_map_farm();
-        let land = self.map_props.iter();
-        let land: Vec<_> = land.map(|(f, n, ..)| (f.id.clone(), *n)).collect();
-        self.land_changed |= land != self.land;
-        self.land = land;
+        let sizes = |l: &maps::Land| l.frames.iter().map(|f| (f.w, f.h)).collect::<Vec<_>>();
+        self.land_changed |=
+            changed || self.land.props != self.laid.props || sizes(&self.land) != sizes(&self.laid);
+        self.laid = self.land.clone();
     }
 
     /// Whether the previews' farm needs laying again since last asked, as the props it stands on are gone.
@@ -1632,7 +1681,7 @@ impl Editor {
         let Some(d) = &mut self.data else { return };
         match self.store.save_table(&d.file, &d.table.text) {
             Ok(()) => {
-                d.dirty = false;
+                (d.saved, d.dirty) = (d.table.text.clone(), false);
                 self.dirty = false;
                 let file = d.file.clone();
                 self.names = self.all_names();
@@ -1666,7 +1715,8 @@ impl Editor {
                         std::mem::replace(&mut d.table.text, text),
                         std::mem::replace(&mut d.section, section),
                     ));
-                    (d.dirty, d.typing) = (true, None);
+                    d.dirty = d.table.text != d.saved;
+                    (d.typing, self.status) = (None, None);
                     let tint = d.tint.take();
                     d.close_beside();
                     let key = |t: &Tint| d.entry(t.row).map(|e| e.key);

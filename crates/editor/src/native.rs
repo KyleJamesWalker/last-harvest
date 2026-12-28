@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::num::NonZeroU32;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glutin::config::{ConfigTemplateBuilder, GlConfig};
 use glutin::context::{
@@ -21,7 +21,7 @@ use sprite_editor::studio::Studio;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
@@ -30,6 +30,9 @@ use crate::sound_io::SoundIo;
 
 /// The window's size where the screen has room for it.
 const WINDOW: [f32; 2] = [1500.0, 750.0 + BAR];
+/// How often a window out of sight ticks, as no screen paces it.
+const TICK: Duration = Duration::from_millis(16);
+pub const NO_GAME: &str = "A hidden editor starts no game";
 
 /// Builds the game beside this editor, so it packs the sprites as saved, then opens it on its weapon range trying
 /// `setup`; the build runs off the editor's thread and a failed one falls back to the last build.
@@ -118,6 +121,7 @@ struct App {
     /// The window's inner size in logical points.
     size: [f32; 2],
     remote: Option<std::sync::mpsc::Receiver<Call>>,
+    next: Instant,
     /// Remote requests for a picture of the window, answered at the end of the next frame.
     shots: Vec<std::sync::mpsc::Sender<Reply>>,
     sound: SoundIo,
@@ -138,23 +142,16 @@ impl App {
         #[cfg(not(feature = "modding"))]
         eprintln!("sprites: {}", store.dir.display());
         #[cfg(feature = "modding")]
-        let (mut desk, store, note) = crate::desk::open()?;
-        let remote = std::env::var("SPRITE_EDITOR_REMOTE").ok().and_then(|p| {
-            match p
+        let (mut desk, store, note) = crate::desk::open(unseen())?;
+        let door = std::env::var("SPRITE_EDITOR_REMOTE").ok().map(|p| {
+            let rx = p
                 .parse()
                 .map_err(|e| format!("SPRITE_EDITOR_REMOTE: {e}"))
-                .and_then(remote::listen)
-            {
-                Ok(rx) => {
-                    eprintln!("remote: http://127.0.0.1:{p}");
-                    Some(rx)
-                }
-                Err(e) => {
-                    eprintln!("{e}");
-                    None
-                }
-            }
+                .and_then(remote::listen)?;
+            eprintln!("remote: http://127.0.0.1:{p}");
+            Ok(rx)
         });
+        let remote = way_in(door, hidden())?;
         let open = std::env::var("SPRITE_EDITOR_OPEN").unwrap_or_default();
         #[cfg_attr(not(feature = "modding"), expect(unused_mut))]
         let mut studio = Studio::new(Box::new(store), &open);
@@ -177,8 +174,9 @@ impl App {
             shot: None,
             size: WINDOW,
             remote,
+            next: Instant::now(),
             shots: Vec::new(),
-            sound: SoundIo::default(),
+            sound: SoundIo::new(unseen()),
             #[cfg(feature = "modding")]
             desk,
             #[cfg(feature = "modding")]
@@ -244,10 +242,15 @@ impl App {
         if let Some(pixels) = self.studio.tick(dt) {
             g.renderer.set_art(&g.gl, pixels);
         }
-        if let Some(setup) = self.studio.editor.tried.take()
-            && let Err(e) = try_in_game(&setup)
-        {
-            self.studio.editor.say(e);
+        if let Some(setup) = self.studio.editor.tried.take() {
+            let tried = if unseen() {
+                Err(NO_GAME.into())
+            } else {
+                try_in_game(&setup)
+            };
+            if let Err(e) = tried {
+                self.studio.editor.say(e);
+            }
         }
         g.window.set_title(&self.studio.editor.title());
         let s = g.window.scale_factor() as f32;
@@ -633,18 +636,63 @@ impl ApplicationHandler for App {
         self.desk.stop_playing();
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
-        if scripted() {
-            self.frame();
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if unseen() {
+            let now = Instant::now();
+            if now >= self.next {
+                self.next = now + TICK;
+                self.frame();
+            }
+            el.set_control_flow(ControlFlow::WaitUntil(self.next));
         } else if let Some(g) = &self.gl {
             g.window.request_redraw();
         }
     }
 }
 
-/// Whether the window only draws a picture for a script, so it stays out of sight.
+/// Whether the window only draws a picture for a script, then quits.
 fn scripted() -> bool {
     std::env::var_os("SPRITE_EDITOR_SHOT").is_some()
+}
+
+/// Whether only the remote door shows the editor, until it is stopped.
+fn hidden() -> bool {
+    std::env::var("SPRITE_EDITOR_HIDDEN").is_ok_and(|v| asks_to_hide(&v))
+}
+
+fn asks_to_hide(v: &str) -> bool {
+    !matches!(v, "" | "0")
+}
+
+/// Whether the window stays out of sight, silent and without focus.
+fn unseen() -> bool {
+    scripted() || hidden()
+}
+
+/// The remote door, if it opened; a hidden editor without one could only be killed, so it doesn't start.
+fn way_in<T>(door: Option<Result<T, String>>, hidden: bool) -> Result<Option<T>, String> {
+    match door {
+        Some(Ok(rx)) => Ok(Some(rx)),
+        Some(Err(e)) if hidden => Err(e),
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            Ok(None)
+        }
+        None if hidden => Err("SPRITE_EDITOR_HIDDEN needs a port in SPRITE_EDITOR_REMOTE".into()),
+        None => Ok(None),
+    }
+}
+
+/// Keeps macOS from slowing a program without a window on screen.
+#[cfg(target_os = "macos")]
+fn stay_awake() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    let why = NSString::from_str("Answering the remote door");
+    let held = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+        &why,
+    );
+    std::mem::forget(held);
 }
 
 fn logical(window: &Window, size: PhysicalSize<u32>) -> [f32; 2] {
@@ -676,7 +724,7 @@ fn open(el: &ActiveEventLoop) -> Result<Gl, Box<dyn Error>> {
         } else {
             "LastHarvest sprite editor"
         })
-        .with_visible(!scripted())
+        .with_visible(!unseen())
         .with_inner_size(LogicalSize::new(w, h))
         .with_resizable(true);
     let template = ConfigTemplateBuilder::new().with_depth_size(24);
@@ -697,9 +745,12 @@ fn open(el: &ActiveEventLoop) -> Result<Gl, Box<dyn Error>> {
     let surface_attrs = window.build_surface_attributes(Default::default())?;
     let surface = unsafe { display.create_window_surface(&config, &surface_attrs)? };
     let context = not_current.make_current(&surface)?;
-    surface
-        .set_swap_interval(&context, SwapInterval::Wait(NonZeroU32::MIN))
-        .ok();
+    let pace = if unseen() {
+        SwapInterval::DontWait
+    } else {
+        SwapInterval::Wait(NonZeroU32::MIN)
+    };
+    surface.set_swap_interval(&context, pace).ok();
     let gl = unsafe { glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) };
     let renderer = Renderer::new(&gl, Profile::Desktop)?;
     Ok(Gl {
@@ -751,16 +802,19 @@ fn save_shot(
 pub fn main() -> Result<(), Box<dyn Error>> {
     let mut event_loop = EventLoop::builder();
     #[cfg(target_os = "macos")]
-    if scripted() {
+    if unseen() {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        event_loop.with_activation_policy(ActivationPolicy::Prohibited);
+        event_loop
+            .with_activation_policy(ActivationPolicy::Prohibited)
+            .with_activate_ignoring_other_apps(false);
+        stay_awake();
     }
     let event_loop = event_loop.build()?;
     let mut app = match App::new() {
         Ok(app) => app,
         Err(why) => {
             #[cfg(feature = "modding")]
-            if !scripted() {
+            if !unseen() {
                 crate::desk::refuse(&why);
             }
             return Err(why.into());
@@ -768,4 +822,20 @@ pub fn main() -> Result<(), Box<dyn Error>> {
     };
     event_loop.run_app(&mut app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_editor_starts_only_with_a_door_and_a_seen_one_starts_anyway() {
+        assert!(asks_to_hide("1") && !asks_to_hide("0") && !asks_to_hide(""));
+        let shut = || Some(Err::<u8, _>("port taken".to_string()));
+        assert_eq!(way_in(Some(Ok(7)), true), Ok(Some(7)));
+        assert_eq!(way_in(shut(), true), Err("port taken".into()));
+        assert!(way_in::<u8>(None, true).is_err());
+        assert_eq!(way_in(shut(), false), Ok(None));
+        assert_eq!(way_in::<u8>(None, false), Ok(None));
+    }
 }

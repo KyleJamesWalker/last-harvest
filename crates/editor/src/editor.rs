@@ -1,5 +1,7 @@
 //! The editing pane: sprite list, pixel canvas, tools, palette and frames, laid out on a 1024x768 canvas.
 
+use std::rc::Rc;
+
 use last_harvest_game::art::{self, Art};
 use last_harvest_game::detail::Detail;
 use last_harvest_game::worn::{self, Worn};
@@ -795,6 +797,10 @@ pub struct Editor {
     redo: Vec<Snapshot>,
     /// Edits not yet saved.
     dirty: bool,
+    /// The open sprite as last loaded or saved; None for one never saved.
+    saved: Option<Sprite>,
+    /// Its stand as last loaded or saved; None for a guess.
+    saved_stand: Option<String>,
     /// The previews need repacking.
     pub changed: bool,
     /// A Hurt (false) or Kill (true) for the previews to play.
@@ -837,10 +843,14 @@ pub struct Editor {
     edges: Vec<edges::EdgeUse>,
     /// Where the last packing put the crop's other pieces among the surfaces.
     crop_at: Option<usize>,
-    /// Players' props packed for the previews while a map is open, in order: their fields and frame counts.
-    map_props: Vec<maps::MapProp>,
-    /// Each prop the ground and farm were last read with, and its frames.
-    land: Vec<(String, usize)>,
+    /// The players' props packed for the previews, before the page's own pictures, with the farm they stand on.
+    land: Rc<maps::Land>,
+    /// Where they were packed.
+    prop_arts: Vec<Art>,
+    /// The land the game was last given.
+    laid: Rc<maps::Land>,
+    /// Whether the store may hold another land than `land`.
+    land_stale: std::cell::Cell<bool>,
     /// Whether the previews' farm was laid with other props than those set now.
     land_changed: bool,
     playing: bool,
@@ -978,7 +988,8 @@ impl Editor {
     /// An editor on the sprite `name`, or on none until one is picked when `name` is empty.
     pub fn new(store: Box<dyn Store>, name: &str) -> Self {
         let loaded = store.load(name);
-        let broken = loaded.is_none() && store.read(name, "0.png").is_some();
+        let known = loaded.is_some();
+        let broken = !known && store.read(name, "0.png").is_some();
         let sprite = loaded.unwrap_or(Sprite {
             detail: Detail::PLAIN,
             alpha: Vec::new(),
@@ -1019,6 +1030,8 @@ impl Editor {
             undo: Vec::new(),
             redo: Vec::new(),
             dirty: false,
+            saved: None,
+            saved_stand: None,
             changed: true,
             strike: None,
             cause: Default::default(),
@@ -1040,8 +1053,10 @@ impl Editor {
             crop: None,
             edges: Vec::new(),
             crop_at: None,
-            map_props: Vec::new(),
-            land: Vec::new(),
+            land: Default::default(),
+            prop_arts: Vec::new(),
+            laid: Default::default(),
+            land_stale: std::cell::Cell::new(true),
             land_changed: false,
             playing: false,
             clock: 0.0,
@@ -1109,6 +1124,7 @@ impl Editor {
         }
         e.install_farm(false);
         e.load_stand();
+        e.saved = known.then(|| e.sprite.clone());
         e.load_front_style();
         e.load_card_parts();
         e.load_crop();
@@ -1297,6 +1313,17 @@ impl Editor {
     /// Everything to pack for the previews: the frames, then the carving views when carving, with any
     /// floating pixels shown where they would land, then a card's figure.
     pub fn surfaces(&mut self) -> Vec<Frame> {
+        self.find_land();
+        let own = self.page_surfaces();
+        self.land.frames.iter().cloned().chain(own).collect()
+    }
+
+    /// How many of `surfaces` are the farm's props rather than the page's own.
+    pub fn props_packed(&self) -> usize {
+        self.land.frames.len()
+    }
+
+    fn page_surfaces(&mut self) -> Vec<Frame> {
         self.tops_at.clear();
         self.backs_at.clear();
         if self.picturing() {
@@ -1304,16 +1331,7 @@ impl Editor {
             (self.coats_at, self.crop_at) = (None, None);
             return self.picture_surfaces();
         }
-        if self.shows_props() {
-            self.figure_at = None;
-            self.solids_at = None;
-            let (frames, props) = self.prop_surfaces();
-            self.tops_at = maps::tops_at(&props);
-            self.backs_at = maps::backs_at(&props);
-            self.map_props = props;
-            return frames;
-        }
-        if self.data.is_some() || self.sound.is_some() {
+        if self.map.is_some() || self.data.is_some() || self.sound.is_some() {
             self.figure_at = None;
             self.solids_at = None;
             return Vec::new();
@@ -1560,42 +1578,42 @@ impl Editor {
 
     /// The live pictures' Top strips, by place, for the previews.
     pub fn live_tops(&self) -> Vec<Option<Art>> {
-        self.live_with(&self.tops_at)
+        self.live_with(&self.land.tops, &self.tops_at)
     }
 
     /// The live pictures' backs, by place, for the previews.
     pub fn live_backs(&self) -> Vec<Option<Art>> {
-        self.live_with(&self.backs_at)
+        self.live_with(&self.land.backs, &self.backs_at)
     }
 
-    /// By place, the live picture that goes with each of `pairs`' first.
-    fn live_with(&self, pairs: &[(usize, usize)]) -> Vec<Option<Art>> {
-        let mut out = vec![None; self.live.len()];
-        for &(i, picture) in pairs {
-            if let Some(with) = out.get_mut(i) {
-                *with = self.live.get(picture).copied();
+    /// By place, the live picture that goes with each first of the props' pairs, then of the page's `own`.
+    fn live_with(&self, props: &[(usize, usize)], own: &[(usize, usize)]) -> Vec<Option<Art>> {
+        let with = |arts: &[Art], pairs: &[(usize, usize)]| {
+            let mut out = vec![None; arts.len()];
+            for &(i, picture) in pairs {
+                if let Some(with) = out.get_mut(i) {
+                    *with = arts.get(picture).copied();
+                }
             }
-        }
+            out
+        };
+        let mut out = with(&self.prop_arts, props);
+        out.extend(with(&self.live, own));
         out
     }
 
-    pub fn set_live(&mut self, live: Vec<Art>) {
-        let solids = self.solids_at.map_or(Vec::new(), |(k, n)| {
+    /// Takes where `surfaces` were packed, in their order.
+    pub fn set_live(&mut self, mut props: Vec<Art>) {
+        let live = props.split_off(self.props_packed().min(props.len()));
+        self.prop_arts = props;
+        let mut solids = self.solids_at.map_or(Vec::new(), |(k, n)| {
             (0..n)
                 .filter_map(|i| Some((*live.get(i)?, *live.get(k + i)?)))
                 .collect()
         });
-        last_harvest_game::art::set_live_solids(solids);
         self.live = live;
-        if self.shows_props() {
-            self.register_props();
-        } else {
-            // The last page's props name live sprites these have replaced, and so do the ground and farm read with them.
-            last_harvest_game::set_props(Vec::new());
-            if !std::mem::take(&mut self.map_props).is_empty() {
-                self.install_land();
-            }
-        }
+        solids.extend(self.register_props());
+        last_harvest_game::art::set_live_solids(solids);
     }
 
     pub fn title(&self) -> String {
@@ -1656,6 +1674,14 @@ impl Editor {
         }
     }
 
+    /// Settles what an undo or redo changed; card text, coats and the stand have no steps, so they may still differ.
+    fn stepped(&mut self) {
+        self.dirty = self.saved.as_ref() != Some(&self.sprite);
+        self.stand_touched &= self.saved_stand.as_ref() != Some(&self.stand_text());
+        (self.changed, self.status) = (true, None);
+        self.repace();
+    }
+
     fn snapshot(&self) -> Snapshot {
         snapshot_of(&self.sprite)
     }
@@ -1685,7 +1711,9 @@ impl Editor {
     /// The stand as saved, or a guess from the name and size when none was.
     fn load_stand(&mut self) {
         let saved = self.store.stand(&self.sprite.name);
+        let known = saved.is_some();
         self.apply_stand(saved);
+        self.saved_stand = (known && self.game_stand.is_none()).then(|| self.stand_text());
     }
 
     /// Sets the stand from how it was written, or a guess from the name and size when it wasn't.
@@ -1906,6 +1934,7 @@ impl Editor {
             self.changed = true;
             self.fit();
             self.load_stand();
+            self.saved = Some(self.sprite.clone());
             self.load_game_art();
             self.load_family();
             self.load_front_style();
@@ -3799,7 +3828,10 @@ impl Editor {
                 match pixels.and(stand) {
                     Ok(()) => {
                         self.dirty = false;
-                        self.stand_touched = false;
+                        self.saved = Some(self.sprite.clone());
+                        if std::mem::take(&mut self.stand_touched) {
+                            self.saved_stand = Some(self.stand_text());
+                        }
                         self.names = self.all_names();
                         self.load_card_parts();
                         self.changed = true;
@@ -4869,7 +4901,7 @@ impl Editor {
             self.load_edges();
             self.undo.clear();
             self.redo.clear();
-            self.dirty = true;
+            (self.saved, self.dirty) = (None, true);
             self.changed = true;
             if !self.names.iter().any(|(n, _)| *n == name) {
                 let mut names = std::mem::take(&mut self.names);
@@ -5089,33 +5121,13 @@ impl Editor {
 
     /// The live sprites' alphas, by place, for the previews: the open sprite's frames, or a map's props' frames.
     pub fn live_alpha(&self) -> Vec<f32> {
-        if self.picturing() {
-            return Vec::new();
-        }
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, _)| {
-                    (0..f.paint.copies()).flat_map(move |_| {
-                        (0..n + copies).map(move |i| {
-                            if i < f.frames as usize {
-                                alpha::of_frame(&f.alpha, i)
-                            } else {
-                                1.0
-                            }
-                        })
-                    })
-                })
-                .collect();
-        }
-        if self.data.is_some() || self.is_card() {
-            return Vec::new();
+        let mut out = self.land.alpha();
+        if self.picturing() || self.map.is_some() || self.data.is_some() || self.is_card() {
+            return out;
         }
         let spec = self.alpha_spec();
-        (0..self.sprite.frames.len())
-            .map(|i| alpha::of_frame(&spec, i))
-            .collect()
+        out.extend((0..self.sprite.frames.len()).map(|i| alpha::of_frame(&spec, i)));
+        out
     }
 
     /// Whether the side pane floats the open sprite: a slab or a figure, but not the player, who always walks.
@@ -5332,40 +5344,23 @@ impl Editor {
 
     /// The live sprites' styles, by place, for the previews: the open sprite's pictures, or a map's props'.
     pub fn live_style(&self) -> Vec<Style> {
-        if self.picturing() {
-            return Vec::new();
+        let mut out = self.land.by_place(|(f, ..)| f.style);
+        if !self.picturing() && self.data.is_none() {
+            out.extend(vec![self.style_shown(); self.live.len()]);
         }
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, _)| {
-                    std::iter::repeat_n(f.style, (n + copies) * f.paint.copies())
-                })
-                .collect();
-        }
-        if self.data.is_some() {
-            return Vec::new();
-        }
-        vec![self.style_shown(); self.live.len()]
+        out
     }
 
     /// The live sprites' details, by place, for the previews: all of a sprite's pictures share its detail, and a map's
     /// props each their own.
     pub fn live_detail(&self) -> Vec<Detail> {
-        if self.picturing() {
-            return self.picture_details();
-        }
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, d)| {
-                    std::iter::repeat_n(*d, (n + copies) * f.paint.copies())
-                })
-                .collect();
-        }
-        vec![self.sprite.detail; self.live.len()]
+        let mut out = self.land.by_place(|&(.., d)| d);
+        out.extend(if self.picturing() {
+            self.picture_details()
+        } else {
+            vec![self.sprite.detail; self.live.len()]
+        });
+        out
     }
 
     /// The first frame Play shows: a player walks through its steps, past the frame it stands in.
@@ -5686,9 +5681,7 @@ impl Editor {
                     self.draw_own |= self.drawn_on();
                     self.redo.push(now);
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
-                    self.changed = true;
-                    self.dirty = true;
-                    self.repace();
+                    self.stepped();
                 }
             }
             Key::Redo => {
@@ -5700,9 +5693,7 @@ impl Editor {
                     self.draw_own |= self.drawn_on();
                     self.undo.push(now);
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
-                    self.changed = true;
-                    self.dirty = true;
-                    self.repace();
+                    self.stepped();
                 }
             }
             _ => {}
@@ -7069,6 +7060,129 @@ mod tests {
         ];
         e.mouse_down(p, false, false);
         e.mouse_up();
+    }
+
+    /// Walks a saved page through undo, redo and Save, `edit` making the nth of its edits, each one step.
+    pub(super) fn undo_follows_the_save(e: &mut Editor, mut edit: impl FnMut(&mut Editor, usize)) {
+        let page = e.sprite.name.clone();
+        assert!(!e.unsaved(), "{page}: as opened");
+        let mut n = 0;
+        let mut one = |e: &mut Editor| {
+            edit(e, n);
+            n += 1;
+            assert!(e.unsaved(), "{page}: edit {n}");
+        };
+        one(e);
+        one(e);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "{page}: one edit is left");
+        e.key(Key::Undo);
+        assert!(!e.unsaved(), "{page}: back as opened");
+        e.key(Key::Undo);
+        assert!(!e.unsaved(), "{page}: nothing more to undo");
+        e.key(Key::Redo);
+        assert!(e.unsaved(), "{page}: redone");
+        e.key(Key::Undo);
+        one(e);
+        one(e);
+        e.key(Key::Save);
+        assert!(!e.unsaved(), "{page}: {:?}", e.status);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "{page}: a step before the save");
+        e.key(Key::Redo);
+        assert!(!e.unsaved(), "{page}: back at the save");
+        e.key(Key::Undo);
+        one(e);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "{page}: the save went with the redo steps");
+        e.key(Key::Save);
+        for _ in 0..UNDO_DEPTH + 1 {
+            one(e);
+        }
+        for _ in 0..UNDO_DEPTH + 5 {
+            e.key(Key::Undo);
+        }
+        assert!(e.unsaved(), "{page}: the oldest edit has no step left");
+        e.key(Key::Save);
+        assert!(!e.unsaved(), "{page}: {:?}", e.status);
+    }
+
+    #[test]
+    fn undo_back_to_the_save_clears_the_mark_on_a_sprite_map_and_data_page() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
+        for modding in [false, true] {
+            let dir = tmp().join("undo-saved");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let store: Box<dyn Store> = if modding {
+                Box::new(crate::disk::open(&dir, Vec::new()).unwrap())
+            } else {
+                Box::new(FsStore {
+                    dir: dir.join("sprites"),
+                    catalog: dir.join("art.txt"),
+                    cards: dir.join("enemies"),
+                })
+            };
+            let mut e = Editor::new(store, "");
+            if modding {
+                e.set_modding();
+            }
+            let make = |e: &mut Editor, name: &str| {
+                e.act(Action::Ask(Ask::New), false);
+                type_in(e, name);
+                e.key(Key::Enter);
+            };
+            make(&mut e, "prop post");
+            assert!(e.unsaved(), "a new prop has no save to go back to");
+            draw(&mut e, 0);
+            e.key(Key::Undo);
+            assert!(e.unsaved(), "nor has it after an undo");
+            e.key(Key::Save);
+            undo_follows_the_save(&mut e, draw);
+
+            draw(&mut e, 0);
+            e.act(Action::Cover, false);
+            e.key(Key::Undo);
+            assert!(e.unsaved(), "undo leaves the prop's text changed");
+            e.act(Action::Cover, false);
+            draw(&mut e, 0);
+            e.key(Key::Undo);
+            assert!(!e.unsaved());
+            e.act(Action::Depth(1), false);
+            draw(&mut e, 0);
+            e.key(Key::Undo);
+            assert!(e.unsaved(), "undo leaves the stand changed");
+            e.key(Key::Save);
+
+            make(&mut e, "map yard");
+            undo_follows_the_save(&mut e, |e, n| {
+                let m = e.map.as_ref().unwrap();
+                let (a, b) = (
+                    m.screen([n % 40, n / 40]),
+                    m.screen([n % 40 + 1, n / 40 + 1]),
+                );
+                e.mouse_down([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], false, false);
+                e.mouse_up();
+            });
+            e.act(Action::Randomize, false);
+            e.key(Key::Undo);
+            assert!(!e.unsaved() && e.said().is_none(), "{:?}", e.said());
+
+            e.switch_to("DATA_TUNING_PLAYER".into());
+            undo_follows_the_save(&mut e, |e, n| {
+                e.act(Action::DataEdit(0), false);
+                e.set_text(&(200 + n).to_string());
+                e.key(Key::Enter);
+            });
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Draws one pixel no other `n` draws.
+    fn draw(e: &mut Editor, n: usize) {
+        e.act(Action::Tool(Tool::Pencil), false);
+        e.color = [9, 9, 9, 255];
+        click_pixel(e, (n % 32) as i32, (n / 32) as i32);
     }
 
     #[test]

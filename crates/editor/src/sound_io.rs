@@ -136,14 +136,30 @@ impl Mic {
 }
 
 /// Plays what the editor asks, opening the speaker the first time, and keeps the microphone open while it records.
-#[derive(Default)]
 pub struct SoundIo {
+    /// Opens neither the speaker nor the microphone.
+    silent: bool,
     speaker: Option<Speaker>,
     mic: Option<Mic>,
 }
 
 impl SoundIo {
+    pub fn new(silent: bool) -> Self {
+        Self {
+            silent,
+            speaker: None,
+            mic: None,
+        }
+    }
+
     pub fn frame(&mut self, editor: &mut Editor) {
+        if self.silent {
+            editor.take_playback();
+            if editor.wants_mic() {
+                editor.mic_failed("a hidden editor opens no microphone");
+            }
+            return;
+        }
         if let Some(p) = editor.take_playback() {
             if self.speaker.is_none() {
                 match Speaker::open() {

@@ -371,7 +371,7 @@ damage 20
 
 - The lines before a file's first section, such as `slots`, can't be added. Put them in a whole file.
 - The game leaves out all of a pack's added sections if a data file won't read with them, keeps the rest of the pack, and the title screen says why.
-- The card editor lays a pack's added sections into the data files it keeps, and exports whole files.
+- The card editor shows the whole file a pack's added sections make, and exports the sections again, with any you changed or copied. Once a section is gone or you change one of the game's own, it exports the whole file instead.
 - A game from before `add/` ignores the folder.
 - A new zombie needs no `add/enemies.txt`: an [enemy card](#enemy-cards) adds it.
 
@@ -757,6 +757,7 @@ play.es Jugar
 ```
 
 - A pack needs only the lines it changes. To add a language, add its `language CODE NAME` line and its lines for each key; Settings then lists it. A key the language lacks shows in English.
+- The card editor shows the whole file, and exports only its languages and the lines that change something.
 - A line that changes a key's English drops the game's own translations of it, so your English shows in every language you don't translate it to, wherever the lines stand.
 - Like every data file, the last pack's `strings.txt` replaces an earlier pack's whole: two packs' words don't combine.
 - The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. In menus, `{A}` and `{B}` name the buttons that confirm and go back on that pad. Each language needs the same marks as English.

@@ -77,6 +77,47 @@ pub(super) const PROP_PALETTE_ROWS: usize = 4;
 /// copies, and its detail.
 pub(super) type MapProp = (PropFields, usize, usize, Detail);
 
+/// The ground and farm the previews lay, and the players' props packed to stand on it.
+#[derive(Default)]
+pub(super) struct Land {
+    /// Whether every prop is here, for a page that can place or name any, rather than only those the farm names.
+    all: bool,
+    /// The ground and farm the mod changes, then those of the farm the map page lays out with.
+    pub(super) texts: [Option<String>; 4],
+    /// Each prop's name and bytes, as kept.
+    kept: Vec<(String, Vec<u8>)>,
+    pub(super) frames: Vec<Frame>,
+    pub(super) props: Vec<MapProp>,
+    pub(super) tops: Vec<(usize, usize)>,
+    pub(super) backs: Vec<(usize, usize)>,
+    /// The page whose own pictures left the props no room.
+    crowded: Option<String>,
+}
+
+impl Land {
+    /// What `of` says of each prop, for each of its packed pictures.
+    pub(super) fn by_place<T: Clone>(&self, of: impl Fn(&MapProp) -> T) -> Vec<T> {
+        let each = |p: &MapProp| std::iter::repeat_n(of(p), (p.1 + p.2) * p.0.paint.copies());
+        self.props.iter().flat_map(each).collect()
+    }
+
+    pub(super) fn alpha(&self) -> Vec<f32> {
+        let mut out = Vec::new();
+        for (f, n, copies, _) in &self.props {
+            for _ in 0..f.paint.copies() {
+                out.extend((0..n + copies).map(|i| {
+                    if i < f.frames as usize {
+                        last_harvest_game::alpha::of_frame(&f.alpha, i)
+                    } else {
+                        1.0
+                    }
+                }));
+            }
+        }
+        out
+    }
+}
+
 /// The place of each prop's frames among those packed for the previews, with its Top strip's, which is its last.
 pub(super) fn tops_at(props: &[MapProp]) -> Vec<(usize, usize)> {
     let (mut at, mut out) = (0, Vec::new());
@@ -137,6 +178,8 @@ pub(super) struct MapEdit {
     undo: Vec<MapSource>,
     redo: Vec<MapSource>,
     pub dirty: bool,
+    /// The map's text as last loaded or saved.
+    saved: String,
     /// The previews need the map built again.
     pub changed: bool,
     /// The tile the previews look at.
@@ -157,6 +200,7 @@ impl MapEdit {
         let focus = src.spawn;
         let mut m = Self {
             id: id.into(),
+            saved: src.to_text(),
             src,
             tool: MapTool::Paint,
             ground: b'g',
@@ -224,7 +268,7 @@ impl MapEdit {
     }
 
     fn edited(&mut self) {
-        self.dirty = true;
+        self.dirty = self.src.to_text() != self.saved;
         self.changed = true;
         self.check();
     }
@@ -488,17 +532,76 @@ impl Editor {
         );
     }
 
-    /// Every player's prop the store keeps, to pack for the previews while a map is open: their frames, then the
-    /// footprint, roof and views of one that stands by them, as `PropFields::stand_by` takes them, its backs and its Top strip, then the frames again without the colors it clears in 3D, in
-    /// turn and all again for each coat, and each one's fields, how many it packed before those copies, how many
-    /// copies, and its detail.
-    pub(super) fn prop_surfaces(&self) -> (Vec<Frame>, Vec<MapProp>) {
-        let (mut frames, mut props) = (Vec::new(), Vec::new());
-        for (name, _) in self
+    /// Finds the land the open page's previews lay, keeping the last one while the store holds the same.
+    pub(super) fn find_land(&mut self) {
+        let all = self.shows_props();
+        let crowded = self.land.crowded.as_ref();
+        if !self.land_stale.take()
+            && self.land.all == all
+            && crowded.is_none_or(|page| *page == self.sprite.name)
+        {
+            return;
+        }
+        let farm = |ground| {
+            let file = last_harvest_game::farm_file(self.map_farm.as_ref()?, ground);
+            self.changed_table(&file)
+        };
+        let texts = [
+            self.changed_table("ground.txt"),
+            self.changed_table("farm.txt"),
+            farm(true),
+            farm(false),
+        ];
+        let named: std::collections::HashSet<&str> = texts
+            .iter()
+            .flatten()
+            .flat_map(|t| t.lines())
+            .flat_map(|l| l.split('#').next().unwrap_or("").split_whitespace())
+            .filter(|w| w.starts_with(last_harvest_game::PROP_PREFIX))
+            .collect();
+        let kept: Vec<(String, Vec<u8>)> = self
             .names
             .iter()
-            .filter(|(n, _)| n.starts_with(last_harvest_game::PROP_PREFIX))
-        {
+            .filter(|(n, _)| all || named.contains(n.as_str()))
+            .filter_map(|(n, _)| {
+                let id = crate::store::props::id(n)?;
+                Some((n.clone(), self.store.prop_bytes(&id)?))
+            })
+            .collect();
+        let was = &self.land;
+        if was.crowded.is_none() && (was.all, &was.texts, &was.kept) == (all, &texts, &kept) {
+            return;
+        }
+        let (frames, props) = self.prop_surfaces(&kept);
+        self.land = Rc::new(Land {
+            all,
+            texts,
+            kept,
+            tops: tops_at(&props),
+            backs: backs_at(&props),
+            frames,
+            props,
+            crowded: None,
+        });
+    }
+
+    /// Leaves the props out of the open page's previews, as its own pictures take the room.
+    pub fn crowd_out_props(&mut self) {
+        self.land = Rc::new(Land {
+            all: self.land.all,
+            texts: self.land.texts.clone(),
+            crowded: Some(self.sprite.name.clone()),
+            ..Default::default()
+        });
+    }
+
+    /// The players' props `kept`, to pack for the previews: their frames, then the footprint, roof and views of one that
+    /// stands by them, as `PropFields::stand_by` takes them, its backs and its Top strip, then the frames again without
+    /// the colors it clears in 3D, in turn and all again for each coat, and each one's fields, how many it packed before
+    /// those copies, how many copies, and its detail.
+    fn prop_surfaces(&self, kept: &[(String, Vec<u8>)]) -> (Vec<Frame>, Vec<MapProp>) {
+        let (mut frames, mut props) = (Vec::new(), Vec::new());
+        for (name, _) in kept {
             let Some(s) = self.store.load(name) else {
                 continue;
             };
@@ -585,12 +688,13 @@ impl Editor {
     }
 
     /// Tells the game which packed arts are which player's prop, so maps place them by name, and checks the open
-    /// map again now they can.
-    pub(super) fn register_props(&mut self) {
+    /// map again now they can; none of it while the land is the one the game has. Returns each art with the copy the 3D
+    /// view stands up in its place.
+    pub(super) fn register_props(&mut self) -> Vec<(Art, Art)> {
         let mut at = 0;
         let (mut named, mut solids) = (Vec::new(), Vec::new());
-        for (f, n, copies, _) in &self.map_props {
-            let Some(all) = self.live.get(at..at + (n + copies) * f.paint.copies()) else {
+        for (f, n, copies, _) in &self.land.props {
+            let Some(all) = self.prop_arts.get(at..at + (n + copies) * f.paint.copies()) else {
                 break;
             };
             let coats = all
@@ -606,11 +710,17 @@ impl Editor {
             named.push((f.clone(), coats));
             at += all.len();
         }
+        let shows = self.shows_props();
+        if !shows && Rc::ptr_eq(&self.land, &self.laid) {
+            return solids;
+        }
         last_harvest_game::set_props(named);
-        last_harvest_game::art::set_live_solids(solids);
         // A crop or a farm of players' props stands only once they are set.
         self.install_land();
-        self.check_map();
+        if shows {
+            self.check_map();
+        }
+        solids
     }
 
     /// The open map's file, every player's prop it places or its ground and farm name, its sky, and the mod's own
@@ -716,7 +826,7 @@ impl Editor {
         } else {
             with
         };
-        files.extend(ground.map(|t| ("ground.txt".to_string(), t.into_bytes())));
+        files.extend(self.table_to_pack("ground.txt"));
         let with = if farm.is_empty() {
             with
         } else {
@@ -780,11 +890,8 @@ impl Editor {
                 ))
             });
         // A data file goes along only where the mod changed it, so the game's own carries on elsewhere.
-        let tables = self.table_files().into_iter().filter_map(|file| {
-            let text = self.store.read_table(&file)?;
-            (last_harvest_game::built_in_table(&file) != Some(text.as_str()))
-                .then(|| (file, text.into_bytes()))
-        });
+        let tables = self.table_files().into_iter();
+        let tables = tables.filter_map(|file| self.table_to_pack(&file));
         maps.chain(props)
             .chain(tables)
             .chain(self.store.sprite_files())
@@ -895,6 +1002,7 @@ impl Editor {
 
     /// Every name for the list: the store's sprites, then its maps.
     pub(super) fn all_names(&self) -> Vec<(String, bool)> {
+        self.land_stale.set(true);
         let mut names = self.store.names();
         names.extend(self.store.map_ids().into_iter().map(|id| {
             (
@@ -1032,7 +1140,7 @@ impl Editor {
         let text = m.src.to_text();
         match self.store.save_map(&m.id, &text) {
             Ok(()) => {
-                m.dirty = false;
+                (m.saved, m.dirty) = (text, false);
                 let note = match &m.problem {
                     Some(p) => format!(
                         "Saved {}, but the game will leave it out: {p}",
@@ -1399,6 +1507,7 @@ impl Editor {
     pub(super) fn map_act(&mut self, a: Action, shift: bool) -> bool {
         if let Action::MapFarm(d) = a {
             self.map_farm = super::step_farm(&self.store.farm_ids(), self.map_farm.as_deref(), d);
+            self.land_stale.set(true);
             self.use_map_farm();
             let which = self
                 .map_farm
@@ -1667,6 +1776,7 @@ impl Editor {
                 if let Some(prev) = from.pop() {
                     to.push(std::mem::replace(&mut m.src, prev));
                     m.edited();
+                    self.status = None;
                 }
             }
             Key::Save => self.save_map(),
@@ -2376,7 +2486,7 @@ pub(super) mod prop_tests {
         new(&mut e, "map sign farm");
         let frames = e.surfaces();
         assert_eq!(frames.len(), 5, "two frames, their backs and the strip");
-        e.live = (0..5).map(Art).collect();
+        e.prop_arts = (0..5).map(Art).collect();
         let look = |all: Vec<Option<Art>>, k: usize| all[k].map(|a| frames[a.0 as usize].clone());
         assert_eq!(look(e.live_backs(), 0), Some(front.mirrored()));
         assert_eq!(look(e.live_backs(), 1), Some(back));
@@ -2433,9 +2543,9 @@ pub(super) mod prop_tests {
         let pak = last_harvest_pack::Pak::read(std::io::Cursor::new(pack.bytes)).unwrap();
         assert_eq!(pak.check_mod(), Ok(()));
         for (file, section) in [
-            ("effects.txt", "[test_shot]"),
+            ("add/effects.txt", "[test_shot]"),
             ("powerups.txt", "[test_gun]"),
-            ("ground.txt", "[k]"),
+            ("add/ground.txt", "[k]"),
         ] {
             let text = std::str::from_utf8(pak.get(file).unwrap()).unwrap();
             assert!(text.contains(section), "{file}");
@@ -2532,7 +2642,8 @@ pub(super) mod prop_tests {
             "a copy drops only the cleared colors"
         );
         assert_eq!(
-            e.map_props
+            e.land
+                .props
                 .iter()
                 .map(|(_, n, copies, _)| (*n, *copies))
                 .collect::<Vec<_>>(),
