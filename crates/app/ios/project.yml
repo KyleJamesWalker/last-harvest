@@ -1,0 +1,66 @@
+name: LastHarvest
+options:
+  bundleIdPrefix: com.kylejameswalker
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_OBJC_BRIDGING_HEADER: ${LH_SOURCES}/LastHarvest.h
+    OTHER_SWIFT_FLAGS: -Xcc -DGLES_SILENCE_DEPRECATION
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: ${LH_MARKETING_VERSION}
+    CURRENT_PROJECT_VERSION: ${LH_BUILD_NUMBER}
+targets:
+  LastHarvest:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: ${LH_STAGE}/Assets.xcassets
+      - path: ${LH_STAGE}/game_data.pak
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kylejameswalker.lastharvest
+        PRODUCT_NAME: Last Harvest
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LIBRARY_SEARCH_PATHS: ${LH_STAGE}/lib
+        OTHER_LDFLAGS: -llast_harvest -lc++
+    dependencies:
+      - sdk: OpenGLES.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreAudio.framework
+      - sdk: GameController.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+    info:
+      path: ${LH_STAGE}/Info.plist
+      properties:
+        CFBundleDisplayName: Last Harvest
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UIRequiredDeviceCapabilities: [arm64, opengles-3]
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        GCSupportsControllerUserInteraction: true
+        GCSupportedGameControllers:
+          - ProfileName: ExtendedGamepad
+        NSLocalNetworkUsageDescription: Finds and joins nights hosted by players on your network.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight

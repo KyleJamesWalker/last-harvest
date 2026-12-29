@@ -48,7 +48,7 @@ sha2 = "0.11"
 [build-dependencies]
 winresource = { version = "0.1.34", default-features = false }
 
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", windows)))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios", windows)))'.dependencies]
 glutin = { version = "0.32", default-features = false, features = ["egl", "glx", "wayland", "x11"] }
 glutin-winit = { version = "0.5", default-features = false, features = ["egl", "glx", "wayland", "x11"] }
 raw-window-handle = "0.6"

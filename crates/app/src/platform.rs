@@ -107,7 +107,7 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
         game.set_items_changed(
             crate::pak::items_changed(&platform.items()) || crate::pak::mods_changed(),
         );
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         game.set_edits_packs(crate::editor::found() && crate::trial::folder().is_none());
     }
     game.set_opens_links(crate::links::can_open());
@@ -160,7 +160,11 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
             Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
             Ask::BrowseItems => platform.browse_items(),
             Ask::EditPacks => {
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                #[cfg(not(any(
+                    target_arch = "wasm32",
+                    target_os = "android",
+                    target_os = "ios"
+                )))]
                 crate::editor::open();
             }
             Ask::StorePage(app) => crate::links::open_steam_page(app),

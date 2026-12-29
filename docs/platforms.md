@@ -45,6 +45,17 @@ The game is a NativeActivity library (`crates/app/src/android.rs`) with `game_da
 - **Logs:** `adb logcat -s last-harvest`. The save sits in internal storage.
 - **Online:** as on the other builds; see [online](online.md#playing-online). `MainActivity` holds a Wi-Fi multicast lock while in the foreground, so a browser peer's mDNS address resolves on the same network and the game hears [LAN hosts' beacons](online.md#playing-on-one-network).
 
+## iOS
+
+`scripts/ios.sh` builds `Last Harvest.app` for iPhones and iPads on iOS 16 or newer, under `target/ios`. It needs Xcode, `brew install xcodegen` and `rustup target add aarch64-apple-ios`. No release carries it yet.
+
+```sh
+scripts/ios.sh                                   # unsigned, to check that it builds
+LAST_HARVEST_TEAM=<team id> LAST_HARVEST_DEVICE=<name> scripts/ios.sh --install   # signed, on a connected device
+```
+
+The game is a static library (`crates/app/src/ios.rs`) behind the C functions in `crates/app/ios/Sources/LastHarvest.h`. The Swift app beside that header owns the window, the OpenGL ES 3 context, touches and gamepads, and calls them from the main thread. `game_data.pak` is a file in the app, the save is in Application Support, and screenshots are in the app's folder in Files.
+
 ## muOS
 
 `scripts/muxapp.sh` builds `target/muos/LastHarvest.muxapp` for [muOS](https://muos.dev) on the 64-bit H700 Anbernics, such as the RG34XX-SP, RG35XX Plus and RG40XX. Run `scripts/sysroot.sh` once first.

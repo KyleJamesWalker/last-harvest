@@ -1,6 +1,6 @@
 # Development
 
-This page covers setup, the build, the tests and the checks a pull request must pass. It also lists the workspace layout and every environment variable. Platform builds have their own pages: [device](device.md), [web, Android and muOS](platforms.md), and [releasing](releasing.md).
+This page covers setup, the build, the tests and the checks a pull request must pass. It also lists the workspace layout and every environment variable. Platform builds have their own pages: [device](device.md), [web, Android, iOS and muOS](platforms.md), and [releasing](releasing.md).
 
 ## Requirements
 
@@ -270,7 +270,8 @@ The game takes only the settings from the player's save, opens everything, sends
 | `LAST_HARVEST_METRICS_KEY` | At build time, the key the Worker checks in `x-metrics-key`, when it has one. |
 | `LAST_HARVEST_CHANNEL` | At build time, where this copy is published: `site`, `itch`, `github`, `steam` or `android`. Default: `dev`. |
 | `LAST_HARVEST_STORE_PAK` | At build time, the `game_data.pak` a `store` build carries, relative to the workspace. Default: `target/game_data.pak`. |
-| `LAST_HARVEST_FEATURES` | Cargo features `scripts/android.sh` adds, such as `store`. |
+| `LAST_HARVEST_FEATURES` | Cargo features `scripts/android.sh` and `scripts/ios.sh` add, such as `store`. |
+| `LAST_HARVEST_TEAM`, `LAST_HARVEST_DEVICE`, `LAST_HARVEST_BUILD_NUMBER` | For `scripts/ios.sh`: the Apple developer team that signs, the device `--install` uses, and the app's build number. |
 | `LAST_HARVEST_NO_PAK` | `1`: `scripts/android.sh` leaves `game_data.pak` out of the APK, which then fetches the release's pack on first run. Release builds set it. |
 | `LAST_HARVEST_SPRITES` | Where the sprite editor saves. Default: `assets/private/sprites`. |
 | `LAST_HARVEST_CATALOG` | The sprite catalog the native sprite editor writes stands to. Default: `crates/game/art.txt`. |

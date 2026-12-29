@@ -52,7 +52,7 @@ fn pads() {
 }
 
 /// Points a store build at the `game_data.pak` it builds in: `LAST_HARVEST_STORE_PAK`, else the packer's
-/// `target/game_data.pak`. An Android store build carries the pack as an APK asset instead.
+/// `target/game_data.pak`. An Android or iOS store build carries the pack as a file in the app instead.
 /// `LAST_HARVEST_STORE_CONTENT` names a content pack to build in over it, which the game shares with its guests;
 /// an empty file stands for none.
 fn store_pak() {
@@ -60,7 +60,10 @@ fn store_pak() {
     println!("cargo:rerun-if-env-changed=LAST_HARVEST_STORE_PAK");
     println!("cargo:rerun-if-env-changed=LAST_HARVEST_STORE_CONTENT");
     if std::env::var_os("CARGO_FEATURE_STORE").is_none()
-        || std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
+        || matches!(
+            std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+            Ok("android" | "ios")
+        )
     {
         return;
     }
