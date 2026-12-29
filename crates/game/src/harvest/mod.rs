@@ -15,6 +15,7 @@ mod juice;
 mod leader;
 mod local;
 mod map;
+mod offers;
 pub mod online;
 mod overrides;
 mod photo;
@@ -1481,6 +1482,8 @@ pub struct Flow {
     pub settings: bool,
     /// How the run went, on the frame it ends.
     pub ended: Option<Run>,
+    /// The player asked for this offer.
+    pub offer: Option<crate::Offer>,
     /// Powerups found this frame, to keep even if the run is abandoned.
     pub found: u64,
     /// Photo mode asked for a capture.
@@ -1564,6 +1567,7 @@ pub struct Harvest {
     /// The powerup the player favored, by place in the book, and the favors the run has left.
     favored: Option<usize>,
     favors: u32,
+    offers: offers::Offers,
     /// Favor is armed from its on-screen key: the next card tapped is taken and favored.
     favoring: bool,
     /// The level-up's `t` when each card on show was dealt, so a card dealt again slides in again.
@@ -1764,7 +1768,11 @@ fn norm(v: [f32; 2]) -> [f32; 2] {
 impl Harvest {
     /// What a keyboard's Esc stands for: Start to pause a run in play, else B to back out of what is open.
     pub fn escape(&self) -> Buttons {
-        if self.menu.is_none() && self.photo.is_none() && matches!(self.phase, Phase::Playing) {
+        if self.menu.is_none()
+            && self.photo.is_none()
+            && self.offers.grave.is_none()
+            && matches!(self.phase, Phase::Playing)
+        {
             Buttons::START
         } else {
             Buttons::B
@@ -1774,7 +1782,9 @@ impl Harvest {
     /// What a local player's press works just now.
     pub(crate) fn scope(&self) -> Scope {
         match self.phase {
-            _ if self.menu.is_some() || self.photo.is_some() => Scope::Menu,
+            _ if self.menu.is_some() || self.photo.is_some() || self.offers.grave.is_some() => {
+                Scope::Menu
+            }
             Phase::Over { .. } => Scope::Menu,
             Phase::LevelUp { .. } => Scope::Cards,
             Phase::Playing => Scope::Run,
@@ -1926,6 +1936,7 @@ impl Harvest {
             banishing: false,
             favored: None,
             favors: crate::tuning::tuning().favor as u32,
+            offers: offers::Offers::default(),
             favoring: false,
             dealt: [0.0; 3],
             card_levels: [(0, 0); 3],
@@ -2316,6 +2327,7 @@ impl Harvest {
     pub(crate) fn mouse_looking(&self) -> bool {
         matches!(self.phase, Phase::Playing)
             && self.menu.is_none()
+            && self.offers.grave.is_none()
             && !self.in_photo()
             && self.range.is_none()
     }
@@ -2516,6 +2528,11 @@ impl Harvest {
             self.pause_menu(at, input, sounds, &mut flow);
             return flow;
         }
+        if self.offers.grave.is_some() {
+            self.grave(input, dt, sounds);
+            flow.offer = self.offers.want.take();
+            return flow;
+        }
         if input.pressed.contains(Buttons::START) && matches!(self.phase, Phase::Playing) {
             self.menu = Some(0);
             sounds.push(Sfx::MenuOpen);
@@ -2563,6 +2580,7 @@ impl Harvest {
             }
         }
         flow.found = std::mem::take(&mut self.found_now);
+        flow.offer = self.offers.want.take();
         flow
     }
 
@@ -2623,8 +2641,25 @@ impl Harvest {
             }
             let tap = input.touch.filter(|_| input.touch_started);
             let key = tap.and_then(|p| level_key(p, self.level));
+            let spending = match key {
+                Some(LevelKey::Reroll) => self.rerolls,
+                Some(LevelKey::Banish) => self.banishes,
+                Some(LevelKey::Favor) if self.can_favor() => self.favors,
+                Some(LevelKey::Favor) => 0,
+                None if input.pressed.contains(Buttons::R1) => self.rerolls,
+                None if input.pressed.contains(Buttons::L1) => self.banishes,
+                None if input.pressed.contains(Buttons::Y) && self.can_favor() => self.favors,
+                None => 0,
+            };
             // X picks, not A: A turns, and a player still holding it as the cards appear shouldn't pick by accident.
-            if input.pressed.contains(Buttons::R1) || key == Some(LevelKey::Reroll) {
+            if self.offers.uses == Some(0) && spending > 0 {
+                if self.uses_offered(spending) {
+                    self.offers.want = Some(crate::Offer::Uses);
+                    sounds.push(Sfx::MenuOpen);
+                } else {
+                    sounds.push(Sfx::Miss);
+                }
+            } else if input.pressed.contains(Buttons::R1) || key == Some(LevelKey::Reroll) {
                 self.reroll(&mut choices, t, sounds);
             } else if key == Some(LevelKey::Banish) {
                 let armed = !self.banishing
@@ -2734,10 +2769,12 @@ impl Harvest {
     /// Y, or Favor then a card: `up` becomes `favor_weight` times as likely for the rest of the run, and the card is
     /// taken. A filler can't be favored. False when it isn't.
     fn favor(&mut self, up: usize) -> bool {
-        if !self.can_favor() || book().defs[up].kind == Card::Filler {
+        if !self.can_favor() || self.offers.uses == Some(0) || book().defs[up].kind == Card::Filler
+        {
             return false;
         }
         self.favors -= 1;
+        self.spend_use();
         self.favored = Some(up);
         true
     }
@@ -2747,11 +2784,12 @@ impl Harvest {
     fn banish(&mut self, choices: &mut [Choice; 3], i: usize, t: f32, sounds: &mut Vec<Sfx>) {
         (self.banishing, self.favoring) = (false, false);
         let up = choices[i].up;
-        if self.banishes == 0 || book().defs[up].kind == Card::Filler {
+        if self.uses_left(self.banishes) == 0 || book().defs[up].kind == Card::Filler {
             sounds.push(Sfx::Miss);
             return;
         }
         self.banishes -= 1;
+        self.spend_use();
         self.card_press = None;
         self.banished |= 1 << up;
         let others: Vec<Choice> = (0..3).filter(|&j| j != i).map(|j| choices[j]).collect();
@@ -2764,11 +2802,12 @@ impl Harvest {
     /// of a find, or a chest's find.
     fn reroll(&mut self, choices: &mut [Choice; 3], t: f32, sounds: &mut Vec<Sfx>) {
         (self.banishing, self.favoring) = (false, false);
-        if self.rerolls == 0 {
+        if self.uses_left(self.rerolls) == 0 {
             sounds.push(Sfx::Miss);
             return;
         }
         self.rerolls -= 1;
+        self.spend_use();
         self.card_press = None;
         let shown = *choices;
         *choices = self.roll_choices(&shown);
@@ -2918,6 +2957,8 @@ impl Harvest {
             stood = true;
             if (pl.revived as f32) < pl.kit.mods.revive {
                 self.revive(p, sounds, flow);
+            } else if self.raise_offered() {
+                self.offers.grave = Some(0.0);
             } else if self.undying {
                 self.juice.tally.book_mut(p).fell.get_or_insert(self.t);
                 self.players[p].hp = self.players[p].kit.max_hp();
@@ -3289,6 +3330,9 @@ impl Harvest {
             .seated_as(&seats)
             .with_views(views)
             .daily(self.daily);
+        if let Some(s) = &setup {
+            (self.offers.uses, self.offers.raises) = (s.uses, s.raises);
+        }
         self.bots = bots.into_iter().map(|(p, b)| (p, b.again(p))).collect();
         (self.tape, self.setup) = (tape, setup.map(Box::new));
         sounds.push(Sfx::Start);

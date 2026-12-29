@@ -77,6 +77,8 @@ pub struct Save {
     pub mods_off: ModsOff,
     /// Whether the player shares play stats and crash reports.
     pub metrics: Consent,
+    /// Runs ended where the platform shows ads between them.
+    pub ad_runs: u32,
     /// Camera shake, recoil and the punch-in on big hits.
     pub shake: bool,
     /// Bright lights from shots and blasts, and the screen-wide flashes of a hit or a screenshot.
@@ -630,6 +632,7 @@ impl Default for Save {
             joined: None,
             mods_off: ModsOff::default(),
             metrics: Consent::Unasked,
+            ad_runs: 0,
             shake: true,
             flashes: true,
             shapes: false,
@@ -685,6 +688,9 @@ impl Save {
             Consent::Unasked => {}
             Consent::Yes => controls += "metrics=share\n",
             Consent::No => controls += "metrics=off\n",
+        }
+        if self.ad_runs > 0 {
+            controls += &format!("ad_runs={}\n", self.ad_runs);
         }
         format!(
             "music={}\neffects={}\nbrightness_top={}\nbrightness_bottom={}\nrumble={}\nfps={}\nlayout={}\ncorner_map={}\ngrenades={}\ntouch={}\nshake={}\nflashes={}\nshapes={}\ntext={}\ndifficulty={}\nenemies_off={}\nplayer={}\nmap={}\nhow_to={}\n{controls}{}{}",
@@ -995,6 +1001,7 @@ impl Save {
                 "controls" => save.controls = Controls::from_key(value).unwrap_or_default(),
                 "relay" => save.relay = Relay::new(value),
                 "mods_off" => save.mods_off = ModsOff::parse(value),
+                "ad_runs" => save.ad_runs = value.parse().unwrap_or(0),
                 "metrics" => {
                     save.metrics = match value {
                         "share" => Consent::Yes,
