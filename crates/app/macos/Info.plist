@@ -7,7 +7,7 @@
   <key>CFBundleDisplayName</key>
   <string>Last Harvest</string>
   <key>CFBundleIdentifier</key>
-  <string>com.kylejameswalker.lastharvest</string>
+  <string>com.theseventhpixel.lastharvest</string>
   <key>CFBundleExecutable</key>
   <string>last-harvest</string>
   <key>CFBundleIconFile</key>
