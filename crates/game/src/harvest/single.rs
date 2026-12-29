@@ -1,7 +1,8 @@
 //! Single-screen play: the 3D view fills the top screen, and the map takes its place while L1 is held or L2
 //! aims a grenade in slowed time.
 
-use super::{Harvest, Phase, len, map_scale, view_h, view_w};
+use super::{GOLD, Harvest, Phase, TURNED, WHITE, len, map_scale, view_h, view_w};
+use crate::board::{self, Board};
 use crate::fmath as fm;
 use crate::input::{Buttons, Input};
 use crate::sfx::Sfx;
@@ -175,6 +176,60 @@ impl Harvest {
             || self.photo_by_other()
             || matches!(self.phase, Phase::LevelUp { .. })
             || self.eye().picking()
+    }
+
+    /// Played by touch alone on one screen, with no pad or keyboard in hand, so nothing should name a button.
+    pub(super) fn by_touch(&self) -> bool {
+        self.single && self.touch_keys && self.views == 1
+    }
+
+    /// The end screen's buttons under its summary, for a player with nothing but the screen: each name and what it
+    /// presses.
+    fn over_keys(&self) -> Vec<(&'static str, Buttons, [f32; 4])> {
+        let shown = match self.phase {
+            Phase::Over { won: true, .. } => !self.reel_bare(),
+            Phase::Over { t, .. } => t > TURNED,
+            _ => false,
+        };
+        if !shown || !self.by_touch() {
+            return Vec::new();
+        }
+        let mut keys = vec![("over.again", Buttons::A), ("over.menu", Buttons::B)];
+        if self.credit_link() {
+            keys.push(("credit.tap", Buttons::Y));
+        }
+        let (w, gap) = (if keys.len() > 2 { 300.0 } else { 380.0 }, 24.0);
+        let x = (SCREEN_W - keys.len() as f32 * (w + gap) + gap) / 2.0;
+        (0..)
+            .zip(keys)
+            .map(|(i, (name, b))| (name, b, [x + i as f32 * (w + gap), 640.0, w, 92.0]))
+            .collect()
+    }
+
+    /// What a tap at `at` on the end screen presses.
+    pub(crate) fn over_tap(&self, at: [f32; 2]) -> Option<Buttons> {
+        self.over_keys()
+            .into_iter()
+            .find(|(.., [x, y, w, h])| (*x..x + w).contains(&at[0]) && (*y..y + h).contains(&at[1]))
+            .map(|(_, b, _)| b)
+    }
+
+    pub(super) fn draw_over_keys(&self, c: &mut Canvas, a: f32) {
+        for (i, (name, _, [x, y, w, h])) in self.over_keys().into_iter().enumerate() {
+            let first = i == 0;
+            board::draw_as(c, [x, y, w, h], Board::on(first), 700 + i as u32, a);
+            let [r, g, b, _] = if first { GOLD } else { WHITE };
+            crate::menu::fit_label(
+                c,
+                tr(name),
+                x + w / 2.0,
+                y + h / 2.0 - 22.0,
+                40.0,
+                w - 32.0,
+                [r, g, b, a],
+                Align::Center,
+            );
+        }
     }
 
     /// The cursor, its blast ring and the time left, over the map.

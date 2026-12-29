@@ -2324,6 +2324,11 @@ impl Harvest {
         self.menu.is_some()
     }
 
+    /// The run has ended.
+    pub(crate) fn over(&self) -> bool {
+        matches!(self.phase, Phase::Over { .. })
+    }
+
     /// The level-up cards are up.
     pub(crate) fn choosing(&self) -> bool {
         matches!(self.phase, Phase::LevelUp { .. })

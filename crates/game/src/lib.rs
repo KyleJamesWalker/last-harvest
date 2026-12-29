@@ -1132,9 +1132,9 @@ impl Game {
             self.has_touch() && !title,
             self.in_photo(),
         );
-        self.fill(
-            layout.quiet(matches!(&self.state, State::Harvest(h) if h.choosing() || h.menu_open())),
-        )
+        self.fill(layout.quiet(
+            matches!(&self.state, State::Harvest(h) if h.choosing() || h.menu_open() || h.over()),
+        ))
     }
 
     fn fill(&self, layout: touch::Layout) -> touch::Layout {
@@ -1199,11 +1199,18 @@ impl Game {
                     Some(p)
                 }
             });
+        let ends = match &self.state {
+            State::Harvest(h) => touch
+                .filter(|_| pad.touch_started)
+                .and_then(|p| h.over_tap(p)),
+            _ => None,
+        };
+        let touch = touch.filter(|_| ends.is_none());
         let mut touches = [None; MAX_TOUCHES];
         touches[0] = touch;
         Input {
             held: input.held | pad.held,
-            pressed: input.pressed | pad.pressed,
+            pressed: input.pressed | pad.pressed | ends.unwrap_or(Buttons::NONE),
             stick,
             look,
             touch,
@@ -2536,6 +2543,45 @@ mod tests {
     }
 
     #[test]
+    fn on_a_phone_the_end_screen_has_buttons_to_tap() {
+        for (at, home) in [([0.32, 0.89], false), ([0.7, 0.89], true)] {
+            let size = [1024.0, 768.0];
+            let mut game = Game::new(1);
+            game.set_phone(Some(size));
+            press(&mut game, Buttons::A);
+            press(&mut game, Buttons::A);
+            game.touchpad.hidden = false;
+            game.update(&Input::default(), 0.016);
+            let State::Harvest(h) = &mut game.state else {
+                panic!("not in a run")
+            };
+            h.end_for_test(false, harvest::TURNED_FOR_TEST + 2.0);
+            let says = |what: &str| {
+                game.draw()
+                    .top
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(s, Shape::Text { text, .. } if text.contains(what)))
+            };
+            assert!(says("Try another farm") && !says("A: try"));
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = Some([size[0] * at[0], size[1] * at[1]]);
+            game.update(
+                &Input {
+                    touches,
+                    ..Default::default()
+                },
+                0.016,
+            );
+            game.update(&Input::default(), 0.016);
+            match &game.state {
+                State::Harvest(h) => assert!(!home && !h.over(), "a new night"),
+                _ => assert!(home, "back at the title"),
+            }
+        }
+    }
+
+    #[test]
     fn on_a_phone_the_grenade_key_does_not_reroll_the_level_up_cards() {
         let size = [2400.0, 1080.0];
         let mut game = Game::new(1);
@@ -3479,12 +3525,9 @@ mod tests {
             press(&mut game, Buttons::A);
             press(&mut game, Buttons::START);
             let f = game.draw();
-            let shown = f
-                .top
-                .shapes
-                .iter()
-                .chain(&f.bottom.shapes)
-                .any(|s| matches!(s, Shape::Text { text, .. } if text.contains("tap")));
+            let shown = f.top.shapes.iter().chain(&f.bottom.shapes).any(
+                |s| matches!(s, Shape::Text { text, .. } if text.to_lowercase().contains("tap")),
+            );
             assert_eq!(shown, taps, "touch {touch}");
         }
     }

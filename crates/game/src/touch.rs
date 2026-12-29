@@ -33,7 +33,7 @@ pub struct Layout {
     keys: [(Buttons, Face, Rect); 5],
     /// Where the picture's cards and menus are, once `filled`: touches there are the picture's before the controls'.
     middle: Option<Rect>,
-    /// Cards or a menu are up: the controls take no touches and aren't drawn.
+    /// Cards, a menu or the end screen are up: the controls take no touches and aren't drawn.
     quiet: bool,
 }
 
