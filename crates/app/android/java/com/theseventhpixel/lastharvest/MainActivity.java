@@ -1,4 +1,4 @@
-package com.kylejameswalker.lastharvest;
+package com.theseventhpixel.lastharvest;
 
 import android.app.NativeActivity;
 import android.app.Presentation;

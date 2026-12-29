@@ -342,7 +342,7 @@ fn second<R>(f: impl FnOnce(&mut Second) -> R) -> R {
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_kylejameswalker_lastharvest_MainActivity_secondSurface(
+extern "system" fn Java_com_theseventhpixel_lastharvest_MainActivity_secondSurface(
     env: *mut jni::sys::JNIEnv,
     _class: jni::sys::jclass,
     surface: jni::sys::jobject,
@@ -370,7 +370,7 @@ extern "system" fn Java_com_kylejameswalker_lastharvest_MainActivity_secondSurfa
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_kylejameswalker_lastharvest_MainActivity_secondTouch(
+extern "system" fn Java_com_theseventhpixel_lastharvest_MainActivity_secondTouch(
     _env: *mut jni::sys::JNIEnv,
     _class: jni::sys::jclass,
     phase: i32,
@@ -389,7 +389,7 @@ static FETCHING: AtomicBool = AtomicBool::new(false);
 static WITHOUT_DATA: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_kylejameswalker_lastharvest_MainActivity_packReady<'local>(
+extern "system" fn Java_com_theseventhpixel_lastharvest_MainActivity_packReady<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
     error: jni::objects::JString<'local>,
@@ -408,7 +408,7 @@ extern "system" fn Java_com_kylejameswalker_lastharvest_MainActivity_packReady<'
 static CHOSEN: Mutex<Option<String>> = Mutex::new(None);
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_kylejameswalker_lastharvest_MainActivity_folderChosen<'local>(
+extern "system" fn Java_com_theseventhpixel_lastharvest_MainActivity_folderChosen<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
     name: jni::objects::JString<'local>,
