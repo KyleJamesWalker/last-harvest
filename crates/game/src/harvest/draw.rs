@@ -10,6 +10,7 @@ use super::card::{self, Words};
 use super::juice::{self, Tone};
 use super::map::TILE;
 use super::powerups::{Kind, Zone, book};
+use super::reel::Turning;
 use super::sight::Mark;
 use super::weapons::{BOLT_LIFE, Hazard};
 use super::{
@@ -1654,6 +1655,31 @@ impl Harvest {
         skull(c, left - 9.0 * 4.0, 32.0, 4.0);
     }
 
+    /// A card still turning: a row of upgrades' pictures running left past the place its own stops at.
+    fn reel(&self, c: &mut Canvas, [x, y, w, h]: [f32; 4], i: usize, up: usize, r: Turning) {
+        const SIZE: f32 = 96.0;
+        const STEP: f32 = 112.0;
+        board::draw_as(c, [x, y, w, h], Board::on(false), 300 + 40 * i as u32, 1.0);
+        let (slot, top) = (x + 16.0, y + (h - SIZE) / 2.0);
+        c.rect(slot, top, SIZE, SIZE, [0.0, 0.0, 0.0, 0.35]);
+        c.clip(Some([x + 6.0, y, w - 12.0, h]));
+        let first = r.at.floor() as i32;
+        for m in first - 1..first + (w / STEP) as i32 + 2 {
+            let at = slot + (m as f32 - r.at) * STEP;
+            let far = ((at - slot).abs() / w).min(1.0);
+            let art = self.reel_picture(up, i, m, r.stop);
+            c.art(
+                art,
+                at,
+                top,
+                SIZE / 16.0,
+                false,
+                [1.0, 1.0, 1.0, 1.0 - 0.75 * far],
+            );
+        }
+        c.clip(None);
+    }
+
     /// The upgrade cards: each slides in a beat after the last, the selected one breathes, rare ones shimmer gold,
     /// and a pick flashes white while the rest fade.
     fn choices(
@@ -1666,12 +1692,21 @@ impl Harvest {
         top: f32,
     ) {
         let fade = picked.map_or(1.0, |p| 1.0 - p / PICK_TIME);
+        let last = self.last_stop(choices);
         for (i, ch) in choices.iter().enumerate() {
             let k = back_out(((t - self.dealt[i] - i as f32 * 0.07) / 0.28).clamp(0.0, 1.0));
-            let on = i == selected;
+            let turning = picked
+                .is_none()
+                .then(|| self.reel_at(choices, i, t))
+                .flatten();
+            let on = i == selected && (picked.is_some() || t >= last);
             let (x, y) = (CARD_X + (1.0 - k) * 1000.0, top + i as f32 * CHOICE_ROW);
             let (w, h) = (CARD_W, CARD_H);
             let alpha = if on { 1.0 } else { fade };
+            if let Some(reel) = turning {
+                self.reel(c, [x, y, w, h], i, ch.up, reel);
+                continue;
+            }
             let doomed = self.banishing && book().defs[ch.up].kind != Kind::Filler;
             let blessed = self.favoring && book().defs[ch.up].kind != Kind::Filler;
             if ch.rare || ch.found || doomed || blessed {
@@ -1712,6 +1747,18 @@ impl Harvest {
             };
             if let Some(p) = picked.filter(|_| on && crate::comfort::get().flashes) {
                 c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.8 * (1.0 - p / PICK_TIME)]);
+            }
+            let since = t - self.reel_stop(choices, i);
+            if picked.is_none() && since < LANDED && self.last_stop(choices) > self.dealt[i] {
+                let left = 1.0 - since / LANDED;
+                let [r, g, b, a] = match (ch.found, ch.rare) {
+                    (true, _) => [FIND[0], FIND[1], FIND[2], 0.85],
+                    (_, true) => [GOLD[0], GOLD[1], GOLD[2], 0.85],
+                    _ => [1.0, 1.0, 1.0, 0.25],
+                };
+                if crate::comfort::get().flashes {
+                    c.rect(x, y, w, h, [r, g, b, a * left]);
+                }
             }
             if ch.rare {
                 let band = x + (t * 0.9).fract() * (w + 60.0) - 60.0;
@@ -1764,6 +1811,9 @@ impl Harvest {
         }
     }
 }
+
+/// Seconds a card stays lit after its reel stops.
+const LANDED: f32 = 0.3;
 
 const BONE: Color = [0.92, 0.88, 0.78, 1.0];
 const SHADED_BONE: Color = [0.79, 0.74, 0.65, 1.0];

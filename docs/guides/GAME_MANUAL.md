@@ -177,6 +177,7 @@ Each difficulty keeps its own records and unlocks: a powerup unlocked on Normal 
 Powerups are the weapons and passives on level-up cards. The first level-up takes 2 hearts, and each one after costs more.
 
 - Each level-up offers three cards, drawn from the [weapons](#weapons) and [passives](#passives) below that you have unlocked.
+- The cards spin before they stop one by one, and a rare or found card spins longest. Press any button or tap to skip the spin; what you were dealt stays the same.
 - A run carries at most six weapons and six passives. Once both are full, the cards only level what you carry.
 - When nothing remains to level, the cards offer a snack, an ammo crate or a spare heart.
 
