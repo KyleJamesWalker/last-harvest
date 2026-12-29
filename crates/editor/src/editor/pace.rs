@@ -154,10 +154,13 @@ mod tests {
                 assert!(near(e.fps, fps), "{name}{part}: {} not {fps}", e.fps);
             }
         }
+        let effects = e.table_now("effects.txt");
+        let effect = |id| number(&effects, id, "fps").unwrap();
         for (name, fps) in [
-            ("CROW_PECK", 5.0),
-            ("CROW_FLY", 12.0),
-            ("DOG", 10.0),
+            ("CROW_PECK", last_harvest_game::PECK_FPS),
+            ("CROW_FLY", effect("crow")),
+            ("DOG", effect("dog")),
+            ("DOG_ATTACK", effect("dog_attack")),
             ("WINDMILL_FAN", 8.0),
             ("TRUCK_DRIVER", 3.0),
             ("BARREL", STILL_FPS),
