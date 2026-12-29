@@ -1,6 +1,6 @@
-# Web, Android, muOS and desktop
+# Web, Android, iOS, muOS and desktop
 
-This page covers the builds beyond the RG DS: the web game, the card editor, Android, muOS and the desktops. Each section lists its script, what it needs, and how the platform differs. The [game manual](guides/GAME_MANUAL.md) covers how each one plays.
+This page covers the builds beyond the RG DS: the web game, the card editor, Android, iOS, muOS and the desktops. Each section lists its script, what it needs, and how the platform differs. The [game manual](guides/GAME_MANUAL.md) covers how each one plays.
 
 ## Web
 
@@ -55,6 +55,8 @@ LAST_HARVEST_TEAM=<team id> LAST_HARVEST_DEVICE=<name> scripts/ios.sh --install 
 ```
 
 The game is a static library (`crates/app/src/ios.rs`) behind the C functions in `crates/app/ios/Sources/LastHarvest.h`. The Swift app beside that header owns the window, the OpenGL ES 3 context, touches and gamepads, and calls them from the main thread. `game_data.pak` is a file in the app, the save is in Application Support, and screenshots are in the app's folder in Files.
+
+`PrivacyInfo.xcprivacy` declares what the app collects and the system calls Apple wants a reason for. Change it with [the privacy policy](../PRIVACY.md) when either changes. A `store` build asks before it sends play stats.
 
 ## muOS
 

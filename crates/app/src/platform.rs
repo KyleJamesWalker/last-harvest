@@ -41,8 +41,9 @@ impl Metrics for Public {
     fn collects(&self) -> bool {
         self.0.collects()
     }
+    /// PRIVACY.md promises that store builds ask first.
     fn on_by_default(&self) -> bool {
-        true
+        !cfg!(feature = "store")
     }
     fn send(&mut self, batch: u64, events: &[Event]) {
         self.0.send(batch, events);
@@ -149,6 +150,13 @@ pub fn glyphs(game: &mut Game, platform: &dyn Platform) {
         .filter_map(|&(b, game)| platform.glyph(b).map(|l| (game, l)))
         .collect();
     game.set_button_labels(labels.iter().map(|(b, l)| (*b, l.as_str())));
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_store_build_asks_before_it_sends_play_stats() {
+    let sink = crate::sink::WorkerMetrics::new("http://127.0.0.1:9", "test".into(), None);
+    assert_eq!(Public(sink).on_by_default(), !cfg!(feature = "store"));
 }
 
 pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
