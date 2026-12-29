@@ -56,7 +56,7 @@ With Settings > Screens set to One, a run plays on the top screen alone and the 
 
 ### Touch
 
-On a phone, in a browser window, and in a desktop window, a run plays on one screen with controls beside it. When the screen is upright, the controls sit under it.
+On a phone, in a browser window, and in a desktop window, a run plays on one screen with controls beside it. When the screen is upright, the controls sit under it. They go away while you pick an upgrade or pause.
 
 | Action | Touch |
 |---|---|

@@ -1126,12 +1126,15 @@ impl Game {
             return self.fill(touch::layout(size, true, photo, photo));
         }
         let title = self.title_on_one();
-        self.fill(touch::layout(
+        let layout = touch::layout(
             size,
             matches!(self.state, State::Harvest(_)) || title,
             self.has_touch() && !title,
             self.in_photo(),
-        ))
+        );
+        self.fill(
+            layout.quiet(matches!(&self.state, State::Harvest(h) if h.choosing() || h.menu_open())),
+        )
     }
 
     fn fill(&self, layout: touch::Layout) -> touch::Layout {
@@ -1176,14 +1179,9 @@ impl Game {
                 || input.look != 0.0
                 || input.mouse && input.hover.is_some());
         self.touchpad.hidden &= hides;
-        let mut pad = self
+        let pad = self
             .touchpad
             .update(&input.touches, &layout, other, input.mouse);
-        // The Grenade key is R1, which rerolls the level-up cards; there only the Reroll key rerolls.
-        if matches!(&self.state, State::Harvest(h) if h.choosing()) {
-            pad.held.set(Buttons::R1, false);
-            pad.pressed.set(Buttons::R1, false);
-        }
         let stick = [0, 1].map(|i| (input.stick[i] + pad.stick[i]).clamp(-1.0, 1.0));
         let look = (input.look + pad.look).clamp(-1.0, 1.0);
         let touch = if self.title_on_one() {
