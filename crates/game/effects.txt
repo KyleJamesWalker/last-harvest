@@ -155,11 +155,11 @@ fps 12
 
 [dog]
 art DOG
-fps 10
+fps 16
 
 [dog_attack]
 art DOG_ATTACK
-fps 10
+fps 14
 
 [spit]
 art BLOOD_SPLAT
