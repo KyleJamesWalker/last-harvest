@@ -1,5 +1,7 @@
 //! The editing pane: sprite list, pixel canvas, tools, palette and frames, laid out on a 1024x768 canvas.
 
+use std::rc::Rc;
+
 use last_harvest_game::art::{self, Art};
 use last_harvest_game::detail::Detail;
 use last_harvest_game::worn::{self, Worn};
@@ -8,23 +10,30 @@ use last_harvest_game::{Align, Canvas, Color, Depth, FIGURE_DEPTH, Outline, Stan
 use crate::history::Commit;
 use crate::sprite::{self, CLEAR, Frame, Rgba, Sprite};
 use crate::store::Store;
+use crate::typing;
 
 mod cards;
 mod coats;
 mod crops;
+mod edges;
 mod maps;
+#[cfg(test)]
+pub(crate) use maps::prop_tests::SETS_PROPS;
 mod pace;
 mod palette;
+mod pictures;
 mod remote;
 mod skies;
 mod sounds;
 mod tables;
+mod tints;
 mod weapons;
 
 pub use cards::{Files, Incoming, Went};
 use cards::{HeldImport, Took};
 use crops::Crop;
 use maps::{MapEdit, MapTool, PROP_HP_Y, PROP_PALETTE_ROWS};
+use pictures::{PictureAct, Pictures};
 pub use sounds::Playback;
 use sounds::SoundEdit;
 use tables::DataEdit;
@@ -37,6 +46,8 @@ const LIST: Rect = Rect {
     h: 690.0,
 };
 const LIST_ROW: f32 = 22.0;
+/// What a press that needs an open sprite says without one.
+const NONE_OPEN: &str = "Pick a sprite from the list, or press N for a new one";
 const CANVAS: Rect = Rect {
     x: 216.0,
     y: 52.0,
@@ -161,6 +172,17 @@ enum Choice {
     Save,
     Discard,
     Stay,
+}
+
+/// An answer to the question over the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Clear(ClearChoice),
+    Decide(Choice),
+    /// Show what the last save found wrong, or leave it.
+    Warned(bool),
+    /// Take what the box asked for, or close it.
+    Ask(bool),
 }
 
 const TEXT: Color = [0.92, 0.92, 0.95, 1.0];
@@ -289,6 +311,8 @@ enum Line {
     Value,
     /// A new `key value` line for a data file's section.
     Added,
+    /// A light's color, as hex.
+    Hex,
     /// A take's words.
     Tags,
     Credit,
@@ -300,6 +324,8 @@ enum Line {
     TakeBase,
     /// An edit of the open sound's recipe, as its line.
     OpText,
+    /// A name for a picture about to be a prop.
+    Picture,
 }
 
 impl Line {
@@ -317,6 +343,8 @@ impl Line {
             Line::Name | Line::Value | Line::Added | Line::OpText => !c.is_control() && c != '#',
             Line::About => last_harvest_game::drawable(c) && c != '#',
             Line::SoundName | Line::TakeBase => c.is_ascii_alphanumeric() || c == '-' || c == '_',
+            Line::Picture => c.is_ascii_alphanumeric() || c == '_' || c == ' ',
+            Line::Hex => c.is_ascii_hexdigit() || c == '#',
             Line::Tags | Line::Credit | Line::License | Line::Note => !c.is_control(),
         }
     }
@@ -326,13 +354,20 @@ impl Line {
             Line::Name => NAME_MAX,
             Line::About => last_harvest_game::ABOUT_MAX,
             Line::SoundName | Line::TakeBase => 40,
+            Line::Picture => last_harvest_game::PLAYER_ID_MAX,
+            Line::Hex => 7,
+            Line::Value | Line::Added => 600,
             _ => 300,
         }
     }
 }
 
+/// The cursor after every character of a line.
+const CURSOR_END: usize = usize::MAX;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
+    Picture(PictureAct),
     Ask(Ask),
     Save,
     Delete,
@@ -441,6 +476,10 @@ enum Action {
     /// Starts typing the data page's line's value.
     DataEdit(usize),
     DataRemove(usize),
+    /// Opens a light's color beside the lines, or closes it.
+    DataTint(usize),
+    /// Types the open color as hex.
+    DataHex,
     /// Steps the data page's `color` line through the game's palette.
     DataColor(usize, i32),
     /// Steps the data page's line through the words it can give, such as a powerup's `zone` or `unlock`.
@@ -460,6 +499,10 @@ enum Action {
     /// Turns the sprites to pick from a page back or on.
     DataPickPage(i32),
     DataPickDone,
+    /// Shows the other codes a ground's edge can join, for the line.
+    DataCodes(usize),
+    /// Joins the edge with a code, or parts them.
+    DataCode(u8),
     /// Shows the weapon page's lines as the data page does, or the weapon page again.
     WeaponLines,
     /// Picks the level whose numbers the weapon page steps.
@@ -610,8 +653,12 @@ pub enum Key {
     Enter,
     Escape,
     Backspace,
+    /// Takes the character after the cursor in a line being typed, else as Backspace.
+    Delete,
     Left,
     Right,
+    Home,
+    End,
     Undo,
     Redo,
     Save,
@@ -752,6 +799,10 @@ pub struct Editor {
     redo: Vec<Snapshot>,
     /// Edits not yet saved.
     dirty: bool,
+    /// The open sprite as last loaded or saved; None for one never saved.
+    saved: Option<Sprite>,
+    /// Its stand as last loaded or saved; None for a guess.
+    saved_stand: Option<String>,
     /// The previews need repacking.
     pub changed: bool,
     /// A Hurt (false) or Kill (true) for the previews to play.
@@ -790,12 +841,24 @@ pub struct Editor {
     data_link: Option<String>,
     /// The crop the open sprite is part of, found when it opens.
     crop: Option<Crop>,
+    /// The ground codes whose edge or corner the open sprite is, found when it opens.
+    edges: Vec<edges::EdgeUse>,
     /// Where the last packing put the crop's other pieces among the surfaces.
     crop_at: Option<usize>,
-    /// Players' props packed for the previews while a map is open, in order: their fields and frame counts.
-    map_props: Vec<maps::MapProp>,
+    /// The players' props packed for the previews, before the page's own pictures, with the farm they stand on.
+    land: Rc<maps::Land>,
+    /// Where they were packed.
+    prop_arts: Vec<Art>,
+    /// The land the game was last given.
+    laid: Rc<maps::Land>,
+    /// Whether the store may hold another land than `land`.
+    land_stale: std::cell::Cell<bool>,
+    /// Whether the previews' farm was laid with other props than those set now.
+    land_changed: bool,
     playing: bool,
     clock: f32,
+    /// When the pictures page closed, by `clock`: one tap too many there would press Revert or Save under it.
+    pictures_shut: Option<f32>,
     /// An index into `STANDS`.
     stand: u8,
     /// Which carving view is on the canvas instead of a frame.
@@ -816,8 +879,14 @@ pub struct Editor {
     warning: Option<Warning>,
     /// A sprite to switch to once the current one's unsaved changes are saved or dropped.
     pending: Option<String>,
+    /// The page of plain PNGs to make props of, while it covers the editor.
+    pictures: Option<Pictures>,
     /// An import over the open card, held with `pending` until its unsaved changes are saved or dropped.
     held_import: Option<HeldImport>,
+    /// Whether `pending` names something New makes, rather than something to open.
+    held_new: bool,
+    /// The farm To farm asked about replacing a ground code of, until it is confirmed.
+    farm_replace: Option<String>,
     selection: Option<Selection>,
     grab: Option<Grab>,
     /// Rows of the south, east, north and west views cut off by lowering the carving's height, highest first.
@@ -852,6 +921,8 @@ pub struct Editor {
     coat: Option<usize>,
     /// The card's name or about as it's being typed.
     naming: Option<(Line, String)>,
+    /// The characters of it before the cursor, or more for its end.
+    cursor: usize,
     /// The language a card's name and about show and change, by its place in the game's.
     card_language: usize,
     /// The other cards' texts, read when the stats page opens, for the spawn mix.
@@ -886,6 +957,8 @@ pub struct Editor {
     take_words: std::cell::RefCell<std::collections::HashMap<String, last_harvest_sound::TakeMeta>>,
     /// Where the props that a data file draws list.
     prop_homes: std::cell::RefCell<std::collections::HashMap<String, &'static str>>,
+    /// What each ground code's `name` line calls it, by its name in the list.
+    ground_names: std::cell::RefCell<std::collections::HashMap<String, String>>,
 }
 
 /// `size`, or smaller where a button `w` wide wouldn't hold `label` at it.
@@ -893,7 +966,91 @@ fn label_size(label: &str, w: f32, size: f32) -> f32 {
     size.min(size * (w - 6.0) / last_harvest_game::text_width(label, size).max(1.0))
 }
 
+/// The smallest a name that doesn't fit is drawn before it is cut short.
+const LABEL_LEAST: f32 = 13.0;
+
+/// `text` cut short with dots after it where it is wider than `room` at `size`.
+fn cut(text: &str, room: f32, size: f32) -> String {
+    let fits = |t: &str| last_harvest_game::text_width(t, size) <= room;
+    if fits(text) {
+        return text.to_string();
+    }
+    let mut kept = text.to_string();
+    while !kept.is_empty() && !fits(&format!("{kept}...")) {
+        kept.pop();
+    }
+    kept + "..."
+}
+
+/// The end of `text`, with dots before it where the whole is wider than `room` at `size`.
+fn cut_front(text: &str, room: f32, size: f32) -> String {
+    let fits = |t: &str| last_harvest_game::text_width(t, size) <= room;
+    if fits(text) {
+        return text.to_string();
+    }
+    let mut kept = text;
+    while !kept.is_empty() && !fits(&format!("...{kept}")) {
+        kept = &kept[kept.chars().next().map_or(0, char::len_utf8)..];
+    }
+    format!("...{kept}")
+}
+
+/// The status line in as few lines as show it at a size to read, `w` wide.
+fn status_lines(text: &str, w: f32) -> Vec<String> {
+    let mut width = text.chars().count();
+    let mut lines = vec![text.to_string()];
+    while lines.len() < 4 && width > 8 && lines.iter().any(|l| label_size(l, w, 18.0) < 14.0) {
+        width -= 1;
+        lines = maps::wrap(text, width);
+    }
+    lines
+}
+
+/// The label of the button that takes what a box asks for.
+fn ask_done(kind: Ask) -> &'static str {
+    match kind {
+        Ask::Palette => "Load",
+        Ask::Blocks => "Set",
+        _ => "Create",
+    }
+}
+
 impl Button {
+    /// Writes a long label over two lines where one would be too small to read, cut short where two are.
+    fn write_name(&self, c: &mut Canvas, size: f32) {
+        let r = self.rect;
+        if label_size(&self.label, r.w, size) >= LABEL_LEAST {
+            return self.write_label(c, size);
+        }
+        let room = r.w - 6.0;
+        let mut lines = vec![String::new()];
+        for word in self.label.split(' ') {
+            let line = lines.last_mut().unwrap();
+            let longer = format!("{line} {word}");
+            if line.is_empty() {
+                line.push_str(word);
+            } else if lines.len() == 2
+                || last_harvest_game::text_width(&longer, LABEL_LEAST) <= room
+            {
+                *lines.last_mut().unwrap() = longer;
+            } else {
+                lines.push(word.to_string());
+            }
+        }
+        let high = LABEL_LEAST + 1.0;
+        let top = r.y + (r.h - high * lines.len() as f32) / 2.0;
+        for (i, line) in lines.iter().enumerate() {
+            c.label(
+                cut(line, room, LABEL_LEAST),
+                r.x + r.w / 2.0,
+                top + high * i as f32,
+                LABEL_LEAST,
+                if self.on { [0.1, 0.1, 0.1, 1.0] } else { TEXT },
+                Align::Center,
+            );
+        }
+    }
+
     fn write_label(&self, c: &mut Canvas, size: f32) {
         let r = self.rect;
         let size = label_size(&self.label, r.w, size);
@@ -912,7 +1069,8 @@ impl Editor {
     /// An editor on the sprite `name`, or on none until one is picked when `name` is empty.
     pub fn new(store: Box<dyn Store>, name: &str) -> Self {
         let loaded = store.load(name);
-        let broken = loaded.is_none() && store.read(name, "0.png").is_some();
+        let known = loaded.is_some();
+        let broken = !known && store.read(name, "0.png").is_some();
         let sprite = loaded.unwrap_or(Sprite {
             detail: Detail::PLAIN,
             alpha: Vec::new(),
@@ -953,6 +1111,8 @@ impl Editor {
             undo: Vec::new(),
             redo: Vec::new(),
             dirty: false,
+            saved: None,
+            saved_stand: None,
             changed: true,
             strike: None,
             cause: Default::default(),
@@ -972,10 +1132,16 @@ impl Editor {
             data: None,
             data_link: None,
             crop: None,
+            edges: Vec::new(),
             crop_at: None,
-            map_props: Vec::new(),
+            land: Default::default(),
+            prop_arts: Vec::new(),
+            laid: Default::default(),
+            land_stale: std::cell::Cell::new(true),
+            land_changed: false,
             playing: false,
             clock: 0.0,
+            pictures_shut: None,
             stand: 0,
             view: None,
             depth: 12.0,
@@ -989,6 +1155,9 @@ impl Editor {
             warning: None,
             pending: None,
             held_import: None,
+            held_new: false,
+            farm_replace: None,
+            pictures: None,
             selection: None,
             grab: None,
             trimmed: Default::default(),
@@ -1010,6 +1179,7 @@ impl Editor {
             coats_page: false,
             coat: None,
             naming: None,
+            cursor: CURSOR_END,
             card_language: 0,
             other_cards: Vec::new(),
             own_sound: None,
@@ -1028,6 +1198,7 @@ impl Editor {
             import_asked: false,
             take_words: Default::default(),
             prop_homes: Default::default(),
+            ground_names: Default::default(),
         };
         e.names = e.all_names();
         e.install_ground(false);
@@ -1036,9 +1207,11 @@ impl Editor {
         }
         e.install_farm(false);
         e.load_stand();
+        e.saved = known.then(|| e.sprite.clone());
         e.load_front_style();
         e.load_card_parts();
         e.load_crop();
+        e.load_edges();
         e.pace();
         e.data_link = e.data_link_for(name);
         e.reveal();
@@ -1142,6 +1315,9 @@ impl Editor {
 
     /// How the sprite should stand in the previews.
     pub fn stand(&self) -> Stand {
+        if self.picturing() {
+            return self.picture_stand();
+        }
         if let Some(s) = self.game_stand.filter(|_| self.settings_only()) {
             return s;
         }
@@ -1220,18 +1396,25 @@ impl Editor {
     /// Everything to pack for the previews: the frames, then the carving views when carving, with any
     /// floating pixels shown where they would land, then a card's figure.
     pub fn surfaces(&mut self) -> Vec<Frame> {
+        self.find_land();
+        let own = self.page_surfaces();
+        self.land.frames.iter().cloned().chain(own).collect()
+    }
+
+    /// How many of `surfaces` are the farm's props rather than the page's own.
+    pub fn props_packed(&self) -> usize {
+        self.land.frames.len()
+    }
+
+    fn page_surfaces(&mut self) -> Vec<Frame> {
         self.tops_at.clear();
         self.backs_at.clear();
-        if self.shows_props() {
-            self.figure_at = None;
-            self.solids_at = None;
-            let (frames, props) = self.prop_surfaces();
-            self.tops_at = maps::tops_at(&props);
-            self.backs_at = maps::backs_at(&props);
-            self.map_props = props;
-            return frames;
+        if self.picturing() {
+            (self.figure_at, self.solids_at) = (None, None);
+            (self.coats_at, self.crop_at) = (None, None);
+            return self.picture_surfaces();
         }
-        if self.data.is_some() || self.sound.is_some() {
+        if self.map.is_some() || self.data.is_some() || self.sound.is_some() {
             self.figure_at = None;
             self.solids_at = None;
             return Vec::new();
@@ -1446,6 +1629,9 @@ impl Editor {
     /// The frames to show in the previews: all of them while playing, else the one being edited.
     /// A still part's frames show as the game draws them: blank ones from the walk.
     pub fn shown(&self) -> Vec<Art> {
+        if self.picturing() {
+            return self.picture_shown();
+        }
         if self.map.is_some()
             || self.data.is_some()
             || self.sound.is_some()
@@ -1475,39 +1661,42 @@ impl Editor {
 
     /// The live pictures' Top strips, by place, for the previews.
     pub fn live_tops(&self) -> Vec<Option<Art>> {
-        self.live_with(&self.tops_at)
+        self.live_with(&self.land.tops, &self.tops_at)
     }
 
     /// The live pictures' backs, by place, for the previews.
     pub fn live_backs(&self) -> Vec<Option<Art>> {
-        self.live_with(&self.backs_at)
+        self.live_with(&self.land.backs, &self.backs_at)
     }
 
-    /// By place, the live picture that goes with each of `pairs`' first.
-    fn live_with(&self, pairs: &[(usize, usize)]) -> Vec<Option<Art>> {
-        let mut out = vec![None; self.live.len()];
-        for &(i, picture) in pairs {
-            if let Some(with) = out.get_mut(i) {
-                *with = self.live.get(picture).copied();
+    /// By place, the live picture that goes with each first of the props' pairs, then of the page's `own`.
+    fn live_with(&self, props: &[(usize, usize)], own: &[(usize, usize)]) -> Vec<Option<Art>> {
+        let with = |arts: &[Art], pairs: &[(usize, usize)]| {
+            let mut out = vec![None; arts.len()];
+            for &(i, picture) in pairs {
+                if let Some(with) = out.get_mut(i) {
+                    *with = arts.get(picture).copied();
+                }
             }
-        }
+            out
+        };
+        let mut out = with(&self.prop_arts, props);
+        out.extend(with(&self.live, own));
         out
     }
 
-    pub fn set_live(&mut self, live: Vec<Art>) {
-        let solids = self.solids_at.map_or(Vec::new(), |(k, n)| {
+    /// Takes where `surfaces` were packed, in their order.
+    pub fn set_live(&mut self, mut props: Vec<Art>) {
+        let live = props.split_off(self.props_packed().min(props.len()));
+        self.prop_arts = props;
+        let mut solids = self.solids_at.map_or(Vec::new(), |(k, n)| {
             (0..n)
                 .filter_map(|i| Some((*live.get(i)?, *live.get(k + i)?)))
                 .collect()
         });
-        last_harvest_game::art::set_live_solids(solids);
         self.live = live;
-        if self.shows_props() {
-            self.register_props();
-        } else {
-            // The last page's props name live sprites these have replaced.
-            last_harvest_game::set_props(Vec::new());
-        }
+        solids.extend(self.register_props());
+        last_harvest_game::art::set_live_solids(solids);
     }
 
     pub fn title(&self) -> String {
@@ -1522,7 +1711,11 @@ impl Editor {
         format!(
             "{}{} - {app}",
             self.shown_name(&self.sprite.name),
-            if self.unsaved() { " *" } else { "" }
+            if self.unsaved() || self.writing() {
+                " *"
+            } else {
+                ""
+            }
         )
     }
 
@@ -1568,6 +1761,14 @@ impl Editor {
         }
     }
 
+    /// Settles what an undo or redo changed; card text, coats and the stand have no steps, so they may still differ.
+    fn stepped(&mut self) {
+        self.dirty = self.saved.as_ref() != Some(&self.sprite);
+        self.stand_touched &= self.saved_stand.as_ref() != Some(&self.stand_text());
+        (self.changed, self.status) = (true, None);
+        self.repace();
+    }
+
     fn snapshot(&self) -> Snapshot {
         snapshot_of(&self.sprite)
     }
@@ -1597,7 +1798,9 @@ impl Editor {
     /// The stand as saved, or a guess from the name and size when none was.
     fn load_stand(&mut self) {
         let saved = self.store.stand(&self.sprite.name);
+        let known = saved.is_some();
         self.apply_stand(saved);
+        self.saved_stand = (known && self.game_stand.is_none()).then(|| self.stand_text());
     }
 
     /// Sets the stand from how it was written, or a guess from the name and size when it wasn't.
@@ -1681,6 +1884,59 @@ impl Editor {
     }
 
     /// The words the status line shows now.
+    /// Whether the last save is still being written, so nothing says it is saved yet.
+    pub fn writing(&self) -> bool {
+        self.store.writing()
+    }
+
+    /// The status line and its age, once the save it may tell of is written.
+    fn status_now(&self) -> Option<(&str, f32)> {
+        let (text, age) = self.status.as_ref()?;
+        match self.writing() {
+            true => Some(("Saving...", 0.0)),
+            false => Some((text, *age)),
+        }
+    }
+
+    /// The key the mod editor keeps the open page under, one ending in `/` for a folder of files.
+    fn page_key(&self) -> Option<String> {
+        use last_harvest_pack::browser::{MAP_KEY, PROP_KEY, SPRITE_KEY, TABLE_KEY, card_key};
+        let name = &self.sprite.name;
+        if let Some(id) = self.open_map_id() {
+            return Some(format!("{MAP_KEY}{id}"));
+        }
+        if let Some(d) = &self.data {
+            return Some(format!("{TABLE_KEY}{}", d.file));
+        }
+        if self.sound.is_some() {
+            return self.sound_kept_as();
+        }
+        if let Some(id) = crate::store::props::id(name) {
+            return Some(format!("{PROP_KEY}{id}"));
+        }
+        if let Some((kind, id)) = sprite::card_kind(name).zip(sprite::card_id(name)) {
+            return Some(card_key(kind, &id));
+        }
+        (!name.is_empty()).then(|| format!("{SPRITE_KEY}{name}/"))
+    }
+
+    /// Marks the open page unsaved again where its save couldn't be written.
+    fn mark_unkept(&mut self) {
+        if self.unsaved() || !self.page_key().is_some_and(|k| self.store.unkept(&k)) {
+            return;
+        }
+        if let Some(m) = &mut self.map {
+            m.unkept();
+        } else if let Some(d) = &mut self.data {
+            d.unkept();
+        } else if let Some(s) = &mut self.sound {
+            s.unkept();
+        } else {
+            (self.saved, self.dirty) = (None, true);
+            self.stand_touched = !self.is_card();
+        }
+    }
+
     pub fn said(&self) -> Option<&str> {
         self.status.as_ref().map(|s| &s.0[..])
     }
@@ -1784,7 +2040,10 @@ impl Editor {
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
-        self.status = Some((text.into(), 0.0));
+        let text = text.into();
+        // Shown from age 0 to 4, so a long one starts before 0.
+        let more = (text.chars().count() as f32 / 18.0 - 4.0).max(0.0);
+        self.status = Some((text, -more));
     }
 
     fn remember(&mut self) {
@@ -1800,6 +2059,7 @@ impl Editor {
     fn open(&mut self, name: &str) {
         self.selection = None;
         self.last_dot = None;
+        self.status.take_if(|s| s.0 == NONE_OPEN);
         self.names = self.all_names();
         if self.open_table(name) || self.open_map(name) || self.open_sound(name) {
             return;
@@ -1818,11 +2078,13 @@ impl Editor {
             self.changed = true;
             self.fit();
             self.load_stand();
+            self.saved = Some(self.sprite.clone());
             self.load_game_art();
             self.load_family();
             self.load_front_style();
             self.load_card_parts();
             self.load_crop();
+            self.load_edges();
             self.pace();
             self.stats &= self.is_card();
             self.coats_page &= !self.is_card() && !self.changes_game();
@@ -1924,7 +2186,9 @@ impl Editor {
         self.clock += dt;
         self.sound_tick();
         self.delete_armed = (self.delete_armed - dt).max(0.0);
-        if let Some((_, age)) = &mut self.status {
+        self.mark_unkept();
+        let writing = self.writing();
+        if let Some((_, age)) = self.status.as_mut().filter(|_| !writing) {
             *age += dt;
             if *age > 4.0 {
                 self.status = None;
@@ -1997,13 +2261,22 @@ impl Editor {
         CANVAS.contains(p)
             && self.pending.is_none()
             && self.ask.is_none()
+            && !self.picturing()
             && !self.stats
             && !self.coats_page
             && !self.none_open()
     }
 
-    /// Whether `p` is on a row of the sprite list.
+    /// Whether a pinch at `p` zooms what is drawn there; a page of lines or sounds has nothing to zoom.
+    pub fn zooms(&self, p: [f32; 2]) -> bool {
+        self.on_canvas(p) && self.data.is_none() && self.sound.is_none()
+    }
+
+    /// Whether `p` is on a row of the sprite list, or on the cards of the page of pictures.
     pub fn on_list(&self, p: [f32; 2]) -> bool {
+        if self.picturing() {
+            return self.on_pictures(p);
+        }
         LIST.contains(p)
             && p[1] >= self.list_top()
             && self.browse.is_none()
@@ -2013,6 +2286,9 @@ impl Editor {
 
     /// Scrolls the sprite list `dy` pane units, the way a finger drags it.
     pub fn drag_list(&mut self, dy: f32) {
+        if self.picturing() {
+            return self.drag_pictures(dy);
+        }
         self.wheel([LIST.x + 1.0, LIST.y + LIST.h - 1.0], dy / (LIST_ROW * 3.0));
     }
 
@@ -2036,11 +2312,82 @@ impl Editor {
     /// Whether the text being typed takes any case and spaces, as a card's name does, rather than a sprite name's capitals.
     pub fn free_text(&self) -> bool {
         self.naming.is_some()
+            || match self.ask {
+                Some((Ask::Palette | Ask::Blocks, _)) => true,
+                Some((Ask::Copy | Ask::Farm | Ask::FarmGround, _)) => self.data.is_some(),
+                _ => false,
+            }
+    }
+
+    /// The box of the question that is open over the page.
+    pub fn question_box(&self) -> Option<Rect> {
+        if self.clearing || self.pending.is_some() {
+            return Some(DIALOG);
+        }
+        (self.warning.is_some() || self.ask.is_some()).then_some(ASK_BOX)
+    }
+
+    /// The room the open page's title has, left of the buttons in its row, where nothing is pressed.
+    pub fn title_room(&self) -> Rect {
+        let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
+        let end = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min);
+        Rect {
+            x: LIST.x,
+            y: 4.0,
+            w: end - 8.0 - LIST.x,
+            h: LIST.y - 8.0,
+        }
+    }
+
+    /// The characters before the cursor, in a line that takes any letters.
+    pub fn cursor(&self) -> Option<usize> {
+        let (_, text) = self.naming.as_ref()?;
+        Some(self.cursor.min(text.chars().count()))
+    }
+
+    /// Puts the cursor after `at` characters of the line being typed.
+    pub fn set_cursor(&mut self, at: usize) {
+        self.cursor = at;
+    }
+
+    /// Types `text` at the cursor, as much as the line takes; false when no line that takes any letters is open.
+    pub fn type_text(&mut self, text: &str) -> bool {
+        let Some(at) = self.cursor() else {
+            return false;
+        };
+        if let Some((line, so_far)) = &mut self.naming {
+            let room = line.max().saturating_sub(so_far.chars().count());
+            let more: String = text.chars().filter(|&c| line.takes(c)).take(room).collect();
+            so_far.insert_str(typing::byte_at(so_far, at), &more);
+            self.cursor = at + more.chars().count();
+        }
+        true
+    }
+
+    /// Takes the character after the cursor, or the one before it when `back`.
+    fn rub_out(&mut self, back: bool) {
+        let Some(at) = self.cursor().and_then(|at| at.checked_sub(back.into())) else {
+            return;
+        };
+        if let Some((_, text)) = &mut self.naming {
+            let i = typing::byte_at(text, at);
+            if i < text.len() {
+                text.remove(i);
+            }
+            self.cursor = at;
+        }
+    }
+
+    /// The line being typed with its cursor, up to `most` characters round it.
+    fn typed(&self, most: usize) -> String {
+        let text = self.naming.as_ref().map_or("", |(_, t)| t);
+        typing::marked(text, self.cursor, most)
     }
 
     /// Replaces the name or search being typed, as typing `text` key by key would leave it.
     pub fn set_text(&mut self, text: &str) {
         if let Some((line, name)) = &mut self.naming {
+            self.cursor = CURSOR_END;
             *name = text
                 .chars()
                 .filter(|&c| line.takes(c))
@@ -2099,6 +2446,10 @@ impl Editor {
                 on,
             });
         };
+        if self.picturing() {
+            self.picture_buttons(&mut push);
+            return b;
+        }
         if let Some(m) = &self.map {
             self.map_buttons(m, &mut push);
             return b;
@@ -2291,9 +2642,9 @@ impl Editor {
             );
             if self.own_sound.is_some() {
                 push(
-                    CANVAS.x + 548.0,
+                    CANVAS.x + 120.0,
                     y,
-                    110.0,
+                    90.0,
                     STAT_BUTTON,
                     Action::DropSound,
                     "Drop own",
@@ -2884,6 +3235,12 @@ impl Editor {
     }
 
     pub fn mouse_down(&mut self, p: [f32; 2], right: bool, shift: bool) {
+        let shut = self
+            .pictures_shut
+            .take_if(|at| self.clock - *at < pictures::EXTRA_TAP);
+        if shut.is_some() && p[1] < CANVAS.y {
+            return;
+        }
         if self.clearing {
             if let Some(&(_, choice)) = CLEAR_CHOICES
                 .iter()
@@ -2919,6 +3276,13 @@ impl Editor {
                 self.confirm_ask();
             } else if ask_rect(1).contains(p) || !ASK_BOX.contains(p) {
                 self.ask = None;
+            }
+            return;
+        }
+        if self.picturing() {
+            match self.buttons().into_iter().find(|b| b.rect.contains(p)) {
+                Some(b) => self.act(b.action, shift),
+                None => self.settle_name(),
             }
             return;
         }
@@ -2968,6 +3332,7 @@ impl Editor {
                 }
                 Some(Row::Sprite((name, _))) => {
                     let name = name.clone();
+                    self.typing = false;
                     self.switch_to(name);
                 }
                 None => {}
@@ -2977,6 +3342,7 @@ impl Editor {
         if self.data.is_some() {
             match self.buttons().into_iter().find(|b| b.rect.contains(p)) {
                 Some(b) => self.act(b.action, shift),
+                None if self.click_typed(p) || self.press_tint(p) => {}
                 None => self.naming = None,
             }
             return;
@@ -3084,11 +3450,14 @@ impl Editor {
 
     pub fn drag(&mut self, p: [f32; 2]) {
         self.hover = Some(p);
+        if self.picturing() {
+            return;
+        }
         if self.map.is_some() {
             return self.map_drag(p);
         }
         if self.data.is_some() {
-            return;
+            return self.slide_tint(p);
         }
         if self.sound.is_some() {
             return self.sound_drag(p);
@@ -3136,6 +3505,7 @@ impl Editor {
 
     pub fn mouse_up(&mut self) {
         self.map_up();
+        self.let_go_of_tint();
         self.sound_up();
         self.stroke = None;
         self.drawing = None;
@@ -3303,7 +3673,7 @@ impl Editor {
 
     fn paste(&mut self) {
         if self.none_open() {
-            return self.say("Pick a sprite from the list, or press N for a new one");
+            return self.say(NONE_OPEN);
         }
         let Some((pixels, x, y)) = self.clipboard.clone() else {
             self.say("Nothing copied yet");
@@ -3330,6 +3700,11 @@ impl Editor {
     }
 
     pub fn wheel(&mut self, p: [f32; 2], dy: f32) {
+        if self.picturing() {
+            // A wheel's notch is a whole row; a trackpad's many small steps add up to one.
+            let rows = if dy.abs() < 1.0 { dy * 0.3 } else { dy.round() };
+            return self.scroll_pictures(-rows);
+        }
         if self.map.is_some() && !LIST.contains(p) {
             return self.map_wheel(p, dy);
         }
@@ -3454,6 +3829,14 @@ impl Editor {
     }
 
     fn act(&mut self, a: Action, shift: bool) {
+        if let Action::Picture(a) = a {
+            return self.picture_act(a);
+        }
+        if a == Action::Save
+            && let Some((line, text)) = self.naming.take()
+        {
+            self.commit_line(line, text);
+        }
         let step = if shift { 8 } else { 1 };
         // A stand's numbers move by a pixel of the sprite's own grid.
         let nudge = step as f32 / f32::from(self.sprite.detail.grid);
@@ -3467,7 +3850,7 @@ impl Editor {
                 | Action::Fps(_)
         );
         if self.none_open() && !any_sprite {
-            return self.say("Pick a sprite from the list, or press N for a new one");
+            return self.say(NONE_OPEN);
         }
         if self.settings_only() && self.map.is_none() && self.data.is_none() && self.sound.is_none()
         {
@@ -3545,6 +3928,8 @@ impl Editor {
             Action::DataStep(..)
             | Action::DataEdit(_)
             | Action::DataRemove(_)
+            | Action::DataTint(_)
+            | Action::DataHex
             | Action::DataColor(..)
             | Action::DataChoice(..)
             | Action::DataSprite(..)
@@ -3555,7 +3940,9 @@ impl Editor {
             | Action::DataPick(..)
             | Action::DataPicked(_)
             | Action::DataPickPage(_)
-            | Action::DataPickDone => {}
+            | Action::DataPickDone
+            | Action::DataCodes(_)
+            | Action::DataCode(_) => {}
             Action::WeaponLines
             | Action::WeaponLevel(_)
             | Action::WeaponMax(_)
@@ -3579,6 +3966,7 @@ impl Editor {
                 let value = (next != own).then(|| next.to_string());
                 self.set_card(last_harvest_game::PLAYER_BASE_KEYS[i], value.as_deref());
             }
+            Action::Picture(_) => {}
             Action::Data => {
                 if let Some(name) = self.data_link.clone() {
                     self.switch_to(name);
@@ -3600,7 +3988,13 @@ impl Editor {
                 let now = now.map_or(String::new(), last_harvest_game::prop_blocks_text);
                 self.ask = Some((Ask::Blocks, now));
             }
-            Action::Ask(k) => self.ask = Some((k, String::new())),
+            Action::Ask(_) if self.browse.is_some() => {
+                self.say("Restore this version or go back first")
+            }
+            Action::Ask(k) => {
+                (self.farm_replace, self.status) = (None, None);
+                self.ask = Some((k, String::new()));
+            }
             Action::Save if self.browse.is_some() => {
                 self.say("Restore this version or go back first")
             }
@@ -3622,12 +4016,15 @@ impl Editor {
                 match pixels.and(stand) {
                     Ok(()) => {
                         self.dirty = false;
-                        self.stand_touched = false;
+                        self.saved = Some(self.sprite.clone());
+                        if std::mem::take(&mut self.stand_touched) {
+                            self.saved_stand = Some(self.stand_text());
+                        }
                         self.names = self.all_names();
                         self.load_card_parts();
                         self.changed = true;
                         self.reveal();
-                        let next = if self.is_card() {
+                        let next = if self.is_card() && !self.modding {
                             "Restart the game to load it."
                         } else if self.is_sky() && !matches!(self.sprite.frames.len(), 4 | 8) {
                             "A sky needs 4 frames, or 8 with lightning, before a map can use it."
@@ -4345,11 +4742,112 @@ impl Editor {
         }
     }
 
+    /// Whether New waits to make `name` while the page asks what to do with its unsaved changes.
+    fn holds_new(&mut self, kind: Ask, name: &str) -> bool {
+        let holds = kind == Ask::New && self.unsaved();
+        if holds {
+            self.ask = None;
+            self.pending = Some(name.to_string());
+            self.held_new = true;
+        }
+        holds
+    }
+
+    /// What comes once the unsaved changes are answered for.
+    fn pending_then(&self, name: &str) -> String {
+        match &self.held_import {
+            Some(held) => format!("importing {}", held.source),
+            None if self.held_new => format!("making {name}"),
+            None => format!("opening {name}"),
+        }
+    }
+
+    fn choice_label(&self, choice: Choice, label: &'static str) -> &'static str {
+        if choice == Choice::Save && self.held_import.is_some() {
+            "Save and import  S"
+        } else {
+            label
+        }
+    }
+
+    /// What the naming box asks.
+    fn ask_title(&self, kind: Ask) -> String {
+        match (kind, self.modding, &self.data) {
+            (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
+            (Ask::New, true, _) => match self.ask.as_ref().map_or("", |(_, n)| n) {
+                "" => "Name the new card, prop or map",
+                n if n.starts_with(sprite::MAP_PREFIX) => "Name the new map",
+                n if last_harvest_game::map_sky::is_sky(n) => "Name the new sky",
+                n if n.starts_with(last_harvest_game::PROP_PREFIX) => "Name the new prop",
+                n if n.starts_with("PLAYER_") => "Name the new player card",
+                _ => "Name the new enemy card",
+            }
+            .into(),
+            (Ask::New, false, _) => "Name the new sprite".into(),
+            (Ask::Copy, _, None) => "Name the copy".into(),
+            (Ask::Farm, _, _) => "Name the new farm".into(),
+            (Ask::FarmGround, _, d) => format!(
+                "Which farm paints [{}] its own way?",
+                d.as_ref().map_or("", |d| d.section.as_str())
+            ),
+            (Ask::Palette, _, _) => "Draw from a Lospec palette".into(),
+            (Ask::Blocks, _, _) => "What does it block?".into(),
+        }
+    }
+
+    /// The question over the editor, if one is up, and its answers by their buttons' labels, each with its key after two
+    /// spaces.
+    fn question(&self) -> Option<(String, Vec<(String, Answer)>)> {
+        if self.clearing {
+            let answers = CLEAR_CHOICES.map(|(l, c)| (l.to_string(), Answer::Clear(c)));
+            return Some(("Start a new pack?".into(), answers.into()));
+        }
+        if let Some(name) = &self.pending {
+            let answers =
+                CHOICES.map(|(l, c)| (self.choice_label(c, l).to_string(), Answer::Decide(c)));
+            let what = format!(
+                "{} has unsaved changes. Save them before {}?",
+                self.sprite.name,
+                self.pending_then(name)
+            );
+            return Some((what, answers.into()));
+        }
+        if let Some(w) = &self.warning {
+            let answers = vec![
+                ("Show me  Enter".to_string(), Answer::Warned(true)),
+                ("Leave it  Esc".to_string(), Answer::Warned(false)),
+            ];
+            let what = format!(
+                "Saved, but it won't look right in 3D: {}.",
+                w.lines.join(" ")
+            );
+            return Some((what, answers));
+        }
+        let (kind, _) = self.ask.as_ref()?;
+        let answers = vec![
+            (format!("{}  Enter", ask_done(*kind)), Answer::Ask(true)),
+            ("Cancel  Esc".to_string(), Answer::Ask(false)),
+        ];
+        Some((format!("{}.", self.ask_title(*kind)), answers))
+    }
+
+    fn answer(&mut self, a: Answer) {
+        match a {
+            Answer::Clear(c) => self.decide_clear(c),
+            Answer::Decide(c) => self.decide(c),
+            Answer::Warned(true) => self.show_warned(),
+            Answer::Warned(false) => self.warning = None,
+            Answer::Ask(true) => self.confirm_ask(),
+            Answer::Ask(false) => self.ask = None,
+        }
+    }
+
     fn decide(&mut self, choice: Choice) {
         let Some(name) = self.pending.take() else {
             return;
         };
         let held = self.held_import.take();
+        let new = std::mem::take(&mut self.held_new);
         match choice {
             Choice::Save => {
                 self.act(Action::Save, false);
@@ -4363,16 +4861,27 @@ impl Editor {
             Choice::Discard => {
                 self.dirty = false;
                 self.stand_touched = false;
-                if held.is_some() && self.unsaved() {
+                if (held.is_some() || new) && self.unsaved() {
                     let open = self.sprite.name.clone();
                     self.open(&open);
                 }
+                self.names = self.all_names();
             }
             Choice::Stay => return,
         }
         match held {
-            Some(HeldImport { source, what }) => {
-                self.import_all(&source, what);
+            Some(HeldImport { source, what, then }) => {
+                match what {
+                    Some(what) => _ = self.import_all(&source, what),
+                    None => self.keep_pictures(),
+                }
+                if !then.is_empty() {
+                    crate::modpack::import_files(self, then);
+                }
+            }
+            None if new => {
+                self.ask = Some((Ask::New, name));
+                self.confirm_ask();
             }
             None => {
                 self.open(&name);
@@ -4399,9 +4908,14 @@ impl Editor {
                     .matches(&id, &words)
             })
         };
+        let grounds = self.ground_names.borrow();
+        let ground = |n: &str| {
+            let name = grounds.get(n);
+            name.is_some_and(|g| g.to_ascii_uppercase().replace(' ', "_").contains(&want))
+        };
         self.names
             .iter()
-            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && tagged(n)))
+            .filter(|(n, _)| n.contains(&want) || (!want.is_empty() && (tagged(n) || ground(n))))
             .collect()
     }
 
@@ -4517,11 +5031,10 @@ impl Editor {
             self.say("Names start with a letter and use A-Z, 0-9 and _");
         } else if self.names.iter().any(|(n, _)| *n == name) {
             self.say(format!("{name} already exists"));
-        } else if self.map.as_ref().is_some_and(|m| m.dirty) {
-            self.say("Save the map first");
-        } else {
+        } else if !self.holds_new(kind, &name) {
             self.ask = None;
-            self.map = None;
+            (self.map, self.data, self.data_link) = (None, None, None);
+            self.leave_sound();
             let sky = last_harvest_game::map_sky::is_sky(&name);
             let pictures = if kind == Ask::Copy {
                 self.snapshot()
@@ -4575,11 +5088,21 @@ impl Editor {
             };
             restore(&mut self.sprite, pictures);
             self.fit();
-            (self.view, self.stats) = (None, false);
+            (self.view, self.stats, self.coats_page) = (None, false, false);
+            (self.selection, self.last_dot, self.naming, self.coat) = (None, None, None, None);
             self.frame = 0;
+            if kind == Ask::New {
+                self.trimmed = Default::default();
+                self.load_stand();
+            }
+            self.load_game_art();
+            self.load_family();
+            self.load_front_style();
+            self.load_crop();
+            self.load_edges();
             self.undo.clear();
             self.redo.clear();
-            self.dirty = true;
+            (self.saved, self.dirty) = (None, true);
             self.changed = true;
             if !self.names.iter().any(|(n, _)| *n == name) {
                 let mut names = std::mem::take(&mut self.names);
@@ -4592,7 +5115,7 @@ impl Editor {
             self.say(if sky && kind == Ask::New {
                 format!("{name} is new: frames 1 to 4 are east, south, west and north")
             } else {
-                format!("{name} is new: Save writes it to disk")
+                format!("{name} is new: Save keeps it")
             });
         }
     }
@@ -4616,6 +5139,7 @@ impl Editor {
 
     /// Starts typing the card's `line`, or keeps what's typed when it's already being typed, as Enter does.
     fn edit_line(&mut self, line: Line) {
+        self.cursor = CURSOR_END;
         match self.naming.take() {
             Some((was, text)) => {
                 self.commit_line(was, text);
@@ -4630,7 +5154,8 @@ impl Editor {
     fn commit_line(&mut self, line: Line, text: String) {
         let text = text.trim();
         match line {
-            Line::Value | Line::Added => self.commit_data(line, text),
+            Line::Picture => self.name_picture(text),
+            Line::Value | Line::Added | Line::Hex => self.commit_data(line, text),
             Line::Tags
             | Line::Credit
             | Line::License
@@ -4797,30 +5322,13 @@ impl Editor {
 
     /// The live sprites' alphas, by place, for the previews: the open sprite's frames, or a map's props' frames.
     pub fn live_alpha(&self) -> Vec<f32> {
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, _)| {
-                    (0..f.paint.copies()).flat_map(move |_| {
-                        (0..n + copies).map(move |i| {
-                            if i < f.frames as usize {
-                                alpha::of_frame(&f.alpha, i)
-                            } else {
-                                1.0
-                            }
-                        })
-                    })
-                })
-                .collect();
-        }
-        if self.data.is_some() || self.is_card() {
-            return Vec::new();
+        let mut out = self.land.alpha();
+        if self.picturing() || self.map.is_some() || self.data.is_some() || self.is_card() {
+            return out;
         }
         let spec = self.alpha_spec();
-        (0..self.sprite.frames.len())
-            .map(|i| alpha::of_frame(&spec, i))
-            .collect()
+        out.extend((0..self.sprite.frames.len()).map(|i| alpha::of_frame(&spec, i)));
+        out
     }
 
     /// Whether the side pane floats the open sprite: a slab or a figure, but not the player, who always walks.
@@ -4835,7 +5343,9 @@ impl Editor {
 
     /// The 2.5D view's switches for how the open sprite draws there, at `rect` in that pane, or none if it takes no style.
     pub(crate) fn style_switches(&self) -> Vec<Button> {
-        if self.none_open() || self.map.is_some() || self.data.is_some() || !self.stands_whole() {
+        let paged =
+            self.picturing() || self.map.is_some() || self.data.is_some() || self.sound.is_some();
+        if self.none_open() || paged || !self.stands_whole() {
             return Vec::new();
         }
         let shown = self.style_shown();
@@ -5035,34 +5545,23 @@ impl Editor {
 
     /// The live sprites' styles, by place, for the previews: the open sprite's pictures, or a map's props'.
     pub fn live_style(&self) -> Vec<Style> {
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, _)| {
-                    std::iter::repeat_n(f.style, (n + copies) * f.paint.copies())
-                })
-                .collect();
+        let mut out = self.land.by_place(|(f, ..)| f.style);
+        if !self.picturing() && self.data.is_none() {
+            out.extend(vec![self.style_shown(); self.live.len()]);
         }
-        if self.data.is_some() {
-            return Vec::new();
-        }
-        vec![self.style_shown(); self.live.len()]
+        out
     }
 
     /// The live sprites' details, by place, for the previews: all of a sprite's pictures share its detail, and a map's
     /// props each their own.
     pub fn live_detail(&self) -> Vec<Detail> {
-        if self.shows_props() {
-            return self
-                .map_props
-                .iter()
-                .flat_map(|(f, n, copies, d)| {
-                    std::iter::repeat_n(*d, (n + copies) * f.paint.copies())
-                })
-                .collect();
-        }
-        vec![self.sprite.detail; self.live.len()]
+        let mut out = self.land.by_place(|&(.., d)| d);
+        out.extend(if self.picturing() {
+            self.picture_details()
+        } else {
+            vec![self.sprite.detail; self.live.len()]
+        });
+        out
     }
 
     /// The first frame Play shows: a player walks through its steps, past the frame it stands in.
@@ -5081,6 +5580,9 @@ impl Editor {
 
     /// The live frames with where each wears the grenade, and whether the previews show it.
     pub fn live_worn(&self) -> (Vec<(Art, Worn)>, bool) {
+        if self.picturing() {
+            return (Vec::new(), false);
+        }
         let n = self.sprite.frames.len().min(self.live.len());
         let worn = (0..n)
             .filter_map(|i| Some((self.live[i], worn::frame(&self.sprite.worn, i)?)))
@@ -5142,7 +5644,19 @@ impl Editor {
         );
     }
 
+    /// The shortcut `c` from a button that stands in for its key, which must not type into an open line.
+    pub fn shortcut(&mut self, c: char) {
+        if self.wants_text() {
+            return self.say("Enter keeps what you are typing, Esc drops it");
+        }
+        self.key(Key::Char(c));
+    }
+
     pub fn key(&mut self, key: Key) {
+        let key = match key {
+            Key::Delete if self.naming.is_none() => Key::Backspace,
+            key => key,
+        };
         if self.clearing {
             match key {
                 Key::Char('e') => self.decide_clear(ClearChoice::Export),
@@ -5183,13 +5697,19 @@ impl Editor {
             }
             return;
         }
-        if let Some((line, name)) = &mut self.naming {
+        if let Some(at) = self.cursor() {
             match key {
-                Key::Char(c) if line.takes(c) && name.chars().count() < line.max() => name.push(c),
-                Key::Backspace => {
-                    name.pop();
-                }
+                Key::Char(c) => _ = self.type_text(c.encode_utf8(&mut [0; 4])),
+                Key::Backspace => self.rub_out(true),
+                Key::Delete => self.rub_out(false),
+                Key::Left => self.cursor = at.saturating_sub(1),
+                Key::Right => self.cursor = at + 1,
+                Key::Up => self.cursor_line(-1),
+                Key::Down => self.cursor_line(1),
+                Key::Home => self.cursor = 0,
+                Key::End => self.cursor = CURSOR_END,
                 Key::Escape => self.naming = None,
+                Key::Save if !self.picturing() => self.act(Action::Save, false),
                 Key::Enter => {
                     if let Some((line, text)) = self.naming.take() {
                         self.commit_line(line, text);
@@ -5198,6 +5718,9 @@ impl Editor {
                 _ => {}
             }
             return;
+        }
+        if self.picturing() {
+            return self.picture_key(key);
         }
         if self.typing {
             match key {
@@ -5368,9 +5891,7 @@ impl Editor {
                     self.draw_own |= self.drawn_on();
                     self.redo.push(now);
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
-                    self.changed = true;
-                    self.dirty = true;
-                    self.repace();
+                    self.stepped();
                 }
             }
             Key::Redo => {
@@ -5382,9 +5903,7 @@ impl Editor {
                     self.draw_own |= self.drawn_on();
                     self.undo.push(now);
                     self.frame = self.frame.min(self.sprite.frames.len() - 1);
-                    self.changed = true;
-                    self.dirty = true;
-                    self.repace();
+                    self.stepped();
                 }
             }
             _ => {}
@@ -5394,7 +5913,8 @@ impl Editor {
     /// The open sprite's name, small enough to end before the buttons beside it, with a star while it has unsaved changes.
     pub(crate) fn draw_title(&self, c: &mut Canvas, unsaved: bool) {
         let name = self.shown_name(&self.sprite.name);
-        let title = format!("{name}{}", if unsaved { " *" } else { "" });
+        let star = if unsaved || self.writing() { " *" } else { "" };
+        let title = format!("{name}{star}");
         let row = self.buttons().into_iter().filter(|b| b.rect.y < 40.0);
         let room = row.map(|b| b.rect.x).fold(CANVAS.x + CANVAS.w, f32::min) - 24.0;
         let size = (room / (title.chars().count() as f32 * TITLE_WIDTH)).min(26.0);
@@ -5403,6 +5923,9 @@ impl Editor {
 
     pub fn draw(&self, c: &mut Canvas) {
         c.clear = [0.1, 0.1, 0.12, 1.0];
+        if let Some(page) = &self.pictures {
+            return self.draw_pictures(c, page);
+        }
         if let Some(m) = &self.map {
             return self.draw_map(c, m);
         }
@@ -5469,18 +5992,26 @@ impl Editor {
         } else {
             self.draw_canvas(c);
         }
-        if let Some(role) = self
-            .crop_role()
-            .filter(|_| self.browse.is_none() && !self.stats && !self.coats_page)
-        {
+        let roles = self.crop_role().into_iter().chain(self.edge_roles());
+        let covered = self.browse.is_some() || self.stats || self.coats_page;
+        for (i, role) in roles.enumerate().take_while(|_| !covered) {
+            let y = CANVAS.y + 28.0 * i as f32;
+            let size = label_size(&role, CANVAS.w - 10.0, 16.0);
             c.rect(
                 CANVAS.x,
-                CANVAS.y,
-                (role.chars().count() as f32 * 7.6 + 16.0).min(CANVAS.w),
+                y,
+                last_harvest_game::text_width(&role, size) + 16.0,
                 28.0,
                 [0.0, 0.0, 0.0, 0.6],
             );
-            c.label(role, CANVAS.x + 8.0, CANVAS.y + 6.0, 16.0, HOT, Align::Left);
+            c.label(
+                role,
+                CANVAS.x + 8.0,
+                y + 14.0 - size / 2.0,
+                size,
+                HOT,
+                Align::Left,
+            );
         }
         if let Some(b) = &self.browse {
             let commit = &b.commits[b.at];
@@ -5549,9 +6080,10 @@ impl Editor {
             } else {
                 ""
             };
-            let count = self.listed().len();
+            let count = self.listed().len().to_string();
+            let room = LIST.w - 24.0 - last_harvest_game::text_width(&count, 15.0);
             c.label(
-                format!("/{}{caret}", self.filter),
+                format!("/{}{caret}", cut_front(&self.filter, room - 18.0, 17.0)),
                 LIST.x + 8.0,
                 LIST.y + 4.0,
                 17.0,
@@ -5559,7 +6091,7 @@ impl Editor {
                 Align::Left,
             );
             c.label(
-                format!("{count}"),
+                count,
                 LIST.x + LIST.w - 8.0,
                 LIST.y + 4.0,
                 15.0,
@@ -5589,19 +6121,16 @@ impl Editor {
                         .chars()
                         .take(20 - 2 * depth)
                         .collect();
-                    c.label(
-                        format!("{} {title}", if open { "-" } else { "+" }),
-                        LIST.x + 6.0 + INDENT * depth as f32,
-                        y + 3.0,
-                        15.0,
-                        TEXT,
-                        Align::Left,
-                    );
                     let tally = if saved > 0 {
                         format!("{saved}*  {count}")
                     } else {
                         count.to_string()
                     };
+                    let title = format!("{} {title}", if open { "-" } else { "+" });
+                    let x = LIST.x + 6.0 + INDENT * depth as f32;
+                    let room = LIST.x + LIST.w - 6.0 - last_harvest_game::text_width(&tally, 13.0);
+                    let size = label_size(&title, room - x, 15.0);
+                    c.label(title, x, y + 3.0, size, TEXT, Align::Left);
                     c.label(
                         tally,
                         LIST.x + LIST.w - 6.0,
@@ -5617,14 +6146,14 @@ impl Editor {
                     }
                     let mark = if *saved { "  *" } else { "" };
                     let depth = self.section(name).matches('/').count() as f32;
-                    c.label(
-                        format!("{}{mark}", self.label(name)),
-                        LIST.x + 14.0 + INDENT * depth,
-                        y + 2.0,
-                        17.0,
-                        if *saved { HOT } else { TEXT },
-                        Align::Left,
-                    );
+                    let x = LIST.x + 14.0 + INDENT * depth;
+                    let room = LIST.x + LIST.w - x;
+                    let marked = last_harvest_game::text_width(mark, LABEL_LEAST);
+                    let label = cut(&self.label(name), room - 6.0 - marked, LABEL_LEAST);
+                    let label = format!("{label}{mark}");
+                    let size = label_size(&label, room, 17.0);
+                    let color = if *saved { HOT } else { TEXT };
+                    c.label(label, x, y + 2.0, size, color, Align::Left);
                 }
             }
         }
@@ -5633,6 +6162,9 @@ impl Editor {
     /// How the list shows `name`: in full where a card's part would read as one of the game's own sprites.
     fn label(&self, name: &str) -> String {
         let short = list_label(self.shown_name(name));
+        if let Some(ground) = self.ground_names.borrow().get(name) {
+            return format!("{short} {ground}");
+        }
         if sprite::card_id(name).is_some() && self.names.iter().any(|(n, _)| *n == short) {
             return name.to_string();
         }
@@ -6032,27 +6564,42 @@ impl Editor {
         );
     }
 
-    /// The status line, and the unsaved-changes and naming dialogs over everything else.
+    /// The status line, then the open question over everything else.
     fn draw_overlays(&self, c: &mut Canvas) {
-        if let Some((text, age)) = &self.status {
+        if let Some((text, age)) = self.status_now() {
             let a = (4.0 - age).clamp(0.0, 1.0);
-            c.rect(
-                CANVAS.x,
-                CANVAS.y + CANVAS.h - 40.0,
-                CANVAS.w,
-                40.0,
-                [0.0, 0.0, 0.0, 0.7 * a],
-            );
-            let size = label_size(text, CANVAS.w, 18.0);
-            c.label(
-                text.clone(),
-                CANVAS.x + CANVAS.w / 2.0,
-                CANVAS.y + CANVAS.h - 21.0 - size / 2.0,
-                size,
-                [1.0, 1.0, 1.0, a],
-                Align::Center,
-            );
+            let (x, w, foot) = if self.picturing() {
+                (
+                    0.0,
+                    last_harvest_game::SCREEN_W,
+                    last_harvest_game::SCREEN_H,
+                )
+            } else if self.data.is_some() {
+                // Under the help, clear of the buttons at the page's foot.
+                (CANVAS.x, CANVAS.w, last_harvest_game::SCREEN_H)
+            } else {
+                (CANVAS.x, CANVAS.w, CANVAS.y + CANVAS.h)
+            };
+            let lines = status_lines(text, w);
+            let deep = 22.0 + 18.0 * lines.len() as f32;
+            c.rect(x, foot - deep, w, deep, [0.0, 0.0, 0.0, 0.7 * a]);
+            for (i, line) in lines.into_iter().enumerate() {
+                let size = label_size(&line, w, 18.0);
+                c.label(
+                    line,
+                    x + w / 2.0,
+                    foot - deep + 19.0 + 18.0 * i as f32 - size / 2.0,
+                    size,
+                    [1.0, 1.0, 1.0, a],
+                    Align::Center,
+                );
+            }
         }
+        self.draw_questions(c);
+    }
+
+    /// The unsaved-changes, naming and other dialogs, dimming what is under them.
+    fn draw_questions(&self, c: &mut Canvas) {
         if self.clearing {
             c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.65]);
             let d = DIALOG;
@@ -6110,20 +6657,11 @@ impl Editor {
             let d = DIALOG;
             c.rect(d.x - 3.0, d.y - 3.0, d.w + 6.0, d.h + 6.0, HOT);
             c.rect(d.x, d.y, d.w, d.h, PANEL);
+            let title = format!("{} has unsaved changes", self.sprite.name);
+            let size = label_size(&title, d.w - 24.0, 28.0);
+            c.label(title, d.x + d.w / 2.0, d.y + 24.0, size, HOT, Align::Center);
             c.label(
-                format!("{} has unsaved changes", self.sprite.name),
-                d.x + d.w / 2.0,
-                d.y + 24.0,
-                28.0,
-                HOT,
-                Align::Center,
-            );
-            let then = match &self.held_import {
-                Some(held) => format!("importing {}", held.source),
-                None => format!("opening {name}"),
-            };
-            c.label(
-                format!("Save them before {then}?"),
+                format!("Save them before {}?", self.pending_then(name)),
                 d.x + d.w / 2.0,
                 d.y + 70.0,
                 22.0,
@@ -6144,13 +6682,8 @@ impl Editor {
                 } else {
                     TEXT
                 };
-                let label = if *choice == Choice::Save && self.held_import.is_some() {
-                    "Save and import  S"
-                } else {
-                    label
-                };
                 c.label(
-                    label,
+                    self.choice_label(*choice, label),
                     r.x + r.w / 2.0,
                     r.y + (r.h - 20.0) / 2.0,
                     20.0,
@@ -6193,20 +6726,14 @@ impl Editor {
             c.rect(0.0, 0.0, 1024.0, 768.0, [0.0, 0.0, 0.0, 0.6]);
             let d = ASK_BOX;
             c.rect(d.x, d.y, d.w, d.h, PANEL);
-            let what = match (*kind, self.modding, &self.data) {
-                (Ask::Copy, _, Some(d)) => format!("Name the copy of [{}]", d.section),
-                (Ask::New, true, _) => "Name the new enemy card".into(),
-                (Ask::New, false, _) => "Name the new sprite".into(),
-                (Ask::Copy, _, None) => "Name the copy".into(),
-                (Ask::Farm, _, _) => "Name the new farm".into(),
-                (Ask::FarmGround, _, d) => format!(
-                    "Which farm paints [{}] its own way?",
-                    d.as_ref().map_or("", |d| d.section.as_str())
-                ),
-                (Ask::Palette, _, _) => "Draw from a Lospec palette".into(),
-                (Ask::Blocks, _, _) => "What does it block?".into(),
-            };
-            c.label(what, 512.0, 300.0, 24.0, TEXT, Align::Center);
+            c.label(
+                self.ask_title(*kind),
+                512.0,
+                300.0,
+                24.0,
+                TEXT,
+                Align::Center,
+            );
             let hint = if let Some(d) = self.data.as_ref().filter(|_| *kind == Ask::Copy) {
                 if d.file.ends_with("ground.txt") {
                     format!("Its code in {}: one character", d.file)
@@ -6228,7 +6755,7 @@ impl Editor {
                 "Width and depth of a box at its foot, such as 6 4; no for nothing; blank for its picture"
                     .to_string()
             } else if self.modding {
-                "Its id: letters, digits and _. PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
+                "PLAYER_ makes a player card, PROP_ a prop, PROP_SKY_ a sky, MAP_ a map".to_string()
             } else {
                 format!(
                     "Start with {} for an enemy card, {} for a player card",
@@ -6236,7 +6763,8 @@ impl Editor {
                     sprite::PLAYER_CARD_PREFIX
                 )
             };
-            c.label(hint, 512.0, 328.0, 15.0, DIM, Align::Center);
+            let size = label_size(&hint, d.w, 15.0);
+            c.label(hint, 512.0, 328.0, size, DIM, Align::Center);
             let caret = if (self.clock * 2.0) as i32 % 2 == 0 {
                 "_"
             } else {
@@ -6250,14 +6778,17 @@ impl Editor {
                 HOT,
                 Align::Center,
             );
-            let (done, keys) = if *kind == Ask::Palette {
-                ("Load", "Enter to load, Esc or a tap outside to cancel")
-            } else if *kind == Ask::Blocks {
-                ("Set", "Enter to set, Esc or a tap outside to cancel")
-            } else {
-                ("Create", "Enter to create, Esc or a tap outside to cancel")
+            let (done, keys) = match ask_done(*kind) {
+                "Load" => ("Load", "Enter to load, Esc or a tap outside to cancel"),
+                "Set" => ("Set", "Enter to set, Esc or a tap outside to cancel"),
+                done => (done, "Enter to create, Esc or a tap outside to cancel"),
             };
-            c.label(keys, 512.0, 396.0, 15.0, DIM, Align::Center);
+            let (line, ink) = match &self.status {
+                Some((why, age)) if *age < 4.0 => (why.as_str(), WARN),
+                _ => (keys, DIM),
+            };
+            let size = label_size(line, ASK_BOX.w, 15.0);
+            c.label(line, 512.0, 396.0, size, ink, Align::Center);
             for (i, label) in [done, "Cancel"].into_iter().enumerate() {
                 let r = ask_rect(i);
                 c.rect(r.x, r.y, r.w, r.h, if i == 0 { HOT } else { BUTTON });
@@ -6627,6 +7158,13 @@ fn list_label(name: &str) -> String {
     }
     // Under its file's heading, a data section shows by its own name; a ground code by its character.
     if let Some(rest) = name.strip_prefix(sprite::DATA_PREFIX) {
+        if let Some((farm, code)) = rest
+            .strip_prefix("FARMS_")
+            .and_then(|r| r.rsplit_once("_GROUND__"))
+            && let Ok(c) = u8::from_str_radix(code, 16)
+        {
+            return format!("{farm} [{}]", c as char);
+        }
         return match rest.split_once('_').map_or("", |(_, s)| s) {
             "" => "(top of the file)".to_string(),
             s if s.len() == 3 && s.starts_with('_') => u8::from_str_radix(&s[1..], 16)
@@ -6754,6 +7292,129 @@ mod tests {
         e.mouse_up();
     }
 
+    /// Walks a saved page through undo, redo and Save, `edit` making the nth of its edits, each one step.
+    pub(super) fn undo_follows_the_save(e: &mut Editor, mut edit: impl FnMut(&mut Editor, usize)) {
+        let page = e.sprite.name.clone();
+        assert!(!e.unsaved(), "{page}: as opened");
+        let mut n = 0;
+        let mut one = |e: &mut Editor| {
+            edit(e, n);
+            n += 1;
+            assert!(e.unsaved(), "{page}: edit {n}");
+        };
+        one(e);
+        one(e);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "{page}: one edit is left");
+        e.key(Key::Undo);
+        assert!(!e.unsaved(), "{page}: back as opened");
+        e.key(Key::Undo);
+        assert!(!e.unsaved(), "{page}: nothing more to undo");
+        e.key(Key::Redo);
+        assert!(e.unsaved(), "{page}: redone");
+        e.key(Key::Undo);
+        one(e);
+        one(e);
+        e.key(Key::Save);
+        assert!(!e.unsaved(), "{page}: {:?}", e.status);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "{page}: a step before the save");
+        e.key(Key::Redo);
+        assert!(!e.unsaved(), "{page}: back at the save");
+        e.key(Key::Undo);
+        one(e);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "{page}: the save went with the redo steps");
+        e.key(Key::Save);
+        for _ in 0..UNDO_DEPTH + 1 {
+            one(e);
+        }
+        for _ in 0..UNDO_DEPTH + 5 {
+            e.key(Key::Undo);
+        }
+        assert!(e.unsaved(), "{page}: the oldest edit has no step left");
+        e.key(Key::Save);
+        assert!(!e.unsaved(), "{page}: {:?}", e.status);
+    }
+
+    #[test]
+    fn undo_back_to_the_save_clears_the_mark_on_a_sprite_map_and_data_page() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
+        for modding in [false, true] {
+            let dir = tmp().join("undo-saved");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let store: Box<dyn Store> = if modding {
+                Box::new(crate::disk::open(&dir, Vec::new()).unwrap())
+            } else {
+                Box::new(FsStore {
+                    dir: dir.join("sprites"),
+                    catalog: dir.join("art.txt"),
+                    cards: dir.join("enemies"),
+                })
+            };
+            let mut e = Editor::new(store, "");
+            if modding {
+                e.set_modding();
+            }
+            let make = |e: &mut Editor, name: &str| {
+                e.act(Action::Ask(Ask::New), false);
+                type_in(e, name);
+                e.key(Key::Enter);
+            };
+            make(&mut e, "prop post");
+            assert!(e.unsaved(), "a new prop has no save to go back to");
+            draw(&mut e, 0);
+            e.key(Key::Undo);
+            assert!(e.unsaved(), "nor has it after an undo");
+            e.key(Key::Save);
+            undo_follows_the_save(&mut e, draw);
+
+            draw(&mut e, 0);
+            e.act(Action::Cover, false);
+            e.key(Key::Undo);
+            assert!(e.unsaved(), "undo leaves the prop's text changed");
+            e.act(Action::Cover, false);
+            draw(&mut e, 0);
+            e.key(Key::Undo);
+            assert!(!e.unsaved());
+            e.act(Action::Depth(1), false);
+            draw(&mut e, 0);
+            e.key(Key::Undo);
+            assert!(e.unsaved(), "undo leaves the stand changed");
+            e.key(Key::Save);
+
+            make(&mut e, "map yard");
+            undo_follows_the_save(&mut e, |e, n| {
+                let m = e.map.as_ref().unwrap();
+                let (a, b) = (
+                    m.screen([n % 40, n / 40]),
+                    m.screen([n % 40 + 1, n / 40 + 1]),
+                );
+                e.mouse_down([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], false, false);
+                e.mouse_up();
+            });
+            e.act(Action::Randomize, false);
+            e.key(Key::Undo);
+            assert!(!e.unsaved() && e.said().is_none(), "{:?}", e.said());
+
+            e.switch_to("DATA_TUNING_PLAYER".into());
+            undo_follows_the_save(&mut e, |e, n| {
+                e.act(Action::DataEdit(0), false);
+                e.set_text(&(200 + n).to_string());
+                e.key(Key::Enter);
+            });
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Draws one pixel no other `n` draws.
+    fn draw(e: &mut Editor, n: usize) {
+        e.act(Action::Tool(Tool::Pencil), false);
+        e.color = [9, 9, 9, 255];
+        click_pixel(e, (n % 32) as i32, (n / 32) as i32);
+    }
+
     #[test]
     fn a_sprite_whose_picture_wont_decode_is_never_opened_over() {
         let dir = tmp().join("undecodable");
@@ -6850,6 +7511,7 @@ mod tests {
 
     #[test]
     fn a_game_figures_still_sprites_generate_from_its_walk() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor_on("SKINNY_HURT");
         assert_eq!(e.built_in_still(), Some(4));
         let front = e.store.load("SKINNY_FRONT").unwrap().frames[0].clone();
@@ -7557,6 +8219,7 @@ mod tests {
 
     #[test]
     fn a_map_opens_on_the_ground_only_the_store_builds_carry() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tmp().join("steam-ground");
         let _ = std::fs::remove_dir_all(&dir);
         for f in ["maps", "steam/add"] {
@@ -8617,6 +9280,7 @@ mod tests {
             said(&e)
         );
         assert!(drop(&e));
+        buttons_fit(&e);
         let path = dir.join("enemies/ghoul.enemy.png");
         let in_card = |bytes: &[u8]| {
             last_harvest_pack::card::sound(bytes)
@@ -9091,6 +9755,42 @@ mod tests {
     }
 
     #[test]
+    fn the_naming_box_says_what_the_name_would_make() {
+        let mut e = editor();
+        e.set_modding();
+        e.key(Key::Char('n'));
+        for (name, makes) in [
+            ("", "Name the new card, prop or map"),
+            ("ghoul", "Name the new enemy card"),
+            ("player_jo", "Name the new player card"),
+            ("prop_post", "Name the new prop"),
+            ("prop_sky_dusk", "Name the new sky"),
+            ("map_yard", "Name the new map"),
+        ] {
+            e.set_text(name);
+            assert_eq!(e.ask_title(Ask::New), makes, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_long_search_shows_its_end_clear_of_the_count() {
+        let mut e = editor();
+        e.key(Key::Char('/'));
+        e.set_text(&format!("{}end", "wide_".repeat(12)));
+        let mut c = Canvas::default();
+        e.draw(&mut c);
+        let search = c.shapes.iter().find_map(|s| match s {
+            last_harvest_game::Shape::Text { text, size, .. } if text.starts_with('/') => {
+                Some((text.to_string(), *size))
+            }
+            _ => None,
+        });
+        let (text, size) = search.unwrap();
+        assert!(text.starts_with("/...") && text.trim_end_matches('_').ends_with("END"));
+        assert!(last_harvest_game::text_width(&text, size) < LIST.w - 24.0);
+    }
+
+    #[test]
     fn the_data_page_steps_types_adds_and_saves_only_what_the_game_reads() {
         let dir = tmp().join("data");
         std::fs::create_dir_all(&dir).unwrap();
@@ -9108,9 +9808,15 @@ mod tests {
             (
                 list_label("DATA_GROUND__67"),
                 list_label("DATA_GROUND__47"),
-                list_label("DATA_TUNING_PLAYER")
+                list_label("DATA_TUNING_PLAYER"),
+                list_label("DATA_FARMS_OLD_KD_GROUND__77"),
             ),
-            ("[g]".into(), "[G]".into(), "PLAYER".into())
+            (
+                "[g]".into(),
+                "[G]".into(),
+                "PLAYER".into(),
+                "OLD_KD [w]".into()
+            )
         );
         assert!(
             ["DATA_GROUND__2E", "DATA_GROUND__3D", "DATA_GROUND__67"]
@@ -9148,6 +9854,21 @@ mod tests {
                 .player_speed,
             52.0
         );
+
+        for (typed, by_key) in [("53", true), ("54", false)] {
+            e.act(Action::DataEdit(1), false);
+            e.set_text(typed);
+            if by_key {
+                e.key(Key::Save);
+            } else {
+                e.act(Action::Save, false);
+            }
+            let saved = std::fs::read_to_string(dir.join("tuning.txt")).unwrap();
+            assert!(
+                saved.contains(&format!("speed {typed}")) && e.text().is_none(),
+                "Save keeps the line being typed: {saved}"
+            );
+        }
     }
 
     #[test]
@@ -10745,6 +11466,7 @@ mod tests {
                         .position(|l| l.key == "player")
                 })
                 .unwrap();
+            e.act(Action::DataPage(1), false);
             assert!(
                 e.buttons()
                     .iter()
@@ -11002,6 +11724,7 @@ mod tests {
 
     #[test]
     fn turned_stands_up_the_east_view_alone() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         coarsest(&mut e);
         e.act(Action::Stand(TURNED), false);
@@ -11614,6 +12337,7 @@ mod tests {
 
     #[test]
     fn a_footprint_is_optional_and_carves_from_its_own_outline() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         coarsest(&mut e);
         e.act(Action::Stand(CARVE), false);
@@ -11747,6 +12471,7 @@ mod tests {
 
     #[test]
     fn a_carving_takes_a_top_and_north_and_west_views_of_its_own() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let mut e = editor();
         e.act(Action::Stand(CARVE), false);
         let n = e.sprite.frames.len();
@@ -12285,6 +13010,85 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcuts_button_types_nothing_into_an_open_line() {
+        let mut e = editor();
+        e.shortcut('n');
+        assert!(e.ask.is_some() && e.question_box().is_some());
+        type_keys(&mut e, "post");
+        e.shortcut('m');
+        assert_eq!(e.text(), Some("POST"));
+        e.key(Key::Escape);
+        e.shortcut('/');
+        type_keys(&mut e, "car");
+        e.shortcut('n');
+        assert!(e.ask.is_none() && e.filter == "CAR", "{}", e.filter);
+    }
+
+    #[test]
+    fn a_data_pages_status_is_clear_of_its_buttons_and_the_hint_to_open_one_goes() {
+        let mut e = editor_in(&tmp(), tmp().join("art.txt"));
+        e.sprite.name.clear();
+        e.key(Key::Char('m'));
+        e.act(Action::Save, false);
+        assert_eq!(e.said(), Some(NONE_OPEN));
+        e.open("DATA_TUNING_PLAYER");
+        assert_eq!(e.said(), None);
+        let on = [CANVAS.x + 9.0, CANVAS.y + 9.0];
+        assert!(
+            e.on_canvas(on) && !e.zooms(on),
+            "two fingers scroll a phone"
+        );
+
+        let foot = |e: &Editor| {
+            let mut c = Canvas::default();
+            e.draw(&mut c);
+            let y = c.shapes.into_iter().filter_map(|s| match s {
+                last_harvest_game::Shape::Text { text, y, .. } if text.contains("wide") => Some(y),
+                _ => None,
+            });
+            y.fold(f32::MAX, f32::min)
+        };
+        e.say("wide word ".repeat(30));
+        assert!(foot(&e) > CANVAS.y + CANVAS.h, "{}", foot(&e));
+    }
+
+    #[test]
+    fn a_long_status_breaks_into_lines_that_can_be_read() {
+        assert_eq!(status_lines("Saved it", CANVAS.w), ["Saved it"]);
+        let long = "Imported 5 cards, 80 props, 4 data files, 1 map, 33 sounds and 17 changed sprites \
+                    from a_long_pack_name.pak, replacing your big, kid, small, tall and 135 more";
+        let lines = status_lines(long, CANVAS.w);
+        assert_eq!(lines.join(" "), long);
+        let sizes = lines.iter().map(|l| label_size(l, CANVAS.w, 18.0));
+        assert!(sizes.fold(18.0, f32::min) >= 14.0, "{lines:?}");
+
+        let mut e = editor();
+        e.say(long);
+        (0..60).for_each(|_| e.tick(0.1));
+        assert_eq!(
+            e.said(),
+            Some(long),
+            "six seconds are too few to read it in"
+        );
+        (0..60).for_each(|_| e.tick(0.1));
+        assert_eq!(e.said(), None);
+    }
+
+    #[test]
+    fn a_tap_on_a_match_opens_it_and_ends_the_typing() {
+        let mut e = editor();
+        e.key(Key::Char('/'));
+        type_keys(&mut e, "car_v");
+        let row = [LIST.x + 10.0, e.list_top() + 4.0];
+        tap(&mut e, row);
+        assert!(e.wants_text(), "a heading keeps the search going");
+        tap(&mut e, [row[0], row[1] + LIST_ROW]);
+        assert_eq!(e.sprite.name, "CAR_V");
+        assert!(!e.wants_text(), "keys work on the sprite again");
+        assert_eq!(e.filter, "CAR_V", "the matches stay listed");
+    }
+
+    #[test]
     fn a_tap_on_no_button_drops_a_line_being_typed() {
         let dir = tmp().join("tap-naming");
         std::fs::create_dir_all(&dir).unwrap();
@@ -12520,6 +13324,7 @@ mod tests {
 
     #[test]
     fn a_figures_style_steps_saves_beside_its_frames_and_reaches_its_other_parts() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("style");
         let folder = store().dir.join("SKINNY_FRONT");
         let mut e = Editor::new(Box::new(store()), "SKINNY_FRONT");
@@ -12594,6 +13399,7 @@ mod tests {
 
     #[test]
     fn each_frame_of_a_prop_gets_a_back_that_starts_as_its_front_mirrored_and_saves() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("backs");
         let folder = store().dir.join("SIGN");
         let red = [200, 0, 0, 255];
@@ -12690,6 +13496,7 @@ mod tests {
 
     #[test]
     fn a_top_strip_has_a_row_for_each_pixel_of_depth_and_steps_through_the_ways_to_use_it() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("top-strip");
         let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");
@@ -12769,6 +13576,7 @@ mod tests {
 
     #[test]
     fn a_cards_or_props_depth_saves_as_a_line_of_its_text_with_its_top_strips() {
+        let _held = SETS_PROPS.lock().unwrap_or_else(|e| e.into_inner());
         let store = style_store("style-card");
         let red = [200, 0, 0, 255];
         let mut e = Editor::new(Box::new(store()), "BARREL");

@@ -31,6 +31,8 @@ pub(super) struct Shown {
     pub sky: Option<Vec<Art>>,
     /// A picture to come up at dawn in place of the game's sun.
     pub sun: Option<Art>,
+    /// A light to see it in, in place of the farm's.
+    pub light: Option<super::map::Light>,
 }
 
 impl Shown {
@@ -115,6 +117,7 @@ impl Showcase {
             worn: false,
             sky: None,
             sun: None,
+            light: None,
         });
         Self {
             seed,
@@ -237,6 +240,13 @@ impl Showcase {
         }
     }
 
+    /// Sees the scene in `light` in place of the farm's, or in the farm's again for None.
+    pub fn show_light(&mut self, light: Option<super::map::Light>) {
+        if let Some(s) = &mut self.harvest.shown {
+            s.light = light;
+        }
+    }
+
     /// Lights the scene as it is `minutes` after dusk, whatever its own clock says.
     pub fn at_night(&mut self, minutes: f32) {
         if let Some(s) = &mut self.harvest.shown {
@@ -257,10 +267,24 @@ impl Showcase {
     /// Shows a hand-made map instead of the quiet farm, or the farm again for None; says why a map can't be built.
     /// The sprite on show moves to the map's spawn.
     pub fn show_map(&mut self, src: Option<&super::map::MapSource>) -> Result<(), String> {
-        let mut harvest = match src {
+        self.stand_on(match src {
             Some(src) => Harvest::calm_on(SEED, src)?,
             None => Harvest::calm(SEED),
-        };
+        });
+        Ok(())
+    }
+
+    /// Shows a patch of the ground `code` as `text`, a `ground.txt` or a farm's, has it, without changing the ground in
+    /// use; says why one can't be read.
+    pub fn show_ground(&mut self, text: &str, code: u8) -> Result<(), String> {
+        let map = super::map::Map::patch(text, code)?;
+        let t = self.harvest.t;
+        self.stand_on(Harvest::calm_with(SEED, crate::rng::Rng::new(SEED), map));
+        self.harvest.t = t;
+        Ok(())
+    }
+
+    fn stand_on(&mut self, mut harvest: Harvest) {
         harvest.birds.clear();
         let shown = self.harvest.shown.take().map(|s| Shown {
             pos: harvest.map.spawn,
@@ -269,7 +293,6 @@ impl Showcase {
         harvest.shown = shown;
         self.harvest = harvest;
         self.under.clear();
-        Ok(())
     }
 
     /// Puts the sprite on show, and so the views, over the tile `at`.
@@ -576,6 +599,22 @@ mod tests {
         assert!(dusk[0] < late[0] && late[0] < dawn[0], "between the two");
         s.show_map(None).unwrap();
         assert_eq!(fog(&s), late, "and a new farm keeps it");
+        let own = super::super::map::Light {
+            fog: [[0.5; 3], [0.25; 3]],
+            ..Default::default()
+        };
+        s.show_light(Some(own));
+        s.at_night(0.0);
+        s.show_map(None).unwrap();
+        assert_eq!(
+            fog(&s),
+            [0.5; 3],
+            "a light of its own, which a new farm keeps"
+        );
+        s.at_night(super::super::night_minutes());
+        assert_eq!(fog(&s), [0.25; 3]);
+        s.show_light(None);
+        assert_eq!(fog(&s), dawn, "and the farm's again");
     }
 
     #[test]

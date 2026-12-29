@@ -512,12 +512,15 @@ The game skips a file that cannot load, and the title screen shows the first rea
 
 The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes enemy cards, player cards, props and maps in a browser, and edits the data files. It keeps your work in the browser until you delete it. It has Undo, but no History.
 
+The title keeps its `*` until your work is on the disk. If the browser can't write it, as when the disk is full, the editor says so, and Export all still has everything. Clearing the browser's data for the site clears your work too, and a private window forgets it when it closes, so Export all what you want to keep. The editor works in one tab at a time: a second one waits until you close the first.
+
 ### Buttons
 
 | Button | What it does |
 |---|---|
 | New | Starts a card from a plain figure. Start the name with `PLAYER_` for a player card, `PROP_` for a prop, or `MAP_` for a map. |
-| Import | Opens `.enemy.png`, `.player.png`, `.prop.png` and `.map.txt` files, and everything in a `.pak`, which Export all gives back whole. It says first what it left out and why, then how much came in and what it replaced. A pack opened with nothing else saved also gives its name and version to your work. |
+| Import | Opens `.enemy.png`, `.player.png`, `.prop.png` and `.map.txt` files, and everything in a `.pak`, which Export all gives back whole. It says first what it left out and why, then how much came in and what it replaced. A pack opened with nothing else saved also gives its name and version to your work. Plain PNGs go to a page that [makes props of them](#turn-pictures-into-props). |
+| Import folder | Imports everything in a folder and the folders in it. Dropping files or a folder on the editor does the same. |
 | Export | Downloads the open card's or prop's PNG. On a map, downloads `<id>.pak` with the map and every prop it places. |
 | Export all | Downloads everything as one mod pack for the game's `data/mods`, named by the Pack name field beside it: Thanksgiving downloads `thanksgiving.pak`, which Settings > Mod packs lists as Thanksgiving. Without a name it is `my-cards.pak`. |
 | Play pack | Plays a night with everything you saved, on the open map or as the open player, in another tab. See [Play your pack](#play-your-pack). |
@@ -526,6 +529,20 @@ The [card editor](https://kylejameswalker.github.io/last-harvest/editor/) makes 
 | New pack | Clears everything this browser keeps for the editor, to start from nothing: every card and its parts, prop, map, death sound, edited data file, farm and change to the game's sprites, and the Pack name. A box asks first, and offers Export all so you can keep a copy; it can't be undone. Your Game data stays. |
 | Game data | Picks your own `game_data.pak`. See [Game data](#game-data). |
 | Help | A short guide to making a card |
+
+### Turn pictures into props
+
+Pick or drop plain PNGs, one or hundreds, and a page shows each as the prop it will be. Nothing is kept until you press **Keep all**.
+
+- **Name:** comes from the file's name. Click it to change it.
+- **Frames:** a file named `crab_4.png` is four frames side by side, left to right, and `palm.png` is one. In a set such as `tree_1.png`, `tree_2.png`, where the pictures don't split that way, the number stays part of the name. The page says how it read each number. Change it with - and +.
+- **Detail:** how many of its pixels make a game pixel. Finer is smaller. The page guesses one for the batch and says how many tiles each prop covers. **Detail for all** sets every picture at once.
+- **Replace:** a name you already have waits until you rename the picture or press Replace. The new art then takes the old prop's settings, such as its hit points.
+- **Leave out:** skips a picture.
+
+An orange line says what stops a picture. Keep all takes the rest and leaves those on the page to fix. **Cancel** drops them all. Click a picture to see it beside the player. Scroll, or use the arrow keys, for more.
+
+A prop with several frames plays them at 6 a second. Its page sets everything else, such as how it stands.
 
 ### Play your pack
 
@@ -582,9 +599,9 @@ For a player card, the Stats page sets the name, the about line, and the weapons
 
 Props list under Props as `PROP_<ID>`. The stand, fps, Cover, Broken frame and HP buttons set how the prop stands and breaks.
 
-Three props can make a crop, such as wheat, that a ground code grows down a field. A crop's piece says over the canvas where it stands, such as "Crop: north end of a Wheat run (ground w)", and the previews show the crop in a small field. See [Making a crop](../../docs/modding.md#making-a-crop).
+Three props can make a crop, such as wheat, that a ground code grows down a field. A crop's piece says over the canvas where it stands, such as "Crop: north end of a Wheat run (ground w)", and the previews show the crop in a small field. See [Making a crop](../../docs/modding.md#making-a-crop). A ground code's edge or corner says which sides the frame on show is for, such as "Edge of Deep water (ground d): joins N, E; other ground S, W".
 
-Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it.
+Maps list under Maps as `MAP_<ID>`. The canvas shows the map from above, and a line under it says whether the game would load it. Where the map paints a code that only a farm brings, the line names the farm.
 
 A truck on a map brings its driver, the Collector, and with him the soul harvest. A map without a truck has none.
 
@@ -606,23 +623,29 @@ Scroll or pinch to zoom. Right-drag or the arrows move the view.
 
 ### The Data pages
 
-Each data file lists under Data, and each section is a page, such as Data > tuning > player. A page shows one line a row, with its comment under it.
+Each data file lists under Data, and each section is a page, such as Data > tuning > player. A ground code lists as its character and its name, such as `[g] Grass`, and Search finds it by that name. A page shows one line a row, with its comment under it. A long value wraps, so you read it whole.
 
 | Control | What it does |
 |---|---|
 | - and + | Step a number |
 | < and > | Step a color through the palette, a powerup's `zone` or `unlock` condition through the ones the game reads, its `player` through the player cards, how a zombie goes down in Data > effects > deaths, or a ground code's `blocks`, `cell` or `joins`, passing over what the game would refuse and saying why |
 | Pick | Show the pictures to choose a sprite from, your own props first, for a ground code's `art`, `edge`, `corner` or a piece of its `crop`, a powerup's `icon` or an effect's `art`. Click one to use it, scroll for more, and Done closes them. The game refuses the dim ones there; clicking one says why |
+| Codes | On a ground code's `edge`, a switch for each other code the edge joins, by its name, such as shallows that draw no shore beside deep water. A farm's ground offers the game's codes too |
 | Lines to add | On a ground code, add one of the lines it lacks, set to a value that works |
-| Edit | Type any value |
+| Color | On a farm's `[light]`, open the color beside the lines: a slider for each number, or type a new one as hex; left blank, it stays. The square on the button shows it. A slider or a hex color changes only the numbers it moves |
+| Edit | Type any value. The arrows, Home, End, or a click or tap in the text move the cursor; Enter keeps it and Esc leaves it as it was |
 | x, Add line | Remove a line, or add one |
 | Up, Down | Page through a long section |
 | Copy | Copy the section under a new id, in `powerups.txt`, `enemies.txt` and `effects.txt`, or a ground code under a new one-character code. The id takes lowercase letters, digits and `_`, and Undo takes the copy back |
 | New farm | On a page of `farm.txt` or of a farm, make a new farm from it, for a player card to pick |
-| To farm | On a ground code, put it in a farm's own ground, in place of the farm's code of the same name |
+| To farm | On a ground code, put it in a farm's own ground. It asks before it replaces the farm's code of the same name |
 | Delete | On a farm's page, press twice to remove that file of the farm |
 | Revert | Go back to the last save |
 | Save | Keep the file, only when the game would read it |
+
+While a ground code's page is open, the previews show a small patch of it as its lines stand, before you save: every edge and corner frame, the codes its edge joins at its ends, moving at its `fps`. A line the game wouldn't read leaves the last patch up, with the reason over it.
+
+While a `[light]` page is open, the previews are seen in its light as you type it, before you save. Opening a color turns the Night slider to dusk, or to dawn for a `dawn_` color; slide it to see the time between. `ambient` and `lantern` go past 1, the mark on their sliders, which is brighter than a hex color or the square can show.
 
 A weapon in `powerups.txt` opens as a weapon page:
 

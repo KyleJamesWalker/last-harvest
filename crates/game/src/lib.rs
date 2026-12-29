@@ -91,13 +91,13 @@ pub use harvest::{
 pub use harvest::{CAUSES, Cause, Death, death_in};
 pub use harvest::{CardCount, Fall, Told, Work, told_powerup};
 pub use harvest::{
-    CropSway, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, GROUND_LINES, GroundLine, MAP_EXTENSION,
-    MAP_MAX, MAP_MIN, MapSource, PROP_BLOCKS_HELP, PROP_MAX_HP, PropKind, PropLine, PropTough,
-    TABLES, built_in_table, check_effect_names, check_effect_names_beside, check_map,
-    check_map_on_any_farm, check_own_table, check_shot_names, check_table, default_prop_depth,
-    farm_file, farm_ids, farm_of_file, map_ground, map_props, parse_prop_blocks, parse_props,
-    prop_blocks_text, set_farm, set_map_ground, table_kind, unloaded_ground_props, use_farm,
-    use_farm_text, valid_farm_id, valid_map_id, with_ground_texts,
+    CropSway, EveryGround, FARM_DIR, FARM_GROUND_END, FARM_ID_MAX, GROUND_LINES, GroundLine,
+    LIGHT_COLORS, Light, MAP_EXTENSION, MAP_MAX, MAP_MIN, MapSource, PROP_BLOCKS_HELP, PROP_MAX_HP,
+    PropKind, PropLine, PropTough, TABLES, built_in_table, check_effect_names,
+    check_effect_names_beside, check_map, check_map_on_any_farm, check_own_table, check_shot_names,
+    check_table, default_prop_depth, farm_file, farm_ids, farm_of_file, map_ground, map_props,
+    parse_prop_blocks, parse_props, prop_blocks_text, set_farm, set_map_ground, table_kind,
+    unloaded_ground_props, use_farm, use_farm_text, valid_farm_id, valid_map_id, with_ground,
 };
 pub use harvest::{
     DEFAULT_ARM, DEFAULT_SOUND_DELAY, WeaponLevels, powerup_zones, sound_group, sound_groups,
@@ -122,9 +122,14 @@ pub use save::{
     pack_key,
 };
 pub use sets::Held;
-pub use sfx::{BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx};
+pub use sfx::{
+    BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx, sound_loops,
+};
 pub use stand::turned;
-pub use strings::{Language, Words, languages, set_device_language};
+pub use strings::{
+    Language, Words, changed as changed_strings, languages, same as same_strings,
+    set_device_language, whole as whole_strings,
+};
 pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
 pub use system::{Ask, Battery, Outputs, System};
 

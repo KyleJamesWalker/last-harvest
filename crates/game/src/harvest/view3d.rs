@@ -995,6 +995,29 @@ pub(super) fn quads(a: Art, how: Stand) -> usize {
     }
 }
 
+/// The most live carvings kept at once.
+const LIVE_CARVINGS: usize = 256;
+
+/// A live sprite's rect and detail, with its pixels.
+type LiveFace = (([u16; 4], crate::detail::Detail), Vec<u8>);
+
+/// A carving of live sprites, kept while they are drawn the same.
+struct LiveCarving {
+    /// The `art::live_generation` it was last found the same in.
+    generation: u64,
+    from: Vec<Option<LiveFace>>,
+    quads: Vec<carve::Quad>,
+}
+
+/// The pixels of `rect` in the texture `px`.
+fn cut_out(px: &[u8], rect: [u16; 4]) -> Vec<u8> {
+    let [x, y, w, h] = rect.map(usize::from);
+    let rows: Vec<&[u8]> = (y..y + h)
+        .map(|row| &px[(row * ATLAS_W as usize + x) * 4..][..w * 4])
+        .collect();
+    rows.concat()
+}
+
 /// The carved solid for a sprite and its views, worked out once for packed sprites, and for live ones once each
 /// time the editor repacks them.
 fn carving(c: Carving) -> Held<carve::Quad> {
@@ -1008,17 +1031,37 @@ fn carving(c: Carving) -> Held<carve::Quad> {
         west: c.west.map(view),
     };
     if c.top.is_live() {
-        type LiveCache = Mutex<(u64, HashMap<Carving, Vec<carve::Quad>>)>;
-        static LIVE_CACHE: OnceLock<LiveCache> = OnceLock::new();
+        static LIVE_CACHE: OnceLock<Mutex<HashMap<Carving, LiveCarving>>> = OnceLock::new();
         let generation = art::live_generation();
         let mut live = LIVE_CACHE.get_or_init(Default::default).lock().unwrap();
-        if live.0 != generation {
-            *live = (generation, HashMap::new());
+        if let Some(kept) = live.get(&c).filter(|k| k.generation == generation) {
+            return kept.quads.clone().into();
         }
-        let quads = live.1.entry(c).or_insert_with(|| {
-            art::with_pixels(c.top, |px| carve::carve(px, ATLAS_W as usize, &views))
-        });
-        return quads.clone().into();
+        let faces = [
+            Some(c.top),
+            c.footprint,
+            Some(c.south),
+            Some(c.east),
+            c.north,
+            c.west,
+        ];
+        let from: Vec<_> = faces
+            .map(|a| a.map(|a| (view(a), art::with_pixels(a, |px| cut_out(px, a.rect())))))
+            .into();
+        let quads = match live.remove(&c).filter(|k| k.from == from) {
+            Some(kept) => kept.quads,
+            None => art::with_pixels(c.top, |px| carve::carve(px, ATLAS_W as usize, &views)),
+        };
+        if live.len() >= LIVE_CARVINGS {
+            live.clear();
+        }
+        let kept = LiveCarving {
+            generation,
+            from,
+            quads: quads.clone(),
+        };
+        live.insert(c, kept);
+        return quads.into();
     }
     CARVED.of(c, || carve::carve(&art::pixels(), ATLAS_W as usize, &views))
 }
@@ -1279,7 +1322,8 @@ pub fn sky(h: &Harvest) -> Sky {
     fn mix<const N: usize>([a, b]: [[f32; N]; 2], k: f32) -> [f32; N] {
         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
     }
-    let light = super::map::light();
+    let own = h.shown.as_ref().and_then(|s| s.light.as_ref());
+    let light = own.unwrap_or_else(|| super::map::light());
     Sky {
         fog: mix(light.fog, k),
         ambient: mix(light.ambient, k),
@@ -3163,6 +3207,35 @@ mod tests {
             "the raised part is the 3D copy's"
         );
         art::set_live_solids(Vec::new());
+    }
+
+    #[test]
+    fn a_live_carving_is_kept_until_its_own_pictures_change() {
+        let _lock = art::test_lock();
+        let [x, y, ..] = art::SCRATCH.rect();
+        let rects = vec![[x, y, 16, 16], [x + 17, y, 16, 16]];
+        let mut px = art::pixels().to_vec();
+        let mut paint = |k: u16, w: u16, h: u16| {
+            for (i, j) in (0..16).flat_map(|j| (0..16).map(move |i| (i, j))) {
+                let at = (y + j) as usize * ATLAS_W as usize + (x + k * 17 + i) as usize;
+                let solid = i < w && j >= 16 - h;
+                px[at * 4..][..4].copy_from_slice(&[[0; 4], [90, 60, 30, 255]][usize::from(solid)]);
+            }
+            let arts = art::set_live(rects.clone(), px.clone());
+            let c = Carving {
+                top: arts[0],
+                footprint: None,
+                south: arts[0],
+                east: arts[0],
+                north: None,
+                west: None,
+            };
+            carving(c).iter().map(|q| q.corners).collect::<Vec<_>>()
+        };
+        let whole = paint(0, 16, 16);
+        assert_eq!(paint(1, 16, 16), whole, "another picture");
+        assert_ne!(paint(0, 8, 8), whole, "its own");
+        assert_eq!(paint(0, 16, 16), whole);
     }
 
     #[test]

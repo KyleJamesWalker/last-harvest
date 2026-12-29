@@ -13,6 +13,7 @@ impl Editor {
     /// Whether the open sprite is a sky, its pixels on show or not.
     pub fn is_sky(&self) -> bool {
         self.map.is_none()
+            && !self.picturing()
             && self.data.is_none()
             && self.sound.is_none()
             && map_sky::is_sky(&self.sprite.name)

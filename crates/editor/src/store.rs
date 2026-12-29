@@ -7,6 +7,14 @@ use last_harvest_sound::Pcm;
 pub trait Store {
     /// Every sprite to choose from, with whether each has a saved copy.
     fn names(&self) -> Vec<(String, bool)>;
+    /// Whether a save that went well so far is still being written.
+    fn writing(&self) -> bool {
+        false
+    }
+    /// Whether what was last saved under one of the mod editor's keys couldn't be written after all.
+    fn unkept(&self, _key: &str) -> bool {
+        false
+    }
     /// A file in a sprite's folder.
     fn read(&self, name: &str, file: &str) -> Option<Vec<u8>>;
     fn save(&self, sprite: &Sprite) -> Result<(), String>;
@@ -82,6 +90,16 @@ pub trait Store {
     }
 
     fn keep_pack_manifest(&self, _text: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// What the pack the work came from held of a data file kept whole here: the sections it adds, or its lines of
+    /// `strings.txt`.
+    fn pack_part(&self, _file: &str) -> Option<String> {
+        None
+    }
+
+    fn keep_pack_part(&self, _file: &str, _text: Option<&str>) -> Result<(), String> {
         Ok(())
     }
 
@@ -288,6 +306,9 @@ pub fn farm_ids(files: impl IntoIterator<Item = String>) -> Vec<String> {
 /// Players' props as the editor sees them: one PNG each, opened as a sprite `PROP_<ID>` whose text rides along
 /// as its card text.
 pub mod props {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use last_harvest_game::detail::Detail;
     use last_harvest_pack::prop;
 
@@ -366,11 +387,32 @@ pub mod props {
         Some((p.text, frames, views, optional, p.detail))
     }
 
+    type Kept = (Vec<u8>, Rc<Pictures>);
+
+    thread_local! {
+        static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
+    }
+
+    /// A prop's pictures, kept until another's are read: opening one reads each of its files from the same bytes.
+    pub(super) fn opened(bytes: &[u8]) -> Option<Rc<Pictures>> {
+        LAST.with_borrow_mut(|last| {
+            if let Some((b, prop)) = last
+                && b == bytes
+            {
+                return Some(prop.clone());
+            }
+            let prop = Rc::new(pictures(bytes)?);
+            *last = Some((bytes.to_vec(), prop.clone()));
+            Some(prop)
+        })
+    }
+
     /// A file of a prop's sprite, as `Store::read` hands it out: a frame, a view, or its text.
     pub fn file(bytes: &[u8], file: &str) -> Option<Vec<u8>> {
-        let (text, frames, views, optional, detail) = pictures(bytes)?;
+        let prop = opened(bytes)?;
+        let (text, frames, views, optional, detail) = &*prop;
         if file == sprite::CARD_FILE {
-            return Some(text.into_bytes());
+            return Some(text.clone().into_bytes());
         }
         if file == sprite::DETAIL_FILE {
             return Some(format!("{}\n", detail.name()).into_bytes());
@@ -379,7 +421,7 @@ pub mod props {
             return Some(sprite::encode_png(f));
         }
         if file == sprite::CLEAR_FILE {
-            let f = last_harvest_game::prop_fields(&text).ok()?;
+            let f = last_harvest_game::prop_fields(text).ok()?;
             return (!f.clear.is_empty()).then(|| {
                 f.clear
                     .iter()
@@ -389,7 +431,7 @@ pub mod props {
             });
         }
         if file == last_harvest_game::paint::FILE {
-            let text = last_harvest_game::prop_fields(&text).ok()?.paint.text();
+            let text = last_harvest_game::prop_fields(text).ok()?.paint.text();
             return (!text.is_empty()).then(|| text.into_bytes());
         }
         if let Some(v) = sprite::VIEW_FILES.iter().position(|n| *n == file) {
@@ -562,6 +604,9 @@ pub mod props {
 
 /// Cards as the editor sees them: one PNG per card, opened as a part sprite for each row of its sheet.
 pub mod cards {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use last_harvest_game::detail::Detail;
     use last_harvest_game::{Depth, FIGURE_DEPTH};
     use last_harvest_pack::card;
@@ -642,25 +687,52 @@ pub mod cards {
         worn::parse_card(&text).unwrap_or_default()
     }
 
+    pub(super) struct Opened {
+        rows: Rows,
+        detail: Detail,
+        worn: [Vec<Worn>; 3],
+    }
+
+    type Kept = (CardKind, Vec<u8>, Rc<Opened>);
+
+    thread_local! {
+        static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
+    }
+
+    /// A card as read, kept until another is: a page reads every file of all its parts from the same bytes.
+    pub(super) fn opened(kind: CardKind, bytes: &[u8]) -> Option<Rc<Opened>> {
+        LAST.with_borrow_mut(|last| {
+            if let Some((k, b, card)) = last
+                && (*k, b.as_slice()) == (kind, bytes)
+            {
+                return Some(card.clone());
+            }
+            let card = Rc::new(Opened {
+                rows: rows(kind, bytes)?,
+                detail: card::read_as(kind, "card", bytes).ok()?.detail,
+                worn: worn(kind, bytes),
+            });
+            *last = Some((kind, bytes.to_vec(), card.clone()));
+            Some(card)
+        })
+    }
+
     /// A file of a card's part, as `Store::read` hands it out: a frame of the part's row, its Top strip, the card's
     /// text, or where a player's walking part wears its grenade.
     pub fn file(bytes: &[u8], name: &str, file: &str) -> Option<Vec<u8>> {
         let kind = sprite::card_kind(name)?;
-        let (text, rows, strips) = rows(kind, bytes)?;
+        let card = opened(kind, bytes)?;
+        let (text, rows, strips) = &card.rows;
         if file == sprite::CARD_FILE {
-            return Some(text.into_bytes());
+            return Some(text.clone().into_bytes());
         }
         let (_, row) = sprite::card_part(name)?;
         if file == sprite::DETAIL_FILE {
-            let d = card::read_as(kind, "card", bytes).ok()?.detail;
-            return Some(format!("{}\n", d.name()).into_bytes());
+            return Some(format!("{}\n", card.detail.name()).into_bytes());
         }
         if file == sprite::WORN_FILE {
-            let facing = worn(kind, bytes)
-                .into_iter()
-                .nth(row)
-                .filter(|w| !w.is_empty())?;
-            return Some(format!("{}\n", worn::spec(&facing)).into_bytes());
+            let facing = card.worn.get(row).filter(|w| !w.is_empty())?;
+            return Some(format!("{}\n", worn::spec(facing)).into_bytes());
         }
         if file == sprite::TOP_FILE {
             return strips[row].as_ref().map(sprite::encode_png);
@@ -1076,7 +1148,10 @@ pub mod own {
 #[cfg(test)]
 mod tests {
     use super::cards::{from_text, to_text};
+    use super::{cards, props};
     use crate::sprite::{self, Frame, Sprite};
+    use last_harvest_pack::card::Kind;
+    use std::rc::Rc;
 
     #[derive(Default)]
     struct Mem(std::cell::RefCell<std::collections::BTreeMap<String, String>>);
@@ -1096,6 +1171,32 @@ mod tests {
         fn keys(&self) -> Vec<String> {
             self.0.borrow().keys().cloned().collect()
         }
+    }
+
+    #[test]
+    fn a_card_or_prop_is_decoded_once_for_all_its_files_and_again_once_it_changes() {
+        let sheet = |c: u8| [c, 0, 0, 255].repeat(24 * 40 * 16);
+        let enemy = |c| {
+            last_harvest_pack::card::write("[big]\nname Big\n", 72, 80, &sheet(c)[..72 * 80 * 4])
+                .unwrap()
+        };
+        let prop = |c| {
+            last_harvest_pack::prop::write("[jar]\nframes 2\n", 16, 8, &sheet(c)[..16 * 8 * 4])
+                .unwrap()
+        };
+        let red = |png: &[u8]| sprite::decode_png(png).unwrap().px[0][0];
+        let (a, b) = (enemy(10), enemy(20));
+        let front = |bytes: &[u8]| red(&cards::file(bytes, "CARD_BIG_FRONT", "0.png").unwrap());
+        let first = cards::opened(Kind::Enemy, &a).unwrap();
+        assert_eq!(front(&a), 10);
+        assert!(Rc::ptr_eq(&first, &cards::opened(Kind::Enemy, &a).unwrap()));
+        assert_eq!((front(&b), front(&a)), (20, 10));
+        let (a, b) = (prop(10), prop(20));
+        let first = props::opened(&a).unwrap();
+        assert_eq!(red(&props::file(&a, "1.png").unwrap()), 10);
+        assert!(Rc::ptr_eq(&first, &props::opened(&a).unwrap()));
+        assert_eq!(red(&props::file(&b, "1.png").unwrap()), 20);
+        assert_eq!(red(&props::file(&a, "1.png").unwrap()), 10);
     }
 
     #[test]

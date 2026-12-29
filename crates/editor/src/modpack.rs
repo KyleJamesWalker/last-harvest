@@ -71,10 +71,11 @@ fn plain_ground() -> Vec<u8> {
 }
 
 /// What a mod pack brings, for Import. Its `add/` sections come as the whole files they make, laid into the ones
-/// `kept` gives.
+/// `kept` gives, and its `strings.txt` as the whole file its lines make over the game's.
 pub fn incoming(bytes: &[u8], kept: impl Fn(&str) -> Option<String>) -> Result<Incoming, String> {
     use last_harvest_pack::{
         ADD, ATLAS, ENEMY_CARDS, FARMS, FONT, MANIFEST, MAPS, PLAYER_CARDS, PROPS, SOUNDS, SPRITES,
+        STRINGS,
     };
     let mut pack = Pak::read(std::io::Cursor::new(bytes))?;
     if pack.id() == Some(GAME_DATA) {
@@ -101,19 +102,33 @@ pub fn incoming(bytes: &[u8], kept: impl Fn(&str) -> Option<String>) -> Result<I
     let manifest = pack
         .get(MANIFEST)
         .and_then(|b| String::from_utf8(b.to_vec()).ok());
-    let laid: Files = last_harvest_game::ADDABLE
+    let text = |path: &str| Some(std::str::from_utf8(pack.get(path)?).ok()?.to_string());
+    let mut parts: Vec<(String, String)> = last_harvest_game::ADDABLE
         .into_iter()
-        .filter(|f| pack.get(&format!("{ADD}{f}")).is_some() && pack.get(f).is_none())
-        .filter_map(|f| Some((f.to_string(), kept(f)?.into_bytes())))
+        .filter(|f| pack.get(f).is_none())
+        .filter_map(|f| Some((f.to_string(), text(&format!("{ADD}{f}"))?)))
         .collect();
-    let merged = laid.iter().map(|(f, _)| f.clone()).collect();
+    let laid: Files = parts
+        .iter()
+        .filter_map(|(f, _)| Some((f.clone(), kept(f)?.into_bytes())))
+        .collect();
+    let words = text(STRINGS)
+        .and_then(|t| Some((last_harvest_game::whole_strings(&t).ok()?, t)))
+        .map(|(whole, t)| {
+            parts.push((STRINGS.to_string(), t));
+            whole.into_bytes()
+        });
     let mut pak = Pak::from_files(laid);
     pak.overlay(pack)?;
     let mut cards = pak.take_dir(ENEMY_CARDS);
     cards.extend(pak.take_dir(PLAYER_CARDS));
     let mut tables: Files = last_harvest_game::TABLES
         .into_iter()
-        .filter_map(|file| Some((file.to_string(), pak.take(file)?)))
+        .filter_map(|file| {
+            let own = pak.take(file)?;
+            let whole = words.clone().filter(|_| file == STRINGS);
+            Some((file.to_string(), whole.unwrap_or(own)))
+        })
         .collect();
     let farms = pak.take_dir(FARMS).into_iter();
     tables.extend(farms.map(|(name, bytes)| (format!("{FARMS}{name}"), bytes)));
@@ -139,7 +154,7 @@ pub fn incoming(bytes: &[u8], kept: impl Fn(&str) -> Option<String>) -> Result<I
         props,
         sprites,
         manifest,
-        merged,
+        parts,
         left_out,
     })
 }
@@ -222,11 +237,32 @@ fn manifest_of(name: &str, kept: Option<String>) -> (String, String) {
     (text, file)
 }
 
-/// Takes in a file as Import does: a pack, a map, a prop, a card, or a picture for the open sky.
+/// Whether `bytes` is a picture with no card's or prop's words in it, under a name that doesn't promise them.
+fn is_plain(name: &str, bytes: &[u8]) -> bool {
+    let low = name.to_ascii_lowercase();
+    let finished = [prop::EXTENSION, ".enemy.png", ".player.png"];
+    low.ends_with(".png")
+        && !finished.iter().any(|end| low.ends_with(end))
+        && cards::identify(name, bytes).is_err()
+        && prop::read(name, bytes).is_err()
+}
+
+/// Adds a finished map, prop or card to `what`.
+fn sort_in(what: &mut Incoming, name: String, bytes: Vec<u8>) {
+    let list = if name.ends_with(last_harvest_game::MAP_EXTENSION) {
+        &mut what.maps
+    } else if name.ends_with(prop::EXTENSION) || prop::read(&name, &bytes).is_ok() {
+        &mut what.props
+    } else {
+        &mut what.cards
+    };
+    list.push((name, bytes));
+}
+
+/// Takes in a file as Import does: a pack, a map, a prop, a card, a picture for the open sky, or one to make a prop of.
 pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) -> Went {
-    let one = vec![(name.to_string(), bytes.to_vec())];
     if name.ends_with(".pak") {
-        match incoming(bytes, |file| editor.changed_table(file)) {
+        return match incoming(bytes, |file| editor.changed_table(file)) {
             Ok(what) if what.is_empty() => {
                 editor.say(format!("{name} holds nothing for a mod editor"));
                 Went::Refused(Vec::new())
@@ -236,27 +272,66 @@ pub fn import(editor: &mut Editor, name: &str, bytes: &[u8]) -> Went {
                 editor.say(format!("{name}: {e}"));
                 Went::Refused(Vec::new())
             }
+        };
+    }
+    if is_plain(name, bytes) {
+        if editor.is_sky() {
+            return editor.import_sky(name, bytes);
         }
-    } else if name.ends_with(last_harvest_game::MAP_EXTENSION) {
-        editor.import_all(
-            name,
-            Incoming {
-                maps: one,
-                ..Default::default()
-            },
-        )
-    } else if name.ends_with(prop::EXTENSION) {
-        editor.import_all(
-            name,
-            Incoming {
-                props: one,
-                ..Default::default()
-            },
-        )
-    } else if editor.is_sky() && cards::identify(name, bytes).is_err() {
-        editor.import_sky(name, bytes)
-    } else {
-        editor.import_card(name, bytes)
+        let unread = editor.add_pictures(vec![(name.to_string(), bytes.to_vec())]);
+        return match &unread[..] {
+            [] => Went::Page,
+            [(_, why), ..] => {
+                editor.say(format!("{name}: {why}"));
+                Went::Refused(unread)
+            }
+        };
+    }
+    let mut what = Incoming::default();
+    sort_in(&mut what, name.to_string(), bytes.to_vec());
+    editor.import_all(name, what)
+}
+
+/// Takes in files picked or dropped together: the finished ones as one import, each pack after them, and the plain
+/// pictures on the page that makes props of them.
+pub fn import_files(editor: &mut Editor, files: Files) {
+    if let [(name, bytes)] = &files[..] {
+        import(editor, name, bytes);
+        return;
+    }
+    let (mut what, mut plain, mut packs) = (Incoming::default(), Files::new(), Files::new());
+    for (name, bytes) in files {
+        if name.ends_with(".pak") {
+            packs.push((name, bytes));
+        } else if is_plain(&name, &bytes) {
+            plain.push((name, bytes));
+        } else {
+            sort_in(&mut what, name, bytes);
+        }
+    }
+    let finished = !what.is_empty() || !packs.is_empty();
+    let mut waits = !what.is_empty() && editor.import_all("the files", what) == Went::Waits;
+    let mut packs = packs.into_iter();
+    while !waits && let Some((name, bytes)) = packs.next() {
+        waits = import(editor, &name, &bytes) == Went::Waits;
+    }
+    if waits {
+        editor.after_held(packs.collect());
+    }
+    if plain.is_empty() {
+        return;
+    }
+    let before = editor.said().filter(|_| finished && !waits);
+    let before = before.map(str::to_string);
+    let unread = editor.add_pictures(plain);
+    if !editor.picturing()
+        && let Some((name, why)) = unread.first()
+    {
+        editor.say(format!("Left out {name}: {why}"));
+    }
+    if let Some(before) = before {
+        let now = editor.said().unwrap_or_default().to_string();
+        editor.say(format!("{before}. {now}"));
     }
 }
 
@@ -282,8 +357,41 @@ pub fn export(editor: &mut Editor) -> Option<(String, Vec<u8>)> {
 pub struct Pack {
     pub file: String,
     pub bytes: Vec<u8>,
-    /// What it holds, such as `2 cards and 1 sounds`.
+    /// What it holds, such as `2 cards, 1 map and 3 data files`.
     pub holds: String,
+}
+
+/// How many of each kind of thing a pack of `cards`, `sounds` and the files `extra` holds.
+fn tally(cards: usize, sounds: usize, extra: &Files) -> String {
+    let under = |dir: &str| extra.iter().filter(|(p, _)| p.starts_with(dir)).count();
+    let (maps, props) = (
+        under(last_harvest_pack::MAPS),
+        under(last_harvest_pack::PROPS),
+    );
+    let changes = extra.iter().filter_map(|(p, _)| {
+        p.strip_prefix(last_harvest_pack::SPRITES)?
+            .split('/')
+            .next()
+    });
+    let sprites = changes.collect::<std::collections::BTreeSet<_>>().len();
+    let tables = extra.len() - maps - props - under(last_harvest_pack::SPRITES);
+    let mut parts: Vec<String> = [
+        (cards, "card"),
+        (maps, "map"),
+        (props, "prop"),
+        (sprites, "changed sprite"),
+        (tables, "data file"),
+        (sounds, "sound"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, one)| format!("{n} {one}{}", if n == 1 { "" } else { "s" }))
+    .collect();
+    let last = parts.pop().unwrap_or_default();
+    match parts.is_empty() {
+        true => last,
+        false => format!("{} and {last}", parts.join(", ")),
+    }
 }
 
 /// All the player's work as one pack named as they named it. Says why when there's none.
@@ -301,13 +409,7 @@ pub fn export_all(editor: &mut Editor) -> Option<Pack> {
     let (manifest, file) = manifest_of(&editor.pack_name(), editor.pack_manifest());
     match mod_pack(manifest, &cards, &sounds, &extra) {
         Ok(bytes) => {
-            let mut holds = format!("{} cards", cards.len());
-            if !sounds.is_empty() {
-                holds += &format!(" and {} sounds", sounds.len());
-            }
-            if !extra.is_empty() {
-                holds += &format!(", {} maps, props and data files", extra.len());
-            }
+            let holds = tally(cards.len(), sounds.len(), &extra);
             Some(Pack { file, bytes, holds })
         }
         Err(e) => {
@@ -350,4 +452,37 @@ pub fn night(editor: &mut Editor) -> Option<Night> {
         player.unwrap_or_default()
     );
     Some(Night { pack, picks })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_is_told_by_each_kind_of_thing_in_it() {
+        let files = |paths: &[&str]| -> Files {
+            paths.iter().map(|p| (p.to_string(), Vec::new())).collect()
+        };
+        assert_eq!(tally(1, 0, &files(&[])), "1 card");
+        assert_eq!(
+            tally(
+                0,
+                0,
+                &files(&["sprites/CAR_H/0.png", "sprites/CAR_H/1.png"])
+            ),
+            "1 changed sprite"
+        );
+        let all = [
+            "maps/yard.map.txt",
+            "props/post.prop.png",
+            "props/jar.prop.png",
+            "sprites/CAR_H/0.png",
+            "tuning.txt",
+            "farms/kd.ground.txt",
+        ];
+        assert_eq!(
+            tally(2, 3, &files(&all)),
+            "2 cards, 1 map, 2 props, 1 changed sprite, 2 data files and 3 sounds"
+        );
+    }
 }

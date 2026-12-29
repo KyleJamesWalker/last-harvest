@@ -129,6 +129,11 @@ pub(super) struct SoundEdit {
 }
 
 impl SoundEdit {
+    pub(super) fn unkept(&mut self) {
+        self.saved.clear();
+        self.dirty = true;
+    }
+
     fn new(page: Page) -> Self {
         Self {
             page,
@@ -861,6 +866,15 @@ impl Editor {
         self.say(note);
     }
 
+    /// The key of what the open page saves.
+    pub(super) fn sound_kept_as(&self) -> Option<String> {
+        match &self.sound.as_ref()?.page {
+            Page::Recorder => None,
+            Page::Take(id) => Some(format!("take/{id}.txt")),
+            Page::Sound(name) => Some(format!("recipe/{name}")),
+        }
+    }
+
     /// Saves the open take's words or sound; says how it went.
     fn save_sound_page(&mut self) -> String {
         let Some(s) = &mut self.sound else {
@@ -892,7 +906,9 @@ impl Editor {
                     Some(Err(e)) => return format!("Not saved: {e}"),
                     None => return String::new(),
                 };
-                if pcm.secs() > last_harvest_game::MAX_SOUND_SECONDS {
+                if pcm.secs() > last_harvest_game::MAX_SOUND_SECONDS
+                    && !last_harvest_game::sound_loops(&name)
+                {
                     return format!(
                         "Not saved: the game plays at most {} seconds of a sound",
                         last_harvest_game::MAX_SOUND_SECONDS
@@ -1364,7 +1380,7 @@ impl Editor {
                     return true;
                 };
                 s.typing = Some(row);
-                self.naming = Some((Line::OpText, line));
+                (self.naming, self.cursor) = (Some((Line::OpText, line)), CURSOR_END);
             }
             Action::SoundOpPage(by) => {
                 let n = s.recipe.as_ref().map_or(0, |r| r.ops.len());
@@ -1414,7 +1430,10 @@ impl Editor {
                         .to_string(),
                     _ => String::new(),
                 };
-                self.naming = Some((Line::SoundName, next_variant(&suggest, &self.sound_taken())));
+                (self.naming, self.cursor) = (
+                    Some((Line::SoundName, next_variant(&suggest, &self.sound_taken()))),
+                    CURSOR_END,
+                );
             }
             Action::SoundKeepSel => self.keep_selection(),
             Action::SoundKeep(whole) => self.keep_takes(whole),
@@ -1490,7 +1509,7 @@ impl Editor {
                     _ => String::new(),
                 };
                 s.typing = None;
-                self.naming = Some((line, text));
+                (self.naming, self.cursor) = (Some((line, text)), CURSOR_END);
             }
             Action::SoundImport => {
                 if self.modding || cfg!(target_arch = "wasm32") {
@@ -1658,6 +1677,7 @@ impl Editor {
                     to.push(now);
                     s.set_text(&text);
                     s.touched(clock);
+                    self.status = None;
                 }
             }
             Key::Char(' ') => {
@@ -1840,24 +1860,16 @@ impl Editor {
                         Align::Left,
                     );
                 }
-                let typed = self.naming.as_ref().and_then(|(l, t)| match l {
-                    Line::TakeBase => Some(("Name new takes", t)),
-                    Line::Tags => Some(("Tag new takes", t)),
+                let typed = self.naming.as_ref().and_then(|(l, _)| match l {
+                    Line::TakeBase => Some("Name new takes"),
+                    Line::Tags => Some("Tag new takes"),
                     _ => None,
                 });
-                if let Some((what, t)) = typed {
+                if let Some(what) = typed {
                     let y = LINE_TOP + 4.0 * 26.0 + 10.0;
                     c.rect(CANVAS.x + 4.0, y - 4.0, CANVAS.w - 8.0, 30.0, BUTTON);
-                    let shown: String = t
-                        .chars()
-                        .rev()
-                        .take(40)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect();
                     c.label(
-                        format!("{what}: {shown}_"),
+                        format!("{what}: {}", self.typed(40)),
                         CANVAS.x + 12.0,
                         y,
                         18.0,
@@ -1893,7 +1905,7 @@ impl Editor {
                     );
                     let typed = self.naming.as_ref().filter(|(l, _)| l == line);
                     let value = match (typed, line) {
-                        (Some((_, t)), _) => format!("{t}_"),
+                        (Some(_), _) => self.typed(46),
                         (None, Line::Tags) => s.meta.tags.join(" "),
                         (None, Line::Credit) => s.meta.credit.clone(),
                         (None, Line::License) => s.meta.license.clone(),
@@ -1958,7 +1970,7 @@ impl Editor {
                             .as_ref()
                             .filter(|(l, _)| *l == Line::OpText && s.typing == Some(row));
                         let text = match typed {
-                            Some((_, t)) => format!("{t}_"),
+                            Some(_) => self.typed(26),
                             None => op.summary(),
                         };
                         let text: String = text.chars().take(26).collect();
@@ -2703,6 +2715,34 @@ mod tests {
     }
 
     #[test]
+    fn undo_back_to_the_save_clears_the_mark_on_a_sound_and_a_take() {
+        let d = dir("undo-saved");
+        let mut e = editor(&d, sprite::RECORDER);
+        e.import_sound("moan.wav", &snd::wav(&Pcm::mono(44_100, bursts(44_100, 1))));
+        super::super::tests::undo_follows_the_save(&mut e, |e, n| {
+            e.commit_sound_line(Line::Tags, &format!("tag{n}"));
+        });
+        e.act(Action::SoundMake, false);
+        e.commit_sound_line(Line::SoundName, "groan");
+        assert!(e.unsaved());
+        let pitch = KINDS.iter().position(|k| k.key == "pitch").unwrap();
+        e.act(Action::SoundAdd(pitch), false);
+        e.key(Key::Undo);
+        assert!(e.unsaved(), "a new sound has no save to go back to");
+        e.act(Action::SoundAdd(pitch), false);
+        e.key(Key::Save);
+        e.open("SOUND_GROAN");
+        super::super::tests::undo_follows_the_save(&mut e, |e, n| {
+            let text = format!("pitch {}", n as f32 / 10.0 - 6.0);
+            let last = recipe(e).ops.len() - 1;
+            e.act(Action::SoundEditOp(last), false);
+            e.set_text(&text);
+            e.key(Key::Enter);
+        });
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn a_sound_made_from_a_take_edits_undoes_and_saves_as_ogg() {
         let d = dir("make");
         let mut e = editor(&d, sprite::RECORDER);
@@ -2868,6 +2908,22 @@ mod tests {
         assert!(d.join("sounds/caw.ogg").exists() && !d.join("sounds/caw.wav").exists());
         e.act(Action::SoundStop, false);
         assert_eq!(e.take_playback(), Some(Playback::Stop));
+    }
+
+    #[test]
+    fn music_saves_past_the_longest_an_effect_plays() {
+        let d = dir("long");
+        std::fs::create_dir_all(d.join("sounds")).unwrap();
+        let wav = snd::wav(&Pcm::mono(8000, vec![0.1; 8000 * 31]));
+        for (name, saves) in [("music", true), ("shot", false)] {
+            std::fs::write(d.join(format!("sounds/{name}.wav")), &wav).unwrap();
+            let mut e = editor(&d, &format!("SOUND_{}", name.to_ascii_uppercase()));
+            assert!(e.style_switches().is_empty(), "a sound has no depth");
+            e.act(Action::SoundAsTake, false);
+            e.key(Key::Save);
+            assert_eq!(!e.unsaved(), saves, "{name}: {:?}", e.said());
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

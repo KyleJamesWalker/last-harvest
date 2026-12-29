@@ -10,3 +10,4 @@ pub mod sprite;
 pub mod store;
 pub mod studio;
 pub mod table;
+pub mod typing;

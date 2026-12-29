@@ -125,6 +125,12 @@ pub struct Studio {
     grenade: bool,
     /// Whether the previews show a hand-made map rather than the quiet farm.
     on_map: bool,
+    /// The ground code whose patch the previews show in place of a map, while its data page is open.
+    patch: Option<Patch>,
+    /// The light on the open data page, as edited.
+    light: Option<Lit>,
+    /// Whether the color last opened there is the dawn's, with the time of night it was opened at and the time it set.
+    turned: Option<(bool, f32, f32)>,
     /// The quarter of the horizon the view last turned to, for a sky.
     quarter: Option<usize>,
 }
@@ -151,6 +157,9 @@ impl Studio {
             player: true,
             grenade: true,
             on_map: false,
+            patch: None,
+            light: None,
+            turned: None,
             quarter: None,
         }
     }
@@ -245,23 +254,30 @@ impl Studio {
                 self.showcase.hurt(figure)
             }
         }
+        let land_changed = self.editor.take_land_change();
         if let Some(focus) = self.editor.take_map_change() {
             if let Err(e) = self.showcase.show_map(self.editor.map_source()) {
                 self.editor.say(e);
             }
             self.showcase.look_at(focus);
-            self.on_map = true;
-        } else if self.on_map && self.editor.map_source().is_none() {
+            (self.on_map, self.patch) = (true, None);
+        } else if self.editor.ground_patch().is_some() {
+            self.show_patch(packed, land_changed);
+        } else if (self.on_map || land_changed) && !self.editor.shows_map() {
             let _ = self.showcase.show_map(None);
             self.moved = [0.0; 2];
-            self.on_map = false;
+            (self.on_map, self.patch) = (false, None);
         }
+        self.show_light();
         self.showcase.lie(self.editor.lying_figure());
         self.showcase.show_crop(self.editor.crop_preview());
         self.showcase
             .swing(last_harvest_game::swing_shown(&self.editor.sprite.name));
-        self.showcase
-            .show(self.editor.shown(), self.editor.stand(), self.editor.fps);
+        self.showcase.show(
+            self.editor.shown(),
+            self.editor.stand(),
+            self.editor.shown_fps(),
+        );
         self.showcase
             .show_sky(self.editor.live_sky(), self.editor.live_sun());
         let quarter = self.editor.sky_quarter();
@@ -285,25 +301,115 @@ impl Studio {
         packed.then_some(&self.atlas[..])
     }
 
+    /// Shows a patch of the ground code on the data page as its lines stand, built again when they change or, with
+    /// `packed`, the props they name do. `land_changed` is a farm under it that needs laying again. One the game wouldn't read leaves the last that it would.
+    fn show_patch(&mut self, packed: bool, land_changed: bool) {
+        let Some((text, code)) = self.editor.ground_patch() else {
+            return;
+        };
+        let same = |p: &Patch| p.code == code && p.text == text;
+        if !packed && !land_changed && self.patch.as_ref().is_some_and(same) {
+            return;
+        }
+        let last = self.patch.take().filter(|p| p.code == code);
+        let went = self.showcase.show_ground(text, code).or_else(|e| {
+            let alone = self.editor.section_alone().ok_or(e)?;
+            self.showcase.show_ground(&alone, code)
+        });
+        if went.is_err() && last.is_none() && (self.on_map || land_changed) {
+            let _ = self.showcase.show_map(None);
+        }
+        self.on_map = went.is_ok() || last.is_some_and(|p| p.shown);
+        self.moved = [0.0; 2];
+        self.patch = Some(Patch {
+            text: text.to_string(),
+            code,
+            shown: self.on_map,
+            fault: went.err(),
+        });
+    }
+
+    /// Sees the previews in the light on the data page as it stands, by the time of night of the color being set. One the
+    /// game wouldn't read leaves the last that it would.
+    fn show_light(&mut self) {
+        let Some(text) = self.editor.light_text() else {
+            if self.light.take().is_some() {
+                self.showcase.show_light(None);
+            }
+            if let Some((_, was, set)) = self.turned.take()
+                && self.night == set
+            {
+                self.night = was;
+            }
+            return;
+        };
+        let page = &self.editor.sprite.name;
+        if self.light.as_ref().is_some_and(|l| l.page != *page) {
+            self.light = None;
+            self.showcase.show_light(None);
+        }
+        if self.light.as_ref().is_none_or(|l| l.text != text) {
+            let fault = match last_harvest_game::Light::read(&text) {
+                Ok(light) => {
+                    self.showcase.show_light(Some(light));
+                    None
+                }
+                Err(e) => Some(
+                    e.split_once(": ")
+                        .map_or(e.clone(), |(_, why)| why.to_string()),
+                ),
+            };
+            let page = page.clone();
+            self.light = Some(Lit { page, text, fault });
+        }
+        let Some(dawn) = self.editor.sets_dawn() else {
+            return;
+        };
+        if self.turned.is_none_or(|(to, ..)| to != dawn) {
+            let was = self.turned.map_or(self.night, |(_, was, _)| was);
+            let night = if dawn { night_minutes() } else { 0.0 };
+            self.set_night(night);
+            self.turned = Some((dawn, was, self.night));
+        }
+    }
+
+    /// What the map pane says of the patch or the light it shows.
+    fn patch_label(&self) -> Option<String> {
+        if let Some(l) = &self.light {
+            return Some(match &l.fault {
+                None => "The light as edited".into(),
+                Some(why) => format!("The light before the last change: {why}"),
+            });
+        }
+        let p = self.patch.as_ref()?;
+        let code = p.code as char;
+        Some(match (&p.fault, p.shown) {
+            (None, _) => format!("A patch of [{code}] as edited"),
+            (Some(why), true) => format!("[{code}] before the last change: {why}"),
+            (Some(why), false) => format!("[{code}] can't show: {why}"),
+        })
+    }
+
     /// Draws the sprite's frames into the scratch area and points the live sprites at them.
     fn pack(&mut self) {
-        // The scratch area, then the rows below every sprite for what it can't hold.
+        // The scratch area, then the rows below every sprite for what it can't hold, then any sheet still free.
         let below = usize::from(art::unused_top()) + 1;
         // No picture crosses from one sheet to the next.
         let sheet = art::ATLAS_H as usize;
-        let (all_w, all_h) = (ATLAS_W as usize, below.div_ceil(sheet) * sheet);
-        let spaces = [
-            art::SCRATCH.rect().map(usize::from),
-            [0, below, all_w, all_h - below],
-        ];
-        for [sx, sy, sw, sh] in spaces {
-            for row in sy..sy + sh {
-                let i = (row * all_w + sx) * 4;
-                self.atlas[i..i + sw * 4].fill(0);
+        let all_w = ATLAS_W as usize;
+        let mut spaces = vec![art::SCRATCH.rect().map(usize::from)];
+        spaces.extend((below / sheet..art::SHEETS).map(|k| {
+            let top = below.max(k * sheet);
+            [0, top, all_w, (k + 1) * sheet - top]
+        }));
+        self.atlas.truncate(art::pixels().len());
+        for &[sx, sy, sw, sh] in &spaces {
+            for row in self.atlas[sy * all_w * 4..].chunks_mut(all_w * 4).take(sh) {
+                row[sx * 4..(sx + sw) * 4].fill(0);
             }
         }
         let mut rects = Vec::new();
-        let mut shelves = spaces.map(|_| [0; 3]);
+        let mut shelves = vec![[0; 3]; spaces.len()];
         let surfaces = self.editor.surfaces();
         for f in &surfaces {
             let spot = spaces
@@ -321,15 +427,22 @@ impl Studio {
                     Some([sx + x, sy + y])
                 });
             let Some([x, y]) = spot else { break };
-            for row in 0..f.h {
-                for col in 0..f.w {
-                    let i = ((y + row) * all_w + x + col) * 4;
-                    self.atlas[i..i + 4].copy_from_slice(&f.px[row * f.w + col]);
-                }
+            let sheets = (y + f.h).div_ceil(sheet) * art::SHEET;
+            if self.atlas.len() < sheets {
+                self.atlas.resize(sheets, 0);
+            }
+            for (row, px) in f.px.chunks_exact(f.w.max(1)).enumerate() {
+                let i = ((y + row) * all_w + x) * 4;
+                self.atlas[i..i + f.w * 4].copy_from_slice(px.as_flattened());
             }
             rects.push([x as u16, y as u16, f.w as u16, f.h as u16]);
         }
         if rects.len() < surfaces.len() {
+            let props = self.editor.props_packed();
+            if (1..surfaces.len()).contains(&props) {
+                self.editor.crowd_out_props();
+                return self.pack();
+            }
             self.editor
                 .say("Too big to preview whole: the frames and views are more than the texture has room for");
         }
@@ -435,6 +548,11 @@ impl Studio {
             [1.0, 1.0, 1.0, 0.85],
             Align::Left,
         );
+        if let Some(line) = self.patch_label() {
+            let (x, w) = (16.0, SCREEN_W - 32.0);
+            let size = (28.0 * w / last_harvest_game::text_width(&line, 28.0)).min(28.0);
+            map.label(line, x, 48.0, size, [1.0, 1.0, 1.0, 0.85], Align::Left);
+        }
         if self.moved != [0.0; 2] && !self.on_map {
             let [x, y, w, h] = START_SWITCH;
             map.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.5]);
@@ -635,6 +753,24 @@ impl Studio {
     }
 }
 
+/// A farm's light on its data page, as the previews last read it.
+struct Lit {
+    page: String,
+    text: String,
+    /// Why the game wouldn't read the text.
+    fault: Option<String>,
+}
+
+/// The ground code the previews show a patch of.
+struct Patch {
+    /// Its file's text when last built.
+    text: String,
+    code: u8,
+    shown: bool,
+    /// Why the game wouldn't read the text.
+    fault: Option<String>,
+}
+
 /// A press on the map, dragging the sprite over it.
 struct Carry {
     /// Where the map stays centered meanwhile, in map pixels.
@@ -660,12 +796,14 @@ mod tests {
 
     /// Held by each test that packs the live sprites, which the whole process shares.
     fn packing() -> std::sync::MutexGuard<'static, ()> {
-        static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LIVE.lock().unwrap_or_else(|e| e.into_inner())
+        crate::editor::SETS_PROPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     #[test]
     fn a_tap_on_another_pane_closes_the_naming_box_and_does_nothing_else() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-ask-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -687,6 +825,7 @@ mod tests {
 
     #[test]
     fn the_view_hides_the_player_on_a_tap_and_comes_closer_without_them() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-test-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -711,6 +850,7 @@ mod tests {
 
     #[test]
     fn the_night_slider_sets_the_time_without_turning_the_view() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-night-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -739,6 +879,7 @@ mod tests {
 
     #[test]
     fn a_drag_on_the_map_carries_the_sprite_and_the_switch_puts_it_back() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-move-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {
@@ -790,6 +931,7 @@ mod tests {
 
     #[test]
     fn a_player_facing_switches_its_grenade_in_the_previews_and_a_barrel_has_no_switch() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-grenade-{}", std::process::id()));
         let store = || {
             Box::new(FsStore {
@@ -817,6 +959,7 @@ mod tests {
 
     #[test]
     fn the_view_steps_a_sprites_depth_and_outline_on_a_tap_in_one_place() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-style-{}", std::process::id()));
         for name in ["SCARECROW", "SKINNY_FRONT"] {
             let store = FsStore {
@@ -878,10 +1021,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("studio-big-map-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("props")).unwrap();
-        let sheet = [200, 40, 40, 255].repeat(600 * 200);
+        let sheet = [200, 40, 40, 255].repeat(3200 * 200);
         for k in 0..3 {
-            let text = format!("[big{k}]\nframes 3\n");
-            let png = last_harvest_pack::prop::write(&text, 600, 200, &sheet).unwrap();
+            let text = format!("[big{k}]\nframes 16\n");
+            let png = last_harvest_pack::prop::write(&text, 3200, 200, &sheet).unwrap();
             std::fs::write(dir.join(format!("props/big{k}.prop.png")), png).unwrap();
         }
         let mut s = Studio::new(
@@ -901,9 +1044,14 @@ mod tests {
         s.editor.key(Key::Enter);
         s.editor.remote("POST", "/press", b"Save");
         s.tick(0.1);
+        assert_eq!(
+            s.atlas.len(),
+            2 * art::SHEET,
+            "on the sheet players' sprites take"
+        );
         for k in 0..3 {
             let name = format!("PROP_BIG{k}");
-            let art = frames(&name).expect("packed")[2];
+            let art = frames(&name).expect("packed")[15];
             let [x, y, w, h] = art.rect().map(usize::from);
             let last = ((y + h - 1) * ATLAS_W as usize + x + w - 1) * 4;
             assert_eq!((w, h), (200, 200));
@@ -912,9 +1060,97 @@ mod tests {
         assert_eq!(s.editor.remote("POST", "/open/BARREL", b"").0, 200);
         s.tick(0.1);
         assert!(frames("PROP_BIG0").is_none());
+        assert_eq!(s.atlas.len(), art::SHEET);
         assert_eq!(s.editor.remote("POST", "/open/MAP_YARD", b"").0, 200);
         s.tick(0.1);
         assert!(frames("PROP_BIG2").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn any_page_stands_on_the_packs_own_farm_unless_its_pictures_need_the_room() {
+        use crate::store::Store;
+        let _live = packing();
+        let dir = std::env::temp_dir().join(format!("studio-land-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("props")).unwrap();
+        let keep = |id: &str, frames: u32, side: u32| {
+            let sheet = [200, 40, 40, 255].repeat((frames * side * side) as usize);
+            let text = format!("[{id}]\nframes {frames}\n");
+            let png = last_harvest_pack::prop::write(&text, frames * side, side, &sheet).unwrap();
+            std::fs::write(dir.join(format!("props/{id}.prop.png")), png).unwrap();
+        };
+        keep("sand", 1, 16);
+        keep("spare", 1, 16);
+        // As many as fill the texture but for less than one more's frames.
+        let fit = |w: u16, h: u16| (usize::from(w) + 1) / 201 * ((usize::from(h) + 1) / 201);
+        let [.., w, h] = art::SCRATCH.rect();
+        let (across, down) = (ATLAS_W as u16, art::ATLAS_H as u16);
+        let sheets = fit(across, down - art::unused_top() - 1) + fit(across, down);
+        let bigs = (fit(w, h) + sheets) / 16;
+        (0..bigs).for_each(|k| keep(&format!("big{k}"), 16, 200));
+        let store = FsStore {
+            dir: dir.join("sprites"),
+            catalog: dir.join("art.txt"),
+            cards: dir.join("enemies"),
+        };
+        let own = store.read_table("ground.txt").unwrap();
+        let sandy = own.replacen("art DIRT\n", "art PROP_SAND\n", 1);
+        assert_ne!(sandy, own);
+        let codes = ('A'..='Z').filter(|c| !own.contains(&format!("[{c}]")));
+        let more = codes.take(bigs).enumerate();
+        let more = more.map(|(k, c)| format!("\n[{c}]\nname Big\nart PROP_BIG{k}\ncell open\n"));
+        let sandy = sandy + &more.collect::<String>();
+        store.save_table("ground.txt", &sandy).unwrap();
+        let mut s = Studio::new(Box::new(store), "BARREL");
+        let sand = || {
+            let all = last_harvest_game::named_props();
+            all.iter()
+                .find(|p| p.name == "PROP_SAND")
+                .map(|p| p.frames[0])
+        };
+        let lays_sand = |s: &mut Studio, page: &str| {
+            assert_eq!(
+                s.editor.remote("POST", &format!("/open/{page}"), b"").0,
+                200
+            );
+            s.tick(0.1);
+            let [_, _, map] = s.canvases();
+            sand().is_some_and(|sand| {
+                map.shapes
+                    .iter()
+                    .any(|q| matches!(q, last_harvest_game::Shape::Art { art, .. } if *art == sand))
+            })
+        };
+        for page in ["BARREL", "PROP_SPARE", "PROP_SAND", "HOUSE"] {
+            assert!(lays_sand(&mut s, page), "{page}");
+            assert_eq!(
+                s.editor.props_packed(),
+                1 + 16 * bigs,
+                "only what the farm names"
+            );
+        }
+        let open = s.editor.shown()[0].rect();
+        assert_ne!(
+            Some(open),
+            sand().map(|a| a.rect()),
+            "beside the farm's props"
+        );
+        s.editor.remote("POST", "/click?x=3&y=3", b"");
+        s.tick(0.1);
+        assert_eq!(
+            s.editor.props_packed(),
+            1 + 16 * bigs,
+            "a stroke keeps them"
+        );
+        s.editor.key(Key::Undo);
+
+        assert!(!lays_sand(&mut s, "PROP_BIG0"), "it needs their room");
+        assert_eq!((s.editor.props_packed(), sand()), (0, None));
+        assert_eq!(s.editor.shown()[0].rect()[2..], [200; 2]);
+        assert!(lays_sand(&mut s, "BARREL"), "and gives it back");
+        last_harvest_game::set_map_ground(&own).unwrap();
+        last_harvest_game::set_props(Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -978,6 +1214,160 @@ mod tests {
         );
         assert!(view.cards.is_some_and(|c| !c.cards.is_empty()));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_ground_codes_page_shows_a_patch_of_it_as_edited_and_leaves_the_games_ground() {
+        let _live = packing();
+        // Another test's thread may add codes of its own, but never this one.
+        let untouched = || {
+            let all = last_harvest_game::map_ground();
+            all.iter().all(|(c, _)| *c != b'^')
+        };
+        for modding in [false, true] {
+            let dir =
+                std::env::temp_dir().join(format!("studio-patch-{modding}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("props")).unwrap();
+            let sheet = [20, 60, 200, 255].repeat(32 * 16);
+            let png = last_harvest_pack::prop::write("[deep]\nframes 2\n", 32, 16, &sheet);
+            std::fs::write(dir.join("props/deep.prop.png"), png.unwrap()).unwrap();
+            let store = FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            };
+            let farm = "[^]\nname Sea\nart DIRT\n";
+            crate::store::Store::save_table(&store, "farms/kd.ground.txt", farm).unwrap();
+            let mut s = Studio::new(Box::new(store), "BARREL");
+            if modding {
+                s.editor.set_modding();
+            }
+            s.tick(0.1);
+            let drawn = |s: &Studio, pane: usize| {
+                let shapes = s.canvases()[pane].shapes.clone().into_iter();
+                shapes
+                    .filter_map(|sh| match sh {
+                        last_harvest_game::Shape::Art { art, .. } => Some(art),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let any = |s: &Studio, of: &[art::Art]| drawn(s, 2).iter().any(|a| of.contains(a));
+            let line = |s: &mut Studio, l: &str| {
+                assert_eq!(s.editor.remote("POST", "/press", b"Add line").0, 200);
+                s.editor.set_text(l);
+                s.editor.key(Key::Enter);
+                s.tick(0.1);
+            };
+            for page in ["DATA_GROUND__67", "DATA_FARMS_KD_GROUND__5E"] {
+                assert_eq!(
+                    s.editor.remote("POST", &format!("/open/{page}"), b"").0,
+                    200
+                );
+                s.tick(0.1);
+                assert!(s.on_map && !any(&s, &art::PATH[..15]), "{page}");
+                line(&mut s, "edge PATH");
+                assert!(s.editor.unsaved() && any(&s, &art::PATH[..15]), "{page}");
+                line(&mut s, "fps nope");
+                assert!(any(&s, &art::PATH[..15]), "the last that reads stays");
+                assert!(s.patch_label().unwrap().contains("fps is 0 to 60"));
+                s.editor.key(Key::Undo);
+                s.editor.key(Key::Undo);
+                s.tick(0.1);
+                assert!(!any(&s, &art::PATH[..15]), "undo shows too");
+
+                s.editor.remote("POST", "/press", b"DataPick(1, 0)");
+                assert_eq!(s.editor.remote("POST", "/press", b"PROP_DEEP").0, 200);
+                line(&mut s, "fps 5");
+                let deep = last_harvest_game::named_props()[0].frames;
+                let seen: Vec<bool> = (0..4)
+                    .map(|_| {
+                        s.tick(0.2);
+                        any(&s, &deep[..1])
+                    })
+                    .collect();
+                assert!(any(&s, deep) && seen[0] != seen[1], "it plays: {seen:?}");
+                assert!(untouched());
+                s.editor.remote("POST", "/press", b"Revert");
+            }
+            assert_eq!(s.editor.remote("POST", "/open/BARREL", b"").0, 200);
+            s.tick(0.1);
+            assert!(!s.on_map && s.patch.is_none());
+            assert!(untouched());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_light_page_lights_the_previews_as_typed_and_leaves_the_games_light() {
+        let _live = packing();
+        for modding in [false, true] {
+            let dir =
+                std::env::temp_dir().join(format!("studio-light-{modding}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let store = FsStore {
+                dir: dir.join("sprites"),
+                catalog: dir.join("art.txt"),
+                cards: dir.join("enemies"),
+            };
+            let farm = last_harvest_game::built_in_table("farm.txt").unwrap();
+            let kd = farm.replace("\nfog 0.07 0.08 0.12", "\nfog 0.9 0.5 0.1");
+            assert_ne!(kd, farm);
+            crate::store::Store::save_table(&store, "farms/kd.txt", &kd).unwrap();
+            let mut s = Studio::new(Box::new(store), "BARREL");
+            if modding {
+                s.editor.set_modding();
+            }
+            s.set_night(2.0);
+            s.tick(0.1);
+            let fog = |s: &Studio| s.canvases()[1].cards.as_ref().unwrap().fog;
+            let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.001);
+            let games = fog(&s);
+            for (page, own) in [
+                ("DATA_FARM_LIGHT", games),
+                ("DATA_FARMS_KD_LIGHT", [0.9, 0.5, 0.1]),
+            ] {
+                let post = |s: &mut Studio, path: &str, body: &str| {
+                    let (status, _, said, _) = s.editor.remote("POST", path, body.as_bytes());
+                    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&said));
+                    s.tick(0.1);
+                };
+                post(&mut s, &format!("/open/{page}"), "");
+                assert!(near(fog(&s), own), "{page}");
+                assert!(!s.editor.unsaved());
+                post(&mut s, "/press", "DataEdit(0)");
+                assert_eq!(s.night, 0.0, "a night's color shows at night");
+                post(&mut s, "/text", "0.2 0.4 0.6");
+                assert!(near(fog(&s), [0.2, 0.4, 0.6]), "before Enter");
+                post(&mut s, "/text", "0.2 0.4");
+                assert!(near(fog(&s), [0.2, 0.4, 0.6]), "the last that reads stays");
+                assert!(s.patch_label().unwrap().contains("fog is RED GREEN BLUE"));
+                post(&mut s, "/key/escape", "");
+                assert!(near(fog(&s), own), "{page}");
+                post(&mut s, "/press", "DataTint(1)");
+                post(&mut s, "/press", "DataHex");
+                post(&mut s, "/text", "FF0033");
+                assert_eq!(s.night, night_minutes(), "a dawn's color shows at dawn");
+                assert!(near(fog(&s), [1.0, 0.0, 0.2]));
+                post(&mut s, "/key/enter", "");
+                assert!(s.editor.unsaved() && near(fog(&s), [1.0, 0.0, 0.2]));
+                s.set_night(0.0);
+                s.tick(0.1);
+                assert!(near(fog(&s), own), "the slider still moves");
+                post(&mut s, "/press", "Revert");
+                post(&mut s, "/open/BARREL", "");
+                assert!(near(fog(&s), games), "{page}");
+                assert!(s.light.is_none() && s.patch_label().is_none());
+                assert_eq!(s.night, 0.0, "a time set by hand stays");
+                post(&mut s, &format!("/open/{page}"), "");
+                s.set_night(2.0);
+                post(&mut s, "/press", "DataTint(1)");
+                post(&mut s, "/open/BARREL", "");
+                assert_eq!(s.night, 2.0, "one the page set goes back");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
@@ -1109,6 +1499,7 @@ mod tests {
 
     #[test]
     fn a_held_press_keeps_its_pane_past_the_edge() {
+        let _live = packing();
         let dir = std::env::temp_dir().join(format!("studio-held-{}", std::process::id()));
         let mut s = Studio::new(
             Box::new(FsStore {

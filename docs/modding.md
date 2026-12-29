@@ -180,6 +180,8 @@ Its compressed `last-harvest-prop` text chunk holds `[id]` and any of these line
 | `depth_color edge`, `black`, `tops` or `tops+sides` | What colors the depth of a standing prop or figure in 3D. See [Depth and outline](#depth-and-outline). | `edge` |
 | `outline none`, `thin` or `full` | A line around a standing prop or figure in 3D | `none` |
 
+The editor also [makes props of plain PNGs](guides/GAME_MANUAL.md#turn-pictures-into-props), many at once. `crab_4.png` gives `crab` with 4 frames.
+
 A prop that carves or turns keeps its south and east views under its frames, `views` pixels tall, then any north and west views. A carving's footprint and then its top follow the last frame.
 
 ## Maps
@@ -369,7 +371,7 @@ damage 20
 
 - The lines before a file's first section, such as `slots`, can't be added. Put them in a whole file.
 - The game leaves out all of a pack's added sections if a data file won't read with them, keeps the rest of the pack, and the title screen says why.
-- The card editor lays a pack's added sections into the data files it keeps, and exports whole files.
+- The card editor shows the whole file a pack's added sections make, and exports the sections again, with any you changed or copied. Once a section is gone or you change one of the game's own, it exports the whole file instead.
 - A game from before `add/` ignores the folder.
 - A new zombie needs no `add/enemies.txt`: an [enemy card](#enemy-cards) adds it.
 
@@ -443,7 +445,7 @@ Each `[c]` section is one single-character ground code. The editors' paint butto
 | `fps N` | Optional. The tile's frames play in turn, N a second up to 60, with every cell in step. Without it cells pick between them. Not for a road, a path or a tile that `joins`. |
 | `edge NAME CODES` | Optional. A picture laid over the tile where other ground lies beside it, such as a shoreline. It has 16 frames: add 1 where the same code lies to the north, 2 east, 4 south and 8 west. Frame 15, joined all round, never shows. CODES, if given, are other codes it joins too, run together: `edge PROP_SURF d` on shallows draws no edge beside deep water `d`. |
 | `corner NAME` | Optional. The edge's inner corners: a picture laid over the tile with the edge where the ground joins on two sides that meet, but other ground lies diagonally between them. It has 4 frames, clockwise: north-east, south-east, south-west and north-west. Without it a jagged shore shows a nick there. It needs an `edge` line and joins the same codes. |
-| `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, or a field the farm grows on |
+| `cell open\|road\|path\|field` | Open ground, a road, a path that joins neighboring paths and roads, with 16 frames of `art` numbered as for `edge`, or a field the farm grows on |
 | `crop TOP MIDDLE BOTTOM` | A crop on the cell, with TOP at a run's north end. Each is a sprite from the game's art or a `PROP_<ID>`. |
 | `crop_3d TOP MIDDLE BOTTOM` | Optional. The pieces that stand in 3D instead of `crop`'s, for a piece drawn from above. The map always draws `crop`. Needs a `crop` line. |
 | `sway DEGREES SECONDS` | Optional. The crop leans in the wind in 3D, up to DEGREES (0 to 30) each way, once each SECONDS (0.2 to 60). Without it the crop stands still. |
@@ -478,7 +480,10 @@ To make it in either editor without typing a line or a sprite's name:
 3. Beside the lines, under **Lines to add**, press **blocks**, **fps** and **edge**. The edge's pictures open; click the shore, then **Done**. A sprite with fewer than 16 frames is refused.
 4. On the `art` line, press **Pick** and click the water.
 5. If the shore turns corners, draw `PROP_SHORE_CORNERS` with 4 frames, each clear but for the shore in one corner of the tile, and add it with **corner**.
-6. Press **Edit** on the `name` line to name the paint button, then **Save**.
+6. For shallows that draw no shore beside the deep water, press **Codes** on their own `edge` line and light `d`.
+7. Press **Edit** on the `name` line to name the paint button, then **Save**. The previews show a patch of it all along, with every edge and corner.
+
+Once saved, open `PROP_SHORE` or `PROP_SHORE_CORNERS` to fix a frame: a line over the canvas says which sides the one on show is for, such as "Edge of Deep water (ground d): joins N, E; other ground S, W". Draw the shore on the sides of the other ground.
 
 #### Making a crop
 
@@ -513,7 +518,7 @@ The game's own `ground.txt` names only sprites in `art.txt`. A mod's tile or cro
 Ground codes come from `ground.txt`. A sprite can be `PROP_<ID>`; one with several frames puts down one at random. Any line but `[farm]`'s five counts can be left out, which keeps the game's own value; the game's `farm.txt` states each.
 
 - `[farm]` sets `tufts`, `grass`, `corpses`, `fields` and `more_fields`. Its `ground`, `tufted` and `patch` lines pick the ground codes, `border` the sprites ringing the map in turn, each cell showing any of its sprite's frames and blocking as the first, `corpse` a corpse's sprite, and `sky` the [sky](#maps) of every map that names none.
-- `[light]` sets the light a night is seen in, on every map: a sunny day, a dusk, a colored night.
+- `[light]` sets the light a night is seen in, on every map: a sunny day, a dusk, a colored night. Both editors set its colors by slider or hex and [show them before you save](guides/GAME_MANUAL.md#the-data-pages).
     - `fog`, `ambient` and `lantern` are `RED GREEN BLUE`: what everything fades into with distance, what falls on everything, and what the lantern adds around the player. A color goes from 0 to 1, or to 2 for `ambient` and `lantern`.
     - `wash` is `RED GREEN BLUE AMOUNT`, laid over the map.
     - `dawn_fog`, `dawn_ambient`, `dawn_lantern` and `dawn_wash` are what each turns into over the last three minutes. For a day that stays a day, set them too.
@@ -546,7 +551,7 @@ In the card editor:
 2. Open a ground code under Data > ground, such as `[c]`, and press **To farm** with the farm's id. The code joins `farms/kd.ground.txt`.
 3. Open it there and change it, or press **Copy** and type one character for a new code, such as `k`. Add the new code to the farm's `crops` line.
 4. On the player card's Stats page, **Plays on the farm** < and > pick it.
-5. On a map, the **Farm** row's < and > pick the farm that painting and **Randomize** use.
+5. On a map, the **Farm** row's < and > pick the farm that painting and **Randomize** use. Step it back to the game's, and a code of the farm's own shows as the game's first ground, as it does for every other player; the line under the map names the farm.
 
 ### effects.txt
 
@@ -752,6 +757,7 @@ play.es Jugar
 ```
 
 - A pack needs only the lines it changes. To add a language, add its `language CODE NAME` line and its lines for each key; Settings then lists it. A key the language lacks shows in English.
+- The card editor shows the whole file, and exports only its languages and the lines that change something.
 - A line that changes a key's English drops the game's own translations of it, so your English shows in every language you don't translate it to, wherever the lines stand.
 - Like every data file, the last pack's `strings.txt` replaces an earlier pack's whole: two packs' words don't combine.
 - The game fills in `{0}`, `{1}` and so on, in any order, and replaces `{A}`, `{L1}`, `{Start}` and the like with the pad's own button names. In menus, `{A}` and `{B}` name the buttons that confirm and go back on that pad. Each language needs the same marks as English.

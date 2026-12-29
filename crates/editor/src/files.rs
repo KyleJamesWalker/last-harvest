@@ -34,6 +34,8 @@ struct Row {
     label: String,
     path: PathBuf,
     folder: bool,
+    /// Picks every picture in the folder instead of `path`.
+    all: bool,
 }
 
 pub struct Files {
@@ -47,6 +49,8 @@ pub struct Files {
 #[derive(Debug, PartialEq)]
 pub enum Hit {
     Picked(PathBuf),
+    /// Every picture in the folder.
+    All(Vec<PathBuf>),
     Closed,
     Stays,
 }
@@ -107,19 +111,43 @@ impl Files {
                     label,
                     path,
                     folder,
+                    all: false,
                 })
             })
             .collect();
         self.rows
             .sort_by_key(|r| (!r.folder, r.label.to_lowercase()));
+        let pictures = self.pictures().len();
+        if self.wanted == For::Import && pictures > 1 {
+            let all = Row {
+                label: format!("Import all {pictures} pictures here"),
+                path: self.dir.clone(),
+                folder: false,
+                all: true,
+            };
+            self.rows.insert(0, all);
+        }
         if let Some(up) = self.dir.parent() {
             let up = Row {
                 label: "Up a folder".into(),
                 path: up.to_path_buf(),
                 folder: true,
+                all: false,
             };
             self.rows.insert(0, up);
         }
+    }
+
+    fn pictures(&self) -> Vec<PathBuf> {
+        let png = |r: &&Row| {
+            let ext = r.path.extension().unwrap_or_default();
+            !r.folder && ext.eq_ignore_ascii_case("png")
+        };
+        self.rows
+            .iter()
+            .filter(png)
+            .map(|r| r.path.clone())
+            .collect()
     }
 
     pub fn scroll(&mut self, size: [f32; 2], dy: f32) {
@@ -147,6 +175,7 @@ impl Files {
                 self.list();
                 Hit::Stays
             }
+            Some(r) if r.all => Hit::All(self.pictures()),
             Some(r) => Hit::Picked(r.path.clone()),
             None => Hit::Stays,
         }
@@ -246,6 +275,13 @@ mod tests {
         assert_eq!(f.rows.len(), 63);
         assert_eq!(click(&mut f, "z59.txt"), Hit::Picked(dir.join("z59.txt")));
         assert_eq!(click(&mut f, "packs"), Hit::Stays);
+        std::fs::write(dir.join("packs/b.png"), "").unwrap();
+        std::fs::write(dir.join("packs/c.png"), "").unwrap();
+        f.list();
+        assert_eq!(
+            click(&mut f, "Import all 2 pictures here"),
+            Hit::All(vec![dir.join("packs/b.png"), dir.join("packs/c.png")])
+        );
         assert_eq!(
             click(&mut f, "yard.pak"),
             Hit::Picked(dir.join("packs/yard.pak"))

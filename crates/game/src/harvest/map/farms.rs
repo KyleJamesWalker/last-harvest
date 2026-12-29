@@ -99,13 +99,24 @@ pub fn use_farm_text(id: &str, farm: Option<&str>, ground: Option<&str>) -> Resu
     Ok(())
 }
 
-/// Runs `f` with each of `grounds`, the texts of farms' ground files, laid over the ground in use, as an editor reads
-/// a hand-made map; one that won't read is passed over.
-pub fn with_ground_texts<T>(grounds: &[String], f: impl FnOnce() -> T) -> T {
-    let all = grounds
-        .iter()
-        .filter_map(|text| ground::parse(text).ok())
-        .fold(ground::ground().to_vec(), |all, top| lay_over(&all, top));
+/// The ground in use with farms' ground files laid over it.
+#[derive(Clone, Copy)]
+pub struct EveryGround(&'static [Ground]);
+
+impl EveryGround {
+    /// Lays `grounds`, the files' texts, over the ground in use now; one that won't read is passed over. It is never
+    /// freed, so keep it rather than read it again.
+    pub fn read(grounds: &[String]) -> Self {
+        let all = grounds
+            .iter()
+            .filter_map(|text| ground::parse(text).ok())
+            .fold(ground::ground().to_vec(), |all, top| lay_over(&all, top));
+        Self(all.leak())
+    }
+}
+
+/// Runs `f` with `all` in use, as an editor reads a hand-made map.
+pub fn with_ground<T>(all: EveryGround, f: impl FnOnce() -> T) -> T {
     let swap = |farm, active| {
         let mut edited = EDITED.write().unwrap_or_else(|e| e.into_inner());
         let mut now = ACTIVE
@@ -117,7 +128,7 @@ pub fn with_ground_texts<T>(grounds: &[String], f: impl FnOnce() -> T) -> T {
             std::mem::replace(&mut *now, active),
         )
     };
-    let was = swap(Some((farm::farm(), &*all.leak())), Active::Edited);
+    let was = swap(Some((farm::farm(), all.0)), Active::Edited);
     let out = f();
     swap(was.0, was.1);
     out

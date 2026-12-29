@@ -3,7 +3,8 @@
 
 use super::sounds::query;
 use super::{
-    Action, BEHIND, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST, Went,
+    Action, Answer, BEHIND, CANVAS, CARVE_EXTRAS, Editor, FOOTPRINT, Key, NORTH, ROOF, TOP, WEST,
+    Went,
 };
 use crate::modpack;
 use crate::sprite::{self, Frame};
@@ -38,6 +39,12 @@ const VIEWS: [(&str, usize); 8] = [
     ("back", BEHIND),
 ];
 
+/// What a press by the remote door does.
+enum Press {
+    Act(Action),
+    Answer(Answer),
+}
+
 fn surface(name: &str) -> Option<Surface> {
     let name = name.strip_suffix(".png").unwrap_or(name);
     name.parse().ok().map(Surface::Frame).or_else(|| {
@@ -49,7 +56,7 @@ fn surface(name: &str) -> Option<Surface> {
 }
 
 /// A key by the name the remote door gives it: a single character, or space, slash, enter, escape, backspace, left, right, up,
-/// down, undo, redo, save, copy, cut or paste.
+/// down, home, end, delete, undo, redo, save, copy, cut or paste.
 fn key_named(name: &str) -> Option<Key> {
     let mut chars = name.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -60,7 +67,10 @@ fn key_named(name: &str) -> Option<Key> {
         "slash" => Key::Char('/'),
         "enter" => Key::Enter,
         "escape" => Key::Escape,
-        "backspace" | "delete" => Key::Backspace,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "home" => Key::Home,
+        "end" => Key::End,
         "left" => Key::Left,
         "right" => Key::Right,
         "up" => Key::Up,
@@ -147,6 +157,7 @@ impl Editor {
             Some("a selection is floating; the artist places or drops it first")
         } else if self.stats
             || self.coats_page
+            || self.picturing()
             || self.pending.is_some()
             || self.ask.is_some()
             || self.clearing
@@ -221,50 +232,92 @@ impl Editor {
         text(200, format!("{changed} px changed"))
     }
 
-    /// Every button on show, one a line: its index, label, action and whether it's lit.
-    fn remote_buttons(&self) -> String {
-        self.all_buttons()
+    /// What the open question asks, and how to answer it.
+    fn waiting(&self) -> Option<String> {
+        let (what, answers) = self.question()?;
+        let labels: Vec<String> = answers
             .iter()
-            .enumerate()
-            .map(|(i, b)| format!("{i}\t{}\t{:?}\t{}\n", b.label, b.action, b.on as u8))
+            .filter_map(|(l, _)| l.split_once("  "))
+            .map(|(l, key)| match key {
+                "Esc" => format!("{l} (escape)"),
+                key => format!("{l} ({})", key.to_ascii_lowercase()),
+            })
+            .collect();
+        Some(format!(
+            "a question waits for an answer first: {what} Press one of these, or send its key: {}",
+            labels.join(", ")
+        ))
+    }
+
+    /// What `/press` can press: every button on show, or only the open question's answers while one is up.
+    fn pressable(&self) -> Vec<(String, String, bool, Press)> {
+        if let Some((_, answers)) = self.question() {
+            let answer = |(l, a): (String, Answer)| (l, format!("{a:?}"), false, Press::Answer(a));
+            return answers.into_iter().map(answer).collect();
+        }
+        self.all_buttons()
+            .into_iter()
+            .map(|b| {
+                (
+                    b.label,
+                    format!("{:?}", b.action),
+                    b.on,
+                    Press::Act(b.action),
+                )
+            })
             .collect()
     }
 
-    /// Presses the button named by its index, its action as `GET /buttons` writes it, or its label when only one has it.
+    /// Everything `/press` can press, one a line: its index, label, action and whether it's lit.
+    fn remote_buttons(&self) -> String {
+        self.pressable()
+            .iter()
+            .enumerate()
+            .map(|(i, (label, action, on, _))| format!("{i}\t{label}\t{action}\t{}\n", *on as u8))
+            .collect()
+    }
+
+    /// Presses the button named by its index, its action as `GET /buttons` writes it, or its label when only one has
+    /// it; a question's answer goes by its label with or without its key.
     fn remote_press(&mut self, which: &str, shift: bool) -> Reply {
-        let buttons = self.all_buttons();
+        let buttons = self.pressable();
         let which = which.trim();
         let found: Vec<_> = match which.parse::<usize>() {
             Ok(i) => buttons.get(i).into_iter().collect(),
             Err(_) => {
-                let by_action: Vec<_> = buttons
-                    .iter()
-                    .filter(|b| format!("{:?}", b.action) == which)
-                    .collect();
+                let by_action: Vec<_> = buttons.iter().filter(|b| b.1 == which).collect();
                 if by_action.is_empty() {
-                    buttons
-                        .iter()
-                        .filter(|b| b.label.eq_ignore_ascii_case(which))
-                        .collect()
+                    let named = |label: &str| {
+                        label.eq_ignore_ascii_case(which)
+                            || label
+                                .split_once("  ")
+                                .is_some_and(|(l, _)| l.eq_ignore_ascii_case(which))
+                    };
+                    buttons.iter().filter(|b| named(&b.0)).collect()
                 } else {
                     by_action
                 }
             }
         };
         match found.as_slice() {
-            [b] => {
-                let label = b.label.clone();
-                self.act(b.action, shift);
+            [(label, _, _, press)] => {
+                match *press {
+                    Press::Act(a) => self.act(a, shift),
+                    Press::Answer(a) => self.answer(a),
+                }
                 text(200, format!("pressed {label}\n{}", self.remote_state()))
             }
-            [] => text(404, "no such button on show; GET /buttons lists them"),
+            [] => match self.waiting() {
+                Some(why) => text(409, why),
+                None => text(404, "no such button on show; GET /buttons lists them"),
+            },
             many => text(
                 409,
                 format!(
                     "{} buttons match; name one by index or action:\n{}",
                     many.len(),
                     many.iter()
-                        .map(|b| format!("{:?}", b.action))
+                        .map(|b| b.1.as_str())
                         .collect::<Vec<_>>()
                         .join("\n")
                 ),
@@ -302,6 +355,12 @@ impl Editor {
                 || self.typing)
         {
             return text(409, "a page or question is over the map");
+        }
+        if self.picturing() {
+            return text(
+                409,
+                "a page of pictures is over the canvas; press its buttons",
+            );
         }
         if !on_map && (self.none_open() || self.data.is_some()) {
             return text(
@@ -415,6 +474,7 @@ impl Editor {
             );
         }
         let (status, result, left_out) = match went {
+            Went::Page => (202, "page", Vec::new()),
             Went::Part(left_out) => (200, "part", left_out),
             Went::Refused(left_out) => (422, "refused", left_out),
             Went::In | Went::Waits => (200, "in", Vec::new()),
@@ -504,6 +564,10 @@ impl Editor {
                     "a carved sprite adds footprint, roof, north or west, and a prop a back",
                 ),
             },
+            ("GET", ["pictures"]) => match self.pictures_listed() {
+                Some(list) => text(200, list),
+                None => text(404, "no pictures wait to be props"),
+            },
             ("GET", ["buttons"]) => text(200, self.remote_buttons()),
             ("POST", ["press"]) => match (
                 self.drawing.is_some() || self.stroke.is_some(),
@@ -529,7 +593,7 @@ impl Editor {
                 }
                 (false, None) => text(
                     404,
-                    "a key is one character, or space, slash, enter, escape, backspace, left, right, up, down, undo, redo, save, copy, cut or paste",
+                    "a key is one character, or space, slash, enter, escape, backspace, delete, left, right, up, down, home, end, undo, redo, save, copy, cut or paste",
                 ),
             },
             ("POST", ["click"]) => self.remote_pointer(path_full, false),
@@ -545,6 +609,12 @@ impl Editor {
                 ),
                 Err(_) => text(400, "not text"),
             },
+            ("POST", ["open", _] | ["sound", "open", _]) if self.question().is_some() => {
+                text(409, self.waiting().unwrap_or_default())
+            }
+            ("POST", ["open", _]) if self.picturing() => {
+                text(409, "a page of pictures is open; keep or cancel it first")
+            }
             ("POST", ["open", name]) if sprite::valid_name(name) => {
                 if let Some(why) = self
                     .remote_busy()
@@ -702,6 +772,78 @@ mod tests {
             409,
             "a label more than one button has is named by action instead"
         );
+    }
+
+    #[test]
+    fn a_question_keeps_the_page_under_it_from_presses_and_takes_its_own_answers() {
+        for (answer, stays) in [("Stay", true), ("d", false), ("Decide(Discard)", false)] {
+            let mut e = editor();
+            let mut f = e.sprite.frames[0].clone();
+            f.px[0] = [0, 0, 0, 255];
+            e.remote("PUT", "/surface/0", &png_of(&f));
+            e.switch_to("GRASS".into());
+            let (tool, playing) = (e.tool, e.playing);
+            for r in [
+                e.remote("POST", "/press", b"Play"),
+                e.remote("POST", "/press", b"9"),
+                e.remote("POST", "/open/CORN", b""),
+                e.remote("POST", "/sound/open/SOUNDS", b""),
+            ] {
+                assert!(
+                    r.0 == 409
+                        && said(&r).contains("BARREL has unsaved changes")
+                        && said(&r).contains("Discard (d), Stay (escape)"),
+                    "{}",
+                    said(&r)
+                );
+            }
+            assert!(e.pending.is_some() && (e.tool, e.playing) == (tool, playing));
+            let list = said(&e.remote("GET", "/buttons", b""));
+            assert_eq!(list.lines().count(), 3, "only its answers: {list}");
+            let r = if answer.len() == 1 {
+                e.remote("POST", &format!("/key/{answer}"), b"")
+            } else {
+                e.remote("POST", "/press", answer.as_bytes())
+            };
+            assert_eq!(r.0, 200, "{}", said(&r));
+            assert!(e.pending.is_none());
+            assert_eq!(e.sprite.name == "BARREL", stays, "{answer}");
+            assert_eq!(e.remote("POST", "/press", b"Play").0, 200);
+        }
+    }
+
+    #[test]
+    fn every_kind_of_question_says_what_it_waits_for() {
+        let mut e = editor();
+        e.key(Key::Char('n'));
+        let r = e.remote("POST", "/press", b"Play");
+        assert!(r.0 == 409 && said(&r).contains("Name the new sprite"));
+        assert_eq!(e.remote("POST", "/open/GRASS", b"").0, 409);
+        e.remote("POST", "/text", b"PROP_POND");
+        assert_eq!(e.remote("POST", "/press", b"Create").0, 200);
+        assert_eq!(e.sprite.name, "PROP_POND");
+        e.key(Key::Char('n'));
+        assert_eq!(e.remote("POST", "/press", b"Create").0, 200);
+        assert!(e.ask.is_some(), "a name it can't take keeps the box up");
+        assert_eq!(e.remote("POST", "/press", b"Cancel").0, 200);
+        assert!(e.ask.is_none());
+
+        e.warning = Some(super::super::Warning {
+            name: e.sprite.name.clone(),
+            frame: 0,
+            lines: vec!["a block is part filled".into()],
+            view: None,
+        });
+        let r = e.remote("POST", "/press", b"Play");
+        assert!(r.0 == 409 && said(&r).contains("a block is part filled"));
+        assert_eq!(e.remote("POST", "/press", b"Leave it").0, 200);
+        assert!(e.warning.is_none());
+
+        e.new_pack();
+        let r = e.remote("POST", "/press", b"Play");
+        assert!(r.0 == 409 && said(&r).contains("Start a new pack?"));
+        assert_eq!(e.remote("POST", "/press", b"Cancel").0, 200);
+        assert!(!e.clearing);
     }
 
     #[test]
@@ -876,6 +1018,70 @@ mod tests {
             (200, "image/png", Some("sign.prop.png"))
         );
         assert_eq!(bytes, sign());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saving_a_mods_card_or_map_says_to_export_it() {
+        let (mut e, dir) = mod_editor("saved");
+        for name in ["ghoul", "map pier"] {
+            assert_eq!(e.remote("POST", "/press", b"New").0, 200);
+            e.remote("POST", "/text", name.as_bytes());
+            e.remote("POST", "/key/enter", &[]);
+            assert_eq!(e.remote("POST", "/press", b"Save").0, 200);
+            let said = e.said().unwrap_or_default();
+            assert!(
+                said.starts_with("Saved") && said.ends_with("Export all to play it."),
+                "{name}: {said}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn long_names_shrink_to_fit_beside_their_numbers() {
+        let (mut e, dir) = mod_editor("long");
+        let id = "a_rather_long_prop";
+        let prop = format!("[{id}]\nframes 1\n");
+        let prop = last_harvest_pack::prop::write(&prop, 16, 16, &[255; 16 * 16 * 4]).unwrap();
+        let farm = last_harvest_game::built_in_table("farm.txt").unwrap();
+        let line = format!("PROP_{} 30", id.to_uppercase());
+        let farm = farm.replacen("[scatter]", &format!("[scatter]\n{line}"), 1);
+        let more = [
+            (format!("props/{id}.prop.png"), prop),
+            ("farm.txt".into(), farm.into_bytes()),
+        ];
+        let more: Vec<_> = more.iter().map(|(p, b)| (p.as_str(), &b[..])).collect();
+        assert_eq!(
+            e.remote("POST", "/import?name=long.pak", &pack(&more)).0,
+            200
+        );
+        let ends = |e: &Editor, start: &str| {
+            let mut c = last_harvest_game::Canvas::default();
+            e.draw(&mut c);
+            let texts = c.shapes.into_iter().filter_map(|s| match s {
+                last_harvest_game::Shape::Text { text, x, size, .. } if text.contains(start) => {
+                    Some(x + last_harvest_game::text_width(&text, size))
+                }
+                _ => None,
+            });
+            texts.collect::<Vec<f32>>()
+        };
+        let list = super::super::LIST;
+        let list = list.x + list.w;
+        let props = ends(&e, "Buildings and props");
+        assert!(!props.is_empty() && props.iter().all(|x| *x < list - 20.0));
+        let open = format!("/open/PROP_{}", id.to_uppercase());
+        assert_eq!(e.remote("POST", &open, &[]).0, 200);
+        let named = ends(&e, "A_RATHER");
+        assert!(named.iter().any(|x| *x <= list), "{named:?}");
+        assert_eq!(e.remote("POST", "/open/DATA_FARM_SCATTER", &[]).0, 200);
+        assert!(e.shows_props(), "a farm's page can name a prop");
+        let key = ends(&e, "PROP_A_RATHER");
+        assert!(
+            key.iter().any(|x| *x > list && *x <= CANVAS.x + 150.0),
+            "{key:?}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

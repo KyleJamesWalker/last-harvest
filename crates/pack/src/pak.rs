@@ -365,16 +365,20 @@ impl Pak {
         {
             return Err("its atlas is the wrong size for this build".into());
         }
-        if let Some((_, e)) = self.table_problems().into_iter().next() {
+        if let Some((_, e)) = self.unread_tables().into_iter().next() {
             return Err(e);
         }
         let mut tables = Pak::empty();
         for (path, bytes) in &self.files {
-            if path.starts_with(ADD) || last_harvest_game::ADDABLE.contains(&path.as_str()) {
+            if path.starts_with(ADD) || last_harvest_game::TABLES.contains(&path.as_str()) {
                 tables.files.insert(path.clone(), bytes.clone());
             }
         }
-        Pak::empty().overlay(tables)?;
+        let mut laid = Pak::empty();
+        laid.overlay(tables)?;
+        if let Some((_, e)) = laid.table_problems().into_iter().next() {
+            return Err(e);
+        }
         self.farms()
             .into_iter()
             .find_map(Result::err)
@@ -508,9 +512,8 @@ impl Pak {
         })
     }
 
-    /// Each of the game's tables in this pack that wouldn't read, and why, so a base pack can leave out just those.
-    /// Reads none of the game's data, so it can run before `data::install`.
-    pub fn table_problems(&self) -> Vec<(&'static str, String)> {
+    /// Each of the game's tables in this pack that wouldn't parse on its own, and why.
+    fn unread_tables(&self) -> Vec<(&'static str, String)> {
         let check = |file: &'static str| {
             let e = match std::str::from_utf8(self.get(file)?) {
                 Ok(text) => last_harvest_game::check_table(file, text).err()?,
@@ -518,7 +521,7 @@ impl Pak {
             };
             Some((file, e))
         };
-        let mut problems: Vec<(&'static str, String)> = [
+        [
             PROPS_TABLE,
             POWERUPS,
             ENEMIES,
@@ -530,7 +533,13 @@ impl Pak {
         ]
         .into_iter()
         .filter_map(check)
-        .collect();
+        .collect()
+    }
+
+    /// Each of the game's tables in this pack that wouldn't read, and why, so a base pack can leave out just those.
+    /// Reads none of the game's data, so it can run before `data::install`.
+    pub fn table_problems(&self) -> Vec<(&'static str, String)> {
+        let mut problems = self.unread_tables();
         let refused = |file| problems.iter().any(|(f, _)| *f == file);
         let effects = match self.get(EFFECTS).map(std::str::from_utf8) {
             Some(Ok(text)) if !refused(EFFECTS) => text,

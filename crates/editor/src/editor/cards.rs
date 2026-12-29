@@ -35,8 +35,9 @@ pub struct Incoming {
     /// Changes to the game's own sprites, by their paths in the pack.
     pub sprites: Files,
     pub manifest: Option<String>,
-    /// The data files whose added sections are laid into the ones kept here, so they replace nothing.
-    pub merged: Vec<String>,
+    /// What the pack itself holds of `tables` that come whole: the sections it adds, laid into the file kept here, or
+    /// its lines of `strings.txt`.
+    pub parts: Vec<(String, String)>,
     /// Files the editor has no place for, and why.
     pub left_out: Vec<(String, String)>,
 }
@@ -61,7 +62,10 @@ impl Incoming {
 /// An import waiting on the open page's unsaved changes.
 pub struct HeldImport {
     pub source: String,
-    pub what: Incoming,
+    /// None for what is ready on the page of pictures.
+    pub what: Option<Incoming>,
+    /// Files of the same drop to take in after it.
+    pub then: Files,
 }
 
 /// What became of an import, with each file left out and why; `Editor::said` has the words for the player.
@@ -71,6 +75,8 @@ pub enum Went {
     Part(Vec<(String, String)>),
     /// Held until the open page's unsaved changes are saved or dropped.
     Waits,
+    /// On the page of pictures, for the player to look over and keep.
+    Page,
     Refused(Vec<(String, String)>),
 }
 
@@ -183,7 +189,8 @@ impl Editor {
             self.pending = Some(self.sprite.name.clone());
             self.held_import = Some(HeldImport {
                 source: source.to_string(),
-                what,
+                what: Some(what),
+                then: Files::new(),
             });
             return Went::Waits;
         }
@@ -194,7 +201,7 @@ impl Editor {
         };
         let card = self.import_cards(&what.cards, &mut took);
         let prop = self.import_props(&what.props, &mut took);
-        self.import_tables(what.tables, &what.merged, &mut took);
+        self.import_tables(what.tables, &what.parts, &mut took);
         let map = self.import_maps(&what.maps, &mut took);
         self.import_sounds(&what.sounds, &mut took);
         self.import_sprites(what.sprites, &mut took);
@@ -220,6 +227,13 @@ impl Editor {
             (0, left_out) => Went::Refused(left_out),
             (_, left_out) if left_out.is_empty() => Went::In,
             (_, left_out) => Went::Part(left_out),
+        }
+    }
+
+    /// Takes in `files` once an import held on unsaved changes has gone ahead.
+    pub fn after_held(&mut self, files: Files) {
+        if let Some(held) = &mut self.held_import {
+            held.then.extend(files);
         }
     }
 
@@ -471,6 +485,9 @@ impl Editor {
     /// Removes the open card, prop or map from the store on a second press within a few seconds, and leaves
     /// nothing open.
     pub fn delete_card(&mut self) {
+        if self.picturing() {
+            return self.say("Keep the pictures or cancel them first");
+        }
         let name = self.sprite.name.clone();
         let (what, map) = match (
             sprite::card_id(&name),
@@ -757,13 +774,8 @@ impl Editor {
     fn draw_lines(&self, c: &mut Canvas) {
         const ABOUT_ACROSS: usize = 66;
         let x = CANVAS.x + 20.0;
-        let caret = if (self.clock * 2.0) as i32 % 2 == 0 {
-            "_"
-        } else {
-            " "
-        };
         let typed = |line: Line| match &self.naming {
-            Some((l, t)) if *l == line => (format!("{t}{caret}"), HOT),
+            Some((l, t)) if *l == line => (self.typed(t.chars().count() + 1), HOT),
             _ => (self.card_line(line).unwrap_or_default(), TEXT),
         };
         let (name, ink) = typed(Line::Name);
@@ -822,6 +834,9 @@ impl Editor {
         };
         if self.names.iter().any(|(n, _)| *n == names[0]) {
             return self.say(format!("Card {id} already exists"));
+        }
+        if self.holds_new(kind, &names[0]) {
+            return;
         }
         let parts: Vec<Sprite> = match kind {
             Ask::Copy => {
@@ -1155,7 +1170,7 @@ impl Editor {
             .as_deref()
             .filter(|file| file.starts_with(&format!("{}.", f.sound)));
         c.label(
-            own.map_or(f.sound.clone(), |file| format!("{file}, its own")),
+            own.unwrap_or(&f.sound),
             CANVAS.x + 380.0,
             y + 1.0,
             16.0,

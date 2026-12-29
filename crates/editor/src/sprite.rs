@@ -202,7 +202,7 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sprite {
     pub name: String,
     pub frames: Vec<Frame>,
@@ -239,6 +239,28 @@ pub struct Sprite {
 }
 
 impl Sprite {
+    /// A sprite of `frames` with nothing else set.
+    pub fn of_frames(name: &str, frames: Vec<Frame>) -> Self {
+        Self {
+            name: name.into(),
+            frames,
+            views: None,
+            footprint: None,
+            roof: None,
+            north: None,
+            west: None,
+            top: None,
+            backs: Vec::new(),
+            card: None,
+            clear_in_3d: Vec::new(),
+            paint: Paint::default(),
+            worn: Vec::new(),
+            detail: Detail::PLAIN,
+            alpha: Vec::new(),
+            style: Style::default(),
+        }
+    }
+
     /// The blocks of a carving's south view, east view and outline from above that the other two cut away.
     pub fn cut_blocks(&self) -> [Vec<(usize, usize)>; 3] {
         let Some([south, east]) = &self.views else {

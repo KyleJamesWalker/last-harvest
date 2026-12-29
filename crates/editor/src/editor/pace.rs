@@ -6,7 +6,7 @@ use crate::sprite;
 use crate::table::{TOP, Table};
 
 /// Frames a second for a sprite the game doesn't animate.
-const STILL_FPS: f32 = 6.0;
+pub(super) const STILL_FPS: f32 = 6.0;
 /// The fastest the fps buttons go, as a prop's text allows.
 pub(super) const MAX_FPS: f32 = 60.0;
 const WALKING: [&str; 3] = ["_FRONT", "_SIDE", "_BACK"];
@@ -96,6 +96,15 @@ impl Editor {
     pub(super) fn pace(&mut self) {
         self.paced = self.game_fps().unwrap_or(STILL_FPS);
         self.fps = self.paced;
+    }
+
+    /// Frames a second the previews play at.
+    pub fn shown_fps(&self) -> f32 {
+        if self.picturing() {
+            STILL_FPS
+        } else {
+            self.fps
+        }
     }
 
     /// Keeps up when an edit changes the game's speed for the sprite, and else leaves the fps as the buttons set it.

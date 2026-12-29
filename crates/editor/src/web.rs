@@ -17,6 +17,7 @@ use sprite_editor::editor::{Key, Playback};
 use sprite_editor::modpack;
 use sprite_editor::store::Store;
 use sprite_editor::studio::{Page, Pane, Studio};
+use sprite_editor::typing;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
@@ -31,7 +32,7 @@ const HOLD: f64 = 120.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Gesture {
     Idle,
-    /// A finger on the pixel canvas, not yet known to be a stroke or the first of a pinch.
+    /// A finger on the pixel canvas, or anywhere on a phone, not yet known to be a press or the first of a pinch.
     Waiting {
         id: i32,
         at: [f32; 2],
@@ -61,11 +62,17 @@ struct Web {
     renderer: Renderer,
     canvas: HtmlCanvasElement,
     input: HtmlInputElement,
+    /// The cursor the field and the editor last agreed on.
+    cursor: Option<usize>,
+    /// An input method is composing letters in the field, which a change to it would break.
+    composing: bool,
     document: Document,
     /// How the panes fit the window, how far they are scrolled under the canvas in CSS pixels, and device pixels
     /// per CSS pixel. Pointer positions are on the canvas, so `scroll` turns them into the panes'.
     page: Page,
     scroll: [f32; 2],
+    /// Where the panes were scrolled to before a question scrolled them to itself.
+    before_question: Option<[f32; 2]>,
     dpr: f32,
     last: f64,
     gesture: Gesture,
@@ -88,6 +95,8 @@ struct Web {
     shots: Vec<String>,
     /// Whether the page has the microphone open for the recorder.
     mic: bool,
+    /// Why the last save couldn't be written, for a remote request that waits on it.
+    unkept: Option<String>,
 }
 
 fn now() -> f64 {
@@ -148,6 +157,7 @@ impl Web {
         if let Some(pixels) = self.studio.tick(dt) {
             self.renderer.set_art(&self.gl, pixels);
         }
+        self.show_question();
         let px = |v: f32| (v * self.dpr).round() as i32;
         let blank = last_harvest_game::Canvas {
             clear: [0.1, 0.1, 0.12, 1.0],
@@ -311,18 +321,18 @@ impl Web {
             1 => {
                 let (pane, at) = self.locate(p);
                 let editing = pane == Pane::Edit;
-                self.gesture = if editing && self.studio.editor.on_canvas(at) {
-                    Gesture::Waiting {
-                        id,
-                        at: p,
-                        since: now(),
-                    }
-                } else if editing && self.studio.editor.on_list(at) {
+                self.gesture = if editing && self.studio.editor.on_list(at) {
                     self.pointer = p;
                     Gesture::List {
                         id,
                         at: p,
                         moved: false,
+                    }
+                } else if editing && (self.page.scrolls() || self.studio.editor.on_canvas(at)) {
+                    Gesture::Waiting {
+                        id,
+                        at: p,
+                        since: now(),
                     }
                 } else {
                     self.begin(id, p);
@@ -334,8 +344,8 @@ impl Web {
                     self.studio.release();
                 }
                 let (pane, at) = self.locate(self.touches[0].1);
-                let scrolls = self.page.scrolls()
-                    && !(pane == Pane::Edit && self.studio.editor.on_canvas(at));
+                let scrolls =
+                    self.page.scrolls() && !(pane == Pane::Edit && self.studio.editor.zooms(at));
                 self.spread = self.spread_now().unwrap_or_default();
                 self.gesture = Gesture::Pinch { pane, scrolls };
             }
@@ -491,7 +501,10 @@ impl Web {
             " " => Key::Char(' '),
             "Enter" => Key::Enter,
             "Escape" => Key::Escape,
-            "Backspace" | "Delete" => Key::Backspace,
+            "Backspace" => Key::Backspace,
+            "Delete" => Key::Delete,
+            "Home" => Key::Home,
+            "End" => Key::End,
             "ArrowUp" => Key::Up,
             "ArrowDown" => Key::Down,
             "ArrowLeft" => Key::Left,
@@ -543,6 +556,22 @@ impl Web {
 
     /// A toolbar button, by its `data-act`.
     fn act(&mut self, act: &str) {
+        let shortcut = match act {
+            "prev-sprite" => Some('k'),
+            "next-sprite" => Some('j'),
+            "prev-frame" => Some('h'),
+            "next-frame" => Some('l'),
+            "search" => Some('/'),
+            "history" => Some('r'),
+            "new" => Some('n'),
+            "play" => Some(' '),
+            "mirror" => Some('m'),
+            _ => None,
+        };
+        if let Some(c) = shortcut {
+            self.studio.editor.shortcut(c);
+            return self.sync_text(true);
+        }
         let k = match act {
             "undo" => Key::Undo,
             "redo" => Key::Redo,
@@ -556,15 +585,6 @@ impl Web {
             "right" => Key::Right,
             "up" => Key::Up,
             "down" => Key::Down,
-            "prev-sprite" => Key::Char('k'),
-            "next-sprite" => Key::Char('j'),
-            "prev-frame" => Key::Char('h'),
-            "next-frame" => Key::Char('l'),
-            "search" => Key::Char('/'),
-            "history" => Key::Char('r'),
-            "new" => Key::Char('n'),
-            "play" => Key::Char(' '),
-            "mirror" => Key::Char('m'),
             "save" => Key::Save,
             "fit" => return self.studio.editor.fit(),
             "palette" => {
@@ -588,6 +608,8 @@ impl Web {
                     ],
                 );
             }
+            #[cfg(feature = "modding")]
+            "import-folder" => return modding::call("pickFolder", &[]),
             #[cfg(feature = "modding")]
             "export" => {
                 if let Some((name, bytes)) = modpack::export(&mut self.studio.editor) {
@@ -659,17 +681,33 @@ impl Web {
                         .input
                         .style()
                         .set_property("text-transform", if free { "none" } else { "uppercase" });
+                    let data = self.studio.editor.on_data_page();
+                    self.input
+                        .set_placeholder(if data { "Type a value" } else { "Type a name" });
                     self.input.set_hidden(false);
                     self.input.set_value(&t);
-                } else if self.input.value() != t {
+                    self.cursor = None;
+                } else if self.input.value() != t && !self.composing {
                     // Rename and About hand the open field from one line to the other.
                     self.input.set_value(&t);
+                    self.cursor = None;
+                }
+                self.place_field();
+                let at = self.studio.editor.cursor();
+                if at != self.cursor && !self.composing {
+                    self.cursor = at;
+                    let units = at.map(|at| typing::to_utf16(&t, at) as u32);
+                    if let Some(u) = units {
+                        let _ = self.input.set_selection_range(u, u);
+                    }
                 }
                 if focus && !typing {
                     let _ = self.input.focus();
                 }
             }
             None if !self.input.hidden() => {
+                self.composing = false;
+                let _ = self.canvas.style().remove_property("margin-top");
                 self.input.set_hidden(true);
                 let _ = self.input.blur();
             }
@@ -677,10 +715,96 @@ impl Web {
         }
     }
 
+    /// Scrolls a phone's panes to a question as it opens, and back once it is answered.
+    fn show_question(&mut self) {
+        match (self.studio.editor.question_box(), self.before_question) {
+            (Some(q), None) => {
+                let [x, y, w, _] = Studio::panes(self.page.panes)[0];
+                let scale = w / SCREEN_W;
+                let middle = [x + (q.x + q.w / 2.0) * scale, y + (q.y + q.h / 2.0) * scale];
+                self.before_question = Some(self.scroll);
+                self.scroll = self
+                    .page
+                    .clamp([0, 1].map(|i| middle[i] - self.page.view[i] / 2.0));
+            }
+            (None, Some(was)) => {
+                self.before_question = None;
+                self.scroll = self.page.clamp(was);
+            }
+            _ => {}
+        }
+    }
+
+    /// Puts the field over the page's title, which a tap does nothing on, or in a strip above the panes where a phone
+    /// has scrolled the title away. Lower down, an on-screen keyboard would cover it.
+    fn place_field(&self) {
+        const STRIP: f32 = 48.0;
+        let [x, y, w, _] = Studio::panes(self.page.panes)[0];
+        let (scale, room) = (w / SCREEN_W, self.studio.editor.title_room());
+        let left = x + room.x * scale - self.scroll[0];
+        let top = y + room.y * scale - self.scroll[1];
+        let wide = (room.w * scale).min(self.page.view[0] - left);
+        let over = left >= 0.0 && top >= 0.0 && wide >= 200.0;
+        let [left, top, wide, high] = if over {
+            [left, top, wide, room.h * scale]
+        } else {
+            [4.0, 4.0, self.page.view[0] - 8.0, STRIP - 8.0]
+        };
+        let margin = if over { 0.0 } else { STRIP };
+        let _ = (self.canvas.style()).set_property("margin-top", &format!("{margin}px"));
+        let left = left + self.canvas.offset_left() as f32;
+        for (name, v) in [
+            ("left", left),
+            ("top", top),
+            ("width", wide),
+            ("height", high),
+        ] {
+            let _ = self.input.style().set_property(name, &format!("{v}px"));
+        }
+    }
+
     fn typed(&mut self) {
-        self.studio.editor.set_text(&self.input.value());
-        if let Some(t) = self.studio.editor.text() {
+        let (typed, before) = (self.input.value(), self.before_cursor());
+        self.studio.editor.set_text(&typed);
+        if self.studio.editor.cursor().is_some() {
+            // Letters the line doesn't take are dropped before the cursor as well as after it.
+            self.studio.editor.set_text(&before);
+            let at = self.studio.editor.cursor();
+            self.studio.editor.set_text(&typed);
+            self.studio.editor.set_cursor(at.unwrap_or(usize::MAX));
+        }
+        self.cursor = self.studio.editor.cursor();
+        if self.composing {
+            return;
+        }
+        if let Some(t) = self.studio.editor.text().filter(|t| *t != typed) {
             self.input.set_value(t);
+            self.cursor = None;
+        }
+        self.sync_text(false);
+    }
+
+    /// The field's text before its cursor, or before the end of what is selected.
+    fn before_cursor(&self) -> String {
+        let text = self.input.value();
+        let units = self.input.selection_end().ok().flatten();
+        let at = units.map_or(usize::MAX, |u| typing::from_utf16(&text, u as usize));
+        text.chars().take(at).collect()
+    }
+
+    /// Follows the cursor as the browser moves it in the field.
+    fn cursor_moved(&mut self) {
+        let focused = self.document.active_element();
+        if self.composing
+            || focused.is_none_or(|a| a != **self.input)
+            || self.studio.editor.text() != Some(self.input.value().as_str())
+        {
+            return;
+        }
+        if self.studio.editor.cursor().is_some() {
+            let at = self.before_cursor().chars().count();
+            self.studio.editor.set_cursor(at);
+            self.cursor = Some(at);
         }
     }
 }
@@ -774,19 +898,25 @@ fn start() -> Result<(), String> {
     if let Some(note) = note {
         studio.editor.say(note);
     }
-    studio.hints = [
-        "drag to turn, pinch to move closer",
-        "drag the sprite about, pinch to zoom",
-    ];
+    let touch = window.match_media("(pointer: coarse)").ok().flatten();
+    if touch.is_some_and(|m| m.matches()) {
+        studio.hints = [
+            "drag to turn, pinch to move closer",
+            "drag the sprite about, pinch to zoom",
+        ];
+    }
     let web = Rc::new(RefCell::new(Web {
         studio,
         gl,
         renderer,
         canvas: canvas.clone(),
         input: input.clone(),
+        cursor: None,
+        composing: false,
         document: document.clone(),
         page: Page::fit([1024.0, 768.0]),
         scroll: [0.0; 2],
+        before_question: None,
         dpr: 1.0,
         last: now(),
         gesture: Gesture::Idle,
@@ -801,6 +931,7 @@ fn start() -> Result<(), String> {
         title: String::new(),
         shots: Vec::new(),
         mic: false,
+        unkept: None,
     }));
     web.borrow_mut().layout();
 
@@ -882,6 +1013,16 @@ fn start() -> Result<(), String> {
         }
     });
     listen(&input, "input", &web, |w, _: &Event| w.typed());
+    listen(&input, "compositionstart", &web, |w, _: &Event| {
+        w.composing = true;
+    });
+    listen(&input, "compositionend", &web, |w, _: &Event| {
+        w.composing = false;
+        w.typed();
+    });
+    listen(&document, "selectionchange", &web, |w, _: &Event| {
+        w.cursor_moved()
+    });
     #[cfg(feature = "modding")]
     if let Some(field) = pack_name {
         field.set_value(&web.borrow().studio.editor.pack_name());
@@ -915,15 +1056,15 @@ fn start() -> Result<(), String> {
         "lastharvest-import",
         &web,
         |w, e: &web_sys::CustomEvent| {
-            let detail = e.detail();
-            let name = js_sys::Reflect::get(&detail, &"name".into())
-                .ok()
-                .and_then(|v| v.as_string())
-                .unwrap_or_default();
-            let bytes = js_sys::Reflect::get(&detail, &"bytes".into())
-                .map(|v| js_sys::Uint8Array::new(&v).to_vec())
-                .unwrap_or_default();
-            modpack::import(&mut w.studio.editor, &name, &bytes);
+            let files = js_sys::Array::from(&e.detail())
+                .into_iter()
+                .filter_map(|f| {
+                    let of = |k: &str| js_sys::Reflect::get(&f, &k.into()).ok();
+                    let bytes = js_sys::Uint8Array::new(&of("bytes")?).to_vec();
+                    Some((of("name")?.as_string()?, bytes))
+                });
+            let files = files.collect();
+            modpack::import_files(&mut w.studio.editor, files);
         },
     );
     listen(
@@ -932,6 +1073,18 @@ fn start() -> Result<(), String> {
         &web,
         |w, e: &web_sys::CustomEvent| {
             if let Some(text) = e.detail().as_string() {
+                w.studio.editor.say(text);
+            }
+        },
+    );
+    #[cfg(feature = "modding")]
+    listen(
+        &window,
+        "lastharvest-unkept",
+        &web,
+        |w, e: &web_sys::CustomEvent| {
+            if let Some(text) = e.detail().as_string() {
+                w.unkept = Some(text.clone());
                 w.studio.editor.say(text);
             }
         },
@@ -1021,6 +1174,9 @@ fn start() -> Result<(), String> {
         },
     );
     listen(&input, "keydown", &web, |w, e: &KeyboardEvent| {
+        if e.is_composing() {
+            return;
+        }
         let k = match e.key().as_str() {
             "Enter" => Key::Enter,
             "Escape" => Key::Escape,
@@ -1056,18 +1212,19 @@ fn start() -> Result<(), String> {
 
 /// Calls one of the page's helpers on `window.lastHarvest`.
 pub fn call(method: &str, args: &[JsValue]) {
-    let Some(window) = web_sys::window() else {
-        return;
+    ask(method, args);
+}
+
+/// What one of the page's helpers answers; undefined when it has no such helper.
+pub fn ask(method: &str, args: &[JsValue]) -> JsValue {
+    let answer = || {
+        let window = web_sys::window()?;
+        let helpers = js_sys::Reflect::get(&window, &"lastHarvest".into()).ok()?;
+        let f = js_sys::Reflect::get(&helpers, &method.into()).ok()?;
+        let f = f.dyn_into::<js_sys::Function>().ok()?;
+        f.apply(&helpers, &args.iter().collect()).ok()
     };
-    let Ok(helpers) = js_sys::Reflect::get(&window, &"lastHarvest".into()) else {
-        return;
-    };
-    if let Some(f) = js_sys::Reflect::get(&helpers, &method.into())
-        .ok()
-        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
-    {
-        let _ = f.apply(&helpers, &args.iter().collect());
-    }
+    answer().unwrap_or(JsValue::UNDEFINED)
 }
 
 /// Shows a failure on the page, where a tablet's user can see it.

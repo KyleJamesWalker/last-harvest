@@ -15,6 +15,7 @@ self.addEventListener("fetch", (e) => {
         }
         return response;
       })
-      .catch(() => caches.match(e.request, { ignoreSearch: true })),
+      // The exact address first: an older release's file may be kept under the same one without its query.
+      .catch(async () => (await caches.match(e.request)) ?? caches.match(e.request, { ignoreSearch: true })),
   );
 });

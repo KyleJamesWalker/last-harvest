@@ -1,3 +1,7 @@
+#![cfg_attr(
+    all(windows, feature = "modding", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 //! The sprite editor, or with `modding` the mod editor: in a window, or in a web page.
 
 #[cfg(all(feature = "modding", not(target_arch = "wasm32")))]

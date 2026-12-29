@@ -49,6 +49,11 @@ pub const BEDS: [(&str, f32); 3] = [
     ("ambience-3", 0.4),
 ];
 
+/// Whether the sound `name` streams and loops, as long as it likes, in place of playing as an effect.
+pub fn sound_loops(name: &str) -> bool {
+    name == "music" || BEDS.iter().any(|(bed, _)| *bed == name)
+}
+
 /// Sound cues the game asks the backend to play; the backend owns the synth.
 /// `pan` runs from -100 (left) to 100 (right) and `gain` from 0 to 255, for sounds placed in the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
