@@ -1,6 +1,6 @@
 name: LastHarvest
 options:
-  bundleIdPrefix: com.kylejameswalker
+  bundleIdPrefix: com.theseventhpixel
   deploymentTarget:
     iOS: "16.0"
 settings:
@@ -23,7 +23,7 @@ targets:
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.kylejameswalker.lastharvest
+        PRODUCT_BUNDLE_IDENTIFIER: com.theseventhpixel.lastharvest
         PRODUCT_NAME: Last Harvest
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         LIBRARY_SEARCH_PATHS: ${LH_STAGE}/lib

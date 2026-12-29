@@ -50,5 +50,5 @@ app="$out/build/Build/Products/Release-$sdk/Last Harvest.app"
 echo "built $app"
 if [ "${1:-}" = --install ]; then
   xcrun devicectl device install app --device "$LAST_HARVEST_DEVICE" "$app"
-  xcrun devicectl device process launch --device "$LAST_HARVEST_DEVICE" com.kylejameswalker.lastharvest
+  xcrun devicectl device process launch --device "$LAST_HARVEST_DEVICE" com.theseventhpixel.lastharvest
 fi
