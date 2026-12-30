@@ -497,13 +497,15 @@ impl Harvest {
 /// A scripted player with a view takes its first card once the cards are in.
 fn bot_pick(h: &Harvest) -> Input {
     let Phase::LevelUp {
-        t, picked: None, ..
+        choices,
+        t,
+        picked: None,
+        ..
     } = h.phase
     else {
         return Input::default();
     };
-    let ready = super::CARDS_IN + h.dealt.iter().copied().fold(0.0, f32::max) + 0.8;
-    if t > ready {
+    if t > h.cards_ready(&choices) + 0.8 {
         Input {
             pressed: crate::Buttons::X,
             held: crate::Buttons::X,
@@ -568,7 +570,7 @@ mod tests {
             matches!(h.phase, Phase::LevelUp { .. }),
             "the cards came up"
         );
-        idle(h, CARDS_IN + 0.1);
+        idle(h, 4.0);
     }
 
     #[test]

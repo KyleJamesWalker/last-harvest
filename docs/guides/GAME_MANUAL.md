@@ -177,6 +177,7 @@ Each difficulty keeps its own records and unlocks: a powerup unlocked on Normal 
 Powerups are the weapons and passives on level-up cards. The first level-up takes 2 hearts, and each one after costs more.
 
 - Each level-up offers three cards, drawn from the [weapons](#weapons) and [passives](#passives) below that you have unlocked.
+- The cards spin before they stop one by one, and a rare or found card spins longest. Press any button or tap to skip the spin; what you were dealt stays the same.
 - A run carries at most six weapons and six passives. Once both are full, the cards only level what you carry.
 - When nothing remains to level, the cards offer a snack, an ammo crate or a spare heart.
 
@@ -505,7 +506,7 @@ On a computer, drop a mod pack, card, prop or map on the game's window and the g
 
 The game skips a file that cannot load, and the title screen shows the first reason. Some apps strip a card's text when they save the PNG again, so share the file itself.
 
-- **Android:** choose a folder with Settings > Game folder, such as a new `Last Harvest` folder in `Documents`. The game makes the folders above in it, plus `screenshots/`. New files load at the next start. Until you choose one, the game reads `Android/data/com.kylejameswalker.lastharvest/files/data/`.
+- **Android:** choose a folder with Settings > Game folder, such as a new `Last Harvest` folder in `Documents`. The game makes the folders above in it, plus `screenshots/`. New files load at the next start. Until you choose one, the game reads `Android/data/com.theseventhpixel.lastharvest/files/data/`.
 - **Browser:** press Add mod on the start screen and pick a `.pak`. × removes one. On the game's site, your saved card editor work also plays, its sounds included, with no export. Settings > Mod packs turns a pack off without removing it; reload the page to apply.
 
 ## The card editor

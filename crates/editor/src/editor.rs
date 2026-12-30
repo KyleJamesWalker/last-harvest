@@ -10048,7 +10048,10 @@ mod tests {
                     "favor",
                     "favor_weight",
                     "favor_level",
-                    "breaker"
+                    "breaker",
+                    "reel",
+                    "reel_each",
+                    "reel_rare",
                 ],
                 "modding {modding}"
             );

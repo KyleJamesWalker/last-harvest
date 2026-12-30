@@ -120,6 +120,33 @@ fn notes(sfx: Sfx, out: &mut Vec<Note>) {
             hit(0.0, 0.05, 210.0, 120.0, Triangle, 0.5),
             hit(0.0, 0.03, 1800.0, 900.0, Noise, 0.2),
         ]),
+        // A crank thrown over, then the reels whirring up.
+        Sfx::ReelStart => out.extend_from_slice(&[
+            hit(0.0, 0.09, 150.0, 60.0, Triangle, 0.9),
+            hit(0.0, 0.05, 2600.0, 700.0, Noise, 0.5),
+            hit(0.07, 0.08, 240.0, 120.0, Triangle, 0.7),
+            hit(0.07, 0.04, 3400.0, 1200.0, Noise, 0.4),
+            note(0.1, 0.5, 900.0, 4200.0, Noise, 0.16),
+            note(0.1, 0.45, 70.0, 190.0, Triangle, 0.35),
+        ]),
+        Sfx::ReelTick => out.extend_from_slice(&[
+            hit(0.0, 0.03, 620.0, 380.0, Triangle, 0.4),
+            hit(0.0, 0.018, 4200.0, 2000.0, Noise, 0.22),
+        ]),
+        Sfx::ReelStop => out.extend_from_slice(&[
+            hit(0.0, 0.14, 170.0, 65.0, Triangle, 0.95),
+            hit(0.0, 0.05, 1900.0, 500.0, Noise, 0.5),
+            hit(0.0, 0.22, 392.0, 392.0, Triangle, 0.3),
+        ]),
+        Sfx::ReelRare => out.extend_from_slice(&[
+            hit(0.0, 0.3, 120.0, 38.0, Triangle, 1.0),
+            hit(0.0, 0.12, 5200.0, 900.0, Noise, 0.45),
+            hit(0.0, 0.5, 523.0, 523.0, Triangle, 0.4),
+            hit(0.07, 0.5, 659.0, 659.0, Triangle, 0.4),
+            hit(0.14, 0.6, 784.0, 784.0, Triangle, 0.4),
+            hit(0.21, 1.2, 1047.0, 1047.0, Triangle, 0.5),
+            hit(0.21, 1.4, 2093.0, 2093.0, Sine, 0.2),
+        ]),
         Sfx::MenuOpen => notes(Sfx::Groan { pan: 0, gain: 160 }, out),
         Sfx::MenuBack => out.extend_from_slice(&[
             hit(0.0, 0.09, 130.0, 70.0, Triangle, 0.5),
@@ -926,6 +953,10 @@ mod tests {
             Sfx::MenuMove,
             Sfx::MenuOpen,
             Sfx::MenuBack,
+            Sfx::ReelStart,
+            Sfx::ReelTick,
+            Sfx::ReelStop,
+            Sfx::ReelRare,
             Sfx::Moan { pan: 0, gain: 255 },
         ];
         for cue in cues {

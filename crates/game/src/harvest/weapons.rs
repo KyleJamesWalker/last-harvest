@@ -4425,7 +4425,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices,
             selected: snack,
-            t: 1.0,
+            t: 5.0,
             picked: None,
         };
         h.update(
@@ -5010,7 +5010,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices,
             selected: at,
-            t: 1.0,
+            t: 5.0,
             picked: None,
         };
         let flow = h.update(

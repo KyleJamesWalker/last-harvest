@@ -61,6 +61,10 @@ pub fn cue(sfx: Sfx) -> (&'static str, f32) {
         Sfx::MenuMove => "menu-move",
         Sfx::MenuOpen => "menu-open",
         Sfx::MenuBack => "menu-back",
+        Sfx::ReelStart => "reel-start",
+        Sfx::ReelTick => "reel-tick",
+        Sfx::ReelStop => "reel-stop",
+        Sfx::ReelRare => "reel-rare",
         Sfx::Moan { .. } => "title-moan",
         Sfx::Zap => "zap",
         Sfx::Bark => "bark",
@@ -460,6 +464,10 @@ mod tests {
             Sfx::MenuMove,
             Sfx::MenuOpen,
             Sfx::MenuBack,
+            Sfx::ReelStart,
+            Sfx::ReelTick,
+            Sfx::ReelStop,
+            Sfx::ReelRare,
             Sfx::Moan { pan: 0, gain: 0 },
         ];
         for sfx in all {
