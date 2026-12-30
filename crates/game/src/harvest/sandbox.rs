@@ -280,6 +280,7 @@ pub struct Night {
     pub replay: Option<Vec<u8>>,
     /// The night as the first player's record would keep it.
     pub run: Run,
+    pub told: super::Told,
 }
 
 impl Night {
@@ -478,6 +479,7 @@ pub fn night(plan: &Plan) -> Night {
             .collect(),
         replay: h.stop_recording().pop(),
         run: h.run(matches!(h.phase, Phase::Over { won: true, .. })),
+        told: h.told(),
     }
 }
 
