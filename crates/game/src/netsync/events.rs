@@ -160,6 +160,10 @@ fn write_sfx(s: Sfx, w: &mut Writer) {
         Sfx::MenuMove => tick(w, 3),
         Sfx::MenuOpen => tick(w, 9),
         Sfx::MenuBack => tick(w, 0),
+        Sfx::ReelStart => tick(w, 20),
+        Sfx::ReelTick => tick(w, 21),
+        Sfx::ReelStop => tick(w, 22),
+        Sfx::ReelRare => tick(w, 23),
         Sfx::Left => w.u8(1),
         Sfx::Right => w.u8(2),
         Sfx::Start => w.u8(3),
@@ -214,6 +218,10 @@ fn read_sfx(r: &mut Reader) -> Option<Sfx> {
         0 => match r.u8()? {
             0 => Sfx::MenuBack,
             9 => Sfx::MenuOpen,
+            20 => Sfx::ReelStart,
+            21 => Sfx::ReelTick,
+            22 => Sfx::ReelStop,
+            23 => Sfx::ReelRare,
             _ => Sfx::MenuMove,
         },
         1 => Sfx::Left,
@@ -381,6 +389,10 @@ mod tests {
     fn every_event_reads_back() {
         let all = [
             Event::Sound(Sfx::MenuMove),
+            Event::Sound(Sfx::ReelStart),
+            Event::Sound(Sfx::ReelTick),
+            Event::Sound(Sfx::ReelStop),
+            Event::Sound(Sfx::ReelRare),
             Event::Sound(Sfx::MenuOpen),
             Event::Sound(Sfx::MenuBack),
             Event::Sound(Sfx::Boom {

@@ -53,9 +53,9 @@ favor 1         # cards a run can favor: taken, and this many times as likely fo
 favor_weight 4  # ...as favor_weight says, on top of held_weight
 favor_level 6   # the level from which favor is offered
 breaker 2       # a rare card one level below the top breaks one past it, adding this many of its last step; 0 is off
-reel 0.2        # seconds the first card spins through pictures once it is in; a press skips, 0 deals the cards at once
-reel_each 0.15  # each next card stops this much later
-reel_rare 0.6   # a rare or found card spins this much longer
+reel 0.5        # seconds the first card spins through pictures once it is in; a press skips, 0 deals the cards at once
+reel_each 0.3   # each next card stops this much later
+reel_rare 1.0   # a rare or found card spins this much longer
 
 [daily]
 pool 11         # powerups the daily night deals from: its starting kit, then a draw by the day's seed from every one, unlocked or not; 0 is all

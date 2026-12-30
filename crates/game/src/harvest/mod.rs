@@ -2607,8 +2607,12 @@ impl Harvest {
             t = self.last_stop(&choices);
         }
         match self.reel_stopped(&choices, was, t) {
-            Some(true) => sounds.push(Sfx::Bell),
-            Some(false) => sounds.push(Sfx::MenuMove),
+            Some(true) => {
+                sounds.push(Sfx::ReelRare);
+            }
+            Some(false) => sounds.push(Sfx::ReelStop),
+            None if self.reel_starts(was) => sounds.push(Sfx::ReelStart),
+            None if self.reel_ticks(&choices, was, t) => sounds.push(Sfx::ReelTick),
             None => {}
         }
         let live = t > self.cards_ready(&choices);
@@ -7206,7 +7210,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices: [choice("shotgun"), choice("pistol"), choice("running_shoes")],
             selected: 0,
-            t: 1.0,
+            t: CARDS_LAND,
             picked: None,
         };
         let tap = Input {
@@ -7508,7 +7512,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices: ids.map(choice),
             selected: 1,
-            t: 1.0,
+            t: CARDS_LAND,
             picked: None,
         };
     }
@@ -7951,7 +7955,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices,
             selected: 0,
-            t: 1.0,
+            t: CARDS_LAND,
             picked: None,
         };
         for _ in 0..5 {

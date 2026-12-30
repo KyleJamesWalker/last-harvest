@@ -4,6 +4,7 @@
 use super::powerups::book;
 use super::{CARDS_IN, Card, Choice, Harvest};
 use crate::art::Art;
+use crate::fmath as fm;
 use crate::tuning::tuning;
 
 /// Seconds after the last card stops before one can be taken, so the press that skipped the draw doesn't also pick.
@@ -21,6 +22,10 @@ fn prize(c: &Choice) -> bool {
 pub(super) struct Turning {
     pub at: f32,
     pub stop: i32,
+    /// How fast it still turns, from 1 down to 0.
+    pub speed: f32,
+    /// Held on a rare or found card, past when an everyday one would have stopped.
+    pub held: bool,
 }
 
 impl Harvest {
@@ -75,6 +80,18 @@ impl Harvest {
             .reduce(|a, b| a || b)
     }
 
+    /// Whether the step on from `was` is the first since cards were dealt.
+    pub(super) fn reel_starts(&self, was: f32) -> bool {
+        tuning().reel > 0.0 && self.dealt.contains(&was)
+    }
+
+    /// Whether a picture went by on the first card still turning.
+    pub(super) fn reel_ticks(&self, choices: &[Choice; 3], was: f32, t: f32) -> bool {
+        (0..3)
+            .find_map(|i| Some((self.reel_at(choices, i, was)?, self.reel_at(choices, i, t)?)))
+            .is_some_and(|(a, b)| a.at.floor() != b.at.floor())
+    }
+
     /// Card `i`'s reel at `t`, or None once it has stopped.
     pub(super) fn reel_at(&self, choices: &[Choice; 3], i: usize, t: f32) -> Option<Turning> {
         let (start, end) = (self.dealt[i], self.reel_stop(choices, i));
@@ -86,7 +103,31 @@ impl Harvest {
         Some(Turning {
             at: stop * (1.0 - left * left * left),
             stop: stop as i32,
+            speed: left * left,
+            held: prize(&choices[i]) && t > end - tuning().reel_rare,
         })
+    }
+
+    /// How far the cards are knocked at `t` by reels stopping, in pixels.
+    pub(super) fn reel_jolt(&self, choices: &[Choice; 3], t: f32) -> [f32; 2] {
+        if !crate::comfort::get().shake || tuning().reel <= 0.0 {
+            return [0.0; 2];
+        }
+        let mut out = [0.0; 2];
+        for (i, card) in choices.iter().enumerate() {
+            let past = t - self.reel_stop(choices, i);
+            let (size, lasts) = if prize(card) {
+                (16.0, 0.35)
+            } else {
+                (5.0, 0.12)
+            };
+            if (0.0..lasts).contains(&past) {
+                let left = 1.0 - past / lasts;
+                out[0] += fm::sin(past * 75.0) * size * 0.5 * left;
+                out[1] += fm::cos(past * 95.0) * size * left;
+            }
+        }
+        out
     }
 
     /// The picture `m` places along card `i`'s reel: the card's own where it stops, else any the player has unlocked.
@@ -167,14 +208,19 @@ mod tests {
         let [a, b, c] = stops(&plain);
         assert!(CARDS_IN < a && a < b && b < c);
         let (secs, sounds) = until(&mut plain, ready);
-        assert!(secs < 1.2, "an everyday draw is quick: {secs}");
-        assert_eq!(sounds, vec![Sfx::MenuMove; 3]);
+        assert!(secs < 2.0, "an everyday draw is quick: {secs}");
+        let count = |sounds: &[Sfx], s: Sfx| sounds.iter().filter(|&&x| x == s).count();
+        assert_eq!(sounds[0], Sfx::ReelStart);
+        assert_eq!(count(&sounds, Sfx::ReelStart), 1);
+        assert_eq!(count(&sounds, Sfx::ReelStop), 3);
+        assert!(count(&sounds, Sfx::ReelTick) > 5);
 
         let mut rare = dealt(Some(1));
         let [x, y, z] = stops(&rare);
         assert!(x == a && y > b + 0.3 && z > y, "the last waits for it");
         let (_, sounds) = until(&mut rare, ready);
-        assert_eq!(sounds.iter().filter(|s| **s != Sfx::MenuMove).count(), 1);
+        assert_eq!(count(&sounds, Sfx::ReelRare), 1);
+        assert_eq!(count(&sounds, Sfx::ReelStop), 2);
     }
 
     #[test]

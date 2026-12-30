@@ -478,7 +478,7 @@ fn a_client_picks_its_level_up_card_with_a_tap() {
     let mut pair = Pair::started();
     pair.idle(1.0);
     host_harvest(&mut pair).level_up_for_test();
-    pair.idle(3.0);
+    pair.idle(5.0);
     assert_eq!(
         host_harvest(&mut pair).seat_cards_for_test(1),
         Some((0, false)),
