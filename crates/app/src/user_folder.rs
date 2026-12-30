@@ -38,6 +38,7 @@ pub fn hide_player(text: String) -> String {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn player() -> Option<PathBuf> {
     PLAYER.get().cloned()
 }

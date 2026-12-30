@@ -89,8 +89,9 @@ impl Metrics for Public {
     fn collects(&self) -> bool {
         self.sink.as_ref().is_some_and(|s| s.collects())
     }
+    /// PRIVACY.md promises that store builds ask first.
     fn on_by_default(&self) -> bool {
-        true
+        !cfg!(feature = "store")
     }
     fn send(&mut self, batch: u64, events: &[Event]) {
         if let Some(s) = &mut self.sink {
@@ -167,7 +168,7 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
         game.set_items_changed(
             crate::pak::items_changed(&platform.items()) || crate::pak::mods_changed(),
         );
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         game.set_edits_packs(crate::editor::found() && crate::trial::folder().is_none());
     }
     game.set_opens_links(crate::links::can_open());
@@ -211,6 +212,17 @@ pub fn glyphs(game: &mut Game, platform: &dyn Platform) {
     game.set_button_labels(labels.iter().map(|(b, l)| (*b, l.as_str())));
 }
 
+#[cfg(test)]
+#[test]
+fn only_a_store_build_asks_before_it_sends_play_stats() {
+    let sink = crate::sink::WorkerMetrics::new("http://127.0.0.1:9", "test".into(), None);
+    let platform = Public {
+        sink: Some(sink),
+        ads: None,
+    };
+    assert_eq!(platform.on_by_default(), !cfg!(feature = "store"));
+}
+
 pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
     for ask in asks {
         match ask {
@@ -220,7 +232,11 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
             Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
             Ask::BrowseItems => platform.browse_items(),
             Ask::EditPacks => {
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                #[cfg(not(any(
+                    target_arch = "wasm32",
+                    target_os = "android",
+                    target_os = "ios"
+                )))]
                 crate::editor::open();
             }
             Ask::Offer(offer) => platform.show_ad(match offer {

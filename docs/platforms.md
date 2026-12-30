@@ -1,6 +1,6 @@
-# Web, Android, muOS and desktop
+# Web, Android, iOS, muOS and desktop
 
-This page covers the builds beyond the RG DS: the web game, the card editor, Android, muOS and the desktops. Each section lists its script, what it needs, and how the platform differs. The [game manual](guides/GAME_MANUAL.md) covers how each one plays.
+This page covers the builds beyond the RG DS: the web game, the card editor, Android, iOS, muOS and the desktops. Each section lists its script, what it needs, and how the platform differs. The [game manual](guides/GAME_MANUAL.md) covers how each one plays.
 
 ## Web
 
@@ -44,6 +44,19 @@ The game is a NativeActivity library (`crates/app/src/android.rs`) with `game_da
 - **Pads:** each gamepad is read by its device id and seated as on muOS, so split-screen works with one screen. `MainActivity.padIds` lists the attached pads once a second, so an unplugged pad gives up its seat at the title. A joined pad doesn't rumble; the device's vibrator follows player 1.
 - **Logs:** `adb logcat -s last-harvest`. The save sits in internal storage.
 - **Online:** as on the other builds; see [online](online.md#playing-online). `MainActivity` holds a Wi-Fi multicast lock while in the foreground, so a browser peer's mDNS address resolves on the same network and the game hears [LAN hosts' beacons](online.md#playing-on-one-network).
+
+## iOS
+
+`scripts/ios.sh` builds `Last Harvest.app` for iPhones and iPads on iOS 16 or newer, under `target/ios`. It needs Xcode, `brew install xcodegen` and `rustup target add aarch64-apple-ios`. No release carries it yet.
+
+```sh
+scripts/ios.sh                                   # unsigned, to check that it builds
+LAST_HARVEST_TEAM=<team id> LAST_HARVEST_DEVICE=<name> scripts/ios.sh --install   # signed, on a connected device
+```
+
+The game is a static library (`crates/app/src/ios.rs`) behind the C functions in `crates/app/ios/Sources/LastHarvest.h`. The Swift app beside that header owns the window, the OpenGL ES 3 context, touches and gamepads, and calls them from the main thread. `game_data.pak` is a file in the app, the save is in Application Support, and screenshots are in the app's folder in Files.
+
+`PrivacyInfo.xcprivacy` declares what the app collects and the system calls Apple wants a reason for. Change it with [the privacy policy](../PRIVACY.md) when either changes. A `store` build asks before it sends play stats.
 
 ## muOS
 

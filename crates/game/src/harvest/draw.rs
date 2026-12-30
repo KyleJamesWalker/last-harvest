@@ -130,6 +130,7 @@ impl Harvest {
             let how = match (self.banishing, self.favoring, self.taps) {
                 (true, ..) => tr("cards.banish_one"),
                 (_, true, _) => tr("cards.favor_one"),
+                _ if self.by_touch() => tr("cards.offer_touch"),
                 (.., true) => &pad::card_hint(tr("cards.offer_tap")),
                 (.., false) => &pad::card_hint(tr("cards.offer")),
             };
@@ -1099,16 +1100,20 @@ impl Harvest {
                     keys += "      ";
                     keys += tr("credit.key");
                 }
-                crate::menu::fit_label(
-                    c,
-                    &pad::menu_hint(&keys),
-                    SCREEN_W / 2.0,
-                    keys_y,
-                    keys_size,
-                    SCREEN_W - 48.0,
-                    [1.0, 1.0, 1.0, 0.7 * a],
-                    Align::Center,
-                );
+                if self.by_touch() {
+                    self.draw_over_keys(c, a);
+                } else {
+                    crate::menu::fit_label(
+                        c,
+                        &pad::menu_hint(&keys),
+                        SCREEN_W / 2.0,
+                        keys_y,
+                        keys_size,
+                        SCREEN_W - 48.0,
+                        [1.0, 1.0, 1.0, 0.7 * a],
+                        Align::Center,
+                    );
+                }
                 if self.views > 1 {
                     let mut seats: Vec<usize> = (0..self.players.len()).collect();
                     seats.sort_by_key(|&p| self.number(p));
@@ -1548,7 +1553,9 @@ impl Harvest {
             );
             return;
         }
-        let how = pad::menu_hint(if self.taps {
+        let how = pad::menu_hint(if self.by_touch() {
+            tr("run.resume_touch")
+        } else if self.taps {
             tr("run.resume_tap")
         } else {
             tr("run.resume_key")

@@ -4,7 +4,7 @@
 
 use super::player::ME;
 use super::replay::{Op, Set};
-use super::{Flow, Harvest, Phase, online};
+use super::{Flow, Harvest, online};
 use crate::strings::{tr, trf};
 use crate::{Align, Buttons, Canvas, Input, Offer, SCREEN_H, SCREEN_W, Sfx};
 
@@ -27,8 +27,9 @@ pub(super) struct Offers {
 }
 
 impl Harvest {
-    pub(crate) fn over(&self) -> bool {
-        matches!(self.phase, Phase::Over { .. })
+    /// The player has fallen and is asked whether to rise.
+    pub(crate) fn raise_asked(&self) -> bool {
+        self.offers.grave.is_some()
     }
 
     pub(crate) fn networked(&self) -> bool {
@@ -143,6 +144,7 @@ impl Harvest {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Phase;
     use super::super::replay::{Nothing, Replay, Setup, play};
     use super::*;
 
@@ -224,7 +226,7 @@ mod tests {
         wait(&mut h, SETTLE + 0.1);
         assert_eq!(step(&mut h, Buttons::X).offer, Some(Offer::Raise));
         wait(&mut h, 1.0);
-        assert!(h.offers.grave.is_some(), "an ad left early asks again");
+        assert!(h.raise_asked(), "an ad left early asks again");
         h.grant(Offer::Raise, &mut Vec::new());
         assert!(h.players[ME].hp > 0.0 && h.players[ME].revived == 0);
         wait(&mut h, 0.5);
