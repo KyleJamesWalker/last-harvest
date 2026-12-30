@@ -39,6 +39,26 @@ pub struct Data {
     pub maps: Vec<MapFile>,
     /// Changes to the game's own sprites, by name.
     pub sprites: Vec<SpriteFiles>,
+    /// The ids of what came with the game, before any mod; None when nothing else was laid.
+    pub made: Option<Vec<(Made, String)>>,
+}
+
+/// A kind of thing a mod or the player can add, for `made_by_game`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    Powerup,
+    Enemy,
+    Player,
+    Map,
+    Farm,
+}
+
+/// Whether `id` came with the game and not from a mod or the player.
+pub(crate) fn made_by_game(made: Made, id: &str) -> bool {
+    data_of_own()
+        .made
+        .as_ref()
+        .is_none_or(|all| all.iter().any(|(m, i)| *m == made && i == id))
 }
 
 /// A pack's `sprites/<NAME>/` folder: a change to the game's sprite NAME. Each part left out keeps the game's.

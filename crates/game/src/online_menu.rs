@@ -328,9 +328,10 @@ impl Game {
     }
 
     pub fn wants_text(&self) -> bool {
-        matches!(self.state, State::Title)
-            && (matches!(self.page, Page::Join | Page::Relay)
-                || self.page == Page::Publish && self.publish.types())
+        self.page == Page::Note && self.writing.types()
+            || matches!(self.state, State::Title)
+                && (matches!(self.page, Page::Join | Page::Relay)
+                    || self.page == Page::Publish && self.publish.types())
     }
 
     /// The page was served over https, so it can reach only a secure relay.
@@ -616,6 +617,7 @@ impl Game {
                 self.close_relay();
             }
             Page::Publish => self.typed_publish(text),
+            Page::Note => self.typed_note(text),
             _ => {}
         }
     }

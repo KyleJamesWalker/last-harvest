@@ -39,6 +39,8 @@ pub(crate) enum Page {
     Separate,
     /// The daily night: its lock or its start, today's best and the day's board.
     Daily,
+    /// A note about the night paused under it.
+    Note,
     /// A file dropped on the window.
     Dropped,
     /// Publishing a pack of the player's own through the store.
@@ -251,6 +253,11 @@ pub(crate) fn main_row(i: usize) -> [f32; 4] {
             ROW_H - 12.0,
         ]
     }
+}
+
+/// Covers the run a page opens over.
+pub(crate) fn hide_run(c: &mut Canvas) {
+    c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, NIGHT);
 }
 
 fn nights_and_kills(save: &crate::Save) -> String {
@@ -467,6 +474,7 @@ impl Game {
             Page::Replays => self.replays_page(input, tapped),
             Page::Dropped => self.dropped_page(input, tapped),
             Page::Publish => self.publish_page(input, tapped),
+            Page::Note => self.page = Page::Main,
             Page::History if back => {
                 self.page = Page::Stats;
                 self.sounds.push(Sfx::MenuBack);
@@ -1120,6 +1128,7 @@ impl Game {
             Page::Daily => self.draw_daily(c),
             Page::Dropped => self.draw_dropped(c),
             Page::Publish => self.draw_publish(c),
+            Page::Note => {}
         }
     }
 
@@ -1133,7 +1142,7 @@ impl Game {
     /// What Settings hides of the run it opens over.
     fn draw_run_back(&self, c: &mut Canvas) {
         if self.settings_in_run {
-            c.rect(0.0, 0.0, SCREEN_W, SCREEN_H, NIGHT);
+            hide_run(c);
         }
     }
 

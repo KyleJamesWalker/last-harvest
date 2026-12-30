@@ -1572,6 +1572,9 @@ impl Harvest {
                 Align::Center,
             );
         }
+        if self.takes_notes {
+            crate::note::draw_open(c);
+        }
     }
 
     fn hud(&self, c: &mut Canvas) {
