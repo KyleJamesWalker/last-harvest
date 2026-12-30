@@ -5708,6 +5708,13 @@ impl Harvest {
         placed
     }
 
+    /// Whether dawn has come and the players are running home.
+    pub fn at_dawn(&self) -> bool {
+        !self.calm
+            && matches!(self.phase, Phase::Playing | Phase::LevelUp { .. })
+            && self.t >= dawn()
+    }
+
     /// How dread the music should feel, 0 to 1: the night wearing on and the dead closing in.
     pub fn dread(&self) -> f32 {
         if self.calm || !matches!(self.phase, Phase::Playing | Phase::LevelUp { .. }) {
@@ -9523,6 +9530,17 @@ mod tests {
             len(sub(h.me().pos, fell)) > 30.0,
             "and so does the turned player"
         );
+    }
+
+    #[test]
+    fn dawns_music_plays_from_the_harvester_waking_until_the_night_is_over() {
+        let mut h = before_dawn();
+        h.calm = false;
+        assert!(!h.at_dawn());
+        h.update(&Input::default(), 0.02, &mut Vec::new());
+        assert!(h.at_dawn() && h.dread() > 0.0);
+        h.calm = true;
+        assert!(!h.at_dawn(), "not behind the menus");
     }
 
     #[test]

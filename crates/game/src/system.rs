@@ -30,6 +30,8 @@ pub struct Outputs {
     pub effects: f32,
     /// How tense the music should be, 0 (silent) to 1.
     pub dread: f32,
+    /// Whether dawn has come and the players are running home.
+    pub dawn: bool,
     pub brightness: [f32; 2],
     /// Top, then bottom.
     pub screens_on: [bool; 2],

@@ -1638,6 +1638,10 @@ impl Viewer {
         self.c.h.one_screen()
     }
 
+    pub fn at_dawn(&self) -> bool {
+        self.c.h.at_dawn()
+    }
+
     pub fn dread(&self) -> f32 {
         self.c.h.dread()
     }

@@ -520,6 +520,10 @@ impl Watching {
         self.paused || self.viewer.ended()
     }
 
+    pub fn at_dawn(&self) -> bool {
+        self.viewer.at_dawn()
+    }
+
     pub fn dread(&self) -> f32 {
         if self.paused {
             0.0

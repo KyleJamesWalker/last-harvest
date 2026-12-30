@@ -7,6 +7,7 @@ use std::sync::{Mutex, OnceLock};
 
 use last_harvest_game::art;
 use last_harvest_game::data::{self, Card, Data, Made, MapFile};
+use last_harvest_game::{DAWN_MUSIC, NIGHT_MUSIC};
 use last_harvest_pack::{self as pack, Pak, card};
 
 use crate::log;
@@ -1255,10 +1256,17 @@ fn keep_last_of_each_name(cards: &mut Vec<Card>) {
     cards.reverse();
 }
 
-/// `base` with each of `top`'s files in place of the one of the same name.
+/// `base` with each of `top`'s files in place of the one of the same name. Music of `top`'s own takes the place of
+/// all of `base`'s, whose layers would play a different song over it.
 fn overlay_sounds(base: Files, top: Files) -> Files {
+    let music = |file: &str| {
+        let name = file.strip_suffix(".ogg").unwrap_or(file);
+        NIGHT_MUSIC.contains(&name) || name == DAWN_MUSIC
+    };
+    let own = top.iter().any(|(n, _)| n == "music.ogg");
     let mut out: Files = base
         .into_iter()
+        .filter(|(n, _)| !(own && music(n)))
         .filter(|(n, _)| !top.iter().any(|(t, _)| t == n))
         .collect();
     out.extend(top);
@@ -1450,6 +1458,28 @@ mod tests {
             ["kill-bat.ogg", "kill-ghoul.ogg"],
             "the pack's ghoul wins, and a card replaced by one without a sound brings none"
         );
+    }
+
+    #[test]
+    fn a_packs_own_music_takes_the_place_of_all_the_games() {
+        let files = |names: &[&str]| -> Files {
+            let named = names.iter().map(|n| (n.to_string(), Vec::new()));
+            named.collect()
+        };
+        let names = |f: Files| -> Vec<String> { f.into_iter().map(|(n, _)| n).collect() };
+        let base = [
+            "ambience.ogg",
+            "music-dawn.ogg",
+            "music-near.ogg",
+            "music.ogg",
+        ];
+        let over = |top: &[&str]| names(overlay_sounds(files(&base), files(top)));
+        assert_eq!(over(&["music.ogg"]), ["ambience.ogg", "music.ogg"]);
+        assert_eq!(
+            over(&["music-dawn.ogg", "music.ogg"]),
+            ["ambience.ogg", "music-dawn.ogg", "music.ogg"]
+        );
+        assert_eq!(over(&["music-dawn.ogg"]), base);
     }
 
     #[test]
