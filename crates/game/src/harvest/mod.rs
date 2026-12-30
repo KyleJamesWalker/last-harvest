@@ -25,6 +25,7 @@ mod powerups;
 mod props;
 mod quick;
 mod range;
+mod reel;
 mod remote;
 pub mod replay;
 mod rim;
@@ -2354,7 +2355,7 @@ impl Harvest {
         self.phase = Phase::LevelUp {
             choices,
             selected: 0,
-            t: 1.0,
+            t: 5.0,
             picked: None,
         };
     }
@@ -2595,7 +2596,8 @@ impl Harvest {
         else {
             return;
         };
-        let t = t + dt;
+        let was = t;
+        let mut t = t + dt;
         if let Some(p) = picked {
             let p = p + dt;
             if p >= PICK_TIME && self.views > 1 {
@@ -2619,7 +2621,19 @@ impl Harvest {
             return;
         }
         let mut picked = None;
-        let live = t > CARDS_IN + self.dealt.iter().copied().fold(0.0, f32::max);
+        if self.reel_skips(&choices, t) && (input.pressed != Buttons::NONE || input.touch_started) {
+            t = self.last_stop(&choices);
+        }
+        match self.reel_stopped(&choices, was, t) {
+            Some(true) => {
+                sounds.push(Sfx::ReelRare);
+            }
+            Some(false) => sounds.push(Sfx::ReelStop),
+            None if self.reel_starts(was) => sounds.push(Sfx::ReelStart),
+            None if self.reel_ticks(&choices, was, t) => sounds.push(Sfx::ReelTick),
+            None => {}
+        }
+        let live = t > self.cards_ready(&choices);
         let released = self.card_released(input, live);
         if live {
             let n = choices.len();
@@ -5969,6 +5983,9 @@ mod coop;
 mod tests {
     use super::*;
 
+    /// Long enough for every card's reel to stop.
+    const CARDS_LAND: f32 = 4.0;
+
     static ADDED: std::sync::Mutex<Vec<&'static Enemy>> = std::sync::Mutex::new(Vec::new());
 
     #[test]
@@ -7237,7 +7254,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices: [choice("shotgun"), choice("pistol"), choice("running_shoes")],
             selected: 0,
-            t: 1.0,
+            t: CARDS_LAND,
             picked: None,
         };
         let tap = Input {
@@ -7510,7 +7527,7 @@ mod tests {
         level_up_on(&mut h, ["shotgun", "pistol", "running_shoes"]);
         let pistol = book().index("pistol").unwrap();
         let before = h.me().kit.level(pistol);
-        h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+        h.update(&Input::default(), CARDS_LAND, &mut Vec::new());
         h.update(
             &Input {
                 pressed: Buttons::X,
@@ -7539,7 +7556,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices: ids.map(choice),
             selected: 1,
-            t: 1.0,
+            t: CARDS_LAND,
             picked: None,
         };
     }
@@ -7623,7 +7640,7 @@ mod tests {
         step(&mut h, pointer(None, false));
         step(&mut h, pointer(Some(bottom), true));
         step(&mut h, pointer(None, false));
-        h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+        h.update(&Input::default(), CARDS_LAND, &mut Vec::new());
         assert_eq!(
             (card_state(&h).1, h.rerolls),
             (false, 1),
@@ -7631,7 +7648,7 @@ mod tests {
         );
         step(&mut h, pointer(Some(reroll), true));
         step(&mut h, pointer(Some(bottom), true));
-        h.update(&pointer(Some(bottom), false), CARDS_IN, &mut Vec::new());
+        h.update(&pointer(Some(bottom), false), CARDS_LAND, &mut Vec::new());
         step(&mut h, pointer(None, false));
         assert!(
             !card_state(&h).1,
@@ -7676,7 +7693,7 @@ mod tests {
             (0..300).all(|_| h.roll_choices(&[]).iter().all(|c| c.up != pistol)),
             "gone for the run"
         );
-        h.update(&Input::default(), CARDS_IN, &mut sounds);
+        h.update(&Input::default(), CARDS_LAND, &mut sounds);
         sounds.clear();
         h.update(
             &Input {
@@ -7747,7 +7764,7 @@ mod tests {
             matches!(h.phase, Phase::LevelUp { picked: None, .. }),
             "too soon after the deal"
         );
-        h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+        h.update(&Input::default(), CARDS_LAND, &mut Vec::new());
         let mut sounds = Vec::new();
         h.update(
             &Input {
@@ -7800,11 +7817,11 @@ mod tests {
             matches!(h.phase, Phase::LevelUp { picked: None, .. }),
             "the tap banished instead of taking"
         );
-        h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+        h.update(&Input::default(), CARDS_LAND, &mut Vec::new());
         let before = shown(&h);
         h.update(&tap(mid(LevelKey::Reroll)), 0.016, &mut Vec::new());
         assert!(h.rerolls == 0 && shown(&h) != before);
-        h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+        h.update(&Input::default(), CARDS_LAND, &mut Vec::new());
         h.update(&tap(card(2.0)), 0.016, &mut Vec::new());
         h.update(&Input::default(), 0.016, &mut Vec::new());
         assert!(
@@ -7982,7 +7999,7 @@ mod tests {
         h.phase = Phase::LevelUp {
             choices,
             selected: 0,
-            t: 1.0,
+            t: CARDS_LAND,
             picked: None,
         };
         for _ in 0..5 {
@@ -7998,7 +8015,7 @@ mod tests {
                 panic!()
             };
             assert!(choices.iter().any(|c| c.found));
-            h.update(&Input::default(), CARDS_IN, &mut Vec::new());
+            h.update(&Input::default(), CARDS_LAND, &mut Vec::new());
         }
     }
 
@@ -9177,7 +9194,7 @@ mod tests {
             matches!(h.phase, Phase::LevelUp { picked: None, .. }),
             "too soon"
         );
-        h.update(&Input::default(), CARDS_IN, &mut sounds);
+        h.update(&Input::default(), CARDS_LAND, &mut sounds);
         for turn in [Buttons::A, Buttons::START] {
             h.update(
                 &Input {
@@ -9396,7 +9413,7 @@ mod tests {
             if let Phase::LevelUp {
                 picked: None, t, ..
             } = h.phase
-                && t > CARDS_IN
+                && t > CARDS_LAND
             {
                 level_ups += 1;
                 h.update(&x, 0.016, &mut Vec::new());
@@ -10056,7 +10073,7 @@ mod tests {
             if let Phase::LevelUp {
                 picked: None, t, ..
             } = h.phase
-                && t > CARDS_IN
+                && t > CARDS_LAND
             {
                 level_ups += 1;
                 h.update(&x, 0.016, &mut Vec::new());
