@@ -829,6 +829,22 @@ photo_left.es {L1} + Izq.: Foto anterior
 photo_right.en {L1} + Right: Next photo
 photo_right.es {L1} + Der.: Foto siguiente
 
+[offers]
+ad.en AD
+ad.es ANUNCIO
+more.en Watch an ad for {0} more
+more.es Mira un anuncio y consigue {0} más
+raise_title.en NOT YET BURIED
+raise_title.es AÚN NO ENTERRADO
+raise_ad.en Watch an ad to rise from the dead, once a night
+raise_ad.es Mira un anuncio para volver de entre los muertos, una vez por noche
+raise_text.en Rise from the dead, once a night
+raise_text.es Vuelve de entre los muertos, una vez por noche
+raise.en {X} Raise the dead
+raise.es {X} Volver
+rest.en {B} Rest in peace
+rest.es {B} Descansar en paz
+
 [cards]
 banish_one.en Tap the card to banish, or Banish to keep them all
 banish_one.es Toca la carta que descartas, o Descartar para quedártelas

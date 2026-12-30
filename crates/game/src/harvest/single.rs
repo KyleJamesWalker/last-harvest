@@ -66,7 +66,9 @@ impl Harvest {
     ) -> (Input, f32) {
         let mut own = without(*input, Buttons::L2 | Buttons::R2);
         self.since_throw += dt;
-        let playing = matches!(self.phase, Phase::Playing) && self.menu.is_none();
+        let playing = matches!(self.phase, Phase::Playing)
+            && self.menu.is_none()
+            && self.offers.grave.is_none();
         if !playing {
             self.aiming = None;
             self.glance = false;
@@ -172,6 +174,7 @@ impl Harvest {
         self.aiming.is_some()
             || self.glance
             || self.menu.is_some()
+            || self.offers.grave.is_some()
             || self.photo_by_other()
             || matches!(self.phase, Phase::LevelUp { .. })
             || self.eye().picking()

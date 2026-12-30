@@ -181,9 +181,42 @@ pub trait PlayerMade {
     }
 }
 
+/// An ad to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ad {
+    /// Between two runs.
+    Between,
+    /// One the player chose to watch, for a reward.
+    Reward,
+}
+
+/// What a platform with ads can show now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AdState {
+    /// The player bought the game free of ads.
+    pub removed: bool,
+    /// An ad of each kind is loaded.
+    pub reward: bool,
+    pub between: bool,
+}
+
+/// Ads, and the purchase that removes them. Consent to them is the backend's own, apart from play stats'.
+pub trait Ads {
+    /// None where the platform has no ads: the game then never mentions them.
+    fn ads(&self) -> Option<AdState> {
+        None
+    }
+    /// Shows a loaded ad. The game stands still until `poll_ad` answers, so every call needs an answer, a failure too.
+    fn show_ad(&mut self, _ad: Ad) {}
+    /// Whether the ad that has just closed was watched to its end, if one has.
+    fn poll_ad(&mut self) -> Option<bool> {
+        None
+    }
+}
+
 /// Every hook, behind the one handle the app holds.
 pub trait Platform:
-    Achievements + CloudSaves + Metrics + StoreOverlay + InputGlyphs + Leaderboards + PlayerMade
+    Achievements + CloudSaves + Metrics + StoreOverlay + InputGlyphs + Leaderboards + PlayerMade + Ads
 {
     /// Called once a frame, for platforms that pump callbacks.
     fn tick(&mut self) {}
@@ -205,6 +238,7 @@ impl StoreOverlay for NoOp {}
 impl InputGlyphs for NoOp {}
 impl Leaderboards for NoOp {}
 impl PlayerMade for NoOp {}
+impl Ads for NoOp {}
 impl Platform for NoOp {}
 
 /// One call a `Recorder` saw.
@@ -216,6 +250,7 @@ pub enum Call {
     Send(u64, Vec<Event>),
     SendCrash(u64, String),
     OpenStore,
+    ShowAd(Ad),
     SubmitDaily(String, u64),
     FetchDaily(String),
     BrowseItems,
@@ -227,6 +262,9 @@ pub enum Call {
 
 #[derive(Default)]
 struct Log {
+    ads: Option<AdState>,
+    /// How each ad shown ended, oldest first.
+    watched: VecDeque<bool>,
     calls: Vec<Call>,
     ticks: u64,
     offline: bool,
@@ -255,6 +293,15 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    pub fn set_ads(&self, ads: Option<AdState>) {
+        self.log.borrow_mut().ads = ads;
+    }
+
+    /// Closes the ad on show, watched to its end or not.
+    pub fn close_ad(&self, watched: bool) {
+        self.log.borrow_mut().watched.push_back(watched);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -500,6 +547,20 @@ impl PlayerMade for Recorder {
 
     fn poll_published(&mut self) -> Option<Result<Published, Unpublished>> {
         self.log.borrow_mut().published.pop_front()
+    }
+}
+
+impl Ads for Recorder {
+    fn ads(&self) -> Option<AdState> {
+        self.log.borrow().ads
+    }
+
+    fn show_ad(&mut self, ad: Ad) {
+        self.push(Call::ShowAd(ad));
+    }
+
+    fn poll_ad(&mut self) -> Option<bool> {
+        self.log.borrow_mut().watched.pop_front()
     }
 }
 

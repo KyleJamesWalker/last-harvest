@@ -74,6 +74,11 @@ tuning! {
     reel = "levelup" "reel",
     reel_each = "levelup" "reel_each",
     reel_rare = "levelup" "reel_rare",
+    offer_start = "offers" "start",
+    offer_uses = "offers" "uses",
+    offer_raises = "offers" "raises",
+    offer_after = "offers" "after",
+    offer_every = "offers" "every",
     daily_pool = "daily" "pool",
     daily_unlock = "daily" "unlock",
     max_zombies = "zombies" "max",
@@ -250,7 +255,7 @@ fn number(n: usize, section: &str, key: &str, value: &str) -> Result<f32, String
     );
     let whole = matches!(
         (section, key),
-        ("levelup", "night_pool") | ("daily", "pool" | "unlock")
+        ("levelup", "night_pool") | ("daily", "pool" | "unlock") | ("offers", _)
     );
     let share = (section, key) == ("levelup", "new_share");
     let ok = |v: &f32| {

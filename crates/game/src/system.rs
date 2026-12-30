@@ -37,6 +37,27 @@ pub struct Outputs {
     pub low_led: bool,
 }
 
+/// What a free copy shows an ad for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Between two runs, for nothing.
+    Break,
+    /// More banishes, rerolls and favors in this run.
+    Uses,
+    /// To rise from the dead, once.
+    Raise,
+}
+
+/// A platform's ads and the purchase that removes them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ads {
+    /// The player bought the game free of ads.
+    pub removed: bool,
+    /// An ad for a reward is loaded, and one between runs.
+    pub reward: bool,
+    pub between: bool,
+}
+
 /// What the game asks of the platform's store or console hooks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
@@ -54,6 +75,8 @@ pub enum Ask {
     BrowseItems,
     /// Open the mod editor that came with the game.
     EditPacks,
+    /// Show the offer's ad, for `Game::offer_done`.
+    Offer(Offer),
     /// Open the store page of the app with this number on Steam.
     StorePage(u32),
 }

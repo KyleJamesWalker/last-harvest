@@ -254,6 +254,7 @@ The game takes only the settings from the player's save, opens everything, sends
 | `LAST_HARVEST_MAPS` | Maps. Default: `data/maps`. |
 | `LAST_HARVEST_FARMS` | Farms a player card picks: `<id>.txt` and `<id>.ground.txt`. Default: `data/farms`. |
 | `LAST_HARVEST_MODS` | Mod packs. Default: `data/mods`. |
+| `LAST_HARVEST_ADS` | `free` or `bought`: tries the game as on a platform with ads, before or after the player pays to remove them. A stand-in for an ad stops the game for two seconds. The numbers are in `tuning.txt`, `[offers]`. |
 | `LAST_HARVEST_ITEMS` | A folder of [packs left unzipped](modding.md#packs-from-a-store), each in a folder named by a number, as a store keeps the ones a player subscribed to. |
 | `LAST_HARVEST_UNLOCK_ALL` | Offers every powerup and opens every player, whatever the save has unlocked. |
 | `LAST_HARVEST_KIT` | Starts every run with these powerups, as comma-separated `id` or `id:level`, such as `scythe:3,crows,dog`. |
