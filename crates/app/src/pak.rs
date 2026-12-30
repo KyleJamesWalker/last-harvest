@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use last_harvest_game::art;
-use last_harvest_game::data::{self, Card, Data, MapFile};
+use last_harvest_game::data::{self, Card, Data, Made, MapFile};
 use last_harvest_pack::{self as pack, Pak, card};
 
 use crate::log;
@@ -973,6 +973,38 @@ impl Laid {
     }
 }
 
+/// The ids of what `pak`, or the build itself, holds as tables, maps and farms; its cards are named inside them.
+fn made_ids(pak: &Pak) -> Vec<(Made, String)> {
+    let table = |file: &str| {
+        pak.get(file)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .or(last_harvest_game::built_in_table(file))
+            .map(sections)
+            .unwrap_or_default()
+    };
+    let stems = |dir: &str| {
+        pak.names(dir)
+            .into_iter()
+            .filter_map(|n| Some(n.split_once('.')?.0.to_string()))
+    };
+    let (powerups, enemies) = (table(pack::POWERUPS), table(pack::ENEMIES));
+    powerups
+        .into_iter()
+        .map(|id| (Made::Powerup, id))
+        .chain(enemies.into_iter().map(|id| (Made::Enemy, id)))
+        .chain(stems(pack::MAPS).map(|id| (Made::Map, id)))
+        .chain(stems(pack::FARMS).map(|id| (Made::Farm, id)))
+        .collect()
+}
+
+/// The names between brackets that head a table's sections.
+fn sections(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix('[')?.split_once(']'))
+        .map(|(id, _)| id.to_string())
+        .collect()
+}
+
 /// Lays `content` over `base`, then the mods and the loose files.
 fn lay_out(
     base: Option<Pak>,
@@ -1009,6 +1041,9 @@ fn lay_out(
         .map(|(n, p)| (n.clone(), fingerprint(p)))
         .collect();
     let mut built_in_cards = pak.names(pack::ENEMY_CARDS);
+    let mut made = made_ids(&pak);
+    let own_players = pak.names(pack::PLAYER_CARDS);
+    let own_enemies = built_in_cards.clone();
     for (name, m) in mods {
         let brought = m.names(pack::ENEMY_CARDS);
         built_in_cards.retain(|c| !brought.contains(c));
@@ -1106,6 +1141,7 @@ fn lay_out(
         props,
         maps,
         sprites,
+        made: None,
     };
     if blank_atlas && data.atlas.is_none() {
         data.atlas = Some(vec![0; (art::ATLAS_W * art::ATLAS_H * 4) as usize].into());
@@ -1159,6 +1195,14 @@ fn lay_out(
     }
     keep_last_of_each_name(&mut data.cards);
     keep_last_of_each_name(&mut data.players);
+    for (kind, names, cards) in [
+        (Made::Enemy, &own_enemies, &data.cards),
+        (Made::Player, &own_players, &data.players),
+    ] {
+        let own = cards.iter().filter(|c| names.contains(&c.name));
+        made.extend(own.flat_map(|c| sections(&c.text)).map(|id| (kind, id)));
+    }
+    data.made = Some(made);
     let mut sounds = pak.take_dir(pack::SOUNDS);
     let forced = std::env::var_os("LAST_HARVEST_SOUNDS").is_some();
     if (forced || !had_base)
@@ -1239,6 +1283,15 @@ fn with_own_sounds(mut sounds: Files, own: OwnSounds) -> Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_games_own_ids_are_told_from_what_is_laid_over_them() {
+        let made = made_ids(&Pak::empty());
+        let has = |m, id: &str| made.contains(&(m, id.to_string()));
+        assert!(has(Made::Powerup, "pistol") && has(Made::Enemy, "skinny"));
+        assert!(!has(Made::Powerup, "aunt_ednas_pan"));
+        assert_eq!(sections("# [no]\n[a]\nx 1\n  [b] # c\n"), ["a", "b"]);
+    }
 
     #[test]
     fn a_pack_is_keyed_by_its_id_or_its_file_where_ids_clash_or_are_missing() {

@@ -1,6 +1,7 @@
 //! A run's damage by what dealt it, and how long each weapon was held, for the damage per second at its end.
 
 use super::player::PlayerId;
+use super::told::Foe;
 use crate::netsync::snapshot::BookState;
 
 /// Damage dealt this run, by player and weapon.
@@ -35,6 +36,11 @@ pub(super) struct Book {
     pub hearts: u32,
     /// The night's time the player first fell, even if the run was undying and stood them back up.
     pub fell: Option<f32>,
+    /// What dealt the last hit, and the one that felled the player first.
+    pub hit_by: Option<Foe>,
+    pub felled_by: Option<Foe>,
+    /// By place in the powerup book: times its card came up, was taken, and the level it first was.
+    cards: Vec<(u32, u32, u32)>,
     /// Turned: seconds spent leading the dead, and the bites their swarm landed.
     pub led: f32,
     pub bites: u32,
@@ -66,8 +72,39 @@ impl Book {
             held: vec![0.0; defs],
             useful: vec![0.0; defs],
             kills: vec![0; defs],
+            cards: vec![(0, 0, 0); defs],
             ..Self::default()
         }
+    }
+
+    /// The player fell at `t`; only the first time counts.
+    pub fn fall(&mut self, t: f32) {
+        if self.fell.is_none() {
+            (self.fell, self.felled_by) = (Some(t), self.hit_by);
+        }
+    }
+
+    pub fn offer(&mut self, def: usize) {
+        self.card_mut(def).0 += 1;
+    }
+
+    pub fn take(&mut self, def: usize, level: u32) {
+        let c = self.card_mut(def);
+        c.1 += 1;
+        if c.2 == 0 {
+            c.2 = level;
+        }
+    }
+
+    fn card_mut(&mut self, def: usize) -> &mut (u32, u32, u32) {
+        if def >= self.cards.len() {
+            self.cards.resize(def + 1, (0, 0, 0));
+        }
+        &mut self.cards[def]
+    }
+
+    pub fn card(&self, def: usize) -> (u32, u32, u32) {
+        self.cards.get(def).copied().unwrap_or_default()
     }
 }
 
@@ -160,6 +197,9 @@ impl Tally {
             kills_other: 0,
             hearts: 0,
             fell: None,
+            hit_by: None,
+            felled_by: None,
+            cards: Vec::new(),
             led: 0.0,
             bites: 0,
         };
