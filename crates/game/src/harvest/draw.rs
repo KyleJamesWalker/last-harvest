@@ -10,6 +10,7 @@ use super::card::{self, Words};
 use super::juice::{self, Tone};
 use super::map::TILE;
 use super::powerups::{Kind, Zone, book};
+use super::reel::Turning;
 use super::sight::Mark;
 use super::weapons::{BOLT_LIFE, Hazard};
 use super::{
@@ -1654,6 +1655,117 @@ impl Harvest {
         skull(c, left - 9.0 * 4.0, 32.0, 4.0);
     }
 
+    /// What the reels throw off: hearts flying in to set them going, then sparks from each card as it stops.
+    fn reel_sparks(&self, c: &mut Canvas, choices: &[Choice; 3], t: f32, top: f32) {
+        const FLY: f32 = 0.45;
+        let chance = |n: usize| ((n as f32 * 12.9898).sin() * 43_758.547).fract().abs();
+        for i in 0..3 {
+            let (stop, y) = (self.reel_stop(choices, i), top + i as f32 * CHOICE_ROW);
+            let since = t - self.dealt[i];
+            if stop == self.dealt[i] {
+                continue;
+            }
+            for j in 0..5 {
+                let k = (since - j as f32 * 0.05 - i as f32 * 0.07) / FLY;
+                if !(0.0..1.0).contains(&k) {
+                    continue;
+                }
+                let r = chance(i * 5 + j);
+                let from = [SCREEN_W * (0.25 + 0.5 * r), SCREEN_H + 30.0];
+                let to = [CARD_X + 64.0 + 120.0 * j as f32, y + CARD_H / 2.0];
+                let (px, py) = (
+                    from[0] + (to[0] - from[0]) * k,
+                    from[1] + (to[1] - from[1]) * k * (2.0 - k)
+                        - (k * std::f32::consts::PI).sin() * 60.0,
+                );
+                let size = 9.0 - 4.0 * k;
+                let heart = crate::art::ZOMBIE_HEART[(t * 12.0) as usize % 6];
+                c.art(heart, px, py, size, false, [1.0, 1.0, 1.0, 1.0 - k * k * k]);
+            }
+            let past = t - stop;
+            let big = choices[i].rare || choices[i].found;
+            let (n, life) = if big { (44, 0.9) } else { (12, 0.45) };
+            if !(0.0..life).contains(&past) {
+                continue;
+            }
+            let color = match (choices[i].found, choices[i].rare) {
+                (true, _) => FIND,
+                (_, true) => GOLD,
+                _ => [1.0, 0.85, 0.6, 1.0],
+            };
+            for j in 0..n {
+                let [a, b, s] = [0, 1, 2].map(|q| chance(100 + i * 151 + j * 3 + q));
+                let wide = if big { CARD_W } else { 120.0 };
+                let speed = if big { 520.0 } else { 300.0 };
+                let px = CARD_X + 16.0 + wide * a + (a - 0.5) * speed * past;
+                let py = y + CARD_H / 2.0 + (b - 0.75) * speed * past + 700.0 * past * past;
+                let size = (4.0 + 6.0 * s) * (1.0 - past / life);
+                c.rect(
+                    px,
+                    py,
+                    size,
+                    size,
+                    [color[0], color[1], color[2], 1.0 - past / life],
+                );
+            }
+        }
+    }
+
+    /// A card still turning: a row of upgrades' pictures running left past the place its own stops at.
+    fn reel(&self, c: &mut Canvas, [x, y, w, h]: [f32; 4], i: usize, up: usize, r: Turning) {
+        const SIZE: f32 = 96.0;
+        const STEP: f32 = 112.0;
+        board::draw_as(c, [x, y, w, h], Board::on(false), 300 + 40 * i as u32, 1.0);
+        let (slot, top) = (x + 16.0, y + (h - SIZE) / 2.0);
+        c.rect(slot, top, SIZE, SIZE, [0.0, 0.0, 0.0, 0.35]);
+        c.clip(Some([x + 6.0, y, w - 12.0, h]));
+        let first = r.at.floor() as i32;
+        for m in first - 1..first + (w / STEP) as i32 + 2 {
+            let at = slot + (m as f32 - r.at) * STEP;
+            let far = ((at - slot).abs() / w).min(1.0);
+            let art = self.reel_picture(up, i, m, r.stop);
+            let alpha = 1.0 - 0.75 * far;
+            for ghost in (1..4).rev() {
+                let a = alpha * r.speed * 0.3 / ghost as f32;
+                let behind = ghost as f32 * r.speed * 26.0;
+                c.art(
+                    art,
+                    at + behind,
+                    top,
+                    SIZE / 16.0,
+                    false,
+                    [1.0, 1.0, 1.0, a],
+                );
+            }
+            c.art(art, at, top, SIZE / 16.0, false, [1.0, 1.0, 1.0, alpha]);
+        }
+        c.clip(None);
+        // The mark the pictures run past, kicked by each one.
+        let kick = (1.0 - r.at.fract()) * 5.0 * r.speed.sqrt();
+        let (o, t) = (4.0 + kick, 5.0);
+        let glow = if r.held {
+            0.7 + 0.3 * (r.at * 9.0).sin()
+        } else {
+            0.55
+        };
+        let gold = [GOLD[0], GOLD[1], GOLD[2], glow];
+        let (l, u, s) = (slot - o, top - o, SIZE + 2.0 * o);
+        c.rect(l, u, s, t, gold);
+        c.rect(l, u + s - t, s, t, gold);
+        c.rect(l, u, t, s, gold);
+        c.rect(l + s - t, u, t, s, gold);
+        if r.held {
+            for (ex, ey, ew, eh) in [
+                (x - 6.0, y - 6.0, w + 12.0, 6.0),
+                (x - 6.0, y + h, w + 12.0, 6.0),
+                (x - 6.0, y, 6.0, h),
+                (x + w, y, 6.0, h),
+            ] {
+                c.rect(ex, ey, ew, eh, [GOLD[0], GOLD[1], GOLD[2], glow * 0.8]);
+            }
+        }
+    }
+
     /// The upgrade cards: each slides in a beat after the last, the selected one breathes, rare ones shimmer gold,
     /// and a pick flashes white while the rest fade.
     fn choices(
@@ -1666,12 +1778,25 @@ impl Harvest {
         top: f32,
     ) {
         let fade = picked.map_or(1.0, |p| 1.0 - p / PICK_TIME);
+        let last = self.last_stop(choices);
+        let jolt = self.reel_jolt(choices, t);
         for (i, ch) in choices.iter().enumerate() {
             let k = back_out(((t - self.dealt[i] - i as f32 * 0.07) / 0.28).clamp(0.0, 1.0));
-            let on = i == selected;
-            let (x, y) = (CARD_X + (1.0 - k) * 1000.0, top + i as f32 * CHOICE_ROW);
+            let turning = picked
+                .is_none()
+                .then(|| self.reel_at(choices, i, t))
+                .flatten();
+            let on = i == selected && (picked.is_some() || t >= last);
+            let (x, y) = (
+                CARD_X + (1.0 - k) * 1000.0 + jolt[0],
+                top + i as f32 * CHOICE_ROW + jolt[1],
+            );
             let (w, h) = (CARD_W, CARD_H);
             let alpha = if on { 1.0 } else { fade };
+            if let Some(reel) = turning {
+                self.reel(c, [x, y, w, h], i, ch.up, reel);
+                continue;
+            }
             let doomed = self.banishing && book().defs[ch.up].kind != Kind::Filler;
             let blessed = self.favoring && book().defs[ch.up].kind != Kind::Filler;
             if ch.rare || ch.found || doomed || blessed {
@@ -1712,6 +1837,18 @@ impl Harvest {
             };
             if let Some(p) = picked.filter(|_| on && crate::comfort::get().flashes) {
                 c.rect(x, y, w, h, [1.0, 1.0, 1.0, 0.8 * (1.0 - p / PICK_TIME)]);
+            }
+            let since = t - self.reel_stop(choices, i);
+            if picked.is_none() && since < LANDED && self.last_stop(choices) > self.dealt[i] {
+                let left = 1.0 - since / LANDED;
+                let [r, g, b, a] = match (ch.found, ch.rare) {
+                    (true, _) => [FIND[0], FIND[1], FIND[2], 0.85],
+                    (_, true) => [GOLD[0], GOLD[1], GOLD[2], 0.85],
+                    _ => [1.0, 1.0, 1.0, 0.25],
+                };
+                if crate::comfort::get().flashes {
+                    c.rect(x, y, w, h, [r, g, b, a * left]);
+                }
             }
             if ch.rare {
                 let band = x + (t * 0.9).fract() * (w + 60.0) - 60.0;
@@ -1762,8 +1899,14 @@ impl Harvest {
                 super::shapes::strike(c, left - 6.0, y + at + size * 0.62, long + 12.0, alpha);
             }
         }
+        if picked.is_none() {
+            self.reel_sparks(c, choices, t, top);
+        }
     }
 }
+
+/// Seconds a card stays lit after its reel stops.
+const LANDED: f32 = 0.3;
 
 const BONE: Color = [0.92, 0.88, 0.78, 1.0];
 const SHADED_BONE: Color = [0.79, 0.74, 0.65, 1.0];

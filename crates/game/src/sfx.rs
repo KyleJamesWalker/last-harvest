@@ -33,6 +33,10 @@ pub const CUES: &[&str] = &[
     "menu-open",
     "menu-back",
     "title-moan",
+    "reel-start",
+    "reel-tick",
+    "reel-stop",
+    "reel-rare",
 ];
 
 /// The sample rates a sound file may have, and the longest a sound effect may play.
@@ -64,6 +68,12 @@ pub enum Sfx {
     MenuMove,
     MenuOpen,
     MenuBack,
+    /// The level-up cards' reels: the crank that sets them off, a picture going by, one stopping, and one stopping on
+    /// a rare or found card.
+    ReelStart,
+    ReelTick,
+    ReelStop,
+    ReelRare,
     /// One of the dead walking behind the title.
     Moan {
         pan: i8,
