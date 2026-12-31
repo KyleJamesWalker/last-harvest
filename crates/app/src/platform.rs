@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 use crate::metrics::Telemetry;
-use last_harvest_game::{Ask, Buttons, Game};
+use last_harvest_game::{Ask, Buttons, Game, Offer};
 pub use last_harvest_platform::*;
 
 /// Frames between looks at what the player is subscribed to.
@@ -18,16 +18,42 @@ thread_local! {
 }
 
 /// The public build's backend: it does nothing, except send play stats when the build names a metrics Worker
-/// (`sink.rs`) and the player shares them.
+/// (`sink.rs`) and the player shares them, and stand in for ads while `LAST_HARVEST_ADS` is set.
 pub fn backend() -> Box<dyn Platform> {
-    match crate::sink::WorkerMetrics::from_build() {
-        Some(sink) => Box::new(Public(sink)),
-        None => Box::new(NoOp),
+    let sink = crate::sink::WorkerMetrics::from_build();
+    let ads = StandIn::from_env();
+    if sink.is_none() && ads.is_none() {
+        return Box::new(NoOp);
     }
+    Box::new(Public { sink, ads })
 }
 
-/// The public backend with a metrics sink: every other hook does nothing, as in `NoOp`.
-struct Public(crate::sink::WorkerMetrics);
+struct Public {
+    sink: Option<crate::sink::WorkerMetrics>,
+    ads: Option<StandIn>,
+}
+
+/// Plays the part of an ad network, to try the game's ads without one: an ad is the game standing still a moment.
+struct StandIn {
+    removed: bool,
+    since: Option<std::time::Instant>,
+}
+
+impl StandIn {
+    const LASTS: std::time::Duration = std::time::Duration::from_secs(2);
+
+    fn from_env() -> Option<Self> {
+        let removed = match std::env::var("LAST_HARVEST_ADS").ok()?.as_str() {
+            "free" => false,
+            "bought" => true,
+            _ => return None,
+        };
+        Some(Self {
+            removed,
+            since: None,
+        })
+    }
+}
 
 impl Achievements for Public {}
 impl CloudSaves for Public {}
@@ -37,21 +63,48 @@ impl Leaderboards for Public {}
 impl PlayerMade for Public {}
 impl Platform for Public {}
 
+impl Ads for Public {
+    fn ads(&self) -> Option<AdState> {
+        self.ads.as_ref().map(|a| AdState {
+            removed: a.removed,
+            reward: true,
+            between: true,
+        })
+    }
+    fn show_ad(&mut self, ad: Ad) {
+        crate::log!("ads: standing in for one, {ad:?}");
+        if let Some(a) = &mut self.ads {
+            a.since = Some(std::time::Instant::now());
+        }
+    }
+    fn poll_ad(&mut self) -> Option<bool> {
+        let since = &mut self.ads.as_mut()?.since;
+        since
+            .take_if(|t| t.elapsed() >= StandIn::LASTS)
+            .map(|_| true)
+    }
+}
+
 impl Metrics for Public {
     fn collects(&self) -> bool {
-        self.0.collects()
+        self.sink.as_ref().is_some_and(|s| s.collects())
     }
+    /// PRIVACY.md promises that store builds ask first.
     fn on_by_default(&self) -> bool {
-        true
+        !cfg!(feature = "store")
     }
     fn send(&mut self, batch: u64, events: &[Event]) {
-        self.0.send(batch, events);
+        if let Some(s) = &mut self.sink {
+            s.send(batch, events);
+        }
     }
     fn send_crash(&mut self, batch: u64, report: &str) {
-        self.0.send_crash(batch, report);
+        if let Some(s) = &mut self.sink {
+            s.send_crash(batch, report);
+        }
     }
     fn poll_sent(&mut self) -> Option<u64> {
-        self.0.poll_sent()
+        self.sink.as_mut()?.poll_sent()
     }
 }
 
@@ -95,6 +148,14 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
     while let Some(board) = platform.poll_board() {
         game.set_daily_board(&board.day, board.entries);
     }
+    game.set_ads(platform.ads().map(|a| last_harvest_game::Ads {
+        removed: a.removed,
+        reward: a.reward,
+        between: a.between,
+    }));
+    if let Some(earned) = platform.poll_ad() {
+        game.offer_done(earned);
+    }
     game.set_overlay(platform.overlay_open());
     let frame = FRAME.get();
     FRAME.set(frame.wrapping_add(1));
@@ -107,7 +168,7 @@ pub fn serve(game: &mut Game, hooks: &mut Hooks, dt: f32) {
         game.set_items_changed(
             crate::pak::items_changed(&platform.items()) || crate::pak::mods_changed(),
         );
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         game.set_edits_packs(crate::editor::found() && crate::trial::folder().is_none());
     }
     game.set_opens_links(crate::links::can_open());
@@ -151,6 +212,17 @@ pub fn glyphs(game: &mut Game, platform: &dyn Platform) {
     game.set_button_labels(labels.iter().map(|(b, l)| (*b, l.as_str())));
 }
 
+#[cfg(test)]
+#[test]
+fn only_a_store_build_asks_before_it_sends_play_stats() {
+    let sink = crate::sink::WorkerMetrics::new("http://127.0.0.1:9", "test".into(), None);
+    let platform = Public {
+        sink: Some(sink),
+        ads: None,
+    };
+    assert_eq!(platform.on_by_default(), !cfg!(feature = "store"));
+}
+
 pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
     for ask in asks {
         match ask {
@@ -160,9 +232,17 @@ pub fn hand(asks: impl IntoIterator<Item = Ask>, platform: &mut dyn Platform) {
             Ask::DailyBoard(day) => platform.fetch_daily(&day.key()),
             Ask::BrowseItems => platform.browse_items(),
             Ask::EditPacks => {
-                #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+                #[cfg(not(any(
+                    target_arch = "wasm32",
+                    target_os = "android",
+                    target_os = "ios"
+                )))]
                 crate::editor::open();
             }
+            Ask::Offer(offer) => platform.show_ad(match offer {
+                Offer::Break => Ad::Between,
+                Offer::Uses | Offer::Raise => Ad::Reward,
+            }),
             Ask::StorePage(app) => crate::links::open_steam_page(app),
         }
     }

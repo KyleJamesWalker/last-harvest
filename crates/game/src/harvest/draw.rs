@@ -110,6 +110,7 @@ impl Harvest {
         self.rise_mark(c, cam);
         c.anchor([0.5, 0.5]);
         self.paused_bottom(c);
+        self.draw_grave(c);
         if let Phase::LevelUp {
             choices,
             selected,
@@ -129,6 +130,7 @@ impl Harvest {
             let how = match (self.banishing, self.favoring, self.taps) {
                 (true, ..) => tr("cards.banish_one"),
                 (_, true, _) => tr("cards.favor_one"),
+                _ if self.by_touch() => tr("cards.offer_touch"),
                 (.., true) => &pad::card_hint(tr("cards.offer_tap")),
                 (.., false) => &pad::card_hint(tr("cards.offer")),
             };
@@ -167,6 +169,9 @@ impl Harvest {
             if !level_key_shows(key, self.level) {
                 continue;
             }
+            let offered = self.uses_offered(left);
+            let count = self.uses_label(left);
+            let left = if offered { left } else { self.uses_left(left) };
             let a = if left > 0 { fade } else { 0.4 * fade };
             let how = if left > 0 { Board::Plain } else { Board::Off };
             board::draw_as(c, [x, y, w, h], how, key as u32, fade);
@@ -186,8 +191,18 @@ impl Harvest {
                 [1.0, 1.0, 1.0, 0.6 * a],
                 Align::Left,
             );
+            if offered {
+                c.label(
+                    tr("offers.ad"),
+                    x + w - 16.0,
+                    y + 10.0,
+                    26.0,
+                    [GOLD[0], GOLD[1], GOLD[2], a],
+                    Align::Right,
+                );
+            }
             c.label(
-                format!("{name}  {left}"),
+                format!("{name}  {count}"),
                 x + w / 2.0,
                 y + h / 2.0 - 20.0,
                 40.0,
@@ -1009,10 +1024,12 @@ impl Harvest {
                 ]
                 .into_iter()
                 .filter(|k| level_key_shows(k.2, self.level))
-                .map(|(name, left, _)| trf("cards.left", &[&pad::hint(name), &left]))
+                .map(|(name, left, _)| {
+                    trf("cards.left", &[&pad::hint(name), &self.uses_left(left)])
+                })
                 .collect();
                 c.label(
-                    keys.join("      "),
+                    self.uses_hint().unwrap_or_else(|| keys.join("      ")),
                     SCREEN_W / 2.0,
                     716.0,
                     26.0,
@@ -1083,16 +1100,20 @@ impl Harvest {
                     keys += "      ";
                     keys += tr("credit.key");
                 }
-                crate::menu::fit_label(
-                    c,
-                    &pad::menu_hint(&keys),
-                    SCREEN_W / 2.0,
-                    keys_y,
-                    keys_size,
-                    SCREEN_W - 48.0,
-                    [1.0, 1.0, 1.0, 0.7 * a],
-                    Align::Center,
-                );
+                if self.by_touch() {
+                    self.draw_over_keys(c, a);
+                } else {
+                    crate::menu::fit_label(
+                        c,
+                        &pad::menu_hint(&keys),
+                        SCREEN_W / 2.0,
+                        keys_y,
+                        keys_size,
+                        SCREEN_W - 48.0,
+                        [1.0, 1.0, 1.0, 0.7 * a],
+                        Align::Center,
+                    );
+                }
                 if self.views > 1 {
                     let mut seats: Vec<usize> = (0..self.players.len()).collect();
                     seats.sort_by_key(|&p| self.number(p));
@@ -1532,7 +1553,9 @@ impl Harvest {
             );
             return;
         }
-        let how = pad::menu_hint(if self.taps {
+        let how = pad::menu_hint(if self.by_touch() {
+            tr("run.resume_touch")
+        } else if self.taps {
             tr("run.resume_tap")
         } else {
             tr("run.resume_key")

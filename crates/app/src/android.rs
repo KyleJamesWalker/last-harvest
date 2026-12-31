@@ -9,7 +9,7 @@
 
 use std::io::Cursor;
 use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -24,8 +24,8 @@ use glutin::context::{
 use glutin::display::{Display, DisplayApiPreference, GlDisplay};
 use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
 use last_harvest_game::{
-    Battery, Buttons, Canvas, Capture, Game, InputTracker, MAX_TOUCHES, PadFamily, RawInput,
-    SCREEN_H, SCREEN_W, Save, System,
+    Battery, Buttons, Canvas, Capture, Game, InputTracker, PadFamily, RawInput, SCREEN_H, SCREEN_W,
+    System,
 };
 use last_harvest_pack::Pak;
 use last_harvest_render::{Profile, Renderer};
@@ -34,11 +34,10 @@ use raw_window_handle::{
 };
 
 use crate::controllers::{Pad, Seats};
+use crate::phone::{Fingers, SaveFile, keep_replays};
 use crate::shot::{self, Shot};
 use crate::{VERSION, audio, log, pak, samples};
 
-/// Seconds a changed save waits for more changes before it is written.
-const SETTLE: f32 = 1.0;
 /// How often the frame loop wakes in the background to keep an online room's traffic moving.
 const AWAY_POLL: Duration = Duration::from_millis(50);
 const STICK_DEAD: f32 = 0.15;
@@ -251,71 +250,6 @@ impl Stats {
             (self.frames, self.total_ms, self.worst_ms, self.since) = (0, 0.0, 0.0, Instant::now());
         }
         self.system
-    }
-}
-
-/// A finger by slot, which it keeps until it lifts.
-#[derive(Clone, Copy)]
-struct Finger {
-    id: i32,
-    at: [f32; 2],
-    /// A frame has seen it; a tap can lift before the next frame, and must still count.
-    seen: bool,
-    lifted: bool,
-}
-
-#[derive(Default)]
-struct Fingers([Option<Finger>; MAX_TOUCHES]);
-
-impl Fingers {
-    fn down(&mut self, id: i32, at: [f32; 2]) {
-        if let Some(slot) = self.0.iter_mut().find(|f| f.is_none()) {
-            *slot = Some(Finger {
-                id,
-                at,
-                seen: false,
-                lifted: false,
-            });
-        }
-    }
-
-    fn moved(&mut self, id: i32, at: [f32; 2]) {
-        if let Some(f) = self
-            .0
-            .iter_mut()
-            .flatten()
-            .find(|f| f.id == id && !f.lifted)
-        {
-            f.at = at;
-        }
-    }
-
-    fn up(&mut self, id: i32) {
-        for slot in &mut self.0 {
-            if let Some(f) = slot
-                && f.id == id
-            {
-                f.lifted = true;
-                if f.seen {
-                    *slot = None;
-                }
-            }
-        }
-    }
-
-    /// Each slot's finger for this frame, mapped by `to`, dropping the ones that have lifted once a frame saw them.
-    fn frame(&mut self, to: impl Fn([f32; 2]) -> [f32; 2]) -> [Option<[f32; 2]>; MAX_TOUCHES] {
-        let mut out = [None; MAX_TOUCHES];
-        for (o, slot) in out.iter_mut().zip(&mut self.0) {
-            if let Some(f) = slot {
-                *o = Some(to(f.at));
-                f.seen = true;
-                if f.lifted {
-                    *slot = None;
-                }
-            }
-        }
-        out
     }
 }
 
@@ -668,28 +602,11 @@ struct App {
     /// When the attached pads were last listed, to drop the ones unplugged.
     listed: Instant,
     last: Instant,
-    save_path: Option<PathBuf>,
+    save: SaveFile,
     replay_dir: Option<PathBuf>,
-    written: Save,
-    unsaved: f32,
     stats: Stats,
     online: crate::online::Online,
     quit: bool,
-}
-
-/// Writes each finished replay into `dir`, keeping the last ten.
-fn keep_replays(dir: Option<&Path>, raws: Vec<Vec<u8>>) {
-    let Some(dir) = dir else { return };
-    for raw in raws {
-        match crate::replays::keep(dir, &raw, log::unix_now()) {
-            Ok(path) => log!(
-                "replay: {} ({} bytes before gzip)",
-                path.display(),
-                raw.len()
-            ),
-            Err(e) => log!("replay: {}: {e}", dir.display()),
-        }
-    }
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -982,22 +899,7 @@ impl App {
     }
 
     fn persist(&mut self, dt: f32, now: bool) {
-        let save = self.game.save();
-        if *save == self.written {
-            self.unsaved = 0.0;
-            return;
-        }
-        self.unsaved += dt;
-        if (now || self.unsaved >= SETTLE)
-            && let Some(path) = &self.save_path
-        {
-            let tmp = path.with_extension("tmp");
-            match std::fs::write(&tmp, save.to_text()).and_then(|()| std::fs::rename(&tmp, path)) {
-                Ok(()) => self.written = save.clone(),
-                Err(e) => log!("save: {}: {e}", path.display()),
-            }
-            self.unsaved = 0.0;
-        }
+        self.save.update(self.game.save(), dt, now);
     }
 
     /// With no window, an online night goes on as with a handheld's lid shut: the room's traffic keeps moving, and
@@ -1367,12 +1269,7 @@ fn run(android: AndroidApp) -> Result<(), String> {
     if let Some(dir) = android.internal_data_path() {
         crate::metrics::install_crash_hook(dir);
     }
-    let save_path = android.internal_data_path().map(|d| d.join("save.txt"));
-    let saved = save_path
-        .as_ref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|t| Save::parse(&t))
-        .unwrap_or_default();
+    let (save, saved) = SaveFile::load(android.internal_data_path().map(|d| d.join("save.txt")));
     if let Some(language) = language(&android) {
         last_harvest_game::set_device_language(&language);
     }
@@ -1381,7 +1278,7 @@ fn run(android: AndroidApp) -> Result<(), String> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64),
     );
-    game.load(saved.clone());
+    game.load(saved);
     game.record_replays(crate::replays::info());
     game.set_backlights(false);
     game.set_frame_caps(true);
@@ -1412,10 +1309,8 @@ fn run(android: AndroidApp) -> Result<(), String> {
         trackers: Vec::new(),
         listed: Instant::now(),
         last: Instant::now(),
-        save_path,
+        save,
         replay_dir: android.internal_data_path().map(|d| d.join("replays")),
-        written: saved,
-        unsaved: 0.0,
         stats: Stats::new(),
         online: Default::default(),
         quit: false,

@@ -744,6 +744,8 @@ farm.en the farm
 farm.es la granja
 key.en {Y}: store page
 key.es {Y}: página de la tienda
+tap.en Store page
+tap.es Página de la tienda
 
 [watch]
 content.en Made with content this copy of the game doesn't have
@@ -829,6 +831,22 @@ photo_left.es {L1} + Izq.: Foto anterior
 photo_right.en {L1} + Right: Next photo
 photo_right.es {L1} + Der.: Foto siguiente
 
+[offers]
+ad.en AD
+ad.es ANUNCIO
+more.en Watch an ad for {0} more
+more.es Mira un anuncio y consigue {0} más
+raise_title.en NOT YET BURIED
+raise_title.es AÚN NO ENTERRADO
+raise_ad.en Watch an ad to rise from the dead, once a night
+raise_ad.es Mira un anuncio para volver de entre los muertos, una vez por noche
+raise_text.en Rise from the dead, once a night
+raise_text.es Vuelve de entre los muertos, una vez por noche
+raise.en {X} Raise the dead
+raise.es {X} Volver
+rest.en {B} Rest in peace
+rest.es {B} Descansar en paz
+
 [cards]
 banish_one.en Tap the card to banish, or Banish to keep them all
 banish_one.es Toca la carta que descartas, o Descartar para quedártelas
@@ -836,6 +854,8 @@ favor_one.en Tap the card to take and favor, or Favor to cancel
 favor_one.es Toca la carta que tomas y prefieres, o Preferir para cancelar
 offer_tap.en Offer your hearts: tap a card, or Up / Down and {X}
 offer_tap.es Ofrece tus corazones: toca una carta, o Arriba / Abajo y {X}
+offer_touch.en Offer your hearts: tap a card
+offer_touch.es Ofrece tus corazones: toca una carta
 offer.en Offer your hearts: Up / Down and {X}
 offer.es Ofrece tus corazones: Arriba / Abajo y {X}
 waiting.en Waiting for the others to pick
@@ -884,6 +904,10 @@ survived.en Survived {0}   Level {1}   Kills {2}
 survived.es Aguantaste {0}   Nivel {1}   Bajas {2}
 keys.en {A}: try another farm      {B}: menu
 keys.es {A}: probar otra granja      {B}: menú
+again.en Try another farm
+again.es Probar otra granja
+menu.en Menu
+menu.es Menú
 found.en Found: {0}
 found.es Has hallado: {0}
 ready_one.en Something new can be found
@@ -926,6 +950,8 @@ status.en {0}   Level {1}   Kills {2}
 status.es {0}   Nivel {1}   Bajas {2}
 resume_tap.en {Start} or {B}: resume.   Up / Down and {A}, or tap
 resume_tap.es {Start} o {B}: seguir.   Arriba / Abajo y {A}, o toca
+resume_touch.en Tap one
+resume_touch.es Toca una
 resume_key.en {Start} or {B}: resume.   Up / Down and {A}
 resume_key.es {Start} o {B}: seguir.   Arriba / Abajo y {A}
 level.en LV {0}

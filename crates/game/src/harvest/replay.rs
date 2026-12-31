@@ -68,6 +68,9 @@ pub struct Setup {
     pub kind: Kind,
     /// The UTC day, in days since 1970, of a daily night.
     pub daily: Option<u32>,
+    /// The banishes, rerolls and favors a run starts with between them, and its raises, when the platform has offers.
+    pub uses: Option<u32>,
+    pub raises: u32,
 }
 
 impl Setup {
@@ -96,6 +99,8 @@ impl Setup {
             throw_every: 12.0,
             kind: Kind::Night,
             daily: None,
+            uses: None,
+            raises: 0,
         }
     }
 
@@ -166,6 +171,7 @@ impl Setup {
                 h
             }
         };
+        (h.offers.uses, h.offers.raises) = (self.uses, self.raises);
         h.setup = Some(Box::new(self.clone()));
         h
     }
@@ -217,6 +223,12 @@ look {}
         }
         if let Some(day) = self.daily {
             out += &format!("daily {day}\n");
+        }
+        if let Some(uses) = self.uses {
+            out += &format!("uses {uses}\n");
+        }
+        if self.raises > 0 {
+            out += &format!("raises {}\n", self.raises);
         }
         if let Some(farm) = &self.farm {
             out += &format!(
@@ -324,6 +336,8 @@ views {}
                 "seats" => s.seats = rest.split(',').map(str::to_string).collect(),
                 "farm" => s.farm = Some(rest.to_string()),
                 "daily" => s.daily = Some(num(rest, line)? as u32),
+                "uses" => s.uses = Some(num(rest, line)? as u32),
+                "raises" => s.raises = num(rest, line)? as u32,
                 "kit" => s.kit = rest.to_string(),
                 "start_t" => s.start_t = f(rest, line)?,
                 "one_screen" => s.one_screen = rest == "1",
@@ -391,6 +405,10 @@ pub(super) enum Op {
     Deal,
     /// Back to play from a level-up.
     Resume,
+    /// An offer gave this many more uses.
+    Uses(u8),
+    /// An offer raised the fallen player.
+    Raise,
 }
 
 /// A setting the game sets on a night between ticks, recorded only when it changes something.
@@ -404,6 +422,8 @@ pub(super) enum Set {
     Canvas([f32; 2]),
     Guides,
     CornerMap(bool),
+    /// Whether uses, and a raise, are on offer.
+    Offers([bool; 2]),
 }
 
 impl Harvest {
@@ -449,6 +469,12 @@ impl Harvest {
                     picked: None,
                 }
             }
+            Op::Uses(n) => {
+                if let Some(u) = &mut self.offers.uses {
+                    *u += u32::from(n);
+                }
+            }
+            Op::Raise => self.rise_again(sounds),
             Op::Resume => {
                 self.phase = Phase::Playing;
                 self.chest = false;
@@ -474,6 +500,7 @@ impl Harvest {
             Set::Canvas(_) => false,
             Set::Guides => self.photo.is_some(),
             Set::CornerMap(on) => self.corner_map != on,
+            Set::Offers(ready) => self.offers.ready != ready,
         };
         if changes {
             self.taping(|r| r.set(set));
@@ -749,6 +776,8 @@ impl Recorder {
             Op::As(p) => out.extend([9, p as u8]),
             Op::Deal => out.push(7),
             Op::Resume => out.push(8),
+            Op::Uses(n) => out.extend([10, n]),
+            Op::Raise => out.push(11),
         }
     }
 
@@ -767,6 +796,7 @@ impl Recorder {
             }
             Set::Guides => out.push(6),
             Set::CornerMap(on) => out.extend([7, on as u8]),
+            Set::Offers([uses, raise]) => out.extend([8, uses as u8, raise as u8]),
         }
     }
 
@@ -1157,6 +1187,7 @@ impl Replay {
                     5 => Set::Canvas(r.pair()?),
                     6 => Set::Guides,
                     7 => Set::CornerMap(r.u8()? != 0),
+                    8 => Set::Offers([r.u8()? != 0, r.u8()? != 0]),
                     n => return Err(format!("replay: unknown setting {n}")),
                 }),
                 CHECK => {
@@ -1202,6 +1233,8 @@ impl Replay {
                     7 => Op::Deal,
                     8 => Op::Resume,
                     9 if format > 3 => Op::As(r.u8()? as usize),
+                    10 => Op::Uses(r.u8()?),
+                    11 => Op::Raise,
                     n => return Err(format!("replay: unknown op {n}")),
                 }),
                 n => return Err(format!("replay: unknown event {n}")),
@@ -1709,6 +1742,7 @@ impl Harvest {
             Set::Canvas(size) => self.set_canvas(Some(size)),
             Set::Guides => self.toggle_guides(),
             Set::CornerMap(on) => self.set_corner_map(on),
+            Set::Offers([uses, raise]) => self.set_offers_ready(uses, raise),
         }
     }
 }

@@ -132,7 +132,7 @@ pub use strings::{
     set_device_language, whole as whole_strings,
 };
 pub use style::{Depth, FIGURE_DEPTH, Outline, Style};
-pub use system::{Ask, Battery, Outputs, System};
+pub use system::{Ads, Ask, Battery, Offer, Outputs, System};
 
 use crate::fmath as fm;
 use crate::strings::{tr, trf};
@@ -367,6 +367,12 @@ pub struct Game {
     syncs: bool,
     /// Play stats are on until the player turns them off: the first launch shows a notice rather than a question.
     metrics_on_by_default: bool,
+    /// The platform's ads; none where it has none, and then nothing about them shows.
+    ads: Option<Ads>,
+    /// The ad on show; the game stands still until `offer_done`.
+    offer: Option<Offer>,
+    /// An ad is due once the player leaves the run that just ended.
+    break_due: bool,
     /// The play stats notice's checkbox and focus.
     notice: menu::Notice,
     /// The platform's overlay covers the game.
@@ -490,6 +496,9 @@ impl Game {
             reset_elsewhere: None,
             syncs: false,
             metrics_on_by_default: false,
+            ads: None,
+            offer: None,
+            break_due: false,
             notice: menu::Notice::default(),
             overlay: false,
             overlay_paused: false,
@@ -527,6 +536,46 @@ impl Game {
     /// they are on and where Settings turns them off, and its OK starts them, in place of the question.
     pub fn set_metrics_on_by_default(&mut self, on: bool) {
         self.metrics_on_by_default = on;
+    }
+
+    /// The platform's ads as they stand, each frame; none where it has none.
+    pub fn set_ads(&mut self, ads: Option<Ads>) {
+        self.ads = ads;
+    }
+
+    /// The ad `Ask::Offer` asked for has closed; `earned` when it was watched to its end.
+    pub fn offer_done(&mut self, earned: bool) {
+        if let (Some(offer), true) = (self.offer.take(), earned)
+            && let State::Harvest(h) = &mut self.state
+        {
+            h.grant(offer, &mut self.sounds);
+        }
+    }
+
+    /// Asks the platform for `offer`'s ad and stands still until it has closed.
+    fn show(&mut self, offer: Offer) {
+        self.offer = Some(offer);
+        self.asks.push(Ask::Offer(offer));
+    }
+
+    /// Counts a run that ended toward the next ad between runs.
+    fn count_run(&mut self) {
+        if self.ads.is_none_or(|a| a.removed) {
+            return;
+        }
+        self.save.ad_runs = self.save.ad_runs.saturating_add(1);
+        let t = tuning::tuning();
+        let (after, every) = (t.offer_after as u32, t.offer_every as u32);
+        let past = self.save.ad_runs.saturating_sub(after);
+        self.break_due |= past > 0 && every > 0 && past.is_multiple_of(every);
+    }
+
+    /// The player left the run that ended, so an ad that is due shows if there is one.
+    fn left_run(&mut self) {
+        if self.break_due && self.ads.is_some_and(|a| a.between && !a.removed) {
+            self.break_due = false;
+            self.show(Offer::Break);
+        }
     }
 
     /// The platform's overlay is open: while it is, a run in play gets Start, so it pauses and stays paused after.
@@ -864,6 +913,9 @@ impl Game {
             Scene::Harvest | Scene::Single => {
                 self.sounds.push(Sfx::Start);
                 let player = self.seat_card(0);
+                let alone = self
+                    .ads
+                    .filter(|_| self.players.max(self.split) == 1 && self.bots == 0);
                 let setup = replay::Setup {
                     map: self.save.map.as_str().to_string(),
                     difficulty: self.save.difficulty,
@@ -879,6 +931,10 @@ impl Game {
                     players: self.players,
                     bots: self.bots,
                     views: self.players.max(self.split),
+                    uses: alone
+                        .filter(|a| !a.removed)
+                        .map(|_| tuning::tuning().offer_start as u32),
+                    raises: alone.map_or(0, |_| tuning::tuning().offer_raises as u32),
                     ..replay::Setup::night(seed)
                 };
                 let mut h = setup.build();
@@ -1154,12 +1210,15 @@ impl Game {
             return self.fill(touch::layout(size, true, photo, photo));
         }
         let title = self.title_on_one();
-        self.fill(touch::layout(
+        let layout = touch::layout(
             size,
             matches!(self.state, State::Harvest(_)) || title,
             self.has_touch() && !title,
             self.in_photo(),
-        ))
+        );
+        let asks =
+            |h: &harvest::Harvest| h.choosing() || h.menu_open() || h.raise_asked() || h.over();
+        self.fill(layout.quiet(matches!(&self.state, State::Harvest(h) if asks(h))))
     }
 
     fn fill(&self, layout: touch::Layout) -> touch::Layout {
@@ -1204,14 +1263,9 @@ impl Game {
                 || input.look != 0.0
                 || input.mouse && input.hover.is_some());
         self.touchpad.hidden &= hides;
-        let mut pad = self
+        let pad = self
             .touchpad
             .update(&input.touches, &layout, other, input.mouse);
-        // The Grenade key is R1, which rerolls the level-up cards; there only the Reroll key rerolls.
-        if matches!(&self.state, State::Harvest(h) if h.choosing()) {
-            pad.held.set(Buttons::R1, false);
-            pad.pressed.set(Buttons::R1, false);
-        }
         let stick = [0, 1].map(|i| (input.stick[i] + pad.stick[i]).clamp(-1.0, 1.0));
         let look = (input.look + pad.look).clamp(-1.0, 1.0);
         let touch = if self.title_on_one() {
@@ -1229,11 +1283,18 @@ impl Game {
                     Some(p)
                 }
             });
+        let ends = match &self.state {
+            State::Harvest(h) => touch
+                .filter(|_| pad.touch_started)
+                .and_then(|p| h.over_tap(p)),
+            _ => None,
+        };
+        let touch = touch.filter(|_| ends.is_none());
         let mut touches = [None; MAX_TOUCHES];
         touches[0] = touch;
         Input {
             held: input.held | pad.held,
-            pressed: input.pressed | pad.pressed,
+            pressed: input.pressed | pad.pressed | ends.unwrap_or(Buttons::NONE),
             stick,
             look,
             touch,
@@ -1448,7 +1509,7 @@ impl Game {
         {
             self.save.fps = !self.save.fps;
         }
-        if self.paused {
+        if self.paused || self.offer.is_some() {
             self.rumble = 0.0;
             self.pulses.iter_mut().for_each(Vec::clear);
             self.online_away(dt);
@@ -1502,6 +1563,9 @@ impl Game {
                 h.set_saves_photos(self.captures);
                 h.set_taps(self.phone.is_none() || self.touch_screen());
                 h.set_takes_highlights(true);
+                if let Some(ads) = self.ads {
+                    h.set_offers_ready(ads.reward && !ads.removed, ads.reward || ads.removed);
+                }
                 let others = self.others.clone();
                 h.set_inputs(&others);
                 let flow = match self.step_online(&mut h, input, &others, dt) {
@@ -1513,6 +1577,13 @@ impl Game {
                     self.sounds.push(Sfx::MenuMove);
                 } else if flow.capture {
                     h.toggle_guides();
+                }
+                if let Some(offer) = flow.offer {
+                    if self.ads.is_some_and(|a| a.removed) {
+                        h.grant(offer, &mut self.sounds);
+                    } else {
+                        self.show(offer);
+                    }
                 }
                 self.credit_content(&mut h, flow.ended.as_ref(), input);
                 if flow.settings {
@@ -1552,6 +1623,11 @@ impl Game {
                         self.daily_ended(day, &run);
                     }
                     self.ask_achievements();
+                    if !h.networked() {
+                        self.count_run();
+                    }
+                } else if flow.quit || !h.over() {
+                    self.left_run();
                 }
                 if flow.quit {
                     self.replays.extend(h.stop_recording());
@@ -2580,6 +2656,45 @@ mod tests {
     }
 
     #[test]
+    fn on_a_phone_the_end_screen_has_buttons_to_tap() {
+        for (at, home) in [([0.32, 0.89], false), ([0.7, 0.89], true)] {
+            let size = [1024.0, 768.0];
+            let mut game = Game::new(1);
+            game.set_phone(Some(size));
+            press(&mut game, Buttons::A);
+            press(&mut game, Buttons::A);
+            game.touchpad.hidden = false;
+            game.update(&Input::default(), 0.016);
+            let State::Harvest(h) = &mut game.state else {
+                panic!("not in a run")
+            };
+            h.end_for_test(false, harvest::TURNED_FOR_TEST + 2.0);
+            let says = |what: &str| {
+                game.draw()
+                    .top
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(s, Shape::Text { text, .. } if text.contains(what)))
+            };
+            assert!(says("Try another farm") && !says("A: try"));
+            let mut touches = [None; MAX_TOUCHES];
+            touches[0] = Some([size[0] * at[0], size[1] * at[1]]);
+            game.update(
+                &Input {
+                    touches,
+                    ..Default::default()
+                },
+                0.016,
+            );
+            game.update(&Input::default(), 0.016);
+            match &game.state {
+                State::Harvest(h) => assert!(!home && !h.over(), "a new night"),
+                _ => assert!(home, "back at the title"),
+            }
+        }
+    }
+
+    #[test]
     fn on_a_phone_the_grenade_key_does_not_reroll_the_level_up_cards() {
         let size = [2400.0, 1080.0];
         let mut game = Game::new(1);
@@ -3523,12 +3638,9 @@ mod tests {
             press(&mut game, Buttons::A);
             press(&mut game, Buttons::START);
             let f = game.draw();
-            let shown = f
-                .top
-                .shapes
-                .iter()
-                .chain(&f.bottom.shapes)
-                .any(|s| matches!(s, Shape::Text { text, .. } if text.contains("tap")));
+            let shown = f.top.shapes.iter().chain(&f.bottom.shapes).any(
+                |s| matches!(s, Shape::Text { text, .. } if text.to_lowercase().contains("tap")),
+            );
             assert_eq!(shown, taps, "touch {touch}");
         }
     }

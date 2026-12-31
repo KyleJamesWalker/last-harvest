@@ -1,5 +1,5 @@
 //! The game's data, sound and music, shared by its shells: `desktop.rs` in windows on the device and macOS, `web.rs`
-//! in a web page, and `android.rs` on a phone.
+//! in a web page, and `android.rs` and `ios.rs` on a phone.
 
 #[cfg(all(feature = "store", target_arch = "wasm32"))]
 compile_error!(
@@ -16,32 +16,36 @@ pub mod channel;
 pub mod clock;
 pub mod cloud;
 pub mod controllers;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod desktop;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod dropped;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod editor;
+#[cfg(target_os = "ios")]
+mod ios;
 pub mod links;
 pub mod log;
 mod loops;
 pub mod metrics;
 pub mod online;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod output;
 pub mod pak;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+mod phone;
 pub mod platform;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod publish;
 pub mod replays;
 pub mod samples;
 mod score;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod separate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shot;
 pub mod sink;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod trial;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod user_folder;
@@ -92,7 +96,7 @@ pub fn home() -> Option<std::path::PathBuf> {
 /// The folder one player's save, replays, screenshots and unsent play stats go in: the one
 /// `user_folder::keep_player_in` named, else `home`; while trying a pack, the trial's.
 pub fn player_home() -> Option<std::path::PathBuf> {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     if let Some(dir) = trial::folder().map(Into::into).or_else(user_folder::player) {
         return Some(dir);
     }

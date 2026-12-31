@@ -19,7 +19,7 @@ const DATA: &str = "data";
 const PAK: &str = "data/game_data.pak";
 
 /// A store build's `game_data.pak`, built into the binary so it never looks beside it or downloads one.
-#[cfg(all(feature = "store", not(target_os = "android")))]
+#[cfg(all(feature = "store", not(any(target_os = "android", target_os = "ios"))))]
 const STORE_PAK: &[u8] = include_bytes!(env!("LAST_HARVEST_BUNDLED_PAK"));
 
 /// The weapon section the range tries, laid over the powerups the game installs.
@@ -431,7 +431,7 @@ pub fn mods_changed() -> bool {
 
 /// The game's own data as a file for the mod editor. A store build writes out the pack it carries, without the
 /// store's own content.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) fn for_editor(home: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
     #[cfg(feature = "store")]
     if std::env::var_os("LAST_HARVEST_PAK").is_none() {
@@ -601,7 +601,7 @@ pub fn load() -> Result<Files, String> {
 
 /// `load` leaving out the mod packs whose keys are `off`.
 pub fn load_without(off: &[String]) -> Result<Files, String> {
-    #[cfg(all(feature = "store", not(target_os = "android")))]
+    #[cfg(all(feature = "store", not(any(target_os = "android", target_os = "ios"))))]
     if std::env::var_os("LAST_HARVEST_PAK").is_none() {
         return match Pak::read(std::io::Cursor::new(STORE_PAK)) {
             Ok(pak) => {
@@ -854,7 +854,7 @@ fn own_content() -> Option<Content> {
 }
 
 /// The prints of the game's own sounds, cards, props and sprites, which no pack may hand on.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) fn own_prints() -> Result<std::collections::HashSet<[u8; 32]>, String> {
     #[cfg(feature = "store")]
     let built_in = std::env::var_os("LAST_HARVEST_PAK")
@@ -881,7 +881,7 @@ pub(crate) fn own_prints() -> Result<std::collections::HashSet<[u8; 32]>, String
 }
 
 /// The prints of a file of art or sound, and of the sound inside a card; none for a table or a map, which are text.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) fn prints(path: &str, bytes: &[u8]) -> Vec<[u8; 32]> {
     if ![".png", ".ogg", ".wav"].iter().any(|e| path.ends_with(e)) {
         return Vec::new();

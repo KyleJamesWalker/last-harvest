@@ -57,6 +57,13 @@ reel 0.5        # seconds the first card spins through pictures once it is in; a
 reel_each 0.3   # each next card stops this much later
 reel_rare 1.0   # a rare or found card spins this much longer
 
+[offers]            # only where the platform shows ads; a copy bought free of them has every banish, reroll and favor
+start 1         # banishes, rerolls and favors a run starts with, in all; [levelup] still caps each
+uses 2          # how many more an ad gives, once they are spent
+raises 1        # times a run the player can come back from the dead: for an ad, or free once bought
+after 2         # runs after a first install before an ad shows between runs...
+every 2         # ...and then one ad every this many runs; 0 is none
+
 [daily]
 pool 11         # powerups the daily night deals from: its starting kit, then a draw by the day's seed from every one, unlocked or not; 0 is all
 unlock 2        # dawns reached before Daily opens, counting every difficulty

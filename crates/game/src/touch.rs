@@ -33,9 +33,16 @@ pub struct Layout {
     keys: [(Buttons, Face, Rect); 5],
     /// Where the picture's cards and menus are, once `filled`: touches there are the picture's before the controls'.
     middle: Option<Rect>,
+    /// Cards, a menu or the end screen are up: the controls take no touches and aren't drawn.
+    quiet: bool,
 }
 
 impl Layout {
+    pub fn quiet(mut self, on: bool) -> Self {
+        self.quiet = on;
+        self
+    }
+
     /// Where the on-screen key for `b` is, if this layout has one.
     pub fn key(&self, b: Buttons) -> Option<Rect> {
         self.keys().find(|k| k.0 == b).map(|k| k.2)
@@ -104,6 +111,7 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
             turn: [0.0; 4],
             keys: [none; 5],
             middle: None,
+            quiet: false,
         };
     }
     let u = w.min(h);
@@ -142,6 +150,17 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
         right[1] + 0.4 * cell,
         0.6 * cell,
     );
+    // Over the picture, the corner above is where a run counts its grenades.
+    let over = wide && pic[2] == w && right[2] >= 2.4 * cell;
+    let pause = if over {
+        square(
+            right[0] + right[2] - 0.4 * cell,
+            right[1] + 1.2 * cell,
+            0.6 * cell,
+        )
+    } else {
+        corner
+    };
     let (l, r, s) = (cx - 0.5 * cell, cx + 0.5 * cell, 0.85 * cell);
     let keys = if photo {
         [
@@ -184,7 +203,7 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
                 Face::Icon(art::TOUCH_AROUND),
                 square(r, right[1] + 2.3 * cell, s),
             ),
-            (Buttons::START, Face::Icon(art::TOUCH_PAUSE), corner),
+            (Buttons::START, Face::Icon(art::TOUCH_PAUSE), pause),
             none,
         ]
     };
@@ -204,6 +223,7 @@ pub fn layout(size: [f32; 2], run: bool, touch: bool, photo: bool) -> Layout {
         turn,
         keys,
         middle: None,
+        quiet: false,
     }
 }
 
@@ -297,8 +317,11 @@ impl Touchpad {
             self.hidden = true;
         }
         let mut pad = Pad::default();
-        for f in self.fingers.iter().flatten() {
+        for f in self.fingers.iter_mut().flatten() {
             match f.claim {
+                // Still down once the cards or the menu close, it shouldn't press again.
+                Claim::Key(_) if l.quiet => f.claim = Claim::Nothing,
+                Claim::Stick | Claim::Turn if l.quiet => {}
                 Claim::Key(b) => pad.held |= b,
                 Claim::Stick => {
                     let d = [
@@ -334,7 +357,7 @@ impl Touchpad {
             size: Some(l.size),
             ..Default::default()
         };
-        if self.hidden || l.stick_r == 0.0 {
+        if self.hidden || l.quiet || l.stick_r == 0.0 {
             return c;
         }
         let idle: Color = [1.0, 1.0, 1.0, 0.6];
@@ -443,14 +466,16 @@ fn claim(l: &Layout, p: [f32; 2]) -> Claim {
     if l.middle.is_some_and(|r| inside(r, p)) {
         return Claim::Screen(true);
     }
-    if let Some(&(b, ..)) = l.keys().find(|&&(_, _, r)| inside(r, p)) {
-        return Claim::Key(b);
-    }
-    if l.stick_r > 0.0 && inside(l.stick, p) {
-        return Claim::Stick;
-    }
-    if l.stick_r > 0.0 && inside(l.turn, p) {
-        return Claim::Turn;
+    if !l.quiet {
+        if let Some(&(b, ..)) = l.keys().find(|&&(_, _, r)| inside(r, p)) {
+            return Claim::Key(b);
+        }
+        if l.stick_r > 0.0 && inside(l.stick, p) {
+            return Claim::Stick;
+        }
+        if l.stick_r > 0.0 && inside(l.turn, p) {
+            return Claim::Turn;
+        }
     }
     match (l.top, l.bottom) {
         (_, Some(r)) if inside(r, p) => Claim::Screen(true),
@@ -488,6 +513,30 @@ mod tests {
     }
 
     #[test]
+    fn over_the_picture_pause_clears_the_grenade_count_and_the_other_keys() {
+        for size in [[1024.0, 768.0], [2420.0, 1668.0], [1280.0, 800.0]] {
+            let l = layout(size, true, true, false);
+            assert_eq!(
+                l.top.unwrap()[2],
+                size[0],
+                "the controls lie over the picture"
+            );
+            let pause = l.key(Buttons::START).unwrap();
+            let mini = crate::tuning::tuning().map_mini;
+            let count = 76.0 + mini * 0.75 + 12.0 + art::GRENADE.h() * 3.0 + 6.8 * 3.0;
+            assert!(pause[1] / size[1] * SCREEN_H > count, "{size:?}: {pause:?}");
+            assert!(pause[0] + pause[2] <= size[0]);
+            for &(b, _, [x, y, w, h]) in l.keys().filter(|k| k.0 != Buttons::START) {
+                let apart = x + w <= pause[0]
+                    || pause[0] + pause[2] <= x
+                    || y + h <= pause[1]
+                    || pause[1] + pause[3] <= y;
+                assert!(apart, "{size:?}: {b:?} under Pause");
+            }
+        }
+    }
+
+    #[test]
     fn a_thumb_on_the_left_drags_the_stick_and_keys_press_once() {
         let l = layout([2400.0, 1080.0], true, true, false);
         let mut pad = Touchpad::default();
@@ -515,6 +564,30 @@ mod tests {
         assert!(map[1] > grenade[1], "Map sits under Grenade");
         let on_map = pad.update(&fingers(&[[map[0] + 5.0, map[1] + 5.0]]), &l, false, false);
         assert!(on_map.held.contains(Buttons::L2) && on_map.pressed.contains(Buttons::L2));
+    }
+
+    #[test]
+    fn quiet_controls_leave_every_touch_to_the_picture_and_keep_a_thumb_on_the_stick() {
+        let l = layout([1024.0, 768.0], true, true, false);
+        let q = l.quiet(true);
+        let mid = |[x, y, w, h]: Rect| [x + w / 2.0, y + h / 2.0];
+        let grenade = mid(l.key(Buttons::R1).unwrap());
+        let mut pad = Touchpad::default();
+        let out = pad.update(&fingers(&[grenade]), &q, false, false);
+        assert!(out.held == Buttons::NONE && out.touch.is_some());
+        pad.update(&fingers(&[]), &q, false, false);
+
+        let down = mid(l.stick);
+        let up = [down[0], down[1] - l.stick_r];
+        pad.update(&fingers(&[down, grenade]), &l, false, false);
+        assert!(pad.update(&fingers(&[up, grenade]), &l, false, false).stick[1] < -0.9);
+        assert_eq!(
+            pad.update(&fingers(&[up, grenade]), &q, false, false),
+            Pad::default()
+        );
+        let after = pad.update(&fingers(&[up, grenade]), &l, false, false);
+        assert!(after.stick[1] < -0.9, "the thumb walks on");
+        assert_eq!(after.held, Buttons::NONE, "Grenade isn't pressed again");
     }
 
     #[test]
