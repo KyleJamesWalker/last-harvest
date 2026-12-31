@@ -284,8 +284,8 @@ pub fn sound_groups<S: AsRef<str>>(files: impl IntoIterator<Item = S>) -> Vec<St
                 .rsplit_once('-')
                 .filter(|(_, n)| n.parse::<u32>().is_ok())
                 .map_or(stem, |(g, _)| g);
-            (last_harvest_game::valid_sound_group(group) && !LOOPS.contains(&group))
-                .then(|| group.to_string())
+            let streams = LOOPS.contains(&group) || last_harvest_game::sound_loops(group);
+            (last_harvest_game::valid_sound_group(group) && !streams).then(|| group.to_string())
         })
         .collect();
     groups.sort();

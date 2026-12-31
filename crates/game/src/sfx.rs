@@ -53,9 +53,14 @@ pub const BEDS: [(&str, f32); 3] = [
     ("ambience-3", 0.4),
 ];
 
+/// The night's music by file name: one song in layers of the same length, each coming in as the danger grows.
+pub const NIGHT_MUSIC: [&str; 3] = ["music", "music-near", "music-swarm"];
+/// The music for the run home at dawn.
+pub const DAWN_MUSIC: &str = "music-dawn";
+
 /// Whether the sound `name` streams and loops, as long as it likes, in place of playing as an effect.
 pub fn sound_loops(name: &str) -> bool {
-    name == "music" || BEDS.iter().any(|(bed, _)| *bed == name)
+    NIGHT_MUSIC.contains(&name) || name == DAWN_MUSIC || BEDS.iter().any(|(bed, _)| *bed == name)
 }
 
 /// Sound cues the game asks the backend to play; the backend owns the synth.

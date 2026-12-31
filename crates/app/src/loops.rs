@@ -5,7 +5,9 @@
 use std::io::Cursor;
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
 use lewton::inside_ogg::OggStreamReader;
 
@@ -16,9 +18,25 @@ const QUEUED: usize = 4;
 /// Output frames held back from the end of each pass, since Vorbis pads the end with silence to trim.
 const HOLD: usize = 2048;
 
+/// Whether a track has its next frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    Ready,
+    /// The decoder hasn't kept up.
+    Waiting,
+    /// The decoder has stopped for good.
+    Ended,
+}
+
 pub struct Loop {
+    /// Chunks, each with the take it is from.
     #[cfg(not(target_arch = "wasm32"))]
-    rx: Receiver<Vec<[f32; 2]>>,
+    rx: Receiver<(u32, Vec<[f32; 2]>)>,
+    /// How often the track has been rewound; chunks of an earlier take are passed over.
+    #[cfg(not(target_arch = "wasm32"))]
+    take: Arc<AtomicU32>,
+    /// Whether anything has played since the top.
+    begun: bool,
     #[cfg(target_arch = "wasm32")]
     decoder: Decoder,
     buf: Vec<[f32; 2]>,
@@ -40,12 +58,23 @@ impl Loop {
         #[cfg(not(target_arch = "wasm32"))]
         let (tx, rx) = sync_channel(QUEUED);
         #[cfg(not(target_arch = "wasm32"))]
+        let take = Arc::new(AtomicU32::new(0));
+        #[cfg(not(target_arch = "wasm32"))]
+        let wanted = take.clone();
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::Builder::new()
             .name("audio-loop".into())
             .spawn(move || {
-                let mut decoder = decoder;
-                while let Some(chunk) = decoder.chunk() {
-                    if tx.send(chunk).is_err() {
+                let (mut decoder, mut take) = (decoder, 0);
+                loop {
+                    let now = wanted.load(Ordering::Relaxed);
+                    if now != take {
+                        (decoder.pass, take) = (None, now);
+                    }
+                    let Some(chunk) = decoder.chunk() else {
+                        return;
+                    };
+                    if tx.send((take, chunk)).is_err() {
                         return;
                     }
                 }
@@ -54,6 +83,9 @@ impl Loop {
         Some(Self {
             #[cfg(not(target_arch = "wasm32"))]
             rx,
+            #[cfg(not(target_arch = "wasm32"))]
+            take,
+            begun: false,
             #[cfg(target_arch = "wasm32")]
             decoder,
             buf: Vec::new(),
@@ -71,24 +103,63 @@ impl Loop {
         self
     }
 
-    /// The next frame, or silence if the decoder hasn't kept up.
-    pub fn next(&mut self) -> [f32; 2] {
-        if self.at >= self.buf.len() {
-            #[cfg(not(target_arch = "wasm32"))]
-            let chunk = if self.wait {
-                self.rx.recv().ok()
-            } else {
-                self.rx.try_recv().ok()
-            };
-            #[cfg(target_arch = "wasm32")]
-            let chunk = self.decoder.chunk();
-            match chunk {
-                Some(chunk) => (self.buf, self.at) = (chunk, 0),
-                None => return [0.0; 2],
+    /// Whether `next` has a frame to give, fetching the next chunk if it needs one.
+    pub fn ready(&mut self) -> Next {
+        while self.at >= self.buf.len() {
+            match self.fetch() {
+                Ok(chunk) => (self.buf, self.at) = (chunk, 0),
+                Err(why) => return why,
             }
         }
+        Next::Ready
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn fetch(&mut self) -> Result<Vec<[f32; 2]>, Next> {
+        loop {
+            let (take, chunk) = if self.wait {
+                self.rx.recv().map_err(|_| Next::Ended)?
+            } else {
+                self.rx.try_recv().map_err(|e| match e {
+                    TryRecvError::Empty => Next::Waiting,
+                    TryRecvError::Disconnected => Next::Ended,
+                })?
+            };
+            if take == self.take.load(Ordering::Relaxed) {
+                return Ok(chunk);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn fetch(&mut self) -> Result<Vec<[f32; 2]>, Next> {
+        self.decoder.chunk().ok_or(Next::Ended)
+    }
+
+    /// The next frame, or silence if the decoder hasn't kept up.
+    pub fn next(&mut self) -> [f32; 2] {
+        if self.ready() != Next::Ready {
+            return [0.0; 2];
+        }
+        self.begun = true;
         self.at += 1;
         self.buf[self.at - 1]
+    }
+
+    /// Goes back to the top, and keeps its first chunk at hand. Cheap to call again and again.
+    pub fn rewind(&mut self) {
+        if self.begun {
+            (self.begun, self.at) = (false, self.buf.len());
+            #[cfg(not(target_arch = "wasm32"))]
+            self.take.fetch_add(1, Ordering::Relaxed);
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.decoder.pass = None;
+            }
+        }
+        if self.at >= self.buf.len() {
+            self.ready();
+        }
     }
 }
 

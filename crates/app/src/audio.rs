@@ -11,15 +11,12 @@ use last_harvest_game::{BEDS, SOUND_JITTER as JITTER, SOUND_MIX as MIX, Sfx};
 use crate::log;
 use crate::loops::Loop;
 use crate::samples::{self, Bank, Clip, Files};
+use crate::score::{Mood, Score};
 
 const ATTACK: f32 = 0.005;
 /// Oldest voices give way past this, so a swarm can't pile up hundreds.
 const MAX_VOICES: usize = 32;
 const DRONE_GAIN: f32 = 0.5;
-/// Music at full dread; it eases between a third of this and all of it as the danger grows.
-const MUSIC_GAIN: f32 = 0.6;
-/// Music with no danger, such as in the menus, while the beds are on.
-const CALM_MUSIC: f32 = MUSIC_GAIN * 0.33;
 /// Cues waiting for the audio callback; a frame queues a handful.
 const QUEUED_CUES: usize = 64;
 const QUEUED_SWAPS: usize = 2;
@@ -399,7 +396,7 @@ type Beds = [Option<Loop>; BEDS.len()];
 /// A host's sounds, in place of the game's own while its data is in use.
 struct Shared {
     bank: Bank,
-    music: Option<Loop>,
+    music: Option<Score>,
     beds: Beds,
 }
 
@@ -422,10 +419,10 @@ struct Synth {
     music_volume: Arc<AtomicU32>,
     effects_volume: Arc<AtomicU32>,
     dread: Arc<AtomicU32>,
+    dawn: Arc<AtomicBool>,
     drone: Drone,
-    /// Recorded music, which takes the drone's place, and how loud it is now.
-    music: Option<Loop>,
-    music_level: f32,
+    /// Recorded music, which takes the drone's place.
+    music: Option<Score>,
     beds: Beds,
     /// 0 or 1 for whether the beds should play, and their level easing toward it.
     beds_on: Arc<AtomicU32>,
@@ -448,13 +445,13 @@ impl Synth {
             music_volume: Arc::new(AtomicU32::new(0f32.to_bits())),
             effects_volume: Arc::new(AtomicU32::new(0f32.to_bits())),
             dread: Arc::new(AtomicU32::new(0f32.to_bits())),
+            dawn: Arc::new(AtomicBool::new(false)),
             drone: Drone {
                 level: 0.0,
                 phases: [0.0; 3],
                 t: 0.0,
             },
             music: None,
-            music_level: 0.0,
             beds: Beds::default(),
             beds_on: Arc::new(AtomicU32::new(1f32.to_bits())),
             beds_level: 0.0,
@@ -476,7 +473,7 @@ impl Synth {
             }
             track.map(|t| if wait { t.waiting() } else { t })
         };
-        synth.music = track("music");
+        synth.music = Score::open(track);
         synth.beds = BEDS.map(|(name, _)| track(name));
         log!(
             "audio: music {}, {} ambience beds",
@@ -557,24 +554,15 @@ impl Synth {
     /// Everything under the effects: the music (or the synth drone without it) and the ambience beds.
     fn under(&mut self) -> [f32; 2] {
         let ease = (self.dt * 0.5).min(1.0);
-        let dread = f32::from_bits(self.dread.load(Ordering::Relaxed));
         let on = f32::from_bits(self.beds_on.load(Ordering::Relaxed));
+        let mood = Mood {
+            dread: f32::from_bits(self.dread.load(Ordering::Relaxed)),
+            dawn: self.dawn.load(Ordering::Relaxed),
+            on,
+        };
         let shared = self.shared.as_mut().and_then(|s| s.music.as_mut());
         let mut out = match shared.or(self.music.as_mut()) {
-            Some(music) => {
-                let target = if dread > 0.0 {
-                    MUSIC_GAIN * (0.33 + 0.67 * dread)
-                } else {
-                    CALM_MUSIC * on
-                };
-                self.music_level += (target - self.music_level) * ease;
-                if self.music_level < SILENT {
-                    [0.0; 2]
-                } else {
-                    let f = music.next();
-                    [f[0] * self.music_level, f[1] * self.music_level]
-                }
-            }
+            Some(music) => music.next(mood, self.dt),
             None => [self.drone_sample(); 2],
         };
         self.beds_level += (on - self.beds_level) * ease;
@@ -687,6 +675,7 @@ pub struct Audio {
     music_volume: Arc<AtomicU32>,
     effects_volume: Arc<AtomicU32>,
     dread: Arc<AtomicU32>,
+    dawn: Arc<AtomicBool>,
     beds_on: Arc<AtomicU32>,
     failed: Arc<AtomicBool>,
     swaps: SyncSender<Option<Box<Shared>>>,
@@ -738,10 +727,11 @@ impl Audio {
         let (swaps, swapped) = sync_channel(QUEUED_SWAPS);
         synth.swaps = Some(swapped);
         let bank = synth.bank.clone();
-        let (music_volume, effects_volume, dread, beds_on) = (
+        let (music_volume, effects_volume, dread, dawn, beds_on) = (
             synth.music_volume.clone(),
             synth.effects_volume.clone(),
             synth.dread.clone(),
+            synth.dawn.clone(),
             synth.beds_on.clone(),
         );
         let failed = Arc::new(AtomicBool::new(false));
@@ -786,6 +776,7 @@ impl Audio {
             music_volume,
             effects_volume,
             dread,
+            dawn,
             beds_on,
             failed,
             swaps,
@@ -813,7 +804,7 @@ impl Audio {
             };
             Box::new(Shared {
                 bank: self.bank.over(&files, self.rate),
-                music: track("music"),
+                music: Score::open(track),
                 beds: BEDS.map(|(name, _)| track(name)),
             })
         });
@@ -844,6 +835,11 @@ impl Audio {
     pub fn set_dread(&self, d: f32) {
         self.dread.store(d.to_bits(), Ordering::Relaxed);
     }
+
+    /// Whether dawn has come and the players are running home.
+    pub fn set_dawn(&self, dawn: bool) {
+        self.dawn.store(dawn, Ordering::Relaxed);
+    }
 }
 
 /// The game's sound rendered faster than real time, a stretch at a time, the same every run for the same cues.
@@ -863,12 +859,20 @@ impl Offline {
         Self { synth, tx }
     }
 
-    /// Starts `cues` at `dread`, then appends `frames` stereo frames to `out`.
-    pub fn render(&mut self, cues: &[Sfx], dread: f32, frames: usize, out: &mut Vec<f32>) {
+    /// Starts `cues` at `dread`, and at dawn or not, then appends `frames` stereo frames to `out`.
+    pub fn render(
+        &mut self,
+        cues: &[Sfx],
+        dread: f32,
+        dawn: bool,
+        frames: usize,
+        out: &mut Vec<f32>,
+    ) {
         for &sfx in cues {
             self.tx.try_send(sfx).ok();
         }
         self.synth.dread.store(dread.to_bits(), Ordering::Relaxed);
+        self.synth.dawn.store(dawn, Ordering::Relaxed);
         let at = out.len();
         out.resize(at + frames * 2, 0.0);
         self.synth.fill(&mut out[at..], 2);
@@ -1089,7 +1093,7 @@ mod tests {
                 } else {
                     vec![]
                 };
-                a.render(&cues, 0.8, 800, &mut out);
+                a.render(&cues, 0.8, false, 800, &mut out);
             }
             out
         };

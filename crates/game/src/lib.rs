@@ -123,7 +123,8 @@ pub use save::{
 };
 pub use sets::Held;
 pub use sfx::{
-    BEDS, CUES, MAX_SOUND_SECONDS, SOUND_JITTER, SOUND_MIX, SOUND_RATES, Sfx, sound_loops,
+    BEDS, CUES, DAWN_MUSIC, MAX_SOUND_SECONDS, NIGHT_MUSIC, SOUND_JITTER, SOUND_MIX, SOUND_RATES,
+    Sfx, sound_loops,
 };
 pub use stand::turned;
 pub use strings::{
@@ -1396,6 +1397,11 @@ impl Game {
                 State::Harvest(h) if !self.paused => h.dread(),
                 State::Watch(w) if !self.paused => w.dread(),
                 _ => 0.0,
+            },
+            dawn: match &self.state {
+                State::Harvest(h) => h.at_dawn(),
+                State::Watch(w) => w.at_dawn(),
+                _ => false,
             },
             brightness: self.save.brightness.map(level),
             screens_on: [

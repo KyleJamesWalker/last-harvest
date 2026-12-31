@@ -39,6 +39,7 @@ pub mod platform;
 pub mod publish;
 pub mod replays;
 pub mod samples;
+mod score;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub mod separate;
 #[cfg(not(target_arch = "wasm32"))]
