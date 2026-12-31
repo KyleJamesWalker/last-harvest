@@ -5,7 +5,7 @@ use last_harvest_game::{DAWN_MUSIC, NIGHT_MUSIC};
 use crate::loops::{Loop, Next};
 
 /// Music at full dread; it eases between a third of this and all of it as the danger grows.
-const GAIN: f32 = 0.72;
+const GAIN: f32 = 0.86;
 /// Music with no danger, such as in the menus, while it is on.
 const CALM: f32 = GAIN * 0.33;
 /// The dread each layer over the first starts to come in at, and has come in by.
