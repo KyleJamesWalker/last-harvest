@@ -262,6 +262,7 @@ impl Job {
             }
             if let Some((synth, file)) = &mut sound {
                 pcm.clear();
+                synth.set_map(viewer.map_id());
                 synth.render(&cues, viewer.dread(), viewer.at_dawn(), per_tick, &mut pcm);
                 if t >= from {
                     let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();

@@ -124,7 +124,7 @@ pub use save::{
 pub use sets::Held;
 pub use sfx::{
     BEDS, CUES, DAWN_MUSIC, MAX_SOUND_SECONDS, NIGHT_MUSIC, SOUND_JITTER, SOUND_MIX, SOUND_RATES,
-    Sfx, sound_loops,
+    Sfx, map_music, sound_loops,
 };
 pub use stand::turned;
 pub use strings::{
@@ -1410,6 +1410,15 @@ impl Game {
             ],
             work_led: self.leds[0],
             low_led: self.leds[1],
+        }
+    }
+
+    /// The map the night is on, or "" off a night and on a generated farm.
+    pub fn map_id(&self) -> &str {
+        match &self.state {
+            State::Harvest(h) => h.map_id(),
+            State::Watch(w) => w.map_id(),
+            _ => "",
         }
     }
 

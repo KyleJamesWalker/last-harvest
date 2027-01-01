@@ -207,6 +207,7 @@ impl App {
             audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
             audio.set_dawn(outputs.dawn);
+            audio.set_map(self.game.map_id());
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));
         }

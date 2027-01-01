@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -6,10 +6,13 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SizedSample};
-use last_harvest_game::{BEDS, SOUND_JITTER as JITTER, SOUND_MIX as MIX, Sfx};
+use last_harvest_game::{
+    BEDS, DAWN_MUSIC, NIGHT_MUSIC, SOUND_JITTER as JITTER, SOUND_MIX as MIX, Sfx,
+};
 
 use crate::log;
 use crate::loops::Loop;
+use crate::pak;
 use crate::samples::{self, Bank, Clip, Files};
 use crate::score::{Mood, Score};
 
@@ -20,6 +23,8 @@ const DRONE_GAIN: f32 = 0.5;
 /// Cues waiting for the audio callback; a frame queues a handful.
 const QUEUED_CUES: usize = 64;
 const QUEUED_SWAPS: usize = 2;
+/// How fast a map's song and the game's own music change over, in shares a second.
+const CHANGE_OVER: f32 = 1.5;
 /// How many times a second PulseAudio asks for sound; it holds two of them.
 const PULSE_PERIODS: u32 = 50;
 /// A level under this is silence: the music, beds and drone stop, and their decoders wait.
@@ -407,11 +412,52 @@ fn track_file<'a>(sounds: &'a Files, name: &str) -> Option<&'a (String, Vec<u8>)
         .find(|(file, _)| file.strip_suffix(".ogg") == Some(name))
 }
 
+/// A map's song, opened for the night numbered `night`.
+struct MapSong {
+    night: u32,
+    music: Score,
+    level: f32,
+}
+
+/// The song packs bring for `map`, with the run home's music from `dawn`.
+fn open_song(map: &str, dawn: Option<Arc<[u8]>>, rate: f32, wait: bool) -> Option<Score> {
+    let song = pak::songs()?.read(map)?;
+    let score = Score::open(|name| {
+        let bytes = match NIGHT_MUSIC.iter().position(|n| *n == name) {
+            Some(layer) => song[layer].clone()?,
+            None => dawn.clone()?,
+        };
+        let track = Loop::open(bytes, rate);
+        if track.is_none() {
+            log!("audio: {name} of {map} won't play");
+        }
+        track.map(|t| if wait { t.waiting() } else { t })
+    });
+    if score.is_none() {
+        last_harvest_game::data::note(format!("the music for {map} won't play"));
+    }
+    score
+}
+
+/// The music of the run home that goes with `sounds`, to play after a map's song, if there are any.
+fn dawn_file(sounds: &Files) -> Option<Arc<[u8]>> {
+    pak::songs().filter(|songs| !songs.is_empty())?;
+    track_file(sounds, DAWN_MUSIC).map(|(_, bytes)| bytes.as_slice().into())
+}
+
 struct Synth {
     rx: Receiver<Sfx>,
     /// Word of a host's sounds to play, or none to go back to the game's own.
     swaps: Option<Receiver<Option<Box<Shared>>>>,
     shared: Option<Box<Shared>>,
+    /// Songs opened for the nights on maps that have their own, the one playing, and the one to follow it.
+    songs: Option<Receiver<Box<MapSong>>>,
+    song: Option<Box<MapSong>>,
+    next_song: Option<Box<MapSong>>,
+    /// Counts up each time the game goes to another map or off one, so a song of an earlier night fades out.
+    night: Arc<AtomicU32>,
+    /// How far the game's own music is in, which a map's song takes out.
+    own_level: f32,
     voices: Vec<Voice>,
     bank: Bank,
     plays: Vec<Play>,
@@ -439,6 +485,11 @@ impl Synth {
             rx,
             swaps: None,
             shared: None,
+            songs: None,
+            song: None,
+            next_song: None,
+            night: Arc::new(AtomicU32::new(0)),
+            own_level: 1.0,
             voices: Vec::with_capacity(MAX_VOICES + MAX_NOTES),
             bank,
             plays: Vec::with_capacity(MAX_VOICES + 1),
@@ -560,11 +611,21 @@ impl Synth {
             dawn: self.dawn.load(Ordering::Relaxed),
             on,
         };
-        let shared = self.shared.as_mut().and_then(|s| s.music.as_mut());
-        let mut out = match shared.or(self.music.as_mut()) {
-            Some(music) => music.next(mood, self.dt),
-            None => [self.drone_sample(); 2],
-        };
+        let mut out = self.map_song(mood);
+        let night = self.night.load(Ordering::Relaxed);
+        let songs = [&self.song, &self.next_song];
+        let has_song = songs.into_iter().flatten().any(|s| s.night == night);
+        let own = if has_song { 0.0 } else { 1.0 };
+        self.own_level += (own - self.own_level) * (self.dt * CHANGE_OVER).min(1.0);
+        if self.own_level >= SILENT {
+            let shared = self.shared.as_mut().and_then(|s| s.music.as_mut());
+            let f = match shared.or(self.music.as_mut()) {
+                Some(music) => music.next(mood, self.dt),
+                None => [self.drone_sample(); 2],
+            };
+            out[0] += f[0] * self.own_level;
+            out[1] += f[1] * self.own_level;
+        }
         self.beds_level += (on - self.beds_level) * ease;
         if self.beds_level < SILENT {
             return out;
@@ -579,6 +640,26 @@ impl Synth {
             out[1] += f[1] * level * self.beds_level;
         }
         out
+    }
+
+    /// The next frame of the song of the map the night is on, or of one fading out after its night.
+    fn map_song(&mut self, mood: Mood) -> [f32; 2] {
+        let night = self.night.load(Ordering::Relaxed);
+        if self.next_song.as_ref().is_some_and(|s| s.night != night) {
+            self.next_song = None;
+        }
+        let Some(song) = &mut self.song else {
+            self.song = self.next_song.take();
+            return [0.0; 2];
+        };
+        if song.night != night {
+            song.level -= song.level * (self.dt * CHANGE_OVER).min(1.0);
+            if song.level < SILENT {
+                self.song = self.next_song.take();
+                return [0.0; 2];
+            }
+        }
+        song.music.next(mood, self.dt).map(|s| s * song.level)
     }
 
     fn drone_sample(&mut self) -> f32 {
@@ -609,6 +690,9 @@ impl Synth {
     fn fill<T: SizedSample + cpal::FromSample<f32>>(&mut self, data: &mut [T], channels: usize) {
         while let Some(swap) = self.swaps.as_ref().and_then(|s| s.try_recv().ok()) {
             self.shared = swap;
+        }
+        while let Some(song) = self.songs.as_ref().and_then(|s| s.try_recv().ok()) {
+            self.next_song = Some(song);
         }
         while let Ok(sfx) = self.rx.try_recv() {
             let k = 1.0 + self.random() * JITTER;
@@ -679,6 +763,11 @@ pub struct Audio {
     beds_on: Arc<AtomicU32>,
     failed: Arc<AtomicBool>,
     swaps: SyncSender<Option<Box<Shared>>>,
+    songs: SyncSender<Box<MapSong>>,
+    night: Arc<AtomicU32>,
+    /// The map whose song is wanted, and the run home's music to open it with.
+    map: RefCell<String>,
+    dawn_file: Option<Arc<[u8]>>,
     /// The game's own cues, and the output's rate, to lay a host's sounds over.
     bank: Bank,
     rate: f32,
@@ -726,6 +815,9 @@ impl Audio {
         let mut synth = Synth::with_tracks(rx, sounds, rate, false);
         let (swaps, swapped) = sync_channel(QUEUED_SWAPS);
         synth.swaps = Some(swapped);
+        let (songs, opened) = sync_channel(QUEUED_SWAPS);
+        synth.songs = Some(opened);
+        let night = synth.night.clone();
         let bank = synth.bank.clone();
         let (music_volume, effects_volume, dread, dawn, beds_on) = (
             synth.music_volume.clone(),
@@ -780,6 +872,10 @@ impl Audio {
             beds_on,
             failed,
             swaps,
+            songs,
+            night,
+            map: RefCell::default(),
+            dawn_file: dawn_file(sounds),
             bank,
             rate,
             set: Cell::new(0),
@@ -811,6 +907,41 @@ impl Audio {
         if self.swaps.try_send(shared).is_ok() {
             self.set.set(now);
         }
+    }
+
+    /// Plays `map`'s own song through its night, if a pack brings one; it is let go once the night is left.
+    pub fn set_map(&self, map: &str) {
+        if *self.map.borrow() == map {
+            return;
+        }
+        self.map.replace(map.into());
+        let night = self.night.fetch_add(1, Ordering::Relaxed) + 1;
+        if !pak::songs().is_some_and(|s| s.has(map)) {
+            return;
+        }
+        let (map, songs, rate) = (map.to_string(), self.songs.clone(), self.rate);
+        let dawn = self.dawn_file.clone();
+        let open = move || {
+            if let Some(music) = open_song(&map, dawn, rate, false) {
+                let song = MapSong {
+                    night,
+                    music,
+                    level: 1.0,
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                songs.send(Box::new(song)).ok();
+                #[cfg(target_arch = "wasm32")]
+                songs.try_send(Box::new(song)).ok();
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        open();
+        // Reading the song from a slow card would hold a frame.
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::Builder::new()
+            .name("audio-song".into())
+            .spawn(open)
+            .ok();
     }
 
     /// Queues a cue, or drops it when the callback is that far behind.
@@ -846,6 +977,9 @@ impl Audio {
 pub struct Offline {
     synth: Synth,
     tx: SyncSender<Sfx>,
+    rate: f32,
+    map: String,
+    dawn_file: Option<Arc<[u8]>>,
 }
 
 impl Offline {
@@ -856,7 +990,30 @@ impl Offline {
         synth
             .effects_volume
             .store(effects.to_bits(), Ordering::Relaxed);
-        Self { synth, tx }
+        Self {
+            synth,
+            tx,
+            rate,
+            map: String::new(),
+            dawn_file: dawn_file(sounds),
+        }
+    }
+
+    /// `Audio::set_map`, with the song ready at once.
+    pub fn set_map(&mut self, map: &str) {
+        if self.map == map {
+            return;
+        }
+        self.map = map.into();
+        let night = self.synth.night.fetch_add(1, Ordering::Relaxed) + 1;
+        let music = open_song(map, self.dawn_file.clone(), self.rate, true);
+        self.synth.next_song = music.map(|music| {
+            Box::new(MapSong {
+                night,
+                music,
+                level: 1.0,
+            })
+        });
     }
 
     /// Starts `cues` at `dread`, and at dawn or not, then appends `frames` stereo frames to `out`.

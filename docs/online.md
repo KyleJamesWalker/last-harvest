@@ -86,7 +86,7 @@ Each device's own records decide which [locked player cards](modding.md#player-c
 
 ### Content a host shares
 
-A host may play with content its guests lack: a pack laid straight over `game_data.pak`, under everyone's own mod packs. A build carries it with `LAST_HARVEST_STORE_CONTENT`, and `LAST_HARVEST_CONTENT` tries a pack in any native build ([environment variables](development.md#environment-variables)). A guest plays with it while in the room, and only then.
+A host may play with content its guests lack: a pack laid straight over `game_data.pak`, under everyone's own mod packs. A build carries it with `LAST_HARVEST_STORE_CONTENT`, and `LAST_HARVEST_CONTENT` tries a pack in any native build ([environment variables](development.md#environment-variables)). A guest plays with it while in the room, and only then. The host leaves out [music for its maps](modding.md#sounds), to keep the download short; a guest hears the game's own there.
 
 1. `Hello` carries the fingerprint of the data with and without the content. When only the content differs, the host answers with `Offer`; any other difference is refused as before.
 2. The guest's player agrees, on a page that names the size. The client asks for chunks 16 at a time, checks the SHA-256, and says hello again with the host's fingerprint. A night under way goes on meanwhile, and the guest drops in once it has loaded.
