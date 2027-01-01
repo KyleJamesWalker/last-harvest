@@ -520,6 +520,10 @@ impl Watching {
         self.paused || self.viewer.ended()
     }
 
+    pub fn map_id(&self) -> &str {
+        self.viewer.map_id()
+    }
+
     pub fn at_dawn(&self) -> bool {
         self.viewer.at_dawn()
     }

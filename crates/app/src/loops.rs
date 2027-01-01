@@ -48,7 +48,8 @@ pub struct Loop {
 
 impl Loop {
     /// Starts decoding an Ogg Vorbis file over and over at `rate`, or None if it can't be read.
-    pub fn open(bytes: Vec<u8>, rate: f32) -> Option<Self> {
+    pub fn open(bytes: impl Into<Arc<[u8]>>, rate: f32) -> Option<Self> {
+        let bytes = bytes.into();
         let hdr = OggStreamReader::new(Cursor::new(&bytes)).ok()?.ident_hdr;
         // A track may come from anyone's mod: no channels, or no rate, would stall or spin the decoder.
         if hdr.audio_channels == 0 || !(1000..=384_000).contains(&hdr.audio_sample_rate) {
@@ -183,9 +184,9 @@ struct Pass {
 }
 
 impl Decoder {
-    fn new(bytes: Vec<u8>, rate: f32) -> Self {
+    fn new(bytes: Arc<[u8]>, rate: f32) -> Self {
         Self {
-            bytes: bytes.into(),
+            bytes,
             rate,
             pass: None,
             silent: false,

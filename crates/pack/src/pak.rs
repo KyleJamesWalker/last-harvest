@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use last_harvest_game::data::Origin;
 use last_harvest_game::detail::Detail;
@@ -172,15 +172,58 @@ pub(crate) fn unzip(
     Ok(files)
 }
 
+/// Where a pack can be read again.
+#[derive(Clone)]
+pub enum Home {
+    /// The pack's file, or its folder unzipped.
+    At(PathBuf),
+    BuiltIn(&'static [u8]),
+}
+
+impl Home {
+    /// The one file `path` of the pack, or None once it's gone.
+    pub fn read(&self, path: &str) -> Option<Vec<u8>> {
+        fn unzip_one(r: impl Read + Seek, path: &str) -> Option<Vec<u8>> {
+            let mut zip = ZipArchive::new(r).ok()?;
+            let entry = zip.by_name(path).ok()?;
+            read_most(entry)
+        }
+        fn read_most(r: impl Read) -> Option<Vec<u8>> {
+            let mut bytes = Vec::new();
+            r.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
+            (bytes.len() as u64 <= MAX_FILE).then_some(bytes)
+        }
+        match self {
+            Home::At(dir) if dir.is_dir() => read_most(std::fs::File::open(dir.join(path)).ok()?),
+            Home::At(file) => unzip_one(std::fs::File::open(file).ok()?, path),
+            Home::BuiltIn(bytes) => unzip_one(std::io::Cursor::new(bytes), path),
+        }
+    }
+}
+
 /// A pack read into memory, its files by path.
 #[derive(Clone)]
 pub struct Pak {
     files: HashMap<String, Vec<u8>>,
+    home: Option<Home>,
 }
 
 impl Pak {
     pub fn open(path: &Path) -> Result<Self, String> {
-        Self::read(std::fs::File::open(path).map_err(|e| e.to_string())?)
+        let pak = Self::read(std::fs::File::open(path).map_err(|e| e.to_string())?)?;
+        Ok(pak.with_home(Home::At(path.into())))
+    }
+
+    /// This pack, to be read again from `home`.
+    pub fn with_home(self, home: Home) -> Self {
+        Self {
+            home: Some(home),
+            ..self
+        }
+    }
+
+    pub fn home(&self) -> Option<&Home> {
+        self.home.as_ref()
     }
 
     /// Reads every file and checks the manifest: its format, and that an atlas was built for this binary's sprite layout.
@@ -193,6 +236,7 @@ impl Pak {
     pub fn read_folder(dir: &Path) -> Result<Self, String> {
         let mut files = HashMap::new();
         let mut total = 0;
+        let home = Home::At(dir.into());
         let mut dirs = vec![(dir.to_path_buf(), String::new(), 1)];
         while let Some((dir, under, depth)) = dirs.pop() {
             for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
@@ -229,7 +273,7 @@ impl Pak {
                 files.insert(path, bytes);
             }
         }
-        Self::of(files)
+        Ok(Self::of(files)?.with_home(home))
     }
 
     pub(crate) fn of(files: HashMap<String, Vec<u8>>) -> Result<Self, String> {
@@ -248,13 +292,14 @@ impl Pak {
         {
             return Err("its atlas was built for a different build of the game".into());
         }
-        Ok(Self { files })
+        Ok(Self { files, home: None })
     }
 
     /// A mod made of `files` by their paths in it, such as the card editor's work, held in memory.
     pub fn from_files(files: Vec<(String, Vec<u8>)>) -> Self {
         Self {
             files: files.into_iter().collect(),
+            home: None,
         }
     }
 
@@ -262,6 +307,7 @@ impl Pak {
     pub fn empty() -> Self {
         Self {
             files: HashMap::new(),
+            home: None,
         }
     }
 
@@ -570,6 +616,13 @@ impl Pak {
             }
         }
         self
+    }
+
+    /// This pack's files by path, in order, to write another from.
+    pub fn into_files(self) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<_> = self.files.into_iter().collect();
+        sort_by_name(&mut files);
+        files
     }
 
     /// Every file's path, sorted.

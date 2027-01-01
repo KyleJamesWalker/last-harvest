@@ -58,9 +58,23 @@ pub const NIGHT_MUSIC: [&str; 3] = ["music", "music-near", "music-swarm"];
 /// The music for the run home at dawn.
 pub const DAWN_MUSIC: &str = "music-dawn";
 
+/// The map a pack's music file `name` is for, and which of the `NIGHT_MUSIC` layers it is: `music.<map>`,
+/// `music.<map>-near` or `music.<map>-swarm`.
+pub fn map_music(name: &str) -> Option<(&str, usize)> {
+    let [first, ..] = NIGHT_MUSIC;
+    let rest = name.strip_prefix(first)?.strip_prefix('.')?;
+    NIGHT_MUSIC.iter().enumerate().find_map(|(i, layer)| {
+        let map = rest.strip_suffix(layer.strip_prefix(first)?)?;
+        crate::valid_map_id(map).then_some((map, i))
+    })
+}
+
 /// Whether the sound `name` streams and loops, as long as it likes, in place of playing as an effect.
 pub fn sound_loops(name: &str) -> bool {
-    NIGHT_MUSIC.contains(&name) || name == DAWN_MUSIC || BEDS.iter().any(|(bed, _)| *bed == name)
+    map_music(name).is_some()
+        || NIGHT_MUSIC.contains(&name)
+        || name == DAWN_MUSIC
+        || BEDS.iter().any(|(bed, _)| *bed == name)
 }
 
 /// Sound cues the game asks the backend to play; the backend owns the synth.

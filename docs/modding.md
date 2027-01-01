@@ -292,6 +292,7 @@ The game synthesizes every sound at runtime. A recorded Ogg Vorbis or WAV file r
 - `music.ogg` replaces the synth drone. It plays quietly in the menus and swells with the danger in a night.
 - `music-near.ogg` and `music-swarm.ogg` are layers over `music.ogg`: the first comes in as the dead close in, the second when they swarm. Make them exactly as long as `music.ogg`, as the three play in step.
 - `music-dawn.ogg` takes over for the run home at dawn, from its start. A pack with its own `music.ogg` gets none of the game's layers or dawn music, so add your own or leave them out.
+- `music.<map>.ogg` plays in place of `music.ogg` on one map's nights, so `music.pond.ogg` goes with `maps/pond.map.txt`. It takes `-near` and `-swarm` layers too, as in `music.pond-near.ogg`. The game reads it from the pack when the night starts. A pack with its own `music.ogg` replaces the map music of the packs under it as well.
 - `ambience.ogg`, `ambience-2.ogg` and `ambience-3.ogg` play quietly underneath and fade out during a pause. These stream and loop.
 
 | Cue | Plays when |

@@ -1671,6 +1671,10 @@ impl Viewer {
         self.c.h.one_screen()
     }
 
+    pub fn map_id(&self) -> &str {
+        self.c.h.map_id()
+    }
+
     pub fn at_dawn(&self) -> bool {
         self.c.h.at_dawn()
     }

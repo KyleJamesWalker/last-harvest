@@ -27,6 +27,7 @@ mod ios;
 pub mod links;
 pub mod log;
 mod loops;
+mod map_music;
 pub mod metrics;
 pub mod online;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
