@@ -206,6 +206,7 @@ impl App {
             audio.follow_data();
             audio.set_volumes(outputs.music, outputs.effects);
             audio.set_dread(outputs.dread);
+            audio.set_dawn(outputs.dawn);
             audio.set_beds(outputs.screens_on[0]);
             sounds.into_iter().for_each(|s| audio.play(s));
         }
