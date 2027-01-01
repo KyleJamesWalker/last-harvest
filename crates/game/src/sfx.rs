@@ -49,7 +49,7 @@ pub const SOUND_MIX: f32 = 0.25;
 /// The ambience beds that play under everything, by file name, and how loud each sits.
 pub const BEDS: [(&str, f32); 3] = [
     ("ambience", 0.15),
-    ("ambience-2", 0.15),
+    ("ambience-2", 0.075),
     ("ambience-3", 0.4),
 ];
 
